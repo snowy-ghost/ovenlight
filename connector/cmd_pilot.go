@@ -481,7 +481,7 @@ func pilotLine(v *pilotView, now time.Time) string {
 	case v.Active && v.Expires == nil:
 		return fmt.Sprintf("Pilot Light: on, %s, %s.", alert, devices)
 	case v.Active && v.Expires.After(now):
-		return fmt.Sprintf("Pilot Light: on until %s, %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
+		return fmt.Sprintf("Pilot Light: on (this period runs to %s), %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
 	case v.Active:
 		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
@@ -492,7 +492,7 @@ func pilotLine(v *pilotView, now time.Time) string {
 		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
 			upperFirst(devices))
 	}
-	return "Pilot Light: off. To turn it on, open Ovenlight on your phone and go to Settings > Pilot Light. " + upperFirst(alert) + "."
+	return "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. " + upperFirst(alert) + "."
 }
 
 // countLines say, for each app with any, what Pilot Light's counts saw over the last

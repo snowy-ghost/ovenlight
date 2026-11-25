@@ -186,12 +186,13 @@ final class LaunchSweepTests: XCTestCase {
     /// Missed copies counted past any opening read as the most, so one more can't overflow, and
     /// honest counts load as saved.
     func testCopyMissesLoadOverHostileValues() throws {
-        swept("default \(CopyMisses.key)")
+        swept("file Library/Application%20Support/Ovenlight/\(CopyMisses.file)")
         let host = Self.chores.host, most = CopyMisses.most
         for (saved, read) in [(Int.max, most), (Int.min, 0), (-1, 0), (most + 1, most), (most, most), (3, 3), (0, 0)] {
-            let defaults = UserDefaults.throwaway(for: self)
-            defaults.set(Data(#"{"\#(host)":{"none":\#(saved),"old":\#(saved)},"guide.t.ts.net":{"none":2,"old":1}}"#.utf8), forKey: CopyMisses.key)
-            let misses = CopyMisses(defaults: defaults)
+            let folder = URL.throwaway(for: self)
+            UnbackedRecord(file: folder.appendingPathComponent(CopyMisses.file))
+                .write(Data(#"{"\#(host)":{"none":\#(saved),"old":\#(saved)},"guide.t.ts.net":{"none":2,"old":1}}"#.utf8))
+            let misses = CopyMisses(directory: folder)
             XCTAssertEqual(timed("misses of \(saved)") { misses.counts(for: host) }, read == 0 ? nil : CopyMisses.Counts(none: read, old: read), "\(saved)")
             XCTAssertEqual(misses.counts(for: "guide.t.ts.net"), CopyMisses.Counts(none: 2, old: 1), "the one beside \(saved)")
             timed("the next opening over \(saved)") {

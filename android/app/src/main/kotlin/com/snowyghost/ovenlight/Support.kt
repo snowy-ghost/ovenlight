@@ -39,6 +39,9 @@ data class MailDraft(val to: String = AppLinks.supportEmail, val subject: String
     val mailtoURL: URI?
         get() = uri("mailto:$to?subject=${encoded(subject)}&body=${encoded(body)}")
 
+    /** Tell us why, from Pilot Light's page: this draft under Pilot Light's name, opening on its question. */
+    fun leaving() = copy(subject = PilotLightCopy.CHANNEL, body = "Why I’m leaving:$body")
+
     companion object {
         /**
          * Contact us: room to write, then the lines Report a Problem ends with, and how the
@@ -147,7 +150,7 @@ fun NoEmailAppDialog(draft: MailDraft, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
         dismissButton = {
             TextButton(onClick = { copy(AppLinks.supportEmail, AppLinks.supportEmail) }) { Text(stringResource(R.string.mail_copy_address)) }
-            TextButton(onClick = { copy(draft.subject, draft.body) }) { Text(stringResource(R.string.mail_copy_report)) }
+            TextButton(onClick = { copy(draft.subject, draft.body) }) { Text(stringResource(R.string.mail_copy_message)) }
         },
     )
 }
@@ -170,9 +173,37 @@ object Acknowledgements {
     /** A paragraph's lines, each with the spaces that indent it, so a line too long for the screen wraps under its own text. */
     fun lines(paragraph: String): List<Pair<Int, String>> = paragraph.lines().map { line -> line.takeWhile { it == ' ' }.length.let { it to line.drop(it) } }
 
-    /** What TalkBack reads at a time: a list (a line, then only indented ones under it) line by line, any other paragraph whole. */
+    /** What TalkBack reads at a time: a list (a line, then only indented ones under it) line by line, any other paragraph whole, [reflow]ed. */
     fun stops(paragraph: String): List<List<Pair<Int, String>>> =
-        lines(paragraph).let { lines -> if (lines.size > 1 && lines[0].first == 0 && lines.drop(1).all { it.first > 0 }) lines.map(::listOf) else listOf(lines) }
+        lines(paragraph).let { lines -> if (lines.size > 1 && lines[0].first == 0 && lines.drop(1).all { it.first > 0 }) lines.map(::listOf) else listOf(reflow(lines)) }
+
+    /**
+     * Lines wrapped for 80 columns, rejoined so they wrap to the screen (reflow in
+     * Support.swift): each runs on from the one before, except a list item's first line, which
+     * starts a line of its own at its indent. A rule of dashes stands alone at its indent, and a
+     * line centered in the 80 columns stands alone at the margin.
+     */
+    fun reflow(lines: List<Pair<Int, String>>): List<Pair<Int, String>> {
+        val runs = mutableListOf<Pair<Int, String>>()
+        var alone = true
+        for ((indent, line) in lines) {
+            val text = line.trimEnd()
+            val centered = indent >= CENTERED
+            val rule = text.all { it == '-' }
+            if (alone || centered || rule || text.startsWith("* ") || text.startsWith("- ") || listItem.containsMatchIn(text)) {
+                runs += (if (centered) 0 else indent) to text
+            } else {
+                runs[runs.lastIndex] = runs.last().let { (at, before) -> at to "$before $text" }
+            }
+            alone = centered || rule
+        }
+        return runs
+    }
+
+    /** An indent this deep centers a title, such as the Apache License's, in 80 columns. */
+    private const val CENTERED = 20
+
+    private val listItem = Regex("""^\(?(\d+|[a-z])[.)] """)
 
     /**
      * A line with no spaces, such as a library's "group:artifact:version" or a URL, kept whole

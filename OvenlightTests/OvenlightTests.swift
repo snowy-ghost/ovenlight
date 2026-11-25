@@ -4766,6 +4766,15 @@ extension UserDefaults {
     }
 }
 
+extension URL {
+    /// A folder of the test's own, for what the app keeps in files; gone when the test ends.
+    static func throwaway(for test: XCTestCase) -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("test-\(UUID().uuidString)", isDirectory: true)
+        test.addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+}
+
 /// Stands in for Face ID, which a test can't pass: it always matches, or finds no passcode.
 private final class FakeFaceID: LAContext {
     var passcodeSet = true

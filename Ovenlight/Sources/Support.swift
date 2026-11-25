@@ -87,6 +87,11 @@ struct MailDraft: Identifiable, Equatable {
                          computers: node.ownerEnabled ? connection(node.state, lockedOut: node.owner.isLockedOut, listedOffline: false) : nil)
     }
 
+    /// Pilot Light's Tell Us Why: Contact Us, opening on its question.
+    static func leaving(_ contactUs: MailDraft) -> MailDraft {
+        MailDraft(subject: "Pilot Light", body: "Why I’m leaving:" + contactUs.body)
+    }
+
     /// Report a Problem for one app: what it is and where it comes from, how its connection
     /// is doing (whether it was refused, for an app with no node) and where opening it got,
     /// with room at the top for what went wrong. Nothing else is attached.
@@ -250,7 +255,7 @@ struct AcknowledgementsView: View {
                     }
                 }
             }
-            .font(.caption.monospaced())
+            .font(.caption)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()

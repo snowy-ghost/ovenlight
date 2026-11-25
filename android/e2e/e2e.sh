@@ -1282,8 +1282,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
 
   say "pilotlight: the owner's computer holds a purchase the relay's test root signed"
   c pilot-light --config $D/config.json --state $D/st > $D/pilot.txt 2>&1 || fail "pilot-light: $(cat $D/pilot.txt)"
-  grep 'Pilot Light: on until' $D/pilot.txt >/dev/null || fail "the connector doesn't hold the purchase: $(cat $D/pilot.txt)"
-  note "$(grep 'Pilot Light: on until' $D/pilot.txt)"
+  grep 'Pilot Light: on (this period runs to' $D/pilot.txt >/dev/null || fail "the connector doesn't hold the purchase: $(cat $D/pilot.txt)"
+  note "$(grep 'Pilot Light: on (this period runs to' $D/pilot.txt)"
   shareable_recipes Owen
   use_relay $owner_token
   owner_pass owner $owner_token

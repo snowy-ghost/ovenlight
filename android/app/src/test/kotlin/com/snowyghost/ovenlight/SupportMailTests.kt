@@ -91,4 +91,12 @@ class SupportMailTests {
         )
         assertEquals("${NodeState.Ready.summary(lockedOut = false)} (ready)", MailDraft.connection(NodeState.Ready, lockedOut = false, listedOffline = false))
     }
+
+    @Test
+    fun testLeavingDraftStartsWithItsQuestion() {
+        val draft = MailDraft.contactUs("1.1.0 (35)", android = "16", webView = "145.0.7632.218", model = "Google Pixel 9", computers = null).leaving()
+        assertEquals("Pilot Light", draft.subject)
+        assertEquals("Why I’m leaving:\n\n\nOvenlight: 1.1.0 (35)\nAndroid: 16\nWebView: 145.0.7632.218\nModel: Google Pixel 9", draft.body)
+        CopyRules.assertNeutral(draft.body)
+    }
 }

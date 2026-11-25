@@ -131,6 +131,34 @@ struct PushPresentation: Equatable {
     }
 }
 
+/// A record in a file kept out of backups, where preferences would carry it into one. A write
+/// replaces the file whole, so a reader gets the old one or the new.
+struct UnbackedRecord {
+    let file: URL
+    /// Readable once the phone is first unlocked, as preferences are.
+    static let writeOptions: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+
+    func read() -> Data? { try? Data(contentsOf: file) }
+
+    /// Nil removes it. One saved but unreadable, as before the first unlock after a restart,
+    /// stays: what would replace it comes from a read that found nothing. Out of backups by its
+    /// folder, since each atomic write puts a new file in it.
+    func write(_ data: Data?) {
+        let files = FileManager.default
+        guard read() != nil || !files.fileExists(atPath: file.path) else { return }
+        guard let data else {
+            try? files.removeItem(at: file)
+            return
+        }
+        var folder = file.deletingLastPathComponent()
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        try? data.write(to: file, options: Self.writeOptions)
+    }
+}
+
 /// The IDs of messages shown while each could still be news, so each shows once, and the words
 /// last shown for each computer. In a file in the notification extension's own container,
 /// kept out of backups: preferences go into a backup, and these hold a computer's name and
@@ -160,21 +188,14 @@ struct PushSeen {
     /// The records that can still matter: IDs still news, and words sent within a day.
     private func read(now: Date) -> Records {
         let time = now.timeIntervalSince1970
-        var records = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Records.self, from: $0) } ?? Records()
+        var records = UnbackedRecord(file: file).read().flatMap { try? JSONDecoder().decode(Records.self, from: $0) } ?? Records()
         records.seen = records.seen.filter { $0.value > time }
         records.newest = records.newest.filter { $0.value.at > time - PushPresentation.appNews }
         return records
     }
 
-    /// Readable once the phone is first unlocked, as preferences are. On the folder, since each
-    /// atomic write puts a new file in it.
     private func write(_ records: Records) {
-        var folder = file.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
-        try? JSONEncoder().encode(records).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        if let data = try? JSONEncoder().encode(records) { UnbackedRecord(file: file).write(data) }
     }
 
     /// Notes the ID, reporting whether it was shown already. It's kept until the message can't
@@ -267,13 +288,15 @@ enum PushRendering {
     /// Where the app saves the app node each host is pinned to (`NodePins`), which the
     /// extension reads to say on each notification it opens which node it came for.
     static let pinsGroup = "group.com.snowyghost.ovenlight"
-    static let pinsKey = "pilotLight.nodePins"
-    static var pinStore: UserDefaults { UserDefaults(suiteName: pinsGroup) ?? .standard }
+    static let pinsFile = (FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: pinsGroup)
+        ?? PushSeen.standardFile.deletingLastPathComponent())
+        .appendingPathComponent("PilotLight", isDirectory: true).appendingPathComponent("node-pins.json")
 
-    /// The stable ID of the app node `host` is pinned to in `store`. Only the ID is read, so
+    /// The stable ID of the app node `host` is pinned to in `file`. Only the ID is read, so
     /// the extension needs nothing else of the pins.
-    static func pinnedNode(of host: String, in store: UserDefaults) -> String? {
-        guard let data = store.data(forKey: pinsKey), let pins = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    static func pinnedNode(of host: String, in file: URL) -> String? {
+        guard let data = UnbackedRecord(file: file).read(),
+              let pins = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (pins[PushKeys.normalized(host)] as? [String: Any])?["id"] as? String
     }
 

@@ -341,8 +341,9 @@ final class PushMessageTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         registration.setOn(false, for: app)
         XCTAssertNotNil(registration.due(app))
         XCTAssertEqual(PushKeys.all()?.map(\.muted), [true], "the extension can tell")
@@ -566,6 +567,20 @@ final class PushMessageTests: XCTestCase {
         guard case .newer(_, let newest) = seen.present(late, key: "k1", now: now) else { return XCTFail("the file still says what is newer") }
         XCTAssertEqual(newest.title, "Riley’s Mac can’t be reached")
     }
+
+    /// A record saved but unreadable, as every file is before the first unlock, is neither
+    /// written over nor removed: the launch would read it as nothing and lose it.
+    func testAnUnreadableRecordIsNeverReplaced() throws {
+        let record = UnbackedRecord(file: URL.throwaway(for: self).appendingPathComponent("record.json"))
+        let saved = Data(#"["chores.t.ts.net"]"#.utf8), files = FileManager.default
+        record.write(saved)
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: record.file.path)
+        XCTAssertNil(record.read())
+        record.write(Data("[]".utf8))
+        record.write(nil)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: record.file.path)
+        XCTAssertEqual(record.read(), saved)
+    }
 }
 
 @MainActor
@@ -682,8 +697,9 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         XCTAssertNil(registration.token)
         let due = try XCTUnwrap(registration.due(app)?.body)
         let key = try XCTUnwrap(PushKeys.key(for: app.host, owner: true, create: false))
@@ -697,6 +713,7 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let center = UNUserNotificationCenter.current()
         _ = try? await center.requestAuthorization(options: [.alert, .provisional])
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
@@ -719,7 +736,7 @@ final class PushRegistrationTests: XCTestCase {
         }
         let shown = await delivered()
         XCTAssertEqual(shown, Set(ids.values))
-        PushRegistration(defaults: defaults).forget(app)
+        PushRegistration(defaults: defaults, directory: folder).forget(app)
         waited = 0
         while await delivered().count > 1, waited < 50 {
             try await Task.sleep(for: .milliseconds(100))
@@ -737,6 +754,7 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         func accounts() -> [String] {
             var lookup: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: PushKeys.service,
                                          kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
@@ -756,7 +774,7 @@ final class PushRegistrationTests: XCTestCase {
                                     kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         if let group = PushKeys.accessGroup { plain[kSecAttrAccessGroup as String] = group }
         XCTAssertEqual(SecItemAdd(plain as CFDictionary, nil), errSecSuccess)
-        PushRegistration(defaults: defaults).sweep(keeping: [chores, guide], memberships: [])
+        PushRegistration(defaults: defaults, directory: folder).sweep(keeping: [chores, guide], memberships: [])
         XCTAssertEqual(accounts(), [hash])
     }
 
@@ -820,12 +838,12 @@ final class PushRegistrationTests: XCTestCase {
     /// stays owed, as one the connector failed does: that code is worth another try.
     @MainActor
     func testAnUnknownCallerRemovalStaysOwed() async throws {
-        let defaults = UserDefaults.standard, saved = defaults.data(forKey: PushRegistration.pendingKey)
-        defer { defaults.set(saved, forKey: PushRegistration.pendingKey) }
+        let pending = PushRegistration.shared.record(PushRegistration.pendingFile), saved = pending.read()
+        defer { pending.write(saved) }
         let host = "chores.tailabc123.ts.net", membershipID = UUID().uuidString
         let slot = PushRegistration.slot(host, through: membershipID)
         let owed = PushRegistration.Pending(body: Data("{}".utf8), membershipID: membershipID, since: .now)
-        defaults.set(try JSONEncoder().encode([slot: owed]), forKey: PushRegistration.pendingKey)
+        pending.write(try JSONEncoder().encode([slot: owed]))
         let unknown = try JSONSerialization.data(withJSONObject: ["error": "unknown caller", "code": "unknown_caller"])
         StubProtocol.answers = ["/__ovenlight/push": (403, ["Content-Type": "application/json"], unknown)]
         defer { StubProtocol.answers = [:] }
@@ -846,6 +864,7 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("mailbox-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let mailbox = Mailbox(relay: URL(string: "https://relay.test/")!, session: StubProtocol.session(), store: CopyStore(root: root.appendingPathComponent("copies")),
@@ -867,22 +886,22 @@ final class PushRegistrationTests: XCTestCase {
             XCTAssertEqual(fetched != nil, asked, String(describing: outcome))
         }
 
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         for host in [app.host.uppercased(), "gone.tailabc123.ts.net"] {
             registration.answered(.registered(notifies: true), for: host, body: body, misses: nil)
         }
-        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host, "gone.tailabc123.ts.net"], "across launches")
+        XCTAssertEqual(PushRegistration(defaults: defaults, directory: folder).notifies, [app.host, "gone.tailabc123.ts.net"], "across launches")
         registration.sweep(keeping: [app], memberships: [])
-        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [app.host], "an app gone at launch")
+        XCTAssertEqual(PushRegistration(defaults: defaults, directory: folder).notifies, [app.host], "an app gone at launch")
         registration.forget(app)
-        XCTAssertEqual(PushRegistration(defaults: defaults).notifies, [], "the app removed")
+        XCTAssertEqual(PushRegistration(defaults: defaults, directory: folder).notifies, [], "the app removed")
 
-        // A launch prewarmed before the first unlock reads no defaults: the memory is read when
+        // A launch prewarmed before the first unlock reads no files: the memory is read when
         // it counts, and an answer goes into what's saved.
-        defaults.set(["saved.tailabc123.ts.net"], forKey: PushRegistration.notifiesKey)
+        registration.record(PushRegistration.notifiesFile).hosts = ["saved.tailabc123.ts.net"]
         XCTAssertTrue(registration.hasPilotLight("saved.tailabc123.ts.net"))
         registration.answered(.registered(notifies: true), for: app.host, body: body, misses: nil)
-        XCTAssertEqual(Set(defaults.stringArray(forKey: PushRegistration.notifiesKey) ?? []), ["saved.tailabc123.ts.net", app.host])
+        XCTAssertEqual(registration.record(PushRegistration.notifiesFile).hosts, ["saved.tailabc123.ts.net", app.host])
     }
 
     /// A registration goes again each time Ovenlight comes to the front, so its answer follows
@@ -892,15 +911,16 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         let body = try XCTUnwrap(registration.due(app)?.body)
         registration.answered(.registered(notifies: false), for: app.host, body: body, misses: nil)
         XCTAssertNil(registration.due(app), "taken")
         registration.cameToFront()
         XCTAssertEqual(registration.due(app)?.body, body)
         // The apps muted, as saved: a launch prewarmed before the first unlock couldn't read them.
-        defaults.set([app.host], forKey: PushRegistration.offKey)
+        registration.record(PushRegistration.offFile).hosts = [app.host]
         registration.cameToFront()
         XCTAssertFalse(registration.isOn(app))
     }
@@ -910,7 +930,8 @@ final class PushRegistrationTests: XCTestCase {
     func testNotificationsOffInSettingsIsPublished() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let registration = PushRegistration(defaults: defaults)
+        let folder = URL.throwaway(for: self)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         var changes = 0
         let watching = registration.objectWillChange.sink { changes += 1 }
         defer { watching.cancel() }
@@ -948,19 +969,21 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         for (host, owner) in [("chores.example.ts.net", true), ("gone.example.ts.net", true), ("quiet.example.ts.net", true),
                               ("guide.other.ts.net", false), (PushKeys.selfHost, false)] {
             XCTAssertNotNil(PushKeys.key(for: host, owner: owner, create: true))
         }
-        defaults.set(["gone.example.ts.net", "guide.other.ts.net"], forKey: PushRegistration.notifiesKey)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
+        registration.record(PushRegistration.notifiesFile).hosts = ["gone.example.ts.net", "guide.other.ts.net"]
         let gone = try XCTUnwrap(PushKeys.key(for: "gone.example.ts.net", owner: true, create: false))
         let kept = WebApp(name: "Chores", startURL: URL(string: "https://Chores.Example.ts.net./")!)
-        PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
+        registration.sweep(keeping: [kept], memberships: [])
         XCTAssertEqual(Set(try XCTUnwrap(PushKeys.all()).map(\.account)), Set(["chores.example.ts.net", PushKeys.selfHost].map(PushKeys.account)))
-        let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey).flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
+        let owed = try XCTUnwrap(registration.record(PushRegistration.pendingFile).read().flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: Any] })
         XCTAssertEqual(Array(owed.keys), ["gone.example.ts.net"],
                        "a guest's network that's gone forgot this iPhone with it, and a computer without Pilot Light has nothing to stop")
-        let removal = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
+        let removal = try XCTUnwrap(registration.record(PushRegistration.pendingFile).read()
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0)["gone.example.ts.net"]?.body })
         XCTAssertEqual(removal, PushRegistration.removal(key: PushKeys.publicKey(of: gone)), "by the key the app had")
     }
@@ -973,6 +996,7 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }
         let ledger = MailboxLedger(file: file)
@@ -982,13 +1006,13 @@ final class PushRegistrationTests: XCTestCase {
         for each in [slot, "gone"] { ledger.set(.init(seq: 3, etag: nil, store: nil), for: each) }
         PushKeys.readsFail = true
         defer { PushKeys.readsFail = false }
-        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        PushRegistration(defaults: defaults, directory: folder).sweep(keeping: [app], memberships: [], ledger: ledger)
         XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, [slot, "gone"])
         PushKeys.readsFail = false
-        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        PushRegistration(defaults: defaults, directory: folder).sweep(keeping: [app], memberships: [], ledger: ledger)
         XCTAssertEqual(MailboxLedger(file: file).read().map { Set($0.keys) }, [slot], "once the Keychain reads")
         PushKeys.delete(host: app.host)
-        PushRegistration(defaults: defaults).sweep(keeping: [app], memberships: [], ledger: ledger)
+        PushRegistration(defaults: defaults, directory: folder).sweep(keeping: [app], memberships: [], ledger: ledger)
         XCTAssertEqual(MailboxLedger(file: file).read()?.isEmpty, true, "a Keychain with no key left")
     }
 
@@ -1000,11 +1024,12 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
+        let folder = URL.throwaway(for: self)
         let hosts = ["chores.example.ts.net", "gone.example.ts.net"]
         for host in hosts { XCTAssertNotNil(PushKeys.key(for: host, owner: true, create: true)) }
-        defaults.set(hosts, forKey: PushRegistration.notifiesKey)
+        UnbackedRecord(file: folder.appendingPathComponent(PushRegistration.notifiesFile)).hosts = Set(hosts)
         let chores = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         PushKeys.readsFail = true
         defer { PushKeys.readsFail = false }
         registration.sweep(keeping: [chores], memberships: [])
@@ -1012,7 +1037,7 @@ final class PushRegistrationTests: XCTestCase {
         PushKeys.readsFail = false
         XCTAssertEqual(Set(try XCTUnwrap(PushKeys.all()).map(\.account)), Set(hosts.map(PushKeys.account)), "no key went unread")
         registration.sweep(keeping: [], memberships: [])
-        let owed = try XCTUnwrap(defaults.data(forKey: PushRegistration.pendingKey)
+        let owed = try XCTUnwrap(registration.record(PushRegistration.pendingFile).read()
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
         XCTAssertEqual(Set(owed.keys), Set(hosts), "each connector is told once the keys read")
         XCTAssertEqual(PushKeys.all()?.isEmpty, true)
@@ -1025,14 +1050,15 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let misses = CopyMisses(defaults: defaults)
+        let folder = URL.throwaway(for: self)
+        let misses = CopyMisses(directory: folder)
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
         let kept = WebApp(name: "Guide", startURL: URL(string: "https://guide.example.ts.net/")!, discovered: true)
         for host in [app.host, kept.host, "gone.example.ts.net"] { misses.note(.none, for: host) }
-        PushRegistration(defaults: defaults).forget(app)
+        PushRegistration(defaults: defaults, directory: folder).forget(app)
         XCTAssertNil(misses.counts(for: app.host))
         XCTAssertNotNil(misses.counts(for: "gone.example.ts.net"))
-        PushRegistration(defaults: defaults).sweep(keeping: [kept], memberships: [])
+        PushRegistration(defaults: defaults, directory: folder).sweep(keeping: [kept], memberships: [])
         XCTAssertNil(misses.counts(for: "gone.example.ts.net"), "a host with no key left")
         XCTAssertEqual(misses.counts(for: kept.host), CopyMisses.Counts(none: 1))
     }
@@ -1044,11 +1070,12 @@ final class PushRegistrationTests: XCTestCase {
         defer { PushKeys.deleteAll() }
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let misses = CopyMisses(defaults: defaults)
+        let folder = URL.throwaway(for: self)
+        let misses = CopyMisses(directory: folder)
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
         let other = WebApp(name: "Guide", startURL: URL(string: "https://guide.example.ts.net/")!, discovered: true)
         for host in [app.host, other.host] { misses.note(.none, for: host) }
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: folder)
         let body = try XCTUnwrap(registration.due(app)?.body)
         registration.answered(.unsupported, for: app.host, body: body, misses: nil)
         XCTAssertNil(misses.counts(for: app.host))
@@ -1089,11 +1116,10 @@ final class PushRegistrationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let defaults = UserDefaults.standard
-        let keys = [PushRegistration.pendingKey, PushRegistration.notifiesKey, PushRegistration.registeredKey]
-        let saved = keys.map { defaults.object(forKey: $0) }
-        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
-        keys.forEach(defaults.removeObject)
+        let records = [PushRegistration.pendingFile, PushRegistration.notifiesFile, PushRegistration.registeredFile].map(registration.record)
+        let saved = records.map { $0.read() }
+        defer { for (record, value) in zip(records, saved) { record.write(value) } }
+        records.forEach { $0.write(nil) }
         StubProtocol.seen = []
         StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data("{}".utf8))]
         defer {
@@ -1110,10 +1136,10 @@ final class PushRegistrationTests: XCTestCase {
             registration.cameToFront()
             registration.registerIfDue(app, node: nodes.owner)
             let deadline = ContinuousClock.now + .seconds(10)
-            while defaults.stringArray(forKey: PushRegistration.registeredKey) != [Self.coach], ContinuousClock.now < deadline {
+            while registration.record(PushRegistration.registeredFile).hosts != [Self.coach], ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(20))
             }
-            XCTAssertEqual(defaults.stringArray(forKey: PushRegistration.registeredKey), [Self.coach], "the registration wasn't taken")
+            XCTAssertEqual(registration.record(PushRegistration.registeredFile).hosts, [Self.coach], "the registration wasn't taken")
         } else {
             _ = PushKeys.key(for: Self.coach, owner: true, create: true)
         }
@@ -1125,7 +1151,7 @@ final class PushRegistrationTests: XCTestCase {
         for send in registration.retryPending() { await send.value }
         XCTAssertEqual(StubProtocol.seen.count, before + 1, "the removal didn't go")
         try await then {
-            defaults.data(forKey: PushRegistration.pendingKey)
+            registration.record(PushRegistration.pendingFile).read()
                 .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) }?[Self.coach]
         }
     }
@@ -1242,11 +1268,10 @@ final class PushRegistrationTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let defaults = UserDefaults.standard
-        let keys = [PushRegistration.pendingKey, PushRegistration.notifiesKey]
-        let saved = keys.map { defaults.object(forKey: $0) }
-        defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
-        keys.forEach(defaults.removeObject)
+        let records = [PushRegistration.pendingFile, PushRegistration.notifiesFile].map(registration.record)
+        let saved = records.map { $0.read() }
+        defer { for (record, value) in zip(records, saved) { record.write(value) } }
+        records.forEach { $0.write(nil) }
         StubProtocol.answers = ["/__ovenlight/push": (200, [:], Data(#"{"notifies":true}"#.utf8))]
         StubProtocol.delay = 0.5
         defer {
@@ -1282,9 +1307,9 @@ final class PushRegistrationTests: XCTestCase {
     func testATapDuringASignOutRegistersNothingThroughTheOldNode() async throws {
         let nodes = NodeManager.shared, copies = nodes.appsForCopies
         defer { nodes.appsForCopies = copies }
-        let defaults = UserDefaults.standard, off = defaults.object(forKey: PushRegistration.offKey)
+        let offRecord = PushRegistration.shared.record(PushRegistration.offFile), off = offRecord.read()
         defer {
-            defaults.set(off, forKey: PushRegistration.offKey)
+            offRecord.write(off)
             PushRegistration.shared.cameToFront()
         }
         let out = try await signOut(answering: 200) { registry in
@@ -1325,14 +1350,16 @@ final class PushRegistrationTests: XCTestCase {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
         let defaults = UserDefaults.standard
-        let keys = [PushRegistration.pendingKey, "ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey,
+        let keys = ["ownTailnetEnabled", MembershipNode.ownerSuffixKey, NodeManager.signOutPendingKey,
                     NodeManager.hostNameKey, NodeManager.enableAfterSignOutKey]
         let saved = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) } }
-        defaults.removeObject(forKey: PushRegistration.pendingKey)
+        let pending = registration.record(PushRegistration.pendingFile), owedBefore = pending.read()
+        defer { pending.write(owedBefore) }
+        pending.write(nil)
         if !owing.isEmpty {
             let owed = owing.map { ($0, PushRegistration.Pending(body: Data(#"{"remove":true}"#.utf8), membershipID: nil, since: .now)) }
-            defaults.set(try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: owed)), forKey: PushRegistration.pendingKey)
+            pending.write(try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: owed)))
         }
         let wait = registration.removalsWait
         registration.removalsWait = cap
@@ -1403,7 +1430,7 @@ final class PushRegistrationTests: XCTestCase {
         for host in hosts {
             posted[host] = StubProtocol.seen.filter { $0.url?.absoluteString == "https://\(host)/__ovenlight/push" }.map(body)
         }
-        let owed = defaults.data(forKey: PushRegistration.pendingKey)
+        let owed = pending.read()
             .flatMap { try? JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) } ?? [:]
         let order = StubProtocol.seen.compactMap(\.url?.host)
         return (posted, removals, owed, took, order)
@@ -1419,8 +1446,8 @@ final class PushRegistrationTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
-        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let pending = PushRegistration.shared.record(PushRegistration.pendingFile), saved = pending.read()
+        defer { pending.write(saved) }
         let host = "chores.tailabc123.ts.net"
         var left: [String] = []
         func joinAndLeave() async throws -> String {
@@ -1454,10 +1481,10 @@ final class PushRegistrationTests: XCTestCase {
 
         // A computer asleep for 30 days: the removal is given up on, and the node logs out.
         let later = try await joinAndLeave()
-        var owed = try XCTUnwrap(UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
+        var owed = try XCTUnwrap(pending.read()
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
         owed[PushRegistration.slot(host, through: later)]?.since = .now - PushRegistration.pendingFor - 60
-        UserDefaults.standard.set(try JSONEncoder().encode(owed), forKey: PushRegistration.pendingKey)
+        pending.write(try JSONEncoder().encode(owed))
         registration.retryPending()
         XCTAssertFalse(registration.owes(through: later))
         for _ in 0..<50 where nodes.guestNode(later) != nil { try await Task.sleep(for: .milliseconds(100)) }
@@ -1475,8 +1502,8 @@ final class PushRegistrationTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
-        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let pending = PushRegistration.shared.record(PushRegistration.pendingFile), saved = pending.read()
+        defer { pending.write(saved) }
         let host = "chores.tailabc123.ts.net"
         func invite(group: Bool = false) -> InviteLink {
             InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
@@ -1514,8 +1541,8 @@ final class PushRegistrationTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
-        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let pending = PushRegistration.shared.record(PushRegistration.pendingFile), saved = pending.read()
+        defer { pending.write(saved) }
         let host = "chores.tailabc123.ts.net"
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
@@ -1550,8 +1577,8 @@ final class PushRegistrationTests: XCTestCase {
         defer { NetworkPath.shared.pretend(satisfied: true) }
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let saved = UserDefaults.standard.data(forKey: PushRegistration.pendingKey)
-        defer { UserDefaults.standard.set(saved, forKey: PushRegistration.pendingKey) }
+        let pending = PushRegistration.shared.record(PushRegistration.pendingFile), saved = pending.read()
+        defer { pending.write(saved) }
         let host = "chores.tailabc123.ts.net"
         let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "chores",
                                 invite: UUID().uuidString, host: host, name: "Chores", to: "Sam")
@@ -1759,8 +1786,8 @@ final class PushRegistrationTests: XCTestCase {
     /// as it is now once that one is done, its answer lost included: the connector may hold
     /// the one muted, which nothing else would send again before a return to the front.
     func testASwitchTurnedBackOnItsWayIsTaken() async throws {
-        let defaults = UserDefaults.standard, off = defaults.object(forKey: PushRegistration.offKey)
-        defer { defaults.set(off, forKey: PushRegistration.offKey) }
+        let offRecord = PushRegistration.shared.record(PushRegistration.offFile), off = offRecord.read()
+        defer { offRecord.write(off) }
         try await registering(answering: (200, Data("{}".utf8))) { _, posts in
             let registration = PushRegistration.shared
             let app = try XCTUnwrap(NodeManager.shared.appsForCopies().first)
@@ -1833,7 +1860,7 @@ final class PushRegistrationTests: XCTestCase {
             registration.cameToFront()
             registration.registerIfDue(app, node: nodes.owner)
             // In once the registration was taken, or once another is due.
-            try await until { standard.stringArray(forKey: PushRegistration.registeredKey) == [Self.coach] || registration.due(app) != nil }
+            try await until { registration.record(PushRegistration.registeredFile).hosts == [Self.coach] || registration.due(app) != nil }
             XCTAssertEqual(posts(), 1, "the registration didn't go")
             try await then(nodes.owner, posts)
         }
@@ -1844,14 +1871,13 @@ final class PushRegistrationTests: XCTestCase {
     private func withPushState(_ body: @MainActor () async throws -> Void) async throws {
         PushKeys.deleteAll()
         defer { PushKeys.deleteAll() }
-        let defaults = UserDefaults.standard
-        let keys = [PushRegistration.pendingKey, PushRegistration.notifiesKey, PushRegistration.registeredKey]
-        let saved = keys.map { defaults.object(forKey: $0) }
+        let records = [PushRegistration.pendingFile, PushRegistration.notifiesFile, PushRegistration.registeredFile].map(PushRegistration.shared.record)
+        let saved = records.map { $0.read() }
         defer {
-            for (key, value) in zip(keys, saved) { defaults.set(value, forKey: key) }
+            for (record, value) in zip(records, saved) { record.write(value) }
             PushRegistration.shared.cameToFront()
         }
-        keys.forEach(defaults.removeObject)
+        records.forEach { $0.write(nil) }
         StubProtocol.seen = []
         RefusedProtocol.posts = 0
         defer {
@@ -2008,9 +2034,10 @@ final class PushGrantTests: XCTestCase {
         }
     }
 
-    /// The removals owed, as saved in the test's defaults.
+    /// The removals owed, as saved in the test's folder.
     private func owed(_ name: String = #function) throws -> [String: PushRegistration.Pending] {
-        try XCTUnwrap(UserDefaults(suiteName: name)?.data(forKey: PushRegistration.pendingKey)
+        try XCTUnwrap(UnbackedRecord(file: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(name)", isDirectory: true)
+            .appendingPathComponent(PushRegistration.pendingFile)).read()
             .flatMap { try JSONDecoder().decode([String: PushRegistration.Pending].self, from: $0) })
     }
 
@@ -2347,7 +2374,7 @@ final class PushGrantTests: XCTestCase {
     /// binding: the first look makes the key and claims the address, with no return to the front.
     func testARestoredPhoneClaimsAtItsFirstLook() async throws {
         let registration = try registration()
-        UserDefaults(suiteName: #function)?.set([PushKeys.normalized(Self.chores.host)], forKey: PushRegistration.notifiesKey)
+        registration.record(PushRegistration.notifiesFile).hosts = [PushKeys.normalized(Self.chores.host)]
         registration.didRegister(Data([0xab, 0x12]))
         await settle(registration)
         XCTAssertEqual(relay.requests.map(\.path), [], "a claim with no grant to hold")
@@ -3090,9 +3117,8 @@ extension PushGrantTests {
         try await bind(registration)
         try await hearPilotLight(Self.guide, at: registration)
         let old = try XCTUnwrap(key(chores.host)), other = try grantHash(Self.guide.host, at: registration)
-        let defaults = UserDefaults(suiteName: #function)
         func pins() throws -> [String: NodePins.Pin] {
-            try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(defaults?.data(forKey: PushRegistration.pinsKey)))
+            try JSONDecoder().decode([String: NodePins.Pin].self, from: XCTUnwrap(UnbackedRecord(file: registration.pinsFile).read()))
         }
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         await follow(registration, try pinStatus(), [chores], clock)
@@ -3217,12 +3243,11 @@ extension PushGrantTests {
         let name = #function, store = try XCTUnwrap(UserDefaults(suiteName: name))
         store.removePersistentDomain(forName: name)
         addTeardownBlock { store.removePersistentDomain(forName: name) }
-        let registration = PushRegistration(defaults: store, pinStore: store,
-                                            directory: FileManager.default.temporaryDirectory.appendingPathComponent("grants-\(name)", isDirectory: true))
+        let registration = PushRegistration(defaults: store, directory: .throwaway(for: self))
         let clock = PinClock(), chores = Self.chores, guide = "guide.other.ts.net"
         await follow(registration, try pinStatus(("chores", "n1")), [chores], clock)
         let keys = { try XCTUnwrap(PushKeys.all()) }
-        let node = { PushRendering.pinnedNode(of: $0, in: store) }
+        let node = { PushRendering.pinnedNode(of: $0, in: registration.pinsFile) }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("PushSeen-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let seen = PushSeen(file: folder.appendingPathComponent("push-seen.json"))
@@ -3234,6 +3259,39 @@ extension PushGrantTests {
             let tap = PushRegistration.tap(of: shown.userInfo, remote: true, keys: try keys())
             XCTAssertEqual(tap, .app(host: host, path: "/today", sealed: try XCTUnwrap(delivered.userInfo["s"] as? String), node: pinned))
         }
+    }
+
+    /// What this iPhone keeps of each app's notifications stays out of preferences, which a
+    /// backup carries, and a test build's keys for it go at the launch's sweep.
+    func testHostKeyedRecordsStayOutOfBackedUpPreferences() async throws {
+        let defaults = UserDefaults.throwaway(for: self), folder = URL.throwaway(for: self)
+        let group = try XCTUnwrap(UserDefaults(suiteName: PushRendering.pinsGroup))
+        let keys = ["pilotLight.off", "pilotLight.notifies", "pilotLight.registered", "pilotLight.pendingOff", "keepWarm.misses",
+                    "ownerComputerListings", "pilotLightOn", "pilotLight.testSent"]
+        func left() -> [String] {
+            keys.filter { defaults.object(forKey: $0) != nil } + (group.object(forKey: "pilotLight.nodePins") == nil ? [] : ["pilotLight.nodePins"])
+        }
+        keys.forEach { defaults.set(Data("[]".utf8), forKey: $0) }
+        group.set(Data("{}".utf8), forKey: "pilotLight.nodePins")
+        let registration = PushRegistration(defaults: defaults, directory: folder), chores = Self.chores
+        registration.sweep(keeping: [chores], memberships: [])
+        XCTAssertEqual(left(), [], "the sweep")
+        await follow(registration, try pinStatus(("chores", "n1")), [chores], PinClock())
+        registration.setOn(false, for: chores)
+        let body = try XCTUnwrap(registration.due(chores)?.body)
+        CopyMisses(directory: folder).note(.none, for: chores.host)
+        registration.answered(.registered(notifies: true), for: chores.host, body: body, misses: nil)
+        UnbackedRecord(file: folder.appendingPathComponent("owner-listings.json")).ownerComputerListings =
+            [OwnerSharing.LastListing(adminHost: chores.host, apps: [.init(slug: "chores", host: chores.host)])]
+        XCTAssertNotNil(registration.pinnedNode(of: chores.host))
+        registration.forget(chores, now: false)
+        XCTAssertEqual(left(), [])
+        let saved = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        XCTAssertTrue(Set(saved).isSuperset(of: [PushRegistration.offFile, PushRegistration.notifiesFile, PushRegistration.registeredFile,
+                                                 PushRegistration.pendingFile, "owner-listings.json"]), "\(saved)")
+        // Pilot Light's coverage and its test keep the purchase's transaction, beside an app's host.
+        XCTAssertEqual(Set([PilotLightStore.rememberedFile, PilotLightTest.sentFile].map { $0.file.deletingLastPathComponent() }),
+                       [SavedJSON.directory])
     }
 
     /// A notification delivered under a key that was renewed, or went, opens nothing when
@@ -3437,22 +3495,28 @@ extension PushGrantTests {
     }
 
     /// A read of an app's node reaches the pins, through the status handler NodeManager gives
-    /// each node: the host of each app the node serves is pinned.
+    /// each node: the host of each app the node serves is pinned, in a file in the app group
+    /// kept out of backups, which the extension can read once the phone is first unlocked.
     func testAPollReachesTheNodePins() async throws {
         let nodes = NodeManager.shared, chores = Self.chores
-        let standard = UserDefaults.standard, group = PushRendering.pinStore, suffixKey = MembershipNode.ownerSuffixKey
-        let (apps, saved, suffix) = (nodes.appsForCopies, group.data(forKey: PushRegistration.pinsKey), standard.string(forKey: suffixKey))
+        let standard = UserDefaults.standard, pins = UnbackedRecord(file: PushRendering.pinsFile), suffixKey = MembershipNode.ownerSuffixKey
+        let (apps, saved, suffix) = (nodes.appsForCopies, pins.read(), standard.string(forKey: suffixKey))
         defer {
             nodes.appsForCopies = apps
-            group.set(saved, forKey: PushRegistration.pinsKey)
+            pins.write(saved)
             standard.set(suffix, forKey: suffixKey)
         }
         nodes.appsForCopies = { [chores] }
-        group.removeObject(forKey: PushRegistration.pinsKey)
+        pins.write(nil)
         standard.set("example.ts.net", forKey: suffixKey)
         let node = try XCTUnwrap(nodes.node(for: chores))
         XCTAssertTrue(node === nodes.owner)
         await node.onStatus(try pinStatus(("chores", "n1")))
-        XCTAssertEqual(PushRendering.pinnedNode(of: chores.host, in: group), "n1", "in the app group, where the extension reads it")
+        XCTAssertEqual(PushRendering.pinnedNode(of: chores.host, in: PushRendering.pinsFile), "n1", "in the app group, where the extension reads it")
+        let group = try XCTUnwrap(FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: PushRendering.pinsGroup))
+        XCTAssertEqual(PushRendering.pinsFile.deletingLastPathComponent().deletingLastPathComponent().standardizedFileURL, group.standardizedFileURL)
+        let folder = try PushRendering.pinsFile.deletingLastPathComponent().resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(folder.isExcludedFromBackup, true)
+        XCTAssertTrue(UnbackedRecord.writeOptions.contains(.completeFileProtectionUntilFirstUserAuthentication))
     }
 }

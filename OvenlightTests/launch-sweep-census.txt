@@ -16,6 +16,14 @@ file Library/Application%20Support/Ovenlight/copies/*/copy.json swept
 file Library/Application%20Support/Ovenlight/copies/** bodies, each checked against its hash as it came and served as a page asks
 file Library/Application%20Support/Ovenlight/people/* swept
 file Library/Application%20Support/Ovenlight/push-binding an empty mark, read only for whether it's there
+file Library/Application%20Support/Ovenlight/copy-misses.json swept
+file Library/Application%20Support/Ovenlight/pilot-light-notifies.json host names, decoded with try?
+file Library/Application%20Support/Ovenlight/pilot-light-off.json host names, decoded with try?
+file Library/Application%20Support/Ovenlight/pilot-light-registered.json host names, decoded with try?
+file Library/Application%20Support/Ovenlight/pilot-light-pending-off.json written by Ovenlight alone, decoded with try? into Dates and data never counted on
+file Library/Application%20Support/Ovenlight/owner-listings.json host names and slugs, decoded with try?, read only after a sharing pass
+file Library/Application%20Support/Ovenlight/pilot-light-on.json Dates and strings, decoded with try?, which hold any number a decode takes
+file Library/Application%20Support/Ovenlight/pilot-light-test-sent.json purchase IDs, decoded with try? and compared as strings
 file Library/Application%20Support/Ovenlight/tailscale/** the Go core's state, outside Ovenlight's own code
 file Library/Application%20Support/.tipkit/** TipKit's own store
 file Library/Preferences/** the defaults listed below
@@ -32,20 +40,14 @@ file .com.apple.mobile_container_manager.metadata.plist the system's own
 groupfile Library/Preferences/** the group defaults listed below
 groupfile .com.apple.mobile_container_manager.metadata.plist the system's own
 groupfile Share/item.json a shared item, decoded with try? and dropped after a day
+groupfile PilotLight/node-pins.json IDs and Dates, decoded with try?, which hold any number a decode takes
 
 default backgroundedAt swept
-default keepWarm.misses swept
 default lockAfterSeconds an Int read as a Duration of seconds, which holds any Int
 default lockedByHand a boolean
 default pilotLight.binding a boolean marking the Keychain binding
 default pilotLight.guestAsked a boolean
-default pilotLight.notifies host names
-default pilotLight.off host names
-default pilotLight.registered host names
-default pilotLight.testSent purchase IDs compared as strings
-default pilotLight.pendingOff written by Ovenlight alone, decoded with try? into Dates and data never counted on
 default pilotLightAskedForAlerts a boolean
-default pilotLightOn Dates and strings, decoded with try?, which hold any number a decode takes
 default ownTailnet* a boolean and a host name
 default owner* booleans
 default tailnetHostName a name the core is handed
@@ -63,5 +65,4 @@ default pushToken read only by debug builds, for test scripts
 default resetTips read only by debug builds, for test scripts
 default sharingFixture read only by debug builds, for test scripts
 default SK* StoreKit's own
-groupdefault pilotLight.nodePins IDs and Dates, decoded with try?, which hold any number a decode takes
 keychain pilotLight.binding swept

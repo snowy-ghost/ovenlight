@@ -123,13 +123,17 @@ val debugCa = tasks.register<DebugCa>("debugCa") {
 }
 // Acknowledgements (decision 17): every license the app ships, written at build time. The
 // Android libraries come from their POMs, grouped by license, and one the build doesn't
-// recognize fails it; the Go core's notices come from scripts/build-android-core.sh.
+// recognize fails it; then the notices Google packs into its own libraries for the code they
+// bundle (third_party_licenses.txt); the Go core's notices come from scripts/build-android-core.sh.
 abstract class Acknowledgements : DefaultTask() {
     @get:Input
     abstract val modules: MapProperty<String, String>
 
     @get:InputFiles
     abstract val poms: ConfigurableFileCollection
+
+    @get:InputFiles
+    abstract val aars: ConfigurableFileCollection
 
     @get:InputFile
     abstract val apacheLicense: RegularFileProperty
@@ -146,6 +150,8 @@ abstract class Acknowledgements : DefaultTask() {
         val urls = Regex("<license>.*?<url>(.*?)</url>", RegexOption.DOT_MATCHES_ALL).findAll(text).map { it.groupValues[1].trim() }.toList()
         val all = (names + urls).joinToString(" ").lowercase()
         return when {
+            // Each license of a module with two goes on the screen, so it's checked by hand (inherited).
+            names.distinct().size > 1 -> null
             "apache" in all -> "Apache License 2.0"
             // Google Play services' client libraries, under Firebase Cloud Messaging.
             "android software development kit license" in all -> "Android Software Development Kit License (https://developer.android.com/studio/terms)"
@@ -153,11 +159,12 @@ abstract class Acknowledgements : DefaultTask() {
         }
     }
 
-    // Modules whose POM leaves the license to a parent POM, or names one only its own notice covers, each checked by hand.
+    // Modules whose POM leaves the license to a parent POM, names two, or names one only its own notice covers, each checked by hand.
     private val inherited = mapOf(
         "com.google.guava:listenablefuture" to "Apache License 2.0", // guava-parent
         "com.google.auto.value:auto-value-annotations" to "Apache License 2.0", // auto-parent
         "com.google.zxing:core" to "Apache License 2.0", // zxing-parent
+        "androidx.camera:camera-core" to "Apache License 2.0, with libyuv under the BSD 3-Clause License (below)", // licenses/libyuv.txt
         "androidx.datastore:datastore-preferences-external-protobuf" to "BSD 3-Clause License (Protocol Buffers, below)", // licenses/protobuf.txt
     )
 
@@ -184,10 +191,25 @@ abstract class Acknowledgements : DefaultTask() {
             append(
                 "OkHttp's PublicSuffixDatabase.list is compiled from the Public Suffix List " +
                     "(https://publicsuffix.org/list/public_suffix_list.dat), under the Mozilla Public License 2.0 " +
-                    "(https://mozilla.org/MPL/2.0/).\n\n",
+                    "(https://mozilla.org/MPL/2.0/). ZXing includes code from Barcode4J, Copyright 2002-2010 Jeremias Märki " +
+                    "and Copyright 2005-2006 Dietmar Bürkle.\n\n",
             )
             append("Apache License 2.0\n------------------\n\n")
             append(apacheLicense.get().asFile.readText())
+            // Each text once, under the names of everything it covers: a name can come with a different text in another library.
+            // start and length are byte offsets into the .txt.
+            val covered = mutableMapOf<String, java.util.SortedSet<String>>()
+            for (aar in aars.files) ZipFile(aar).use { zip ->
+                val index = zip.getEntry("third_party_licenses.json") ?: return@use
+                val text = zip.getInputStream(zip.getEntry("third_party_licenses.txt")).readBytes()
+                @Suppress("UNCHECKED_CAST")
+                val entries = groovy.json.JsonSlurper().parse(zip.getInputStream(index)) as Map<String, Map<String, Int>>
+                for ((name, at) in entries) covered.getOrPut(String(text, at.getValue("start"), at.getValue("length"), Charsets.UTF_8).trimEnd().lines().dropWhile(String::isBlank).joinToString("\n")) { sortedSetOf() } += name
+            }
+            for ((text, names) in covered.entries.sortedBy { it.value.joinToString() }) {
+                val heading = names.joinToString()
+                append("\n\n$heading\n${"=".repeat(heading.length)}\n\n$text\n")
+            }
         })
         coreNotices.get().asFile.copyTo(folder.resolve("go-core.txt"), overwrite = true)
     }
@@ -205,6 +227,13 @@ val acknowledgements = tasks.register<Acknowledgements>("acknowledgements") {
             .resolvedComponents.flatMap { component ->
                 component.getArtifacts(MavenPomArtifact::class.java).mapNotNull { (it as? ResolvedArtifactResult)?.file }
             }
+    })
+    // The Android libraries themselves, as published: a JAR has no such notices.
+    aars.from(runtime.map { configuration ->
+        configuration.incoming.artifactView {
+            lenient(true)
+            attributes { attribute(Attribute.of("artifactType", String::class.java), "aar") }
+        }.files
     })
     apacheLicense = rootProject.layout.projectDirectory.file("../LICENSE")
     coreNotices = layout.projectDirectory.file("libs/THIRD_PARTY_NOTICES.txt")
