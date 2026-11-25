@@ -257,6 +257,13 @@ struct SharingPersonView: View {
         case everything
     }
 
+    /// `working`: a removal already under way, as a test starts one.
+    init(machineID: String, personID: String, working: Bool = false) {
+        self.machineID = machineID
+        self.personID = personID
+        _working = State(initialValue: working)
+    }
+
     private var machine: OwnerSharing.Machine? { sharing.machines.first { $0.id == machineID } }
     private var person: GuestPerson? {
         machine.flatMap { machine in GuestPerson.all(machine.guests.guests).first { $0.id == personID } }
@@ -278,12 +285,17 @@ struct SharingPersonView: View {
                             GuestPersonRow(name: app.name, detail: GuestActivity(guests, since: since).caption)
                                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                         }
+                        // While a removal runs, the row waits for it, as the Remove button does.
                         .swipeActions {
-                            Button("Remove") { removing = .app(app) }
-                                .tint(.red)
+                            if !working {
+                                Button("Remove") { removing = .app(app) }
+                                    .tint(.red)
+                            }
                         }
                         .contextMenu {
-                            Button("Remove from \(app.name)", systemImage: "person.fill.xmark", role: .destructive) { removing = .app(app) }
+                            if !working {
+                                Button("Remove from \(app.name)", systemImage: "person.fill.xmark", role: .destructive) { removing = .app(app) }
+                            }
                         }
                     }
                 } header: {
@@ -301,17 +313,19 @@ struct SharingPersonView: View {
                             GuestPersonRow(name: labels[index],
                                            detail: GuestActivity(guests, since: since).caption)
                                 .swipeActions {
-                                    Button("Remove") { removing = .device(guests[0].deviceId) }
-                                        .tint(.red)
-                                    if moves {
-                                        Button(SharingCopy.someoneElse) {
-                                            moving = Moving(machine: machine, person: person, deviceID: guests[0].deviceId, joined: joined)
+                                    if !working {
+                                        Button("Remove") { removing = .device(guests[0].deviceId) }
+                                            .tint(.red)
+                                        if moves {
+                                            Button(SharingCopy.someoneElse) {
+                                                moving = Moving(machine: machine, person: person, deviceID: guests[0].deviceId, joined: joined)
+                                            }
+                                                .tint(.accentColor)
                                         }
-                                            .tint(.accentColor)
                                     }
                                 }
                                 .contextMenu {
-                                    if moves {
+                                    if moves, !working {
                                         Button(SharingCopy.thisIsSomeoneElse, systemImage: "person.crop.circle.badge.questionmark") {
                                             moving = Moving(machine: machine, person: person, deviceID: guests[0].deviceId, joined: joined)
                                         }

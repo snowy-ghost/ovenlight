@@ -728,6 +728,35 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertFalse(page.contains { $0.contains(SignInCopy.starting) }, "\(page)")
     }
 
+    /// While a removal runs on a person's page, their rows offer nothing more, as the app's
+    /// page does: no second removal or move can start beside the first. A touch and hold is
+    /// what a hosted list shows; the swipe actions sit behind the same check.
+    func testAPersonsRowsWaitWhileARemovalRuns() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let apps = ["Book Club", "Budget"].map { WebApp(name: $0, startURL: URL(string: "https://\($0.lowercased().replacingOccurrences(of: " ", with: "-")).tailabc123.ts.net/")!, discovered: true) }
+        let sharing = OwnerSharing.shared
+        sharing.useFixture(SharingFixture.machines(for: apps))
+        defer { sharing.forget() }
+        let machine = try XCTUnwrap(sharing.machines.first)
+        // The rows that open a menu on a touch and hold.
+        func menus(working: Bool) throws -> Int {
+            let page = SharingPersonView(machineID: machine.id, personID: "p1", working: working)
+                .environmentObject(AppRegistry(directory: dir, session: { _ in nil }))
+            let host = try show(NavigationStack { page })
+            settle()
+            func list(in view: UIView) -> UICollectionView? {
+                view as? UICollectionView ?? view.subviews.lazy.compactMap { list(in: $0) }.first
+            }
+            let rows = try XCTUnwrap(list(in: host.view)), delegate = try XCTUnwrap(rows.delegate)
+            return (0..<rows.numberOfSections).flatMap { section in
+                (0..<rows.numberOfItems(inSection: section)).map { IndexPath(item: $0, section: section) }
+            }.filter { delegate.collectionView?(rows, contextMenuConfigurationForItemsAt: [$0], point: .zero) != nil }.count
+        }
+        XCTAssertGreaterThan(try menus(working: false), 0, "Remove from Book Club")
+        XCTAssertEqual(try menus(working: true), 0)
+    }
+
     /// With no network the pill says the phone is offline, though the node still reads ready, a
     /// guest's launcher passes it idle, or a failure's Try Again couldn't help.
     func testThePillSaysOfflineWhateverTheNodeLastSaid() throws {
