@@ -608,6 +608,28 @@ class SharingViewTests {
         assertEquals("the device that joined first", listOf("DELETE /v1/guests/n1"), requests.map { it.line() })
     }
 
+    /** While a removal runs, the person's rows take no taps: their menus, Remove and This is someone else with them, come back as it ends. */
+    @Test
+    fun testAPersonsRowsWaitWhileARemovalRuns() {
+        val gate = CompletableDeferred<Unit>()
+        val sharing = SharingState(MutableStateFlow(listOf(machine)), client = {
+            AdminClient(it.adminHost) { request -> requests += request; gate.await(); FetchResponse(200, """{"removed":[]}""".toByteArray()) }
+        }, confirm = { true })
+        show(sharing, SharingPage.Person(machine.id, "p1"))
+        fun menus() = composeRule.onAllNodes(hasContentDescription("options", substring = true)).fetchSemanticsNodes().size
+        assertEquals("the app's and each device's", 3, menus())
+        composeRule.onNodeWithContentDescription("Book Club options").performScrollTo().performClick()
+        composeRule.onNodeWithText("Remove").performClick()
+        inDialog("Remove").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("Removing").assertExists()
+        assertEquals(0, menus())
+        gate.complete(Unit)
+        composeRule.waitForIdle()
+        assertEquals(1, requests.size)
+        assertEquals(3, menus())
+    }
+
     /** Two devices that joined the same day are told apart by the time; one on a day of its own keeps the date alone. */
     @Test
     fun testDevicesJoinedTheSameDayAreToldApartByTime() {

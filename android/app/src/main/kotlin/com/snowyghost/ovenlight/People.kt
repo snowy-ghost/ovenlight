@@ -317,11 +317,12 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
                         SettingsRow(
                             shape, app.name, supporting = GuestActivity(person.guests.filter { it.app == app.slug }, since).caption,
                             leading = { AdminAppIcon(state, app) },
-                            trailing = {
+                            // No menu while a removal runs, as the rows below it.
+                            trailing = if (working) null else ({
                                 RowMenu(app.name) { close ->
                                     AppMenuItem(close, stringResource(R.string.sharing_remove), R.drawable.ic_person_remove, destructive = true) { removing = Removal.App(app) }
                                 }
-                            },
+                            }),
                         )
                     }
                 }
@@ -338,7 +339,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
                             val joined = stringResource(R.string.person_joined, joinedWhen(at, days.getValue(joinedDay.format(at)) > 1, hours24))
                             SettingsRow(
                                 shape, joined, supporting = GuestActivity(guests, since).caption,
-                                trailing = {
+                                trailing = if (working) null else ({
                                     RowMenu(joined) { close ->
                                         if (machine.guests.canMove(guests)) {
                                             AppMenuItem(close, SharingCopy.thisIsSomeoneElse, R.drawable.ic_edit) {
@@ -347,7 +348,7 @@ internal fun SharingPersonView(state: SharingState, page: SharingPage.Person, pl
                                         }
                                         AppMenuItem(close, stringResource(R.string.sharing_remove), R.drawable.ic_delete, destructive = true) { removing = Removal.Device(guests[0].deviceId) }
                                     }
-                                },
+                                }),
                             )
                         }
                     }
