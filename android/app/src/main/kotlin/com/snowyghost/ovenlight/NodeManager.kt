@@ -371,6 +371,19 @@ class MembershipNode(
     val answers: StateFlow<Map<String, Boolean>?> = mutableAnswers
 
     /**
+     * Each host's last word, from a look or an app's check ([canReach]), and when it came, for
+     * [missedLately]. A check before the first look counts here, though [answers] stays null.
+     * Read and written on [scope]'s dispatcher, as the node's other state.
+     */
+    private val heard = mutableMapOf<String, Heard>()
+
+    private class Heard(val at: Long, val answered: Boolean)
+
+    /** Whether [host]'s last word, from a look or an app's check, was a miss under [MISSED_LATELY_MILLIS] ago. */
+    fun missedLately(host: String): Boolean =
+        heard[Discovery.normalizedHost(host)]?.let { !it.answered && now() - it.at < MISSED_LATELY_MILLIS } == true
+
+    /**
      * The node has looked at its computers once ready, whatever came back: [answers] stays null
      * through looks that reached no computer, as at a computer with Tailscale and no connector yet.
      */
@@ -513,6 +526,7 @@ class MembershipNode(
     generation += 1
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
     mutableLooked.value = false // the node started again counts once it has looked
+    heard.clear()
     inOrder(STEP_LIMIT_MILLIS) { close(forget = false) }
     }
 
@@ -695,6 +709,7 @@ class MembershipNode(
             registeredWith = null
             preferences.remove(onlineReportedKey)
             mutableAnswers.value = null
+            heard.clear()
             mutableLooked.value = false
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
@@ -870,7 +885,22 @@ class MembershipNode(
         } else {
             send(NodeEvent.Unreachable)
             val state = mutableState.value
-            if (state == NodeState.Ready) mutableLooked.value = true
+            if (state == NodeState.Ready) {
+                mutableLooked.value = true
+                // Out of retries with none answering: each computer that serves a connector's apps
+                // counts as not answering, so its tile says so, until a look hears from one. A
+                // laptop or TV without one never answers the probe, though an app added by its
+                // address may open: with no such computer the answers stay none, and the misses
+                // still count as fresh.
+                val away = if (isOwner) {
+                    val serving = Discovery.connectorHosts(mutableStatus.value, mutableDiscovered.value.map { it.host }.toSet(), launcherApps())
+                    hosts.filter { it in serving }.toSet()
+                } else {
+                    hosts.toSet()
+                }
+                stamp(hosts.associateWith { false })
+                if (away.isNotEmpty()) keep(away.associateWith { false })
+            }
             if (state is NodeState.Retrying) {
                 delay(min(500.0 * 2.0.pow(state.attempt - 1), 4_000.0).toLong())
             } else if (state == NodeState.Ready && isOwner && mutableDiscovered.value != outcome.apps) {
@@ -903,8 +933,17 @@ class MembershipNode(
     private fun record(outcome: Discovery.Outcome, hosts: List<String>) {
         // Only a working path, or no computer online at all, says anything about them.
         if (!outcome.reachable && hosts.isNotEmpty()) return
-        val answers = hosts.associateWith { outcome.answered[it] ?: false }
+        keep(hosts.associateWith { outcome.answered[it] ?: false })
+    }
+
+    private fun keep(answers: Map<String, Boolean>) {
+        stamp(answers)
         if (answers != mutableAnswers.value) mutableAnswers.value = answers
+    }
+
+    private fun stamp(answers: Map<String, Boolean>) {
+        val at = now()
+        for ((host, answered) in answers) heard[host] = Heard(at, answered)
     }
 
     /**
@@ -915,6 +954,7 @@ class MembershipNode(
     suspend fun canReach(app: WebApp): Reach {
         val fetch = fetch()
         if (mutableState.value != NodeState.Ready || fetch == null) return Reach.Unreachable
+        val current = generation
         val host = Discovery.normalizedHost(app.host)
         val reach = if (isOwner) {
             val manifest = app.startURL.resolve(OvenlightManifest.path)
@@ -922,6 +962,8 @@ class MembershipNode(
         } else {
             GuestProbe.whoami(host, fetch, ::heard)
         }
+        // A check the node's own stop cut short says nothing of the computer.
+        if (current == generation) heard[host] = Heard(now(), reach != Reach.Unreachable)
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lookSoon()
@@ -1000,6 +1042,13 @@ class MembershipNode(
          * that failed goes again and one whose page is slow to come isn't asked over.
          */
         fun asksForSignInPage(atPoll: Int): Boolean = atPoll >= 10 && atPoll % 10 == 0 && (atPoll / 10).let { it and (it - 1) == 0 }
+
+        /**
+         * How long a miss counts as fresh ([missedLately]): the longest a silent host goes
+         * between misses while Ovenlight is in front (a minute's look, the 10 second poll and a
+         * probe), so one from before a long while away counts for nothing.
+         */
+        const val MISSED_LATELY_MILLIS = 90_000L
     }
 }
 
@@ -1584,7 +1633,7 @@ class NodeManager(
     /** Every node looks again ([MembershipNode.rediscover]), [pulled] on a pull down. */
     suspend fun rediscover(pulled: Boolean = false) = coroutineScope {
         if (pulled) owner.pollNow()
-        launch { owner.rediscover() }
+        launch { owner.rediscover(pulled) }
         for (node in mutableGuests.value.values) launch { node.rediscover(pulled) }
     }
 

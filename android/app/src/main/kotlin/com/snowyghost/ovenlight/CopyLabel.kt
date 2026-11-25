@@ -54,16 +54,29 @@ import kotlinx.coroutines.launch
  * full, and the handle in short, so it shows as one whether the pill is out or tucked away,
  * and nothing covers the app's own controls.
  */
-data class CopyLabel(val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String? = ConnectionCopy.aboutCopy) {
+data class CopyLabel(
+    val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String? = ConnectionCopy.aboutCopy,
+    /** The handle says it in full, as a copy first shows ([AppPage.spellsOutCopy]). */
+    val spelledOut: Boolean = false,
+) {
+    /** What the handle says: the tag, or the label in full while [spelledOut]. */
+    val handleTag: String get() = if (spelledOut) text else tag
+
     companion object {
-        /** [downApp] names the app when the computer answers and the app on it is what doesn't. */
+        /** How long the handle spells a copy's label out as the copy first shows. */
+        const val SPELLED_OUT_MILLIS = 4_000L
+
+        /**
+         * [downApp] names the app when the computer answers and the app on it is what doesn't.
+         * [spelledOut] holds only for the copy's own label: Looking and Not saved already say more.
+         */
         fun of(
             made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(),
-            hours24: Boolean,
+            hours24: Boolean, spelledOut: Boolean = false,
         ) = when {
             looking -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
             notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
-            else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24))
+            else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24), spelledOut = spelledOut)
         }
 
         /** A live page's calls that can't reach its computer, or Try again looking for it. */

@@ -85,6 +85,12 @@ enum class AppLoadGate {
         /** How long the app's host may take to answer once the node is ready. */
         val reachTimeout: Duration = 10.seconds
 
+        /**
+         * How long a live page back on screen probes its computer before giving way to its copy:
+         * two probes, the second after WireGuard resends a lost handshake ([AppPage.checkStillLive]).
+         */
+        val liveReachTimeout: Duration = 5.seconds
+
         /** How long to wait for the node itself before giving up on this app. */
         val nodeTimeout: Duration = 30.seconds
 

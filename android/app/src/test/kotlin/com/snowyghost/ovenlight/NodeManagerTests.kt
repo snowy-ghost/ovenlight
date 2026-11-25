@@ -1462,6 +1462,76 @@ class NodeManagerTests {
         assertEquals("$gaps", listOf(10_000L, 20_000L, 60_000L), gaps.filter { it >= 10_000 }.take(3))
     }
 
+    /**
+     * A guest's node that comes up to find none of its apps' computers answering, through all
+     * its retries, marks every one it probed as not answering, so its tile says so, until a look
+     * hears from one. Every miss counts as fresh.
+     */
+    @Test
+    fun testALookNobodyAnsweredMarksEveryComputerAway() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=echo-board&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=echo-board.taildef456.ts.net" +
+                    "&invite=3f9a1c2b7e&key=k&name=Echo+Board&owner=Riley&to=Sam+Lee&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        val membership = Membership(invite)
+        nodes.memberships.upsert(membership)
+        val guest = nodes.guestNode(membership.id)!!
+        val board = "echo-board.taildef456.ts.net"
+        guest.guestHosts = { listOf(board) }
+        clients.status[membership.id] = status("Running")
+        clients.respond = { null }
+        guest.start()
+        advanceTimeBy(2_000)
+        assertTrue(guest.state.value is NodeState.Retrying)
+        assertNull("nothing said while it retries", guest.answers.value)
+        advanceTimeBy(18_000)
+        assertEquals(NodeState.Ready, guest.state.value)
+        assertEquals(mapOf(board to false), guest.answers.value)
+        assertTrue(NodeManager.isOffline(board, guest.state.value, guest.answers.value))
+        assertTrue(guest.missedLately(board))
+    }
+
+    /**
+     * An owner's node that hears nothing marks away only the computers known to serve a
+     * connector's apps. With none, the answers stay none, so an app added by its address, which
+     * a probe never reaches, isn't marked away, though its computer's miss counts as fresh and a
+     * stop forgets it. With a discovered app on a second computer, only that one goes away.
+     */
+    @Test
+    fun testALookNobodyAnsweredLeavesAnAppAddedByAddressAlone() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        clients.respond = { null }
+        nodes.enableOwner()
+        advanceTimeBy(20_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertTrue(nodes.owner.looked.value)
+        assertNull(nodes.owner.answers.value)
+        val byAddress = WebApp(name = "Notes", startURL = URI("https://laptop.tailabc123.ts.net:8443/"))
+        assertFalse(nodes.isOffline(byAddress))
+        assertTrue(nodes.owner.missedLately(byAddress.host))
+        nodes.owner.stop()
+        assertFalse("a stop forgets it", nodes.owner.missedLately(byAddress.host))
+
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        val board = WebApp(name = "Board", startURL = URI("https://desk.tailabc123.ts.net/"), discovered = true)
+        nodes.owner.launcherApps = { listOf(byAddress, board) }
+        nodes.owner.start()
+        advanceTimeBy(20_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertEquals("only the computer with a discovered app", mapOf("desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+        assertTrue(nodes.isOffline(board))
+        assertTrue(nodes.owner.missedLately(byAddress.host))
+        assertTrue(nodes.owner.missedLately(board.host))
+    }
+
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */
     @Test
     fun testAPullLeavesTheAutomaticClocksRunning() = runTest {
@@ -1502,6 +1572,41 @@ class NodeManagerTests {
         probe.cancel()
         runCurrent()
         assertEquals(mapOf("laptop.tailabc123.ts.net" to true), nodes.owner.answers.value)
+    }
+
+    /** A host's last miss, from an app's check or a look, counts as fresh for 90 seconds, an answer ends it, and a sign-out forgets it. */
+    @Test
+    fun testAMissCountsAsFreshForNinetySeconds() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val manifest = "https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"
+        val answer = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.pages[manifest] = answer
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val app = WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"))
+        assertFalse("it answered", nodes.owner.missedLately(app.host))
+
+        clients.pages.remove(manifest)
+        assertEquals(Reach.Unreachable, nodes.owner.canReach(app))
+        assertTrue(nodes.owner.missedLately(app.host))
+        advanceTimeBy(MembershipNode.MISSED_LATELY_MILLIS - 1_000)
+        assertTrue("still fresh", nodes.owner.missedLately(app.host))
+        advanceTimeBy(1_000)
+        assertFalse("too old to count", nodes.owner.missedLately(app.host))
+
+        assertEquals(Reach.Unreachable, nodes.owner.canReach(app))
+        clients.pages[manifest] = answer
+        assertEquals(Reach.Reached, nodes.owner.canReach(app))
+        assertFalse("an answer since", nodes.owner.missedLately(app.host))
+
+        clients.pages.remove(manifest)
+        assertEquals(Reach.Unreachable, nodes.owner.canReach(app))
+        backgroundScope.launch { nodes.owner.logOutAndForget() }
+        advanceTimeBy(1_000)
+        assertFalse("signed out", nodes.owner.missedLately(app.host))
     }
 
     private val recipesApp = WebApp(name = "Recipe Box", startURL = URI("https://recipes.tailabc123.ts.net/"))

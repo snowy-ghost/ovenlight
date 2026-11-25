@@ -1016,7 +1016,8 @@ EOF
   await_matching 60 '^copy at ' || { shot keepwarm-copy-failed; fail "Recipes never opened its copy: $(screen_text | tr '\n' '|')"; }
   await_text 10 "origin https://recipes.e2e.ts.net" "kept yes" "data Soup" "save 503 read_only" ||
     fail "the copy isn't the app as it was: $(screen_text | tr '\n' '|')"
-  # The handle's tag: today's time on either clock (no-break space before AM or PM), or the day.
+  # The handle's tag, once its first 4 seconds spelling the label out are over: today's time on either
+  # clock (no-break space before AM or PM), or the day.
   await_matching 10 '^Saved ([0-9]{1,2}:[0-9]{2}([^0-9]+[AP]M)?|[A-Z][a-z]{2} [0-9]{1,2})$' || fail "the screen doesn't say it's a copy: $(screen_text | tr '\n' '|')"
   shot keepwarm-copy
   note "the copy: $(screen_text | grep -E '^(copy at|Saved )' | tr '\n' '|')"
@@ -1047,6 +1048,8 @@ EOF
   tap_text Recipes
   if ! await_matching 5 '^copy at '; then a shell cmd connectivity airplane-mode disable; fail "no copy at once in airplane mode: $(screen_text | tr '\n' '|')"; fi
   # Over a copy, the handle says the copy's tag before "Show app menu", and the pill "Saved copy from".
+  # For its first 4 seconds the handle spells the label out too, so the tap waits them out.
+  sleep 4
   tap_matching 'Show app menu$' || true
   sleep 1
   tap_matching '^Saved copy from ' || { a shell cmd connectivity airplane-mode disable; fail "no copy label in the pill: $(screen_text | tr '\n' '|')"; }

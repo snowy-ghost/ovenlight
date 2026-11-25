@@ -55,6 +55,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
@@ -63,6 +64,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -73,6 +75,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -100,13 +103,16 @@ class WebViewPoolTests {
     private lateinit var pool: WebViewPool
     private val locked = MutableStateFlow(false)
 
+    /** How far ahead of the wall the nodes' clock runs, so a test can age what they heard. */
+    private val clockAhead = AtomicLong()
+
     @Before
     fun setUp() {
         webViewReady()
         onMain {
             nodes = NodeManager(
                 clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
-                scope, Dispatchers.IO, System::currentTimeMillis, {},
+                scope, Dispatchers.IO, { System.currentTimeMillis() + clockAhead.get() }, {},
             )
             pool = WebViewPool(context, nodes, scope, isLocked = locked)
             // As at launch, over the test's own nodes and the registry its apps go in (see tearDown).
@@ -1577,6 +1583,19 @@ class WebViewPoolTests {
         then: AppPage.() -> Unit = {},
         answers: AppPage.(WebResourceRequest) -> WebResourceResponse?,
     ): AppPage = onMain {
+        connectHere(app, online, reachable, appIsUp)
+        pool.page(app).apply {
+            testAnswers = { answers(this, it) }
+            then()
+        }
+    }
+
+    /** The owner's node, as [open] has it, before any page opens. */
+    private fun connect(app: WebApp, online: Boolean = true, reachable: () -> Boolean = { true }, appIsUp: () -> Boolean = { true }) =
+        onMain { connectHere(app, online, reachable, appIsUp) }
+
+    /** [connect], on the main thread already. */
+    private fun connectHere(app: WebApp, online: Boolean, reachable: () -> Boolean, appIsUp: () -> Boolean) {
         clients.status[Membership.ownerID] = status(
             "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
             peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":$online,"UserID":1}""",
@@ -1593,10 +1612,6 @@ class WebViewPoolTests {
         }
         nodes.rememberOwnerSuffix("tailabc123.ts.net")
         nodes.enableOwner()
-        pool.page(app).apply {
-            testAnswers = { answers(this, it) }
-            then()
-        }
     }
 
     private fun live() = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<h1>Live</h1>".byteInputStream())
@@ -1648,6 +1663,311 @@ class WebViewPoolTests {
         }
         answering.set(true)
         waitFor("the live page", millis = 20_000) { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * [app]'s computer, answering until the node is ready, then silent, with every request taking
+     * the 8 seconds a call through the node may: an app's check has just missed it. Returns the
+     * addresses asked from then on.
+     */
+    private fun justMissed(app: WebApp): MutableList<String> {
+        val reachable = AtomicBoolean(true)
+        connect(app, reachable = reachable::get)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        reachable.set(false)
+        assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+        val asked = CopyOnWriteArrayList<String>()
+        clients.answering = { request ->
+            asked += request.url.toString()
+            delay(8_000)
+            null
+        }
+        return asked
+    }
+
+    /** An app whose computer missed under 90 seconds ago opens its copy without a probe first. */
+    @Test
+    fun testAnAppWhoseComputerJustMissedOpensItsCopyAtOnce() {
+        val app = recipes()
+        justMissed(app)
+        assertTrue(onMain { nodes.owner.missedLately(app.host) })
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the copy", millis = 7_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertTrue("before a probe could miss", SystemClock.elapsedRealtime() - opened < 8_000)
+        assertEquals(AppLoadGate.Copy, onMain { page.gate.value })
+    }
+
+    /** A miss from longer ago than 90 seconds tells nothing: the gate probes before the copy opens. */
+    @Test
+    fun testAnOldMissStillProbesFirst() {
+        val app = recipes()
+        val asked = justMissed(app)
+        clockAhead.set(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+        assertFalse(onMain { nodes.owner.missedLately(app.host) })
+        asked.clear()
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the gate's probe") { asked.any { it.endsWith(OvenlightManifest.path) } }
+        Thread.sleep(5_000)
+        assertNull("no copy while the probe is out", onMain { page.copyMade.value })
+        assertEquals(AppLoadGate.Probing, onMain { page.gate.value })
+        waitFor("the copy once it misses", millis = 30_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * [app]'s node ready with its computer answering, then silent from here on, each probe taking
+     * 2 seconds to miss, with nothing known of a miss before. Returns the addresses asked.
+     */
+    private fun goneQuiet(app: WebApp): MutableList<String> {
+        connect(app)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        assertFalse(onMain { nodes.owner.missedLately(app.host) })
+        val asked = CopyOnWriteArrayList<String>()
+        clients.answering = { request ->
+            asked += request.url.toString()
+            delay(2_000)
+            null
+        }
+        return asked
+    }
+
+    /** With nothing known of its computer, an app with a copy shows it once the gate's first probe misses. */
+    @Test
+    fun testACopyOpensAfterTheFirstMissedProbe() {
+        val app = recipes()
+        val asked = goneQuiet(app)
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the copy", millis = 8_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertTrue("well before the reach limit", SystemClock.elapsedRealtime() - opened < 8_000)
+        assertEquals(AppLoadGate.Copy, onMain { page.gate.value })
+        assertTrue(asked.any { it.endsWith(OvenlightManifest.path) })
+    }
+
+    /**
+     * As a copy's page first shows, the handle spells out when the copy was saved for 4 seconds,
+     * then says its short tag. Looking and Not saved keep their own tags.
+     */
+    @Test
+    fun testACopysTagSpellsItselfOutAtFirst() {
+        val app = recipes()
+        goneQuiet(app)
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the copy's page", millis = 8_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertTrue("spelled out as it shows", onMain { page.spellsOutCopy.value })
+        val shown = SystemClock.elapsedRealtime()
+        waitFor("the short tag", millis = 6_000) { onMain { !page.spellsOutCopy.value } }
+        assertTrue("for its 4 seconds", SystemClock.elapsedRealtime() - shown >= CopyLabel.SPELLED_OUT_MILLIS - 500)
+        val made = onMain { page.copyMade.value!! }
+        val spelled = CopyLabel.of(made, owner = null, looking = false, notSaved = false, hours24 = false, spelledOut = true)
+        assertEquals(spelled.text, spelled.handleTag)
+        assertEquals(ConnectionCopy.lookingTag, CopyLabel.of(made, null, looking = true, notSaved = false, hours24 = false, spelledOut = true).handleTag)
+        assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(made, null, looking = false, notSaved = true, hours24 = false, spelledOut = true).handleTag)
+    }
+
+    /**
+     * A first load that reached the computer and failed reopens the gate, and a miss then doesn't
+     * open the copy at once: the gate probes on, as it would for an app without one.
+     */
+    @Test
+    fun testAMissAfterAFailedLoadDoesntOpenTheCopyAtOnce() {
+        val app = recipes()
+        connect(app)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        // The gate's first probe answers, and every probe after it is refused at once.
+        val probes = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (request.url.toString().endsWith(OvenlightManifest.path) && probes.getAndIncrement() > 0) null else answer(request)
+            }
+        }
+        // The page's load goes to a proxy nobody listens on: a connection error, which reopens the gate.
+        val closed = ServerSocket(0).use { it.localPort }
+        useProxy("http://127.0.0.1:$closed")
+        try {
+            val page = onMain { pool.page(app).apply { testAnswers = { null } } }
+            waitFor("two refused probes after the failed load", millis = 15_000) { probes.get() >= 3 }
+            Thread.sleep(500)
+            assertNull("no copy at once", onMain { page.copyMade.value })
+            assertEquals(AppLoadGate.Probing, onMain { page.gate.value })
+        } finally {
+            useProxy("http://${TailnetCore.proxyAddress}")
+        }
+    }
+
+    /** An app without a copy probes on to the reach limit, then says it can't reach the computer. */
+    @Test
+    fun testAnAppWithoutACopyKeepsProbingToItsLimit() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val asked = goneQuiet(app)
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        Thread.sleep(6_000)
+        assertEquals("still probing after a miss", AppLoadGate.Probing, onMain { page.gate.value })
+        assertTrue(asked.count { it.endsWith(OvenlightManifest.path) } >= 2)
+        waitFor("Can't Reach at the limit", millis = 15_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
+        assertNull(onMain { page.copyMade.value })
+    }
+
+    /**
+     * An open carrying a share probes on past a miss, since its copy would drop the share: the
+     * share is still waiting after the first probe misses, and goes once the second answers.
+     */
+    @Test
+    fun testAnOpenCarryingAShareStillProbesToItsLimit() {
+        val app = recipes()
+        connect(app)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        // The first probe misses at once; the second takes 3 seconds to answer.
+        val probes = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (!request.url.toString().endsWith(OvenlightManifest.path)) {
+                    answer(request)
+                } else if (probes.getAndIncrement() == 0) {
+                    null
+                } else {
+                    delay(3_000)
+                    answer(request)
+                }
+            }
+        }
+        val page = onMain {
+            pool.page(app).apply {
+                testAnswers = { request -> if (request.url.path == "/share") thanks() else live() }
+                share(shareTo(app))
+            }
+        }
+        waitFor("the second probe") { probes.get() >= 2 }
+        Thread.sleep(1_500)
+        assertNotNull("still waiting after the miss", onMain { page.pendingShare })
+        assertNull(onMain { page.copyMade.value })
+        waitFor("the share's page", millis = 15_000) { evaluate(page.view, "document.title") == "Thanks" }
+        assertNull(onMain { page.copyMade.value })
+        assertNull(pool.shareFailure.value)
+    }
+
+    /**
+     * A node still retrying, since another computer listed online doesn't answer, with this app's
+     * computer listed offline: the app says at once that it can't reach the computer, and opens
+     * once the computer answers.
+     */
+    @Test
+    fun testARetryingNodeGivesUpAtOnceForAComputerListedOffline() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val answering = AtomicBoolean(false)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","Online":true,"UserID":1}"""
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":false,"UserID":1},$desk""",
+            )
+            clients.respond = { request ->
+                if (answering.get() && request.url.toString() == "${app.startURL}.well-known/ovenlight.json") {
+                    FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+                } else {
+                    null
+                }
+            }
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node retrying", millis = 15_000) { onMain { nodes.owner.state.value is NodeState.Retrying } }
+        assertTrue(onMain { nodes.owner.isListedOffline(app.host) })
+        val opened = SystemClock.elapsedRealtime()
+        // On screen, where Can't Reach shows and its quiet retries go on.
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } }.also { pool.onScreen = app.id } }
+        waitFor("Can't Reach", millis = 3_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
+        assertTrue("before the node's wait", SystemClock.elapsedRealtime() - opened < KeepWarm.nodeWait.inWholeMilliseconds)
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":true,"UserID":1},$desk""",
+            )
+        }
+        answering.set(true)
+        waitFor("the live page", millis = 30_000) { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A node still retrying, with this app's computer listed offline, and an open carrying a
+     * share: the share keeps waiting, where the copy or Can't Reach at once would drop it.
+     */
+    @Test
+    fun testARetryingNodeKeepsAWaitingShareForAComputerListedOffline() {
+        val app = recipes()
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","Online":true,"UserID":1}"""
+        onMain {
+            clients.status[Membership.ownerID] = status(
+                "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":false,"UserID":1},$desk""",
+            )
+            clients.respond = { null }
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node retrying", millis = 15_000) { onMain { nodes.owner.state.value is NodeState.Retrying } }
+        assertTrue(onMain { nodes.owner.isListedOffline(app.host) })
+        val page = onMain {
+            pool.page(app).apply {
+                testAnswers = { live() }
+                share(shareTo(app))
+            }.also { pool.onScreen = app.id }
+        }
+        Thread.sleep(1_500)
+        assertTrue("still retrying", onMain { nodes.owner.state.value is NodeState.Retrying })
+        assertNotNull("the share still waiting", onMain { page.pendingShare })
+        assertNull("no copy", onMain { page.copyMade.value })
+        assertNotEquals("no Can't Reach", AppLoadGate.Unreachable, onMain { page.gate.value })
+    }
+
+    /** A node that failed to start, and isn't stuck: the app's copy shows at once, without the node's wait. */
+    @Test
+    fun testAFailedNodeShowsTheCopyAtOnce() {
+        val app = recipes()
+        onMain {
+            clients.startError = "tsnet: listen failed"
+            clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""")
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node failed") { onMain { nodes.owner.state.value.let { it is NodeState.Failed && !it.isStuck } } }
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        waitFor("the copy", millis = 4_000) { onMain { page.copyMade.value != null } }
+        assertTrue("before the node's wait", SystemClock.elapsedRealtime() - opened < KeepWarm.nodeWait.inWholeMilliseconds)
+    }
+
+    /**
+     * A node that failed to start, and isn't stuck, and an open carrying a share with a copy on
+     * hand: the share keeps waiting, and the copy shows only after the node's wait, as before.
+     */
+    @Test
+    fun testAFailedNodeKeepsAWaitingShareForItsMoment() {
+        val app = recipes()
+        onMain {
+            clients.startError = "tsnet: listen failed"
+            clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""")
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node failed") { onMain { nodes.owner.state.value.let { it is NodeState.Failed && !it.isStuck } } }
+        assertTrue("a copy on hand", onMain { KeepWarm.isAvailable(app) && CopyStore.shared.stamp(app.dataStoreID) != null })
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain {
+            pool.page(app).apply {
+                testAnswers = { live() }
+                share(shareTo(app))
+            }
+        }
+        Thread.sleep(1_500)
+        assertNotNull("the share still waiting", onMain { page.pendingShare })
+        assertNull("no copy yet", onMain { page.copyMade.value })
+        waitFor("the copy", millis = 10_000) { onMain { page.copyMade.value != null } }
+        assertTrue("after the node's wait", SystemClock.elapsedRealtime() - opened >= KeepWarm.nodeWait.inWholeMilliseconds - 250)
     }
 
     /**
@@ -2777,10 +3097,56 @@ class WebViewPoolTests {
                 touch.recycle()
             }
         }
-        waitFor("the check's 10 seconds of probes", 20_000) { onMain { !page.checksStillLive } }
+        waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
         onMain { page.appeared() }
         waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A live page back on screen whose computer goes gives way after two probes, the second after
+     * 5 seconds, when nothing is known of its computer, and after one when it missed a moment
+     * ago. Each probe takes 3 seconds to miss, as one through a frozen computer's path does: two
+     * end about 8 seconds after the return, where the old 10 seconds of probes ended after 12 or
+     * more, and one about 4 seconds after it.
+     */
+    @Test
+    fun testALivePageGivesWayAfterFewerMisses() {
+        for (known in listOf(false, true)) {
+            // A miss from the round before is long past.
+            clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+            val app = recipes()
+            val reachable = AtomicBoolean(true)
+            val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            onMain {
+                val answer = clients.respond!!
+                clients.answering = { request ->
+                    if (reachable.get()) {
+                        answer(request)
+                    } else {
+                        delay(3_000)
+                        null
+                    }
+                }
+            }
+            reachable.set(false)
+            if (known) assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+            assertEquals(known, onMain { nodes.owner.missedLately(app.host) })
+            val back = SystemClock.elapsedRealtime()
+            onMain { page.appeared() }
+            waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
+            val took = SystemClock.elapsedRealtime() - back
+            if (known) {
+                assertTrue("one probe, took $took ms", took < 6_500)
+            } else {
+                assertTrue("two probes, took $took ms", took in 6_500 until 11_000)
+            }
+            onMain {
+                clients.answering = null
+                pool.discard(app.id)
+            }
+        }
     }
 
     /**

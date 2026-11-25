@@ -275,7 +275,7 @@ class LauncherRefresh(private val scope: CoroutineScope, private val work: suspe
     }
 
     companion object {
-        const val LIMIT_MILLIS = 10_000L
+        const val LIMIT_MILLIS = 5_000L
     }
 }
 

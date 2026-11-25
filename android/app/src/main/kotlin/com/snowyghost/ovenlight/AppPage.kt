@@ -120,6 +120,14 @@ class AppPage(
     private val mutableCopyMade = MutableStateFlow<Instant?>(null)
     val copyMade: StateFlow<Instant?> = mutableCopyMade
 
+    /**
+     * A copy's page just showed: for [CopyLabel.SPELLED_OUT_MILLIS] the handle spells out when the
+     * copy was saved ([CopyLabel.spelledOut]), then shortens to its tag, as Live again does.
+     */
+    private val mutableSpellsOutCopy = MutableStateFlow(false)
+    val spellsOutCopy: StateFlow<Boolean> = mutableSpellsOutCopy
+    private var spellOut: Job? = null
+
     /** The app's own page shows, live, with nothing wrong over it: a moment of success for the rating prompt. */
     val opened: Boolean
         get() = opened(loaded.value, mutableCopyMade.value, error.value, cantReachAlert.value, mutableCalls.value.failing)
@@ -582,6 +590,7 @@ class AppPage(
         val opened = TimeSource.Monotonic.markNow()
         val deadline = NodeDeadline()
         var probingSince: TimeMark? = null
+        var copyTried = false
         while (mutableGate.value == AppLoadGate.Waiting || mutableGate.value == AppLoadGate.Probing) {
             // Not even a probe goes through a node the app's route no longer names.
             if (!routeIsCurrent()) return
@@ -609,6 +618,13 @@ class AppPage(
                     giveUp()
                     return retryQuietly()
                 }
+                // Its computer missed a look or a check lately: its copy shows at once, and goes live
+                // as soon as the computer answers. Asked before the gate's own first probe, whose miss
+                // would count. Not with a share on its way, which the copy would drop.
+                if (!loaded.value && probingSince == null && pendingShare == null && keepWarm?.hasCopy == true && node.missedLately(app.host) && showCopy()) {
+                    OvenlightLog.i("${app.host}: unreachable")
+                    return retryQuietly()
+                }
                 val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                 when (node.canReach(app)) {
                     Reach.Reached -> {
@@ -626,15 +642,39 @@ class AppPage(
                     Reach.Unreachable -> Unit
                 }
                 if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
+                // One missed probe and a copy on hand: the copy shows, and goes live as soon as the
+                // computer answers. A copy that fails to open leaves the probes to their limit. Not
+                // with a share on its way, which the copy would drop, nor after a load that reached
+                // the computer and failed, which probes on. A reload over a live page gives way the
+                // same, as on iPhone.
+                if (!copyTried && pendingShare == null && failedLoads == 0 && keepWarm?.hasCopy == true) {
+                    copyTried = true
+                    if (showCopy()) {
+                        OvenlightLog.i("${app.host}: unreachable")
+                        return retryQuietly()
+                    }
+                }
                 delay(1_000)
             } else {
                 advance(AppLoadGate.Event.NodeNotReady)
                 probingSince = null
                 // Sign-in and node failures have their own screens and wait for the owner. A node
-                // still connecting, or failed, shows the app's copy after a moment.
+                // still connecting shows the app's copy after a moment, and one that failed (not
+                // stuck, which may yet end) at once.
                 val connectingOrFailed = state is NodeState.Failed || state.isBusy
+                // A node retrying is up, and its computer listed offline won't answer the retries:
+                // its copy or Can't Reach at once, as with a ready node, and the app opens as soon
+                // as the computer answers. An open carrying a share keeps the waits below, which
+                // the share would lose with the copy.
+                if (state is NodeState.Retrying && !loaded.value && pendingShare == null && node.isListedOffline(app.host)) {
+                    giveUp()
+                    return retryQuietly()
+                }
                 val sinceOpened = opened.elapsedNow()
-                if (connectingOrFailed && sinceOpened >= KeepWarm.nodeWait && showCopy()) return retryQuietly()
+                val failed = state is NodeState.Failed && !state.isStuck
+                // A failed node's copy waits the moment too while it would drop a share. Unlogged,
+                // as it repeats at every change of the node's state.
+                if (connectingOrFailed && (failed && pendingShare == null || sinceOpened >= KeepWarm.nodeWait) && showCopy()) return retryQuietly()
                 val left = deadline.left(state)
                 if (!left.isPositive()) return giveUpForCopy(neverConnected = AppLoadGate.neverConnected(state))
                 // Until the node, its tailnet or the phone's network changes, a busy node's time
@@ -1015,6 +1055,16 @@ class AppPage(
             Core.clearRoute(routeKey)
             OvenlightLog.i("${app.host}: showing its copy")
             mutableCopyMade.value = made
+            spellOut?.cancel()
+            spellOut = scope.launch {
+                try {
+                    loaded.first { it }
+                    mutableSpellsOutCopy.value = true
+                    delay(CopyLabel.SPELLED_OUT_MILLIS)
+                } finally {
+                    mutableSpellsOutCopy.value = false
+                }
+            }
             // Only a page the copy stands in for: anything else, such as a blob: document the live
             // page made, is gone once the copy replaces it, so the live app starts over.
             returnTo = returnTo ?: replaced?.takeIf { url -> keepWarm.server?.let { copyStandsIn(it, url) } == true }
@@ -1082,6 +1132,7 @@ class AppPage(
             keepWarm.close()
             Core.setRoute(routeKey, node.id)
             mutableCopyMade.value = null
+            spellOut?.cancel()
             mutableLookingForLive.value = false
             copyLanding = null
             unload()
@@ -1153,10 +1204,12 @@ class AppPage(
     /**
      * A live page back on screen whose computer no longer answers gives way to its copy, when
      * there is one: the page could only fail to change anything. The page stays on screen
-     * meanwhile, so this gives up more slowly than the load gate: the node gets 30 seconds to
-     * connect, or the phone to come online, and the computer 10 seconds of probes, from a second
-     * in. A page the person has touched since it came back stays, and so does one they're acting
-     * in ([actingScript]), until the next return checks again.
+     * meanwhile, so the node gets 30 seconds to connect, or the phone to come online. The
+     * computer gets one probe when it missed a moment ago ([MembershipNode.missedLately]), else
+     * 5 seconds of probes, from a second in. A page carrying a share gets the gate's 10 seconds
+     * whatever is known, since the copy would drop the share. A page the person has touched since
+     * it came back stays, and so does one they're acting in ([actingScript]), until the next
+     * return checks again.
      */
     private fun checkStillLive() {
         val node = node ?: return
@@ -1166,15 +1219,20 @@ class AppPage(
         liveCheck = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
+            var knownAway = false
             while (true) {
                 delay(1_000)
                 if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
                 when (AppLoadGate.liveLook(node.state.value, TailnetCore.online.value)) {
                     LiveLook.Stop -> return@launch
                     LiveLook.Probe -> {
+                        // Read before the first probe, whose own miss would count.
+                        if (probingSince == null) knownAway = node.missedLately(app.host)
                         val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                         if (node.canReach(app) != Reach.Unreachable) return@launch
-                        if (since.elapsedNow() >= AppLoadGate.reachTimeout) break
+                        val carriesShare = pendingShare != null
+                        val limit = if (carriesShare) AppLoadGate.reachTimeout else AppLoadGate.liveReachTimeout
+                        if ((knownAway && !carriesShare) || since.elapsedNow() >= limit) break
                     }
                     LiveLook.Wait -> {
                         probingSince = null
