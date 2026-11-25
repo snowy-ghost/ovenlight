@@ -1160,6 +1160,8 @@ final class MembershipNode: ObservableObject {
         switch event {
         case .start, .stop:
             hasLooked = false
+            // A probe the stop cut off isn't a miss of the next node's.
+            lastWord = [:]
             offeredPage = false
             replaceWhenSignedIn = false
             endLanding()
