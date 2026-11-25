@@ -95,6 +95,9 @@ struct AppChrome: View {
     @State private var tipDue = ChromeTip().shouldDisplay
     /// A touch on the page put the tip away for this open: it stays due for the next.
     @State private var tipAway = false
+    /// The page's fade has ended since it last showed: the tip comes in over the page it points
+    /// at, not over the screen leaving it. It comes in whole: `TipView` takes no fade.
+    @State private var pageSettled = false
     @State private var revealCount = 0
     private let tip = ChromeTip()
 
@@ -121,7 +124,7 @@ struct AppChrome: View {
         .overlay(alignment: .top) {
             // Inline under the handle, not a popover: a popover would take the tap meant for
             // the handle. Its arrow points up at the handle.
-            if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded, covered: isCovered,
+            if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded && pageSettled, covered: isCovered,
                             tucked: !isShown, voiceOver: voiceOver) {
                 TipView(tip, arrowEdge: .top)
                     .frame(maxWidth: 360)
@@ -145,6 +148,12 @@ struct AppChrome: View {
         .task {
             for await status in tip.statusUpdates { tipDue = Self.isDue(status) }
         }
+        .task(id: isLoaded) {
+            pageSettled = false
+            guard isLoaded else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { pageSettled = true }
+        }
     }
 
     /// The handle's tip shows over an app that teaches it, only over its loaded page itself,
@@ -159,10 +168,9 @@ struct AppChrome: View {
     static func tipTop(band: CGFloat) -> CGFloat { band + handleReach }
 
     /// What the status bar and the handle's mark sit on: the band, or the opaque screen over the
-    /// page (Can't Open, Can't Reach, the connecting screen), whose background runs up under the
-    /// status bar where the band has no height of its own below it.
-    static func underBar(band: Color, belowSafeArea: CGFloat, opaqueCover: Bool) -> Color {
-        opaqueCover && belowSafeArea == 0 ? Color(.systemBackground) : band
+    /// page (Can't Open, Can't Reach, the connecting screen), which covers the band too.
+    static func underBar(band: Color, opaqueCover: Bool) -> Color {
+        opaqueCover ? Color(.systemBackground) : band
     }
 
     /// The handle's mark on what it sits on (`underBar`).
