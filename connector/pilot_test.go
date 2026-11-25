@@ -1432,7 +1432,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 	if v := d.pilotView(); !v.Active || v.Expires == nil || !v.Expires.Equal(day(30)) {
 		t.Fatalf("a Play purchase: %+v", v)
 	}
-	if v := d.pilotView(); !strings.Contains(pilotLine(&v, d.pilot.now()), "on until "+day(30).Local().Format("2 Jan 2006")) {
+	if v := d.pilotView(); !strings.Contains(pilotLine(&v, d.pilot.now()), "on (this period runs to "+day(30).Local().Format("2 Jan 2006")) {
 		t.Errorf("pilot-light says %q", pilotLine(&v, d.pilot.now()))
 	}
 	again, _ := openPilot(d.stateDir)
@@ -3580,11 +3580,11 @@ func TestPilotLine(t *testing.T) {
 	past := time.Date(2020, 1, 1, 10, 0, 0, 0, time.Local)
 	for v, want := range map[*pilotView]string{
 		nil: "Pilot Light: restart the connector to use it.",
-		{}:  "Pilot Light: off.",
+		{}:  "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. ",
 		// Alert settings changed before a purchase show they took.
 		{Quiet: &quietHours{"23:00", "07:00"}}:                   "Settings > Pilot Light. With Pilot Light, the sleep alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
 		{Alerts: true, AlertsDefault: true}:                      "Settings > Pilot Light. With Pilot Light, the sleep alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "on until 12 Nov 2026, the sleep alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "Pilot Light: on (this period runs to 12 Nov 2026), the sleep alert is on, 1 phone registered.",
 		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
 		{Refused: true, Expires: &exp, Devices: 2}:               "no longer accepts the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
@@ -3898,8 +3898,8 @@ func TestRenewalAskedByTheRelaysClock(t *testing.T) {
 	if asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
 		t.Errorf("while it counts: asks %d, expires %v, want %v, the relay %ds ahead", asks(), v.Expires, until, v.RelayAheadSeconds)
 	}
-	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on until "+day) {
-		t.Errorf("%q, want it on until %s, on this computer's clock", pilotLine(&v, clock.now()), day)
+	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on (this period runs to "+day+")") {
+		t.Errorf("%q, want it on with this period running to %s, on this computer's clock", pilotLine(&v, clock.now()), day)
 	}
 	clock.add(until.Sub(clock.now().Add(ahead)) + time.Minute)
 	d.pilot.askRenewal(context.Background())
