@@ -642,8 +642,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     return await retryQuietly(through: node)
                 }
                 // Its computer missed a moment ago, at a look or a tap: its copy at once, which
-                // goes live as soon as the computer answers. An app with no copy probes as ever.
-                if !hasLoadedOnce, probingSince == nil, let node, node.missedLately(app.host),
+                // goes live as soon as the computer answers. An app with no copy probes as ever,
+                // and so does one carrying a share, which the copy would drop for good
+                // (`dropShare`) on what may be a lost first handshake.
+                if !hasLoadedOnce, probingSince == nil, pendingShare == nil, let node, node.missedLately(app.host),
                    await keepWarm?.hasCopy == true, await showCopy() {
                     return await retryQuietly(through: node)
                 }
@@ -667,9 +669,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     break
                 }
                 if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUpForCopy() }
-                // Its first probe missed: its copy, when it has one. Without one, or if it fails
-                // to open, the probes go on to `reachTimeout`.
-                if first, !Task.isCancelled, let node, await keepWarm?.hasCopy == true, await showCopy() {
+                // Its first probe missed: its copy, when it has one. Without one, carrying a share,
+                // or if it fails to open, the probes go on to `reachTimeout`.
+                if first, pendingShare == nil, !Task.isCancelled, let node, await keepWarm?.hasCopy == true, await showCopy() {
                     return await retryQuietly(through: node)
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -1398,10 +1400,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// screen meanwhile, so the node gets 30 seconds to connect, or the phone to come online.
     /// The computer gets one probe when it missed a moment ago (`missedLately`), else 5 seconds
     /// of probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page the person has touched since it came back,
-    /// or is typing in, stays: they're using it. The check ends as the page leaves the screen,
-    /// under the lock screen and the app switcher too, where its copy would replace a page the
-    /// person hasn't seen. The page's next return checks anew.
+    /// (see `NodeManager.didBecomeActive`). A page carrying a share gets the gate's 10 seconds
+    /// whatever is known, since the copy would drop the share for good (`dropShare`). A page
+    /// the person has touched since it came back, or is typing in, stays: they're using it.
+    /// The check ends as the page leaves the screen, under the lock screen and the app
+    /// switcher too, where its copy would replace a page the person hasn't seen. The page's
+    /// next return checks anew.
     private func checkStillLive() {
         guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
@@ -1423,7 +1427,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if probingSince == nil { knownAway = node.missedLately(app.host) }
                     probingSince = since
                     if await node.canReach(app) != .unreachable { return }
-                    if knownAway || ContinuousClock.now - since >= .seconds(AppLoadGate.liveReachTimeout) { break checking }
+                    // A share on its way waits as long as the gate would for it.
+                    let carriesShare = pendingShare != nil
+                    let limit = carriesShare ? AppLoadGate.reachTimeout : AppLoadGate.liveReachTimeout
+                    if (knownAway && !carriesShare) || ContinuousClock.now - since >= .seconds(limit) { break checking }
                 case .wait:
                     probingSince = nil
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }

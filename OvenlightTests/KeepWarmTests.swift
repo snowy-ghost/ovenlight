@@ -4677,6 +4677,37 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertLessThan(took, .seconds(AppLoadGate.reachTimeout / 2))
     }
 
+    /// An open carrying a share waits for the computer as before, even one that just missed,
+    /// since the copy would drop the share for good: it probes, the share still pending after
+    /// a miss, and the share goes once a later probe answers.
+    func testAnOpenCarryingAShareStillProbesToItsLimit() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        computerAway(node, answering: [appHost: false])
+        XCTAssertTrue(node.missedLately(appHost))
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        let record = NavigationStarts(for: coordinator)
+        webView.navigationDelegate = record
+        let share = try XCTUnwrap(URL(string: "https://\(appHost)/share?text=Soup"))
+        coordinator.share(URLRequest(url: share))
+        let before = RefusedProtocol.refused
+        coordinator.openGate()
+        for _ in 0..<50 where RefusedProtocol.refused == before { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(RefusedProtocol.refused - before, 1, "the open didn't probe first")
+        computerBack(node)
+        // Past the first miss, with the copy on hand: no copy, and the share still waits.
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertNil(coordinator.copyMade, "the copy took the share's place")
+        XCTAssertEqual(coordinator.pendingShare?.url, share)
+        for _ in 0..<50 where !record.requested.contains(share) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(record.requested.filter { $0 == share }.count, 1, "\(record.requested)")
+        XCTAssertNil(coordinator.copyMade)
+    }
+
     /// An app with no copy, whose computer just missed, probes to `reachTimeout` as it always
     /// has before Can't Reach.
     func testAnAppWithoutACopyKeepsProbingToItsLimit() async throws {
