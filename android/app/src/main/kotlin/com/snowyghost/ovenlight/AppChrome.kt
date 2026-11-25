@@ -163,7 +163,7 @@ data class AppChromeActions(
     val lock: () -> Unit = {},
     /** While the chrome has a label (a copy, or calls that can't reach the computer): what it means, and Try again. */
     val aboutLabel: () -> Unit = {},
-    /** Apps served by an Ovenlight connector: whether the app's notifications show on this phone (Pilot Light), read as the menu opens, and the switch. */
+    /** Apps whose computer has Pilot Light: whether the app's notifications show on this phone, read as the menu opens, and the switch. */
     val notifications: Notifications? = null,
 ) {
     data class Leave(val owner: String, val action: () -> Unit)
