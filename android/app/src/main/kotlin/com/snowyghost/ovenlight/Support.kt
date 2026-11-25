@@ -173,9 +173,30 @@ object Acknowledgements {
     /** A paragraph's lines, each with the spaces that indent it, so a line too long for the screen wraps under its own text. */
     fun lines(paragraph: String): List<Pair<Int, String>> = paragraph.lines().map { line -> line.takeWhile { it == ' ' }.length.let { it to line.drop(it) } }
 
-    /** What TalkBack reads at a time: a list (a line, then only indented ones under it) line by line, any other paragraph whole. */
+    /** What TalkBack reads at a time: a list (a line, then only indented ones under it) line by line, any other paragraph whole, [reflow]ed. */
     fun stops(paragraph: String): List<List<Pair<Int, String>>> =
-        lines(paragraph).let { lines -> if (lines.size > 1 && lines[0].first == 0 && lines.drop(1).all { it.first > 0 }) lines.map(::listOf) else listOf(lines) }
+        lines(paragraph).let { lines -> if (lines.size > 1 && lines[0].first == 0 && lines.drop(1).all { it.first > 0 }) lines.map(::listOf) else listOf(reflow(lines)) }
+
+    /**
+     * Lines wrapped for 80 columns, rejoined so they wrap to the screen (reflow in
+     * Support.swift): each runs on from the one before, except a rule of dashes and a list
+     * item's first line, which start a line of their own at their indent, and a line centered
+     * in the 80 columns, which stands alone at the margin.
+     */
+    fun reflow(lines: List<Pair<Int, String>>): List<Pair<Int, String>> = lines.fold(mutableListOf<Pair<Int, String>>()) { runs, (indent, line) ->
+        val text = line.trimEnd()
+        if (runs.isEmpty() || indent >= CENTERED || runs.last().first < 0 || text.all { it == '-' } || text.startsWith("* ") || text.startsWith("- ") || listItem.containsMatchIn(text)) {
+            runs += (if (indent >= CENTERED) -1 else indent) to text
+        } else {
+            runs[runs.lastIndex] = runs.last().let { (at, before) -> at to "$before $text" }
+        }
+        runs
+    }.map { (indent, text) -> indent.coerceAtLeast(0) to text }
+
+    /** An indent this deep centers a title, such as the Apache License's, in 80 columns. */
+    private const val CENTERED = 20
+
+    private val listItem = Regex("""^\(?(\d+|[a-z])[.)] """)
 
     /**
      * A line with no spaces, such as a library's "group:artifact:version" or a URL, kept whole

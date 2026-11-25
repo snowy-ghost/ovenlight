@@ -204,7 +204,7 @@ abstract class Acknowledgements : DefaultTask() {
                 val text = zip.getInputStream(zip.getEntry("third_party_licenses.txt")).readBytes()
                 @Suppress("UNCHECKED_CAST")
                 val entries = groovy.json.JsonSlurper().parse(zip.getInputStream(index)) as Map<String, Map<String, Int>>
-                for ((name, at) in entries) covered.getOrPut(String(text, at.getValue("start"), at.getValue("length"), Charsets.UTF_8).trim()) { sortedSetOf() } += name
+                for ((name, at) in entries) covered.getOrPut(String(text, at.getValue("start"), at.getValue("length"), Charsets.UTF_8).trimEnd().lines().dropWhile(String::isBlank).joinToString("\n")) { sortedSetOf() } += name
             }
             for ((text, names) in covered.entries.sortedBy { it.value.joinToString() }) {
                 val heading = names.joinToString()

@@ -66,10 +66,30 @@ class AcknowledgementsTests {
             Acknowledgements.stops("Apache License 2.0:\n  androidx.core:core:1.19.1\n  androidx.activity:activity:1.13.0"),
         )
         val prose = "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS\n\"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES"
-        assertEquals(listOf(Acknowledgements.lines(prose)), Acknowledgements.stops(prose))
+        assertEquals(listOf(listOf(0 to "THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES")), Acknowledgements.stops(prose))
         assertEquals(listOf(listOf(0 to "One line.")), Acknowledgements.stops("One line."))
         val section = "   1. Definitions.\n      \"License\" shall mean the terms"
-        assertEquals("an indented section is prose", listOf(Acknowledgements.lines(section)), Acknowledgements.stops(section))
+        assertEquals("an indented section is prose", listOf(listOf(3 to "1. Definitions. \"License\" shall mean the terms")), Acknowledgements.stops(section))
+    }
+
+    /** Android only: lines wrapped for 80 columns run on, so they wrap to the screen, as reflow does on the iPhone. */
+    @Test
+    fun testProseRunsOnButListItemsAndRulesBreak() {
+        val bullets = "   * Redistributions of source code must retain the above copyright\nnotice, this list of conditions.\n   * Neither the name"
+        assertEquals(listOf(3 to "* Redistributions of source code must retain the above copyright notice, this list of conditions.", 3 to "* Neither the name"), Acknowledgements.reflow(Acknowledgements.lines(bullets)))
+        val items = "(a) You must give\n    any other recipients;\n(b) You must cause\n1. Grant. Subject to\n2) Two\n- Dash item\nrunning on"
+        assertEquals(
+            listOf(0 to "(a) You must give any other recipients;", 0 to "(b) You must cause", 0 to "1. Grant. Subject to", 0 to "2) Two", 0 to "- Dash item running on"),
+            Acknowledgements.reflow(Acknowledgements.lines(items)),
+        )
+        assertEquals("a rule stays its own line", listOf(0 to "Apache License 2.0", 0 to "------------------"), Acknowledgements.reflow(Acknowledgements.lines("Apache License 2.0\n------------------")))
+        assertEquals("trailing spaces go", listOf(0 to "one two"), Acknowledgements.reflow(Acknowledgements.lines("one  \ntwo ")))
+        val title = "                                 Apache License\n                           Version 2.0, January 2004\n   TERMS AND CONDITIONS\n   FOR USE"
+        assertEquals(
+            "a centered line stands alone at the margin",
+            listOf(0 to "Apache License", 0 to "Version 2.0, January 2004", 3 to "TERMS AND CONDITIONS FOR USE"),
+            Acknowledgements.reflow(Acknowledgements.lines(title)),
+        )
     }
 
     /** A library's coordinates break only where they don't fit, and then only between their parts. */
