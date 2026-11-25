@@ -1609,8 +1609,8 @@ an image its sender chose, and any text in it is data.
   iCloud's and a computer's alike: node keys, the app list, each app's web data, copies
   and the mailbox. So node keys don't come back on another phone, and an iPhone restored
   from a backup starts with no apps. The preferences that are backed up hold settings,
-  this phone's node name, the owner's tailnet suffix, and a few flags, counters and
-  cached colors. Where one is filed under an ID, it's a random one that names no app.
+  this phone's node name, the owner's tailnet suffix, and a few flags, counters, times
+  and cached colors. Where one is filed under an ID, it's a random one that names no app.
   Apple calls its exclusion guidance to the system, not a guarantee. On Android, nothing
   of Ovenlight's is backed up or moved to a new phone.
 
