@@ -4482,6 +4482,24 @@ final class AcknowledgementsTests: XCTestCase {
         XCTAssertNil(AcknowledgementsView.heading("Copyright 2009 The Go Authors."))
         XCTAssertNil(AcknowledgementsView.heading("Source Serif\n------------"), "only = underlines a heading")
     }
+
+    /// Lines wrapped for 80 columns run on as prose, but a list item starts a line of its own,
+    /// and a rule of dashes and a centered title stand alone, as on Android.
+    func testProseRunsOnButListItemsAndRulesBreak() {
+        let bullets = "   * Redistributions of source code must retain the above copyright\nnotice, this list of conditions.\n   * Neither the name"
+        XCTAssertEqual(AcknowledgementsView.reflow(bullets),
+                       "* Redistributions of source code must retain the above copyright notice, this list of conditions.\n* Neither the name")
+        let items = "(a) You must give\n    any other recipients;\n(b) You must cause\n1. Grant. Subject to\n2) Two\n- Dash item\nrunning on"
+        XCTAssertEqual(AcknowledgementsView.reflow(items),
+                       "(a) You must give any other recipients;\n(b) You must cause\n1. Grant. Subject to\n2) Two\n- Dash item running on")
+        XCTAssertEqual(AcknowledgementsView.reflow("-----\nSIL OPEN FONT LICENSE\n-----\nPREAMBLE"),
+                       "-----\nSIL OPEN FONT LICENSE\n-----\nPREAMBLE", "a rule stands alone")
+        XCTAssertEqual(AcknowledgementsView.reflow("---------------------\nFiles: snappy/*\nFiles: internal/snapref/*"),
+                       "---------------------\nFiles: snappy/* Files: internal/snapref/*", "the line after a rule starts fresh")
+        let title = "                                 Apache License\n                           Version 2.0, January 2004\n   TERMS AND CONDITIONS\n   FOR USE"
+        XCTAssertEqual(AcknowledgementsView.reflow(title), "Apache License\nVersion 2.0, January 2004\nTERMS AND CONDITIONS FOR USE",
+                       "a centered line stands alone at the margin")
+    }
 }
 
 @MainActor

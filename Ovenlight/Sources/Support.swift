@@ -231,13 +231,18 @@ struct AcknowledgementsView: View {
     }
 
     /// A paragraph wrapped for 80 columns, rejoined so it wraps to the screen: each line runs
-    /// on from the one before, except a rule of dashes and a list item's first line.
+    /// on from the one before, except a list item's first line. A rule of dashes and a line
+    /// centered in the 80 columns (20 spaces in or more, as the Apache License's title is)
+    /// stand alone, as Android's reflow has them.
     static func reflow(_ paragraph: String) -> String {
-        paragraph.components(separatedBy: "\n").reduce(into: "") { text, line in
+        var alone = true
+        return paragraph.components(separatedBy: "\n").reduce(into: "") { text, line in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            let breaks = text.isEmpty || trimmed.allSatisfy { $0 == "-" }
+            let rule = trimmed.allSatisfy { $0 == "-" }, centered = line.prefix { $0 == " " }.count >= 20
+            let breaks = alone || rule || centered
                 || trimmed.hasPrefix("* ") || trimmed.hasPrefix("- ") || trimmed.range(of: #"^\(?(\d+|[a-z])[.)] "#, options: .regularExpression) != nil
             text += (text.isEmpty ? "" : breaks ? "\n" : " ") + trimmed
+            alone = rule || centered
         }
     }
 
