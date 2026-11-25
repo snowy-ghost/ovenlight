@@ -4519,19 +4519,77 @@ final class KeepWarmSessionTests: XCTestCase {
         node.pretend(readyWith: StubProtocol.session())
     }
 
-    /// `node` is up, and the app's computer doesn't answer through it.
-    private func computerAway(_ node: MembershipNode) {
+    /// `node` is up, with `answers` from its last look, and the app's computer doesn't answer
+    /// through it.
+    private func computerAway(_ node: MembershipNode, answering answers: [String: Bool]? = nil) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RefusedProtocol.self]
-        node.pretend(readyWith: URLSession(configuration: configuration))
+        node.pretend(readyWith: URLSession(configuration: configuration), answering: answers)
     }
 
     /// Refuses every request, as a node does when the computer is away.
     private final class RefusedProtocol: URLProtocol {
+        private static let lock = NSLock()
+        private static var _refused = 0
+        /// The requests refused so far.
+        static var refused: Int { lock.withLock { _refused } }
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-        override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost)) }
+        override func startLoading() {
+            Self.lock.withLock { Self._refused += 1 }
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+        }
         override func stopLoading() {}
+    }
+
+    /// Opens `app`'s page through `node`, with the phone on a network, and returns its
+    /// coordinator, once its copy opens, with the probes refused before it and how long it took.
+    private func openToItsCopy(_ app: WebApp, through node: MembershipNode, within limit: Duration) async throws
+        -> (coordinator: WebCoordinator, probes: Int, took: Duration) {
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (coordinator, _, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        // Counted as the copy opens, before its own looks for the computer.
+        let before = RefusedProtocol.refused
+        var probes: Int?
+        let watch = coordinator.$copyMade.sink { if $0 != nil, probes == nil { probes = RefusedProtocol.refused - before } }
+        defer { watch.cancel() }
+        let start = ContinuousClock.now
+        coordinator.openGate()
+        while coordinator.copyMade == nil, ContinuousClock.now - start < limit { try await Task.sleep(for: .milliseconds(50)) }
+        let took = ContinuousClock.now - start
+        XCTAssertNotNil(coordinator.copyMade, "no copy within \(limit)")
+        return (coordinator, try XCTUnwrap(probes), took)
+    }
+
+    /// The app's computer missed a moment ago: its copy opens with no probe first, and goes
+    /// live once the computer answers.
+    func testAnAppWhoseComputerJustMissedOpensItsCopyAtOnce() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        computerAway(node, answering: [appHost: false])
+        XCTAssertTrue(node.missedLately(appHost))
+        let (coordinator, probes, took) = try await openToItsCopy(app, through: node, within: .seconds(5))
+        XCTAssertEqual(probes, 0, "it probed first")
+        XCTAssertLessThan(took, .seconds(2))
+        computerBack(node)
+        for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(coordinator.copyMade, "the copy didn't go live")
+        XCTAssertEqual(coordinator.gate, .ready)
+    }
+
+    /// A miss older than `freshMiss` says nothing now: the app probes its computer before its
+    /// copy opens.
+    func testAnOldMissStillProbesFirst() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        computerAway(node, answering: [appHost: false])
+        node.now = { .now + MembershipNode.freshMiss + .seconds(1) }
+        XCTAssertFalse(node.missedLately(appHost))
+        let (_, probes, _) = try await openToItsCopy(app, through: node, within: .seconds(15))
+        XCTAssertGreaterThanOrEqual(probes, 1, "it opened the copy without a probe")
     }
 
     /// Ends the page's renderer, as iOS does, with the page open or its copy.

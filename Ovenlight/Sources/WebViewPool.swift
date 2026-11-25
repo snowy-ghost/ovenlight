@@ -635,6 +635,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     await giveUp()
                     return await retryQuietly(through: node)
                 }
+                // Its computer missed a moment ago, at a look or a tap: its copy at once, which
+                // goes live as soon as the computer answers. An app with no copy probes as ever.
+                if !hasLoadedOnce, probingSince == nil, let node, node.missedLately(app.host),
+                   await keepWarm?.hasCopy == true, await showCopy() {
+                    return await retryQuietly(through: node)
+                }
                 let since = probingSince ?? .now
                 probingSince = since
                 let reach = if let node { await node.canReach(app) } else { await Self.canReachDirectly(app.startURL) ? Reach.reached : .unreachable }
