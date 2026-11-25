@@ -646,7 +646,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // and so does one carrying a share, which the copy would drop for good
                 // (`dropShare`) on what may be a lost first handshake.
                 if !hasLoadedOnce, probingSince == nil, pendingShare == nil, let node, node.missedLately(app.host),
-                   await keepWarm?.hasCopy == true, await showCopy() {
+                   await keepWarm?.hasCopy == true, await showCopy(givingUp: .gaveUp) {
                     return await retryQuietly(through: node)
                 }
                 let first = probingSince == nil, since = probingSince ?? .now
@@ -674,7 +674,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // fails to open, the probes go on to `reachTimeout`. Over a page already loaded
                 // too, unlike the checks above: a Reload loses the page either way.
                 if first, pendingShare == nil, failedLoads == 0, !Task.isCancelled, let node, await keepWarm?.hasCopy == true,
-                   await showCopy() {
+                   await showCopy(givingUp: .gaveUp) {
                     return await retryQuietly(through: node)
                 }
                 try? await Task.sleep(for: .seconds(1))
@@ -790,7 +790,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
         // looks for the computer.
         guard copyMade == nil else { return }
-        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
+        logGivingUp(event)
         if copy, await showCopy() { return }
         guard !Task.isCancelled else { return }
         // The mailbox may have a copy its computer left there.
@@ -802,6 +802,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             gate = .ready
             alertCantReach(event == .nodeGaveUp ? ConnectionCopy.notConnected : nil)
         }
+    }
+
+    /// The gate's line in the log as it gives up, which tells its opening from a pooled page's.
+    private func logGivingUp(_ event: AppLoadGate.Event) {
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
+    }
+
+    /// The gate gives way to the copy early, logged as `giveUp` logs it.
+    private func showCopy(givingUp event: AppLoadGate.Event) async -> Bool {
+        logGivingUp(event)
+        return await showCopy()
     }
 
     /// Gives up, and while the copy stands in, keeps looking for the computer.
