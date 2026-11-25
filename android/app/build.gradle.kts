@@ -146,6 +146,8 @@ abstract class Acknowledgements : DefaultTask() {
         val urls = Regex("<license>.*?<url>(.*?)</url>", RegexOption.DOT_MATCHES_ALL).findAll(text).map { it.groupValues[1].trim() }.toList()
         val all = (names + urls).joinToString(" ").lowercase()
         return when {
+            // Each license of a module with two goes on the screen, so it's checked by hand (inherited).
+            names.distinct().size > 1 -> null
             "apache" in all -> "Apache License 2.0"
             // Google Play services' client libraries, under Firebase Cloud Messaging.
             "android software development kit license" in all -> "Android Software Development Kit License (https://developer.android.com/studio/terms)"
@@ -153,11 +155,12 @@ abstract class Acknowledgements : DefaultTask() {
         }
     }
 
-    // Modules whose POM leaves the license to a parent POM, or names one only its own notice covers, each checked by hand.
+    // Modules whose POM leaves the license to a parent POM, names two, or names one only its own notice covers, each checked by hand.
     private val inherited = mapOf(
         "com.google.guava:listenablefuture" to "Apache License 2.0", // guava-parent
         "com.google.auto.value:auto-value-annotations" to "Apache License 2.0", // auto-parent
         "com.google.zxing:core" to "Apache License 2.0", // zxing-parent
+        "androidx.camera:camera-core" to "Apache License 2.0, with libyuv under the BSD 3-Clause License (below)", // licenses/libyuv.txt
         "androidx.datastore:datastore-preferences-external-protobuf" to "BSD 3-Clause License (Protocol Buffers, below)", // licenses/protobuf.txt
     )
 
