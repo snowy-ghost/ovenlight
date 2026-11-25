@@ -320,6 +320,7 @@ fun LauncherView(model: AppModel) {
     // Read only for offline tiles, and again once the copies' dates are read at launch.
     val copies = remember(apps, offline, copiesStamped) { apps.filter { it.id in offline }.mapNotNull { app -> nodes.copyMade(app)?.let { app.id to it } }.toMap() }
     val scope = model.scope
+    val haptics = LocalHapticFeedback.current
     val canPin = remember { HomeShortcuts.isSupported(context) }
     LauncherView(
         LauncherState(
@@ -353,7 +354,7 @@ fun LauncherView(model: AppModel) {
             useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
             move = registry::move,
             rename = registry::rename,
-            refreshIcon = { scope.launch { registry.refreshMetadata(it, refetchIcon = true) } },
+            refreshIcon = { scope.launch { haptics.performHapticFeedback(if (registry.refreshMetadata(it, refetchIcon = true)) HapticFeedbackType.Confirm else HapticFeedbackType.Reject) } },
             addToHomeScreen = { app: WebApp -> HomeShortcuts.request(context, app, IconDecoder.load(registry.iconFile(app))) }.takeIf { canPin },
             clearData = { scope.launch { registry.clearData(it) } },
             remove = { id -> scope.launch { registry.apps.firstOrNull { it.id == id }?.let { model.guests.remove(it) } } },

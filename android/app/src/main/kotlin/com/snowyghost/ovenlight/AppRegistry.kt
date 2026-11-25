@@ -324,11 +324,11 @@ class AppRegistry(
      * alone fills in the app, its share target too: the page is read only for an icon it names
      * none of, and with [manifestOnly] not even that, as the connector looked in the page and its
      * manifest for the icon when it last read them. An icon the app has stays, with no fetch,
-     * unless [refetchIcon] (Refresh icon).
+     * unless [refetchIcon] (Refresh icon). False when the app couldn't be read.
      */
-    suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false, refetchIcon: Boolean = false) {
-        val app = apps.firstOrNull { it.id == id } ?: return
-        val fetch = session(app) ?: return
+    suspend fun refreshMetadata(id: UUID, manifestOnly: Boolean = false, refetchIcon: Boolean = false): Boolean {
+        val app = apps.firstOrNull { it.id == id } ?: return false
+        val fetch = session(app) ?: return false
         val wantsIcon = refetchIcon || app.iconFile == null
         var connectorAnswered = false
         if (app.hasConnector) {
@@ -348,14 +348,14 @@ class AppRegistry(
                 val iconURL = DiscoveredApp(Discovery.normalizedHost(app.host), manifest).iconURL
                 if (iconURL != null) {
                     if (wantsIcon) saveIcon(iconURL, id)
-                    return
+                    return true
                 }
-                if (manifestOnly || !wantsIcon) return
+                if (manifestOnly || !wantsIcon) return true
                 // No icon in ovenlight.json: the page is fetched for one on purpose, and gives nothing else (connectorAnswered).
                 connectorAnswered = true
             }
         }
-        val page = body(fetch, app.startURL) ?: return
+        val page = body(fetch, app.startURL) ?: return connectorAnswered
         // Off the main thread: a page can run to megabytes.
         val (links, title) = withContext(Dispatchers.Default) {
             // As iOS decodes a page: bytes that aren't UTF-8 become replacement characters.
@@ -372,7 +372,7 @@ class AppRegistry(
             meta = ManifestParser.Metadata(fromManifest.name ?: meta.name, fromManifest.themeColorHex, fromManifest.iconURL, fromManifest.shareTarget)
             readTarget = true
         }
-        if (apps.none { it.id == id }) return
+        if (apps.none { it.id == id }) return false
         if (!connectorAnswered) update(id) {
             // Keep a name the user typed; only replace the placeholder host name.
             val name = InviteLink.label(meta.name)
@@ -384,6 +384,7 @@ class AppRegistry(
         }
         val iconURL = meta.iconURL ?: links.touchIcon
         if (iconURL != null && wantsIcon) saveIcon(iconURL, id)
+        return true
     }
 
     private suspend fun saveIcon(url: URI, id: UUID) {
