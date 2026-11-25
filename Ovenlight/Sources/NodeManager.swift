@@ -932,6 +932,12 @@ final class MembershipNode: ObservableObject {
         onlineReported && !Discovery.offlineHosts([host], in: status).isEmpty
     }
 
+    /// Whether `app`'s tile shows its computer offline, by `NodeManager.isOffline`'s rule.
+    func isOffline(_ app: WebApp, online: Bool) -> Bool {
+        NodeManager.isOffline(host: app.host, hasConnector: app.hasConnector, nodeState: state, answers: answers,
+                              listedOffline: isListedOffline(app.host), online: online)
+    }
+
     /// Whether a peer's Online in the status can be believed: always for the owner, whose
     /// discovery has always read it, and for a guest once its network has listed a peer
     /// online (see `GuestProbe.reportsOnline`), remembered across launches.
@@ -2222,17 +2228,21 @@ final class NodeManager: ObservableObject {
 
     /// Whether an app's tile shows its machine offline.
     func isOffline(_ app: WebApp) -> Bool {
-        guard let node = node(for: app) else { return false }
-        return Self.isOffline(host: app.host, nodeState: node.state, answers: node.answers, online: NetworkPath.shared.isSatisfied)
+        node(for: app)?.isOffline(app, online: NetworkPath.shared.isSatisfied) ?? false
     }
 
     /// Tiles only speak up when something is wrong: a machine that didn't answer the last
     /// probe, or wasn't online to be probed, or a phone with no network, which reaches none of
     /// them whatever the node last heard. Otherwise nothing before the node is ready (the
-    /// launcher shows that) or before the first probe.
-    nonisolated static func isOffline(host: String, nodeState: NodeState, answers: [String: Bool]?, online: Bool) -> Bool {
+    /// launcher shows that) or before the first probe. A look asks a connector's port, so its
+    /// answer, or silence, speaks only for apps a connector serves: one without dims only on a
+    /// computer the network lists offline, and a refused tap shows Can't Reach on its own.
+    nonisolated static func isOffline(host: String, hasConnector: Bool, nodeState: NodeState, answers: [String: Bool]?,
+                                      listedOffline: Bool, online: Bool) -> Bool {
         guard online else { return true }
-        guard nodeState == .ready, let answers else { return false }
+        guard nodeState == .ready else { return false }
+        guard hasConnector else { return listedOffline }
+        guard let answers else { return false }
         return answers[Discovery.normalizedHost(host)] != true
     }
 

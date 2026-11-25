@@ -4392,8 +4392,9 @@ final class AppLoadGateTests: XCTestCase {
 final class ConnectionStateTests: XCTestCase {
     func testTilesFlagOnlyTailnetAppsThatDidNotAnswer() {
         let coach = "interview-coach.tailabc123.ts.net"
-        func offline(_ host: String = coach, node: NodeState = .ready, answers: [String: Bool]? = [coach: true]) -> Bool {
-            NodeManager.isOffline(host: host, nodeState: node, answers: answers, online: true)
+        func offline(_ host: String = coach, connector: Bool = true, node: NodeState = .ready, answers: [String: Bool]? = [coach: true],
+                     listed: Bool = false, online: Bool = true) -> Bool {
+            NodeManager.isOffline(host: host, hasConnector: connector, nodeState: node, answers: answers, listedOffline: listed, online: online)
         }
         XCTAssertFalse(offline())
         XCTAssertFalse(offline("Interview-Coach.tailabc123.ts.net"), "hosts compare normalized")
@@ -4408,8 +4409,10 @@ final class ConnectionStateTests: XCTestCase {
     /// every computer answered its last probe: each tile shows it before the tap.
     func testTilesFlagEveryAppWhileThePhoneIsOffline() {
         let coach = "interview-coach.tailabc123.ts.net"
-        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .ready, answers: [coach: true], online: false))
-        XCTAssertTrue(NodeManager.isOffline(host: coach, nodeState: .connecting, answers: nil, online: false), "nor before the node is up")
+        XCTAssertTrue(NodeManager.isOffline(host: coach, hasConnector: true, nodeState: .ready, answers: [coach: true], listedOffline: false,
+                                            online: false))
+        XCTAssertTrue(NodeManager.isOffline(host: coach, hasConnector: true, nodeState: .connecting, answers: nil, listedOffline: false,
+                                            online: false), "nor before the node is up")
     }
 
     /// A tile that can't be reached dims with no dot, and one that opens as its copy keeps its
@@ -5864,7 +5867,8 @@ final class OwnerEmptyStateTests: XCTestCase {
         node.pretend(.backend(state: "Running", authURL: nil))
         let mac = "mac.tail0000.ts.net", pi = "pi.tail0000.ts.net"
         func away(_ host: String) -> Bool {
-            NodeManager.isOffline(host: host, nodeState: node.state, answers: node.answers, online: true) && node.missedLately(host)
+            node.isOffline(WebApp(name: "App", startURL: URL(string: "https://\(host)/")!, discovered: true), online: true)
+                && node.missedLately(host)
         }
         node.pretend(looked: Discovery.Outcome(answered: [mac: false, pi: false]), probed: [mac, pi])
         XCTAssertEqual(node.state, .retrying(attempt: 1))
@@ -5902,7 +5906,7 @@ final class OwnerEmptyStateTests: XCTestCase {
         }
         lookNobodyAnswers()
         XCTAssertNil(node.answers)
-        XCTAssertFalse(NodeManager.isOffline(host: added.host, nodeState: node.state, answers: node.answers, online: true))
+        XCTAssertFalse(node.isOffline(added, online: true))
         XCTAssertTrue(node.missedLately(mac))
         apps.append(WebApp(name: "Chores", startURL: URL(string: "https://\(pi)/")!, discovered: true))
         lookNobodyAnswers()
