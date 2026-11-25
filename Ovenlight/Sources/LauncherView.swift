@@ -12,6 +12,9 @@ struct LauncherView: View {
     @State private var removing: WebApp?
     /// Counts removals the person confirmed, for their haptic; apps a share takes away don't.
     @State private var removals = 0
+    /// Counts Clear App Data and Refresh Icon done, and Refresh Icon failed, for their haptics.
+    @State private var finished = 0
+    @State private var failed = 0
     @State private var isEditing = false
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
@@ -126,7 +129,12 @@ struct LauncherView: View {
         .alert(clearing.map { "Clear \($0.name)’s Data?" } ?? "", isPresented: isPresent($clearing),
                presenting: clearing) { app in
             Button("Cancel", role: .cancel) {}
-            Button("Clear App Data", role: .destructive) { Task { await registry.clearData(app.id) } }
+            Button("Clear App Data", role: .destructive) {
+                Task {
+                    await registry.clearData(app.id)
+                    finished += 1
+                }
+            }
         } message: { _ in
             Text("This deletes everything the app stored on this \(ConnectionCopy.device), including any sign-in. The app stays.")
         }
@@ -143,6 +151,8 @@ struct LauncherView: View {
                  + (app.discovered ? " It won’t come back on its own. Add it again with Add App." : ""))
         }
         .sensoryFeedback(.success, trigger: removals)
+        .sensoryFeedback(.success, trigger: finished)
+        .sensoryFeedback(.error, trigger: failed)
         // The owner's first app arrives: the card gives way to its tile.
         .modifier(OwnerArrival.Said(arrival: OwnerArrival(apps: registry.apps, readInFull: registry.readInFull), shown: shown))
         .onChange(of: registry.apps.isEmpty) { _, empty in if empty { isEditing = false } }
@@ -159,7 +169,9 @@ struct LauncherView: View {
         Section {
             Button { router.open(app) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
             Button { renameText = app.name; renaming = app } label: { Label("Rename", systemImage: "pencil") }
-            Button { Task { await registry.refreshMetadata(for: app.id) } } label: {
+            Button {
+                Task { if await registry.refreshMetadata(for: app.id) { finished += 1 } else { failed += 1 } }
+            } label: {
                 Label("Refresh Icon", systemImage: "arrow.clockwise")
             }
         }
