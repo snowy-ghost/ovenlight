@@ -1060,8 +1060,8 @@ final class MembershipNode: ObservableObject {
             if let id = answer.userID { onPersonID(host, id, answer.user) }
             reach = answer.reach
         }
-        // A probe cut short says nothing about the host.
-        guard !Task.isCancelled else { return .unreachable }
+        // A probe cut short, or by the node's own stop, says nothing about the host.
+        guard !Task.isCancelled, state == .ready else { return .unreachable }
         answers?[host] = reach != .unreachable
         heard([host: reach != .unreachable])
         // Look again in a minute, as after any look that missed a host.
