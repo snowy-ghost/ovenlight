@@ -672,7 +672,7 @@ final class PushRegistrationTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: #function) }
         let app = WebApp(name: "Chores", startURL: URL(string: "https://chores.example.ts.net/")!, discovered: true)
         let typed = WebApp(name: "Notes", startURL: URL(string: "https://notes.example.ts.net/")!)
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: .throwaway(for: self))
         XCTAssertFalse(registration.showsSwitch(for: app), "no answer yet")
         var changes = 0
         let watching = registration.objectWillChange.sink { changes += 1 }
