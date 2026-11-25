@@ -611,6 +611,8 @@ struct TailscaleSheet: View {
     @State private var latest: URL?
     /// No clear under way, so the page shows (`SafariData.whenSettled`).
     @State private var settled = false
+    /// The wait for a clear has run long enough to show a spinner, which a quick one never does.
+    @State private var waitShown = false
 
     /// Sign-in and Machines pages on screen. A page's Safari view never opens meanwhile (`SafariData`).
     static var shown = 0
@@ -621,9 +623,17 @@ struct TailscaleSheet: View {
         // it would clear the sign-in the new page carries on from.
         ZStack {
             Color.clear
-            if settled { SafariView(url: page, keepsSession: signIn != nil).id(page) }
+            if settled {
+                SafariView(url: page, keepsSession: signIn != nil).id(page)
+            } else if waitShown {
+                ProgressView()
+            }
         }
         .ignoresSafeArea()
+        .task {
+            try? await Task.sleep(for: .milliseconds(400))
+            waitShown = true
+        }
         .onAppear {
             Self.shown += 1
             SafariData.whenSettled { settled = true }
