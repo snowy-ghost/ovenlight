@@ -453,7 +453,10 @@ fun LauncherView(state: LauncherState) {
         Confirmation(
             title = stringResource(R.string.launcher_clear_data_title, app.name), message = stringResource(R.string.launcher_clear_data_message),
             confirm = stringResource(R.string.launcher_clear_data), onDismiss = { clearing = null },
-        ) { state.clearData(app.id) }
+        ) {
+            haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            state.clearData(app.id)
+        }
     }
     removing?.let { app ->
         Confirmation(
