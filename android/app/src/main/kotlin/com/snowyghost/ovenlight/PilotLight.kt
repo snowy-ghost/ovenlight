@@ -19,11 +19,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -634,20 +636,44 @@ class PilotLightStore(
         val since = restoreAnswers
         openedAt = now()
         lookingChanged()
+        // The computers are read while Play is asked: neither waits for the other.
+        val reads = scope.launch { look(apps) }
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         restore(asking = false, since = since)
-        look(apps)
+        reads.join()
     }
 
     /**
      * While the purchase screen is open, after [opened]'s look: another at each change of
      * [changes] (the owner's node coming up, their computers coming online, their apps found), as
-     * the iPhone's screen looks again.
+     * the iPhone's screen looks again. While a row reads not watching yet ([awaitsWatch]), it
+     * looks 15 s on, since a computer checks in within seconds of taking a purchase, then each
+     * minute, until every row is watched.
      */
-    suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) =
+    suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) = coroutineScope {
+        launch {
+            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() }.distinctUntilChanged().collectLatest {
+                var wait = WATCH_LOOK_FIRST
+                while (awaitsWatch()) {
+                    delay(wait)
+                    look(apps())
+                    wait = LOOK_EVERY
+                }
+            }
+        }
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
+    }
+
+    /** A sleep alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    private fun awaitsWatch(): Boolean {
+        if (!isActive) return false
+        val online = computers.online()
+        return mutableComputers.value.any { (host, computer) ->
+            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched } == true
+        }
+    }
 
     /**
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
@@ -670,7 +696,9 @@ class PilotLightStore(
                 is PlayPurchases.Found -> {
                     // Play's listener spoke while the question was out: its answer is the newer.
                     if (updates == heard) take(purchases.purchases)
-                    forward()
+                    // Asked for by the person, what Play found shows at once and the computers hear
+                    // after. A turn of the background job waits for them, so it ends with them told.
+                    if (asking) scope.launch { forward() } else forward()
                     testPurchase(asking)
                     null
                 }
@@ -1152,6 +1180,7 @@ class PilotLightStore(
 
         private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
+        private const val WATCH_LOOK_FIRST = 15_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
         private const val RESTORE_EVERY = 4 * 3_600_000L
 
@@ -1460,6 +1489,8 @@ object PilotLightCopy {
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
     const val ALERT_NOT_WATCHED = "On, not watching yet"
+    const val ALERT_CANT_BE_REACHED = "Can’t be reached"
+    const val ALERT_OFF_FOR_A_LAPTOP = "Off for a laptop"
     const val ALERT_BLOCKED = "Off in Android’s settings"
     const val SLEEP_ALERT_BLOCKED = "The sleep alert is off in Android’s settings."
     const val QUIET_HOURS = "Quiet hours"
@@ -1489,12 +1520,14 @@ object PilotLightCopy {
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
 
     /**
-     * The Sleep alert row's value: while it's on, that Android doesn't [shows] it, or that the
-     * relay isn't [watched] yet, which it won't be while Android doesn't.
+     * The Sleep alert row's value: while it's on, that Android doesn't [shows] it, that the
+     * computer isn't [reachable], as the alert itself says, or that the relay isn't [watched]
+     * yet, which it won't be while Android doesn't. Off by the connector's default is for a laptop.
      */
-    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean, shows: Boolean): String = when {
-        !alert.on -> ALERT_OFF
+    fun sleepAlert(alert: SleepAlert, is24Hour: Boolean, watched: Boolean, shows: Boolean, reachable: Boolean = true): String = when {
+        !alert.on -> if (alert.byDefault) ALERT_OFF_FOR_A_LAPTOP else ALERT_OFF
         !shows -> ALERT_BLOCKED
+        !reachable -> ALERT_CANT_BE_REACHED
         !watched -> ALERT_NOT_WATCHED
         alert.quiet != null -> "Quiet ${time(alert.quiet.from, is24Hour)} to ${time(alert.quiet.to, is24Hour)}"
         else -> ALERT_ON

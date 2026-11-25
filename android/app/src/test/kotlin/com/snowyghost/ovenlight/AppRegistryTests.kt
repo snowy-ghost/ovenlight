@@ -415,7 +415,7 @@ class AppRegistryTests {
             iconPNG = { it }, scope = backgroundScope,
         )
 
-        for (app in apps) registry.refreshMetadata(app.id)
+        assertEquals("Refresh icon's haptic says which", listOf(false, false, true, true), apps.map { registry.refreshMetadata(it.id) })
         assertEquals(listOf("moved.tailabc123.ts.net", "moved-connector.tailabc123.ts.net", "Notes", "Notes App"), registry.apps.map { it.name })
         assertEquals(listOf(null, null, null, "#e05a00"), registry.apps.map { it.themeColorHex })
         assertEquals(listOf(false, false, false, true), registry.apps.map { it.iconFile != null })

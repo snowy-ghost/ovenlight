@@ -180,8 +180,11 @@ data class SettingsState(
     val rate: () -> Unit = {},
     /** The licenses for Acknowledgements, or null when the build lacks them. */
     val notices: suspend () -> String? = { null },
-    /** Pilot Light covers the owner, which its row says. */
+    /** Pilot Light covers the owner, which its row says, with Android's notifications off for Ovenlight if they are. */
     val pilotLightOn: Boolean = false,
+    val notificationsOff: Boolean = false,
+    /** This account's subscription is paused or on hold, which its row says when nothing else covers the owner. */
+    val pilotLightOnHold: Boolean = false,
     /** The Pilot Light page, which Back returns from. */
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
@@ -208,6 +211,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
     // Reading what coverage takes in recomposes this screen when Play or a computer answers.
     for (input in listOf(model.pilotLight.purchase, model.pilotLight.computerStates, model.pilotLight.onHold)) input.collectAsState().value
     val pilotLightOn = model.pilotLight.coverage() != Coverage.None
+    val notificationsEnabled by model.notificationsEnabled.collectAsState()
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
     val state = SettingsState(
@@ -258,7 +262,9 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
         rate = { StorePage.open(context) },
         notices = { withContext(Dispatchers.IO) { Acknowledgements.notices { context.assets.open(it) } } },
         pilotLightOn = pilotLightOn,
-        pilotLight = { onBack -> PilotLightPage(model, alertHost, onBack) },
+        notificationsOff = !notificationsEnabled,
+        pilotLightOnHold = model.pilotLight.onHold.value,
+        pilotLight ={ onBack -> PilotLightPage(model, alertHost, onBack) },
     )
     SettingsScreen(state, onClose, pages)
 }
@@ -503,7 +509,12 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
         row { shape ->
             SettingsRow(
                 shape, stringResource(R.string.settings_pilot_light), icon = R.drawable.ic_local_fire_department,
-                supporting = if (state.pilotLightOn) stringResource(R.string.settings_pilot_light_on) else null, onClick = onPilotLight,
+                supporting = when {
+                    !state.pilotLightOn -> if (state.pilotLightOnHold) stringResource(R.string.settings_pilot_light_on_hold) else null
+                    state.notificationsOff -> stringResource(R.string.settings_pilot_light_notifications_off)
+                    else -> stringResource(R.string.settings_pilot_light_on)
+                },
+                onClick = onPilotLight,
             )
         }
     }

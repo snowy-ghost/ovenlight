@@ -487,6 +487,21 @@ class PilotLightScreenTests {
         assertLacks(BillingProblem.Offline.message)
     }
 
+    /** Android only: while Play is asked, Restore subscription waits with its spinner and takes no second tap. */
+    @Test
+    fun testARestoreTakesOneTapUntilPlayAnswers() {
+        var asked = 0
+        var answer: ((String?) -> Unit)? = null
+        composeRule.setContent { PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), restore = { asked++; answer = it }), onBack = {}) }
+        reach(PilotLightCopy.RESTORE).performClick()
+        reach(PilotLightCopy.RESTORE).assertIsNotEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, asked) }
+        composeRule.runOnIdle { answer!!(PilotLightCopy.RESTORE_NONE) }
+        assertShows(PilotLightCopy.RESTORE_NONE)
+        reach(PilotLightCopy.RESTORE).assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(2, asked) }
+    }
+
     /**
      * Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the
      * way to its settings, and goes as they come back on. Each app's menu switch reads off
@@ -677,6 +692,57 @@ class PilotLightScreenTests {
         assertTrue("another purchase's watch covers it", elsewhere.watched)
         state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(elsewhere)))
         assertShows(PilotLightCopy.ALERT_ON)
+    }
+
+    /** [text] on one line, as the smallest phone draws it at the default text size. */
+    private fun assertOneLine(text: String) {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertEquals(text, 1, layouts.single().lineCount)
+    }
+
+    /**
+     * A computer that didn't answer at the last look can't be reached, ahead of whether it's
+     * watched or quiet, since what it shows is from before. Off stays Off.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun testTheAlertRowSaysWhenItsComputerCantBeReached() {
+        var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), away = setOf(mac)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.ALERT_CANT_BE_REACHED) }
+        assertOneLine(PilotLightCopy.ALERT_CANT_BE_REACHED)
+        assertLacks(PilotLightCopy.ALERT_ON)
+        state = state.copy(computers = alerting(SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = null))
+        assertShows(PilotLightCopy.ALERT_CANT_BE_REACHED)
+        assertLacks(PilotLightCopy.ALERT_NOT_WATCHED, "Quiet 11 PM to 7 AM")
+        state = state.copy(computers = alerting(SleepAlert(on = false)))
+        assertShows(PilotLightCopy.ALERT_OFF)
+        assertLacks(PilotLightCopy.ALERT_CANT_BE_REACHED)
+        state = state.copy(computers = alerting(SleepAlert(on = true)), away = emptySet())
+        assertShows(PilotLightCopy.ALERT_ON)
+        assertLacks(PilotLightCopy.ALERT_CANT_BE_REACHED)
+    }
+
+    /** Off by the connector's default reads as for a laptop, as the sheet says why; off by the owner's choice, plain Off. */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun testTheAlertRowSaysWhyALaptopsAlertIsOff() {
+        var state by mutableStateOf(decoded("""{"active": true, "alerts": false, "alertsDefault": true, "checkedIn": "2026-11-02T15:04:05Z"}"""))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.ALERT_OFF_FOR_A_LAPTOP) }
+        assertOneLine(PilotLightCopy.ALERT_OFF_FOR_A_LAPTOP)
+        assertLacks(PilotLightCopy.ALERT_OFF)
+        val laptop = state
+        state = state.copy(computers = alerting(SleepAlert(on = false)))
+        assertShows(PilotLightCopy.ALERT_OFF)
+        assertLacks(PilotLightCopy.ALERT_OFF_FOR_A_LAPTOP)
+        state = state.copy(computers = alerting(SleepAlert(on = true, byDefault = true)))
+        assertShows(PilotLightCopy.ALERT_ON)
+        // The sheet the row opens says why.
+        state = laptop
+        openSheet()
+        assertShows(PilotLightCopy.DEFAULT_OFF)
     }
 
     private fun decoded(json: String, apps: List<String> = listOf("Chores")) =

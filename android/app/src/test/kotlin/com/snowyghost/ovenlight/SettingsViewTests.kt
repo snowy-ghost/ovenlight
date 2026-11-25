@@ -659,6 +659,40 @@ class SettingsViewTests {
         assertShows("Require screen lock")
     }
 
+    /**
+     * The row says what's wrong: a subscription Play holds or paused, then Android's
+     * notifications off for Ovenlight while Pilot Light is on. Neither is said without Pilot Light.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun testSettingsPilotLightRowSaysWhatIsWrong() {
+        var state by mutableStateOf(SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"), pilotLightOn = true, notificationsOff = true))
+        show { state }
+        fun assertOneLine(text: String) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            row(text)
+            composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            assertEquals(text, 1, layouts.single().lineCount)
+        }
+        inEveryLook { assertShows("Pilot Light", "Notifications off") }
+        assertOneLine("Notifications off")
+        assertLacks("On")
+        // Another purchase covers an owner whose own is on hold, so the row says what the page does.
+        state = state.copy(pilotLightOnHold = true)
+        assertShows("Notifications off")
+        assertLacks("Paused or on hold")
+        state = state.copy(notificationsOff = false)
+        assertShows("On")
+        state = state.copy(pilotLightOn = false)
+        assertShows("Paused or on hold")
+        assertOneLine("Paused or on hold")
+        assertLacks("On")
+        state = state.copy(pilotLightOnHold = false)
+        assertLacks("Paused or on hold", "Notifications off", "On")
+        state = state.copy(pilotLightOn = true)
+        assertShows("On")
+    }
+
     /** Opened alone, from the launcher's card, Pilot Light's back goes to the launcher. */
     @Test
     fun testPilotLightFromTheCardClosesOnBack() {
