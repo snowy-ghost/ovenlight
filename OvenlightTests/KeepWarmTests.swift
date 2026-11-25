@@ -4513,6 +4513,38 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.gate, .ready, "the app didn't open through the fresh node")
     }
 
+    /// A node retrying is up, with no computer answering yet: an app whose computer its network
+    /// lists offline shows Can't Reach at once, rather than after the node's retries, and opens
+    /// once the node is ready and the computer answers.
+    func testARetryingNodeGivesUpAtOnceForAComputerListedOffline() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        let membership = try XCTUnwrap(app.membershipID)
+        UserDefaults.standard.set(true, forKey: "onlineReported.\(membership)")
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(membership)") }
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(looked: Discovery.Outcome(answered: [appHost: false]), probed: [appHost])
+        XCTAssertTrue(node.state.isRetrying)
+        node.pretend(status: try XCTUnwrap(TailnetStatus.decode(Data(
+            #"{"BackendState":"Running","Self":{"Online":true},"Peer":{"p0":{"DNSName":"\#(appHost).","Online":false}}}"#.utf8))))
+        XCTAssertTrue(node.isListedOffline(appHost))
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        let start = ContinuousClock.now
+        coordinator.openGate()
+        for _ in 0..<50 where coordinator.gate != .unreachable { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.gate, .unreachable)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(KeepWarm.nodeWait), "it waited out the node")
+        computerBack(node)
+        for _ in 0..<100 where coordinator.gate != .ready { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.gate, .ready, "the app didn't open once the computer answered")
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]

@@ -673,6 +673,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // Sign-in and node failures have their own screens and wait for the owner. A node
                 // still connecting, or failed, shows the app's copy after a moment.
                 guard let node else { return }
+                // A node retrying is up, waiting only for a computer to answer: one the network
+                // lists offline is asleep, and gets the ready branch's answer at once.
+                if node.state.isRetrying, !hasLoadedOnce, node.isListedOffline(app.host) {
+                    await giveUp()
+                    return await retryQuietly(through: node)
+                }
                 if nodeIsConnectingOrFailed, Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
                     return await retryQuietly(through: node)
                 }
