@@ -288,13 +288,15 @@ enum PushRendering {
     /// Where the app saves the app node each host is pinned to (`NodePins`), which the
     /// extension reads to say on each notification it opens which node it came for.
     static let pinsGroup = "group.com.snowyghost.ovenlight"
-    static let pinsKey = "pilotLight.nodePins"
-    static var pinStore: UserDefaults { UserDefaults(suiteName: pinsGroup) ?? .standard }
+    static let pinsFile = (FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: pinsGroup)
+        ?? PushSeen.standardFile.deletingLastPathComponent())
+        .appendingPathComponent("PilotLight", isDirectory: true).appendingPathComponent("node-pins.json")
 
-    /// The stable ID of the app node `host` is pinned to in `store`. Only the ID is read, so
+    /// The stable ID of the app node `host` is pinned to in `file`. Only the ID is read, so
     /// the extension needs nothing else of the pins.
-    static func pinnedNode(of host: String, in store: UserDefaults) -> String? {
-        guard let data = store.data(forKey: pinsKey), let pins = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+    static func pinnedNode(of host: String, in file: URL) -> String? {
+        guard let data = UnbackedRecord(file: file).read(),
+              let pins = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return (pins[PushKeys.normalized(host)] as? [String: Any])?["id"] as? String
     }
 
