@@ -951,8 +951,9 @@ class MembershipNode(
         } else {
             GuestProbe.whoami(host, fetch, ::heard)
         }
-        // A check the node's own stop cut short, or that ended once it was no longer ready, says nothing of the computer.
-        if (current == generation && mutableState.value == NodeState.Ready) heard[host] = Heard(now(), reach != Reach.Unreachable)
+        // A check that outlived its node, by a stop or a restart, or that ended once it was no longer ready, writes nothing.
+        if (current != generation || mutableState.value != NodeState.Ready) return reach
+        heard[host] = Heard(now(), reach != Reach.Unreachable)
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lookSoon()
