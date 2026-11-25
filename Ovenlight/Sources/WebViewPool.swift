@@ -670,8 +670,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 }
                 if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUpForCopy() }
                 // Its first probe missed: its copy, when it has one. Without one, carrying a share,
-                // or if it fails to open, the probes go on to `reachTimeout`.
-                if first, pendingShare == nil, !Task.isCancelled, let node, await keepWarm?.hasCopy == true, await showCopy() {
+                // after a live load failed (which counts to `maxFailedLoads` this way), or if it
+                // fails to open, the probes go on to `reachTimeout`. Over a page already loaded
+                // too, unlike the checks above: a Reload loses the page either way.
+                if first, pendingShare == nil, failedLoads == 0, !Task.isCancelled, let node, await keepWarm?.hasCopy == true,
+                   await showCopy() {
                     return await retryQuietly(through: node)
                 }
                 try? await Task.sleep(for: .seconds(1))

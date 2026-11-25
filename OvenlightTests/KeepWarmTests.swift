@@ -4708,6 +4708,26 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(coordinator.copyMade)
     }
 
+    /// A live load that failed after its probe answered checks the path again, and a miss
+    /// there doesn't open the copy at once, which would reset the failed loads' count and could
+    /// cycle copy and live page on a flaky path: the probes go on.
+    func testAMissAfterAFailedLoadDoesntOpenTheCopyAtOnce() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        computerAway(node)
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        coordinator.pretend(gate: .ready)
+        let before = RefusedProtocol.refused
+        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        for _ in 0..<50 where RefusedProtocol.refused - before < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertGreaterThanOrEqual(RefusedProtocol.refused - before, 2, "the path wasn't checked again")
+        XCTAssertNil(coordinator.copyMade, "the copy opened on the first miss")
+    }
+
     /// An app with no copy, whose computer just missed, probes to `reachTimeout` as it always
     /// has before Can't Reach.
     func testAnAppWithoutACopyKeepsProbingToItsLimit() async throws {
