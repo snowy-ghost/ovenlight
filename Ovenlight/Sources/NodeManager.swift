@@ -369,6 +369,11 @@ final class MembershipNode: ObservableObject {
     /// Whether each host answered its last probe; nil until the first one. Hosts whose
     /// machine is offline aren't probed, so they are missing here.
     @Published private(set) var answers: [String: Bool]?
+    /// Each host's last word, from a look or a check, and when: kept apart from `answers`, so a
+    /// check's miss counts (`missedLately`) while `answers` is nil.
+    private var lastWord: [String: (missed: Bool, at: ContinuousClock.Instant)] = [:]
+    /// How long a miss stays fresh (`missedLately`).
+    nonisolated static let freshMiss: Duration = .seconds(90)
     /// A look came back with the node ready since it last started, whatever it found: one whose
     /// computers never answer (Tailscale, no connector yet) leaves `answers` nil and still counts.
     @Published private(set) var hasLooked = false
@@ -813,6 +818,7 @@ final class MembershipNode: ObservableObject {
             registeredWith = nil
             UserDefaults.standard.removeObject(forKey: onlineReportedKey)
             answers = nil
+            lastWord = [:]
             hasLooked = false
             discovered = []
             misses = [:]
@@ -1014,7 +1020,19 @@ final class MembershipNode: ObservableObject {
         // Only a working path, or no machine online at all, says anything about them.
         guard outcome.reachable || hosts.isEmpty else { return }
         let answers = Dictionary(uniqueKeysWithValues: hosts.map { ($0, outcome.answered[$0] ?? false) })
+        heard(answers)
         if answers != self.answers { self.answers = answers }
+    }
+
+    private func heard(_ answers: [String: Bool]) {
+        let at = now()
+        for (host, answered) in answers { lastWord[host] = (!answered, at) }
+    }
+
+    /// The host's last word, from a look or a check, was a miss under `freshMiss` ago.
+    func missedLately(_ host: String) -> Bool {
+        guard let last = lastWord[Discovery.normalizedHost(host)] else { return false }
+        return last.missed && now() - last.at < Self.freshMiss
     }
 
     /// Checks that this app's host answers through the node's current proxy. Any HTTP
@@ -1035,6 +1053,7 @@ final class MembershipNode: ObservableObject {
         // A probe cut short says nothing about the host.
         guard !Task.isCancelled else { return .unreachable }
         answers?[host] = reach != .unreachable
+        heard([host: reach != .unreachable])
         // Look again in a minute, as after any look that missed a host.
         if reach == .unreachable { lookSoon() }
         return reach
@@ -1082,6 +1101,8 @@ final class MembershipNode: ObservableObject {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
+        lastWord = [:]
+        heard(answers ?? [:])
         lastProbeMissed = false
         state = .ready
     }
