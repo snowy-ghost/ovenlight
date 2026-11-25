@@ -98,7 +98,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
@@ -572,7 +571,7 @@ private fun YourComputersScreen(state: SettingsState, onBack: () -> Unit, gone: 
 private fun AcknowledgementsScreen(notices: suspend () -> String?, onBack: () -> Unit) {
     // Read off the main thread: the text runs to thousands of lines.
     val paragraphs by produceState(emptyList<String>()) { value = Acknowledgements.paragraphs(notices()) }
-    val style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+    val style = MaterialTheme.typography.bodySmall
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val space = remember(style, density) { with(density) { (measurer.measure("0".repeat(10), style).size.width / 10f).toSp() } }
