@@ -250,7 +250,7 @@ struct AcknowledgementsView: View {
                     }
                 }
             }
-            .font(.caption.monospaced())
+            .font(.caption)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
