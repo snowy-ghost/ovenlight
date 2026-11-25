@@ -398,6 +398,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (`CopyLabel.liveAgain`).
     @Published private(set) var liveAgain = false
     private var liveAgainTask: Task<Void, Never>?
+    /// A copy's page just showed: for four seconds the handle spells out when the copy was
+    /// saved (`CopyLabel.spelledOut`), then shortens to its tag.
+    @Published private(set) var spellsOutCopy = false
+    private var spellOutTask: Task<Void, Never>?
+    /// The copy just opened and its first page hasn't shown yet.
+    private var spellOutDue = false
     /// The share sheet up, whichever page presented it, from presenting until it closes.
     private(set) static weak var sheet: ShareSheet?
     /// A sheet that never showed has had its one retry; the next trigger allows another,
@@ -635,7 +641,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     await giveUp()
                     return await retryQuietly(through: node)
                 }
-                let since = probingSince ?? .now
+                // Its computer missed a moment ago, at a look or a tap: its copy at once, which
+                // goes live as soon as the computer answers. An app with no copy probes as ever,
+                // and so does one carrying a share, which the copy would drop for good
+                // (`dropShare`) on what may be a lost first handshake.
+                if !hasLoadedOnce, probingSince == nil, pendingShare == nil, let node, node.missedLately(app.host),
+                   await keepWarm?.hasCopy == true, await showCopy(givingUp: .gaveUp) {
+                    return await retryQuietly(through: node)
+                }
+                let first = probingSince == nil, since = probingSince ?? .now
                 probingSince = since
                 let reach = if let node { await node.canReach(app) } else { await Self.canReachDirectly(app.startURL) ? Reach.reached : .unreachable }
                 switch reach {
@@ -655,6 +669,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     break
                 }
                 if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUpForCopy() }
+                // Its first probe missed: its copy, when it has one. Without one, carrying a share,
+                // after a live load failed (which counts to `maxFailedLoads` this way), or if it
+                // fails to open, the probes go on to `reachTimeout`. Over a page already loaded
+                // too, unlike the checks above: a Reload loses the page either way.
+                if first, pendingShare == nil, failedLoads == 0, !Task.isCancelled, let node, await keepWarm?.hasCopy == true,
+                   await showCopy(givingUp: .gaveUp) {
+                    return await retryQuietly(through: node)
+                }
                 try? await Task.sleep(for: .seconds(1))
             } else {
                 advance(.nodeNotReady)
@@ -662,7 +684,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // Sign-in and node failures have their own screens and wait for the owner. A node
                 // still connecting, or failed, shows the app's copy after a moment.
                 guard let node else { return }
-                if nodeIsConnectingOrFailed, Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
+                // A node retrying is up, waiting only for a computer to answer: one the network
+                // lists offline is asleep, and gets the ready branch's answer at once.
+                if node.state.isRetrying, !hasLoadedOnce, node.isListedOffline(app.host) {
+                    await giveUp()
+                    return await retryQuietly(through: node)
+                }
+                // A node that failed, short of stuck, won't come back by itself: no wait for it.
+                if nodeIsConnectingOrFailed, node.state.isOff || Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
                     return await retryQuietly(through: node)
                 }
                 let deadline = AppLoadGate.nodeDeadline(busySince: &busySince, state: node.state, now: .now)
@@ -761,7 +790,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A copy another call opened meanwhile, such as a tapped link's, stays, and that call
         // looks for the computer.
         guard copyMade == nil else { return }
-        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
+        logGivingUp(event)
         if copy, await showCopy() { return }
         guard !Task.isCancelled else { return }
         // The mailbox may have a copy its computer left there.
@@ -773,6 +802,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             gate = .ready
             alertCantReach(event == .nodeGaveUp ? ConnectionCopy.notConnected : nil)
         }
+    }
+
+    /// The gate's line in the log as it gives up, which tells its opening from a pooled page's.
+    private func logGivingUp(_ event: AppLoadGate.Event) {
+        Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): \(event == .gaveUp ? "unreachable" : "not connected", privacy: .public)")
+    }
+
+    /// The gate gives way to the copy early, logged as `giveUp` logs it.
+    private func showCopy(givingUp event: AppLoadGate.Event) async -> Bool {
+        logGivingUp(event)
+        return await showCopy()
     }
 
     /// Gives up, and while the copy stands in, keeps looking for the computer.
@@ -1066,6 +1106,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         failedLoads = 0
         appDownLoads = 0
         copyLooksForLive = lookingForLive
+        spellOutDue = true
         advance(.showCopy)
         // A link the copy opens for, else a notification's page.
         let landing = landing ?? firstPage
@@ -1121,6 +1162,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyMade = nil
         lookingForLive = false
         copyLanding = nil
+        spellOutDue = false
+        spellOutTask?.cancel()
+        spellsOutCopy = false
         return true
     }
 
@@ -1341,6 +1385,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
+    /// The copy's first page shows: on screen, the handle says the label in full for four seconds.
+    private func spellOutCopy() {
+        spellOutDue = false
+        guard webView?.window != nil, OverlayPresenter.pageWindow != nil else { return }
+        spellsOutCopy = true
+        spellOutTask?.cancel()
+        spellOutTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(4))) != nil else { return }
+            self?.spellsOutCopy = false
+        }
+    }
+
     /// The look stops as the page leaves the screen or Ovenlight goes away (see
     /// `CallWatch.paused`).
     private func pauseCalls() {
@@ -1355,13 +1411,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// A live page back on screen whose computer no longer answers gives way to its copy,
     /// when there is one: the page could only fail to change anything. The page stays on
-    /// screen meanwhile, so this gives up more slowly than the load gate: the node gets 30
-    /// seconds to connect, or the phone to come online, and the computer 10 seconds of
-    /// probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page the person has touched since it came back,
-    /// or is typing in, stays: they're using it. The check ends as the page leaves the screen,
-    /// under the lock screen and the app switcher too, where its copy would replace a page the
-    /// person hasn't seen. The page's next return checks anew.
+    /// screen meanwhile, so the node gets 30 seconds to connect, or the phone to come online.
+    /// The computer gets one probe when it missed a moment ago (`missedLately`), else 5 seconds
+    /// of probes, from a second in, as Ovenlight checks that the node outlived the time away
+    /// (see `NodeManager.didBecomeActive`). A page carrying a share gets the gate's 10 seconds
+    /// whatever is known, since the copy would drop the share for good (`dropShare`). A page
+    /// the person has touched since it came back, or is typing in, stays: they're using it.
+    /// The check ends as the page leaves the screen, under the lock screen and the app
+    /// switcher too, where its copy would replace a page the person hasn't seen. The page's
+    /// next return checks anew.
     private func checkStillLive() {
         guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
@@ -1370,6 +1428,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard await self?.keepWarm?.hasCopy == true else { return }
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
+            var knownAway = false
             checking: while true {
                 guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
                       isOnScreen else { return }
@@ -1378,9 +1437,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     return
                 case .probe:
                     let since = probingSince ?? .now
+                    // Read before the probe, whose own miss would count.
+                    if probingSince == nil { knownAway = node.missedLately(app.host) }
                     probingSince = since
                     if await node.canReach(app) != .unreachable { return }
-                    if ContinuousClock.now - since >= .seconds(AppLoadGate.reachTimeout) { break checking }
+                    // A share on its way waits as long as the gate would for it.
+                    let carriesShare = pendingShare != nil
+                    let limit = carriesShare ? AppLoadGate.reachTimeout : AppLoadGate.liveReachTimeout
+                    if (knownAway && !carriesShare) || ContinuousClock.now - since >= .seconds(limit) { break checking }
                 case .wait:
                     probingSince = nil
                     if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
@@ -1710,8 +1774,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 start(.page(page), own: false)
             }
             keepWarm?.refreshIfDue()
-        } else if copyLanding == nil {
-            copyLanding = webView.url
+        } else {
+            if copyLanding == nil { copyLanding = webView.url }
+            if spellOutDue { spellOutCopy() }
         }
         let unloads = unloads
         Self.readCover(of: webView) { [weak self] cover in

@@ -99,9 +99,14 @@ enum Discovery {
     /// laptop or TV without a connector misses through its sooner looks, and then no more.
     static func watchedHosts(_ hosts: [String], in status: TailnetStatus?, found: Set<String>, apps: [WebApp],
                              misses: [String: Int]) -> Set<String> {
-        let tagged = taggedHosts(in: status)
-        let found = found.union(apps.filter { $0.discovered && !$0.isShared }.map { normalizedHost($0.host) })
-        return Set(hosts).filter { tagged.contains($0) || found.contains($0) || misses[$0] ?? 0 <= soonerLooks }
+        let serving = appHosts(in: status, found: found, apps: apps)
+        return Set(hosts).filter { serving.contains($0) || misses[$0] ?? 0 <= soonerLooks }
+    }
+
+    /// The owner's hosts known to serve a connector's apps: tagged app nodes, and hosts of apps
+    /// found, by the last look or the owner's own discovery (see `watchedHosts`).
+    static func appHosts(in status: TailnetStatus?, found: Set<String>, apps: [WebApp]) -> Set<String> {
+        taggedHosts(in: status).union(found).union(apps.filter { $0.discovered && !$0.isShared }.map { normalizedHost($0.host) })
     }
 
     /// The owner's online machines that could run a connector. Phones and tablets can't,
