@@ -7,7 +7,6 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
@@ -374,9 +373,9 @@ class MembershipNode(
     /**
      * Each host's last word, from a look or an app's check ([canReach]), and when it came, for
      * [missedLately]. A check before the first look counts here, though [answers] stays null.
-     * Looks and checks run on different threads.
+     * Read and written on [scope]'s dispatcher, as the node's other state.
      */
-    private val heard = ConcurrentHashMap<String, Heard>()
+    private val heard = mutableMapOf<String, Heard>()
 
     private class Heard(val at: Long, val answered: Boolean)
 
