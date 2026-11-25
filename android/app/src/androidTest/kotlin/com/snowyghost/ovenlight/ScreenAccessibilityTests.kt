@@ -164,7 +164,7 @@ class ScreenAccessibilityTests {
 
     @Test
     fun testTheLockDelayDialog() = check(open = { composeRule.onNodeWithText("Require screen lock").performClick() }) {
-        SettingsScreen(SettingsState(version = "1.0.0 (12)"), onClose = {})
+        SettingsScreen(SettingsState(version = "1.0.0", build = 12), onClose = {})
     }
 
     @Composable
@@ -186,7 +186,7 @@ class ScreenAccessibilityTests {
     @Test
     fun testSettingsForAGuest() = check {
         SettingsScreen(
-            SettingsState(shared = listOf(sharedOwner("m1", "Riley", "House Guide", "Pantry")), version = "1.0.0 (12)"),
+            SettingsState(shared = listOf(sharedOwner("m1", "Riley", "House Guide", "Pantry")), version = "1.0.0", build = 12),
             onClose = {},
         )
     }
@@ -206,7 +206,7 @@ class ScreenAccessibilityTests {
     fun testSettingsForAConnectedOwnerWithNoScreenLock() = check {
         SettingsScreen(
             SettingsState(
-                noScreenLock = true, version = "1.0.0 (12)",
+                noScreenLock = true, version = "1.0.0", build = 12,
                 owner = OwnerSettings(NodeState.Ready, TailnetStatus.User("dimitri@example.com", "Dimitri"), "example.com", deviceName = "pixel-9"),
             ),
             onClose = {},
@@ -356,7 +356,7 @@ class ScreenAccessibilityTests {
 
     @Test
     fun testAcknowledgements() = check(open = { composeRule.onNodeWithText("Acknowledgements").performScrollTo().performClick() }) {
-        SettingsScreen(SettingsState(version = "1.0.0 (12)"), onClose = {})
+        SettingsScreen(SettingsState(version = "1.0.0", build = 12), onClose = {})
     }
 
     @Test
