@@ -4573,6 +4573,35 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.gate, .ready, "the app didn't open once the computer answered")
     }
 
+    /// The same, for an open carrying a share: it keeps the waits it had before, so right after
+    /// the open the share still waits, with neither the copy nor Can't Reach.
+    func testARetryingNodeKeepsAWaitingShareForAComputerListedOffline() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        let membership = try XCTUnwrap(app.membershipID)
+        UserDefaults.standard.set(true, forKey: "onlineReported.\(membership)")
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(membership)") }
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(looked: Discovery.Outcome(answered: [appHost: false]), probed: [appHost])
+        XCTAssertTrue(node.state.isRetrying)
+        node.pretend(status: try XCTUnwrap(TailnetStatus.decode(Data(
+            #"{"BackendState":"Running","Self":{"Online":true},"Peer":{"p0":{"DNSName":"\#(appHost).","Online":false}}}"#.utf8))))
+        XCTAssertTrue(node.isListedOffline(appHost))
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        let share = try XCTUnwrap(URL(string: "https://\(appHost)/share?text=Soup"))
+        coordinator.share(URLRequest(url: share))
+        coordinator.openGate()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(coordinator.pendingShare?.url, share, "the share went at once")
+        XCTAssertNil(coordinator.copyMade)
+        XCTAssertNotEqual(coordinator.gate, .unreachable)
+    }
+
     /// A node that failed, short of stuck, won't come back by itself: the app's copy shows at
     /// once, rather than after `nodeWait`, and goes live once the node is back.
     func testAFailedNodeShowsTheCopyAtOnce() async throws {

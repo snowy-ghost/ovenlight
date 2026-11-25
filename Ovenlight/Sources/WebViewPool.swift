@@ -685,8 +685,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 // still connecting, or failed, shows the app's copy after a moment.
                 guard let node else { return }
                 // A node retrying is up, waiting only for a computer to answer: one the network
-                // lists offline is asleep, and gets the ready branch's answer at once.
-                if node.state.isRetrying, !hasLoadedOnce, node.isListedOffline(app.host) {
+                // lists offline is asleep, and gets the ready branch's answer at once. An open
+                // carrying a share keeps the waits below, which `giveUp` would cut short.
+                if node.state.isRetrying, !hasLoadedOnce, pendingShare == nil, node.isListedOffline(app.host) {
                     await giveUp()
                     return await retryQuietly(through: node)
                 }
