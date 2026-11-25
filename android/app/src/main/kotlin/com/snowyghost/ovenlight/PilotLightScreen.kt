@@ -446,7 +446,7 @@ private fun SleepAlerts(state: PilotLightScreenState, alertHost: MutableState<St
                 SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }) {
                     row { shape ->
                         SettingsRow(
-                            shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows), icon = R.drawable.ic_notifications,
+                            shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows, reachable = host !in state.away), icon = R.drawable.ic_notifications,
                             onClick = { sheetFor = host },
                         )
                     }

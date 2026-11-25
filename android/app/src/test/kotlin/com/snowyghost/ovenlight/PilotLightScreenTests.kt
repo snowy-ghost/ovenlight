@@ -679,6 +679,36 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.ALERT_ON)
     }
 
+    /** [text] on one line, as the smallest phone draws it at the default text size. */
+    private fun assertOneLine(text: String) {
+        val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        composeRule.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertEquals(text, 1, layouts.single().lineCount)
+    }
+
+    /**
+     * A computer that didn't answer at the last look can't be reached, ahead of whether it's
+     * watched or quiet, since what it shows is from before. Off stays Off.
+     */
+    @Test
+    @Config(qualifiers = "w360dp-h800dp")
+    fun testTheAlertRowSaysWhenItsComputerCantBeReached() {
+        var state by mutableStateOf(PilotLightScreenState(active = true, computers = alerting(SleepAlert(on = true)), away = setOf(mac)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.ALERT_CANT_BE_REACHED) }
+        assertOneLine(PilotLightCopy.ALERT_CANT_BE_REACHED)
+        assertLacks(PilotLightCopy.ALERT_ON)
+        state = state.copy(computers = alerting(SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = null))
+        assertShows(PilotLightCopy.ALERT_CANT_BE_REACHED)
+        assertLacks(PilotLightCopy.ALERT_NOT_WATCHED, "Quiet 11 PM to 7 AM")
+        state = state.copy(computers = alerting(SleepAlert(on = false)))
+        assertShows(PilotLightCopy.ALERT_OFF)
+        assertLacks(PilotLightCopy.ALERT_CANT_BE_REACHED)
+        state = state.copy(computers = alerting(SleepAlert(on = true)), away = emptySet())
+        assertShows(PilotLightCopy.ALERT_ON)
+        assertLacks(PilotLightCopy.ALERT_CANT_BE_REACHED)
+    }
+
     private fun decoded(json: String, apps: List<String> = listOf("Chores")) =
         PilotLightScreenState(active = true, computers = mapOf(mac to PilotLightComputer.Status(PilotLightStatus.decode(json.toByteArray()))), appsOn = { apps }, phoneOffset = -300)
 
