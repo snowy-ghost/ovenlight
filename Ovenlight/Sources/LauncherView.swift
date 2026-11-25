@@ -1156,6 +1156,9 @@ struct SettingsView: View {
                     }
                 } header: {
                     FormHeader { Text("Support") }
+                } footer: {
+                    // The address, for a phone whose Contact Us opens no mail app.
+                    FormFooter { Text(verbatim: "Or email \(AppLinks.supportEmail).").textSelection(.enabled) }
                 }
                 .tint(.primary)
                 .ovenlightRows()

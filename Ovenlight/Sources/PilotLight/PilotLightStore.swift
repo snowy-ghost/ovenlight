@@ -1046,7 +1046,7 @@ struct PilotLightView: View {
                     .padding(.top, 12)
                 // Set not to renew: the one way to hear why, with no accounts.
                 if !store.willAutoRenew {
-                    Button(PilotLightCopy.tellUs) { mail = MailDraft(subject: "Pilot Light", body: MailDraft.contactUs().body) }
+                    Button(PilotLightCopy.tellUs) { mail = .leaving(.contactUs()) }
                         .buttonStyle(.bordered)
                         .buttonBorderShape(.capsule)
                         .padding(.top, 8)
