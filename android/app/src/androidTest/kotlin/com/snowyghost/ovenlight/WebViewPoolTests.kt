@@ -1835,6 +1835,23 @@ class WebViewPoolTests {
         waitFor("the live page", millis = 30_000) { onMain { page.hasLoadedOnce.value } }
     }
 
+    /** A node that failed to start, and isn't stuck: the app's copy shows at once, without the node's wait. */
+    @Test
+    fun testAFailedNodeShowsTheCopyAtOnce() {
+        val app = recipes()
+        onMain {
+            clients.startError = "tsnet: listen failed"
+            clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""")
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node failed") { onMain { nodes.owner.state.value.let { it is NodeState.Failed && !it.isStuck } } }
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        waitFor("the copy", millis = 4_000) { onMain { page.copyMade.value != null } }
+        assertTrue("before the node's wait", SystemClock.elapsedRealtime() - opened < KeepWarm.nodeWait.inWholeMilliseconds)
+    }
+
     /**
      * A live page back on screen checks that its computer is still there, and Ovenlight leaving
      * ends the check, which would count the time away: the return starts a new one.

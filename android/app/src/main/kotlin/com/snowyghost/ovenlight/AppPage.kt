@@ -651,7 +651,8 @@ class AppPage(
                 advance(AppLoadGate.Event.NodeNotReady)
                 probingSince = null
                 // Sign-in and node failures have their own screens and wait for the owner. A node
-                // still connecting, or failed, shows the app's copy after a moment.
+                // still connecting shows the app's copy after a moment, and one that failed (not
+                // stuck, which may yet end) at once.
                 val connectingOrFailed = state is NodeState.Failed || state.isBusy
                 // A node retrying is up, and its computer listed offline won't answer the retries:
                 // its copy or Can't Reach at once, as with a ready node, and the app opens as soon
@@ -661,7 +662,11 @@ class AppPage(
                     return retryQuietly()
                 }
                 val sinceOpened = opened.elapsedNow()
-                if (connectingOrFailed && sinceOpened >= KeepWarm.nodeWait && showCopy()) return retryQuietly()
+                val failed = state is NodeState.Failed && !state.isStuck
+                if (connectingOrFailed && (failed || sinceOpened >= KeepWarm.nodeWait) && showCopy()) {
+                    OvenlightLog.i("${app.host}: unreachable")
+                    return retryQuietly()
+                }
                 val left = deadline.left(state)
                 if (!left.isPositive()) return giveUpForCopy(neverConnected = AppLoadGate.neverConnected(state))
                 // Until the node, its tailnet or the phone's network changes, a busy node's time
