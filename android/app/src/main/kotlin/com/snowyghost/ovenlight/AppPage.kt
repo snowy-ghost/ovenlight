@@ -672,8 +672,9 @@ class AppPage(
                 }
                 val sinceOpened = opened.elapsedNow()
                 val failed = state is NodeState.Failed && !state.isStuck
-                // Unlogged, as it repeats at every change of the node's state.
-                if (connectingOrFailed && (failed || sinceOpened >= KeepWarm.nodeWait) && showCopy()) return retryQuietly()
+                // A failed node's copy waits the moment too while it would drop a share. Unlogged,
+                // as it repeats at every change of the node's state.
+                if (connectingOrFailed && (failed && pendingShare == null || sinceOpened >= KeepWarm.nodeWait) && showCopy()) return retryQuietly()
                 val left = deadline.left(state)
                 if (!left.isPositive()) return giveUpForCopy(neverConnected = AppLoadGate.neverConnected(state))
                 // Until the node, its tailnet or the phone's network changes, a busy node's time

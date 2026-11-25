@@ -1942,6 +1942,35 @@ class WebViewPoolTests {
     }
 
     /**
+     * A node that failed to start, and isn't stuck, and an open carrying a share with a copy on
+     * hand: the share keeps waiting, and the copy shows only after the node's wait, as before.
+     */
+    @Test
+    fun testAFailedNodeKeepsAWaitingShareForItsMoment() {
+        val app = recipes()
+        onMain {
+            clients.startError = "tsnet: listen failed"
+            clients.status[Membership.ownerID] = status("Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""")
+            nodes.rememberOwnerSuffix("tailabc123.ts.net")
+            nodes.enableOwner()
+        }
+        waitFor("the node failed") { onMain { nodes.owner.state.value.let { it is NodeState.Failed && !it.isStuck } } }
+        assertTrue("a copy on hand", onMain { KeepWarm.isAvailable(app) && CopyStore.shared.stamp(app.dataStoreID) != null })
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain {
+            pool.page(app).apply {
+                testAnswers = { live() }
+                share(shareTo(app))
+            }
+        }
+        Thread.sleep(1_500)
+        assertNotNull("the share still waiting", onMain { page.pendingShare })
+        assertNull("no copy yet", onMain { page.copyMade.value })
+        waitFor("the copy", millis = 10_000) { onMain { page.copyMade.value != null } }
+        assertTrue("after the node's wait", SystemClock.elapsedRealtime() - opened >= KeepWarm.nodeWait.inWholeMilliseconds - 250)
+    }
+
+    /**
      * A live page back on screen checks that its computer is still there, and Ovenlight leaving
      * ends the check, which would count the time away: the return starts a new one.
      */
