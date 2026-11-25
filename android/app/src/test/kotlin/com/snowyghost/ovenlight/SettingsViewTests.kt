@@ -729,7 +729,7 @@ class SettingsViewTests {
             inDialog("No email app").assertIsDisplayed()
             inDialog("Write to team@snowyghost.com.").assertIsDisplayed()
             inDialog("Copy address").assertIsDisplayed()
-            inDialog("Copy report").assertIsDisplayed()
+            inDialog("Copy message").assertIsDisplayed()
             composeRule.checkAccessibility()
             inDialog("OK").performClick()
             composeRule.onNode(isDialog()).assertDoesNotExist()
