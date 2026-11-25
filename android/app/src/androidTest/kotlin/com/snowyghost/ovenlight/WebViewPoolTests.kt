@@ -1582,7 +1582,7 @@ class WebViewPoolTests {
         then: AppPage.() -> Unit = {},
         answers: AppPage.(WebResourceRequest) -> WebResourceResponse?,
     ): AppPage = onMain {
-        connect(app, online, reachable, appIsUp)
+        connectHere(app, online, reachable, appIsUp)
         pool.page(app).apply {
             testAnswers = { answers(this, it) }
             then()
@@ -1590,7 +1590,11 @@ class WebViewPoolTests {
     }
 
     /** The owner's node, as [open] has it, before any page opens. */
-    private fun connect(app: WebApp, online: Boolean = true, reachable: () -> Boolean = { true }, appIsUp: () -> Boolean = { true }) = onMain {
+    private fun connect(app: WebApp, online: Boolean = true, reachable: () -> Boolean = { true }, appIsUp: () -> Boolean = { true }) =
+        onMain { connectHere(app, online, reachable, appIsUp) }
+
+    /** [connect], on the main thread already. */
+    private fun connectHere(app: WebApp, online: Boolean, reachable: () -> Boolean, appIsUp: () -> Boolean) {
         clients.status[Membership.ownerID] = status(
             "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
             peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":$online,"UserID":1}""",
