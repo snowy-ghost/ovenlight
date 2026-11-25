@@ -641,7 +641,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                    await keepWarm?.hasCopy == true, await showCopy() {
                     return await retryQuietly(through: node)
                 }
-                let since = probingSince ?? .now
+                let first = probingSince == nil, since = probingSince ?? .now
                 probingSince = since
                 let reach = if let node { await node.canReach(app) } else { await Self.canReachDirectly(app.startURL) ? Reach.reached : .unreachable }
                 switch reach {
@@ -661,6 +661,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     break
                 }
                 if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUpForCopy() }
+                // Its first probe missed: its copy, when it has one. Without one, or if it fails
+                // to open, the probes go on to `reachTimeout`.
+                if first, !Task.isCancelled, let node, await keepWarm?.hasCopy == true, await showCopy() {
+                    return await retryQuietly(through: node)
+                }
                 try? await Task.sleep(for: .seconds(1))
             } else {
                 advance(.nodeNotReady)

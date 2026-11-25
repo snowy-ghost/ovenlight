@@ -4592,6 +4592,38 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(probes, 1, "it opened the copy without a probe")
     }
 
+    /// Nothing known of the computer: the copy opens once the first probe misses, rather than
+    /// after `reachTimeout` of them.
+    func testACopyOpensAfterTheFirstMissedProbe() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        computerAway(node)
+        let (_, probes, took) = try await openToItsCopy(app, through: node, within: .seconds(5))
+        XCTAssertEqual(probes, 1)
+        XCTAssertLessThan(took, .seconds(AppLoadGate.reachTimeout / 2))
+    }
+
+    /// An app with no copy, whose computer just missed, probes to `reachTimeout` as it always
+    /// has before Can't Reach.
+    func testAnAppWithoutACopyKeepsProbingToItsLimit() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        computerAway(node, answering: [appHost: false])
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        let before = RefusedProtocol.refused, start = ContinuousClock.now
+        coordinator.openGate()
+        for _ in 0..<200 where coordinator.gate != .unreachable { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(coordinator.gate, .unreachable)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(AppLoadGate.reachTimeout))
+        XCTAssertGreaterThanOrEqual(RefusedProtocol.refused - before, Int(AppLoadGate.reachTimeout) / 2, "it stopped probing early")
+        XCTAssertNil(coordinator.copyMade)
+    }
+
     /// Ends the page's renderer, as iOS does, with the page open or its copy.
     private func end(_ coordinator: WebCoordinator, in webView: WKWebView) {
         if coordinator.gate != .copy { coordinator.pretend(gate: .ready) }
