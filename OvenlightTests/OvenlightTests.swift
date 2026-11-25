@@ -3898,6 +3898,32 @@ private final class SizedProtocol: URLProtocol {
     override func stopLoading() {}
 }
 
+/// Answers each request after a moment, refusing it while `refuses`, as a check still under
+/// way when its node stops.
+private final class HeldProtocol: URLProtocol {
+    static var refuses = true
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let refused = Self.refuses
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { [self] in
+            guard let url = request.url else { return }
+            if refused {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+                return
+            }
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                                cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data("{}".utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
 /// Serves every host a connector's manifest (with no icon) at once, except `host`, which fails
 /// after `delay`.
 private final class SlowHostProtocol: URLProtocol {
@@ -5932,6 +5958,28 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertEqual(node.answers, [mac: false, pi: true])
         XCTAssertFalse(node.isOffline(added, online: true), "another computer's answer dimmed an app added by address")
         XCTAssertFalse(node.isOffline(chores, online: true))
+    }
+
+    /// A check under way as its node stops writes nothing for the next node, neither the host's
+    /// answer nor a miss, and its caller still hears what it found.
+    @MainActor
+    func testACheckThatOutlivesItsNodeWritesNothing() async {
+        let node = MembershipNode(id: Membership.ownerID) { nil }
+        let mac = "mac.tail0000.ts.net"
+        let app = WebApp(name: "Chores", startURL: URL(string: "https://\(mac)/")!, discovered: true)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldProtocol.self]
+        for refused in [true, false] {
+            HeldProtocol.refuses = refused
+            node.pretend(readyWith: URLSession(configuration: configuration), answering: [mac: true])
+            let check = Task { await node.canReach(app) }
+            try? await Task.sleep(for: .milliseconds(100))
+            node.pretend(.stop)
+            let reach = await check.value
+            XCTAssertEqual(reach, refused ? .unreachable : .reached, "not the check's own answer")
+            XCTAssertEqual(node.answers, [mac: true], "the check wrote its answer for the next node")
+            XCTAssertFalse(node.missedLately(mac), "the check stamped a miss for the next node")
+        }
     }
 
     /// The first app's haptic and announcement: the owner's first app arriving, and nothing else.
