@@ -4088,6 +4088,39 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(served.contains { !$0.get && $0.host == host }, "\(served)")
     }
 
+    /// Restore's spinner ends with the store's read: a hand-off owed to a computer goes on
+    /// after, as after a purchase, however long that computer takes.
+    @MainActor
+    func testRestoreDoesNotWaitForHandOffs() async throws {
+        let store = PilotLightStore.shared
+        let covering = "covering.tailabc123.ts.net", owed = "owed.tailabc123.ts.net"
+        try computersOnline([covering, owed])
+        func status(_ json: [String: Any]) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: json)))
+        }
+        // One computer's purchase covers, and the other, handed some other one, is owed it.
+        store.took([covering: try status(["active": true, "apps": [], "proof": "play:token"]), owed: try status(["active": false, "apps": []])],
+                   proof: "play:other", asked: store.alertAnswers)
+        XCTAssertEqual(store.coverage, .elsewhere)
+        ComputersProtocol.set(owed, .notCovered)
+        ComputersProtocol.set(owed, slow: true)
+
+        let began = ContinuousClock.now
+        let found = await store.restore(sync: {})
+        XCTAssertEqual(found, PilotLightCopy.noneToRestore)
+        XCTAssertFalse(store.restoring)
+        XCTAssertLessThan(began.duration(to: .now), .seconds(20), "not held for the hand-off's 30 s")
+        try await until { ComputersProtocol.progress().holding > 0 }
+        ComputersProtocol.set(owed, slow: false)
+        var served: [ComputersProtocol.Served] = []
+        try await until {
+            while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
+            served += ComputersProtocol.take()
+            return served.contains { !$0.get && $0.host == owed }
+        }
+        XCTAssertTrue(served.contains { !$0.get && $0.host == owed }, "the hand-off still goes: \(served)")
+    }
+
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))

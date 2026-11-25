@@ -328,7 +328,9 @@ final class PilotLightStore: ObservableObject {
         } catch {
             problem = error.localizedDescription
         }
-        await refresh()
+        await refresh(handingOff: false)
+        // As after a purchase: what was found shows at once, and the computers hear after.
+        Task { await handOn() }
         return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
