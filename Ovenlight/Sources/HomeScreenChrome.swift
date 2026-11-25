@@ -152,7 +152,7 @@ struct TailnetStatusPill: View {
         // With no network the phone is what can't reach anything, whatever the node last said:
         // a node that still reads ready, a failure Try Again can't fix, or a guest's apps.
         if offline && !state.isStuck {
-            status(ConnectionCopy.offlineStatus, busy: false)
+            status(ConnectionCopy.offlineStatus, busy: false, symbol: "wifi.slash")
         } else {
             switch state {
             case .starting, .connecting, .retrying:
@@ -163,9 +163,11 @@ struct TailnetStatusPill: View {
         }
     }
 
-    private func status(_ text: String, busy: Bool) -> some View {
+    private func status(_ text: String, busy: Bool, symbol: String? = nil) -> some View {
         HStack(spacing: 7) {
             if busy { ProgressView().controlSize(.small) }
+            // The word says it: VoiceOver reads only that.
+            if let symbol { Image(systemName: symbol).font(.footnote.weight(.medium)).accessibilityHidden(true) }
             Text(text)
                 .font(.footnote.weight(.medium))
                 .lineLimit(1)
