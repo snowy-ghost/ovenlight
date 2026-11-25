@@ -4144,6 +4144,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         store.took([host: .status(without)], proof: "play:other", asked: store.alertAnswers)
         ComputersProtocol.set(host, .notCovered)
         ComputersProtocol.set(host, slow: true)
+        XCTAssertFalse(store.isActive)
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
         // A purchase through the session shows in StoreKit's reads a moment after it returns.
         for _ in 0..<300 where store.transaction == nil {
@@ -4156,17 +4157,21 @@ final class PilotLightStoreKitTests: XCTestCase {
         let failure = await store.purchased(.success(.success(.verified(transaction))), apps: [])
         XCTAssertNil(failure)
         XCTAssertLessThan(began.duration(to: .now), .seconds(20), "not held for the hand-off's 30 s")
-        XCTAssertTrue(store.isActive)
-        // The hand-off still goes, and lands when the computer answers.
+        // The hand-off still goes, and lands when the computer answers. The read after it ends
+        // the purchase's requests, so none lands after the test.
         try await until { ComputersProtocol.progress().holding > 0 }
         ComputersProtocol.set(host, slow: false)
         var served: [ComputersProtocol.Served] = []
+        func readAfterHandOff() -> Bool {
+            guard let put = served.firstIndex(where: { !$0.get && $0.host == host }) else { return false }
+            return served[(put + 1)...].contains { $0.get && $0.host == host }
+        }
         try await until {
             while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
             served += ComputersProtocol.take()
-            return served.contains { !$0.get && $0.host == host }
+            return readAfterHandOff()
         }
-        XCTAssertTrue(served.contains { !$0.get && $0.host == host }, "\(served)")
+        XCTAssertTrue(readAfterHandOff(), "\(served)")
     }
 
     /// Restore's spinner ends with the store's read: a hand-off owed to a computer goes on
