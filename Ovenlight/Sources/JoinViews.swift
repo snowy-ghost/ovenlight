@@ -773,10 +773,10 @@ struct LauncherWelcome: View {
     }
 }
 
-/// Places its one view with the space left over split 1.4 to 1 above and below, at least 24
-/// each: the welcome's block sits a little below the middle, in the light's cone and in reach.
+/// Places its one view with the space left over split 1.08 to 1 above and below, at least 24
+/// each: the welcome's block sits just below the middle, in the light's cone and in reach.
 struct RatioPlacement: Layout {
-    var above: CGFloat = 1.4
+    var above: CGFloat = 1.08
     var below: CGFloat = 1
     var minimum: CGFloat = 24
 
