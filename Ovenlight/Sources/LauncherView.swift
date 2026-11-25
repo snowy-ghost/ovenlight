@@ -1050,6 +1050,8 @@ struct SettingsView: View {
     @State private var confirming = false
     @State private var mail: MailDraft?
     @State private var showingPrivacyPolicy = false
+    /// Five taps on Version show the build, until Settings closes.
+    @State private var versionTaps = 0
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -1158,7 +1160,9 @@ struct SettingsView: View {
                 .tint(.primary)
                 .ovenlightRows()
                 Section {
-                    LabeledContent("Version", value: Bundle.main.versionString)
+                    LabeledContent("Version", value: Bundle.versionString(Bundle.main.infoDictionary ?? [:], build: versionTaps >= 5))
+                        .contentShape(Rectangle())
+                        .onTapGesture { versionTaps += 1 }
                 }
                 .ovenlightRows()
             }
@@ -1306,9 +1310,12 @@ struct YourComputersView: View {
 }
 
 extension Bundle {
-    var versionString: String {
-        let version = object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let build = object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(version) (\(build))"
+    /// The version and its build, as the support mails carry them.
+    var versionString: String { Self.versionString(infoDictionary ?? [:], build: true) }
+
+    /// The version, and its build when `build`: Settings' Version row leaves it out until asked.
+    static func versionString(_ info: [String: Any], build: Bool) -> String {
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        return build ? "\(version) (\(info["CFBundleVersion"] as? String ?? "?"))" : version
     }
 }
