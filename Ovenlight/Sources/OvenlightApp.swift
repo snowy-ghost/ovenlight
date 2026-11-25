@@ -750,7 +750,7 @@ struct RootView: View {
 final class LauncherRefresh {
     static let shared = LauncherRefresh()
     /// A pull's spinner stays no longer than this, though the look goes on.
-    nonisolated static let pullLimit: Duration = .seconds(10)
+    nonisolated static let pullLimit: Duration = .seconds(5)
     private var running: Task<Void, Never>?
     /// Looks started, for tests.
     private(set) var started = 0

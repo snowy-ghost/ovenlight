@@ -5970,6 +5970,6 @@ final class LauncherRefreshTests: XCTestCase {
         let clock = ContinuousClock(), began = clock.now
         await refresh.pull(limit: .milliseconds(200)) { try? await Task.sleep(for: .seconds(5)) }
         XCTAssertLessThan(clock.now - began, .seconds(2))
-        XCTAssertEqual(LauncherRefresh.pullLimit, .seconds(10))
+        XCTAssertEqual(LauncherRefresh.pullLimit, .seconds(5))
     }
 }
