@@ -184,7 +184,7 @@ data class SettingsState(
     /** Pilot Light covers the owner, which its row says, with Android's notifications off for Ovenlight if they are. */
     val pilotLightOn: Boolean = false,
     val notificationsOff: Boolean = false,
-    /** This account's subscription is paused or on hold, which its row says ahead of the rest. */
+    /** This account's subscription is paused or on hold, which its row says when nothing else covers the owner. */
     val pilotLightOnHold: Boolean = false,
     /** The Pilot Light page, which Back returns from. */
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
@@ -511,8 +511,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             SettingsRow(
                 shape, stringResource(R.string.settings_pilot_light), icon = R.drawable.ic_local_fire_department,
                 supporting = when {
-                    state.pilotLightOnHold -> stringResource(R.string.settings_pilot_light_on_hold)
-                    !state.pilotLightOn -> null
+                    !state.pilotLightOn -> if (state.pilotLightOnHold) stringResource(R.string.settings_pilot_light_on_hold) else null
                     state.notificationsOff -> stringResource(R.string.settings_pilot_light_notifications_off)
                     else -> stringResource(R.string.settings_pilot_light_on)
                 },

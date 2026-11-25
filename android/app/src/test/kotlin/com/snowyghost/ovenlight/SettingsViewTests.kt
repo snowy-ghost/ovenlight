@@ -677,15 +677,19 @@ class SettingsViewTests {
         inEveryLook { assertShows("Pilot Light", "Notifications off") }
         assertOneLine("Notifications off")
         assertLacks("On")
+        // Another purchase covers an owner whose own is on hold, so the row says what the page does.
         state = state.copy(pilotLightOnHold = true)
-        assertShows("Paused or on hold")
-        assertOneLine("Paused or on hold")
-        assertLacks("Notifications off")
+        assertShows("Notifications off")
+        assertLacks("Paused or on hold")
+        state = state.copy(notificationsOff = false)
+        assertShows("On")
         state = state.copy(pilotLightOn = false)
         assertShows("Paused or on hold")
+        assertOneLine("Paused or on hold")
+        assertLacks("On")
         state = state.copy(pilotLightOnHold = false)
         assertLacks("Paused or on hold", "Notifications off", "On")
-        state = state.copy(pilotLightOn = true, notificationsOff = false)
+        state = state.copy(pilotLightOn = true)
         assertShows("On")
     }
 
