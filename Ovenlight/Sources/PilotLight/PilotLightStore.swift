@@ -921,9 +921,10 @@ struct SleepAlert: Equatable {
 
     /// "On", "Off" or the quiet hours, in the phone's locale, or while it's on and the relay
     /// isn't `watched`, that it isn't yet. Ahead of those, while the computer isn't `reachable`,
-    /// that it can't be reached, as the alert itself says.
+    /// that it can't be reached, as the alert itself says. Off while nobody has set it says
+    /// why, as `defaultNote` does.
     func row(watched: Bool = true, reachable: Bool = true, locale: Locale = .current) -> String {
-        guard on else { return PilotLightCopy.alertOff }
+        guard on else { return isDefault ? PilotLightCopy.alertOffForALaptop : PilotLightCopy.alertOff }
         guard reachable else { return PilotLightCopy.alertCantBeReached }
         guard watched else { return PilotLightCopy.alertNotWatched }
         guard let quiet, let from = QuietHours.minutes(quiet.from), let to = QuietHours.minutes(quiet.to) else { return PilotLightCopy.alertOn }
@@ -1656,6 +1657,7 @@ enum PilotLightCopy {
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
     static let alertCantBeReached = "Can’t Be Reached"
+    static let alertOffForALaptop = "Off for a Laptop"
     static let quietHours = "Quiet Hours"
     static let quietFrom = "From"
     static let quietTo = "To"

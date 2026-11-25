@@ -3995,6 +3995,17 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertFalse(unknown.contains("Can’t Be Reached"), "not known while the owner isn't connected: \(unknown)")
     }
 
+    /// A laptop's alert, off because nobody set it and it sleeps when closed, says why on its
+    /// row. Once the owner has set it, Off is plain Off.
+    func testTheAlertRowSaysWhyALaptopsAlertIsOff() throws {
+        let laptop = try status(["alerts": false, "alertsDefault": true])
+        XCTAssertEqual(SleepAlert(laptop).defaultNote, PilotLightCopy.offOnBattery)
+        XCTAssertEqual(SleepAlert(laptop).row(locale: us), "Off for a Laptop")
+        XCTAssertEqual(SleepAlert(laptop).row(reachable: false, locale: us), "Off for a Laptop")
+        XCTAssertEqual(SleepAlert(try status(["alerts": false, "alertsDefault": false])).row(locale: us), "Off", "set by the owner")
+        XCTAssertEqual(SleepAlert(try status(["alerts": true, "alertsDefault": true, "checkedIn": "2026-11-02T15:04:05Z"])).row(locale: us), "On")
+    }
+
     /// While the Pilot Light screen is open, a computer whose sleep alert is on but not watched
     /// yet is looked at again, soon and then each `lookEvery`, until it is: it checks in within
     /// seconds of taking a purchase. The looks end with the screen.
