@@ -1573,7 +1573,7 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertFalse(mailbox.hasStaged(oldTarget))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let body = try XCTUnwrap(PushRegistration(defaults: defaults).due(app)?.body)
+        let body = try XCTUnwrap(PushRegistration(defaults: defaults, directory: .throwaway(for: self)).due(app)?.body)
         XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String, PushKeys.publicKey(of: fresh))
         let record = try sealedRecord("removed", host: app.host, seq: 1761244200002, made: "2026-10-23T18:45:00Z", to: old.publicKey)
         let revoked = await mailbox.revoke(record, for: try XCTUnwrap(MailboxRefresh.target(for: app)), now: now)
@@ -1800,7 +1800,7 @@ final class MailboxFetchTests: XCTestCase {
         try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID, fetched: .now)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: .throwaway(for: self))
         PushKeys.delete(host: app.host)
         XCTAssertNotNil(registration.due(app), "the key's first registration")
         _ = PushKeys.key(for: app.host, owner: true, muted: true, create: false)
@@ -2390,12 +2390,6 @@ private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?, file
 }
 
 final class PilotLightCountTests: XCTestCase {
-    private func defaults() -> UserDefaults {
-        let name = "counts-\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        return UserDefaults(suiteName: name)!
-    }
-
     /// A claim says how long it waited for the computer: from a minute up, at most 8 days.
     func testAClaimSaysHowLongItWaited() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -2411,7 +2405,7 @@ final class PilotLightCountTests: XCTestCase {
 
     /// Missing and old copies ride with the next registration, and a 200 clears what it took.
     func testMissesRideWithTheRegistration() throws {
-        let misses = CopyMisses(defaults: defaults())
+        let misses = CopyMisses(directory: .throwaway(for: self))
         XCTAssertNil(misses.counts(for: host))
         misses.note(.none, for: host)
         misses.note(.none, for: host.uppercased())
@@ -2639,14 +2633,14 @@ final class PilotLightActivationTests: XCTestCase {
 
         // Signing out of the owner's computers, or stopping using them, forgets them all.
         let store = PilotLightStore.shared
-        UserDefaults.standard.set(try JSONEncoder().encode(saved(["a.ts.net": expires])), forKey: "pilotLightOn")
+        PilotLightStore.rememberedFile.write(try JSONEncoder().encode(saved(["a.ts.net": expires])))
         store.ownerForgotten()
         XCTAssertEqual(store.remembered, [:])
         XCTAssertTrue(store.computers.isEmpty)
-        XCTAssertNil(UserDefaults.standard.object(forKey: "pilotLightOn"))
+        XCTAssertNil(PilotLightStore.rememberedFile.read())
     }
 
-    /// A launch prewarmed before the first unlock reads no defaults, so the computers
+    /// A launch prewarmed before the first unlock can't read the saved file, so the computers
     /// remembered are read again at the next refresh, and what's kept goes into what's saved,
     /// never over it: else an owner covered elsewhere would be offered a second subscription.
     @MainActor
@@ -2663,11 +2657,11 @@ final class PilotLightActivationTests: XCTestCase {
         }
         let until = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded()) + 30 * 86_400
         // What the disk holds, which the launch read as nothing.
-        UserDefaults.standard.set(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]), forKey: "pilotLightOn")
+        PilotLightStore.rememberedFile.write(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]))
         store.remember()
         XCTAssertEqual(store.remembered, ["a.ts.net": PilotLightStore.Remembered(until: until)], "kept, not written over")
         store.ownerForgotten()
-        UserDefaults.standard.set(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]), forKey: "pilotLightOn")
+        PilotLightStore.rememberedFile.write(try JSONEncoder().encode(["a.ts.net": PilotLightStore.Remembered(until: until)]))
         await store.refresh()
         XCTAssertEqual(store.remembered, ["a.ts.net": PilotLightStore.Remembered(until: until)], "read again")
         if store.transaction == nil { XCTAssertEqual(store.coverage, .elsewhere) }
@@ -3212,10 +3206,10 @@ final class PilotLightActivationTests: XCTestCase {
                 case let step where step.hasSuffix("Remembered") || step.hasSuffix("Expired"):
                     let host = hosts.first { step.hasPrefix($0.prefix(2)) }!
                     let live = step.hasSuffix("Remembered")
-                    var saved = UserDefaults.standard.data(forKey: "pilotLightOn")
+                    var saved = PilotLightStore.rememberedFile.read()
                         .flatMap { try? JSONDecoder().decode([String: PilotLightStore.Remembered].self, from: $0) } ?? [:]
                     saved[host] = PilotLightStore.Remembered(until: live ? Date.now + 86_400 : Date.now - PilotLightStore.grace - 60)
-                    UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: "pilotLightOn")
+                    PilotLightStore.rememberedFile.write(try? JSONEncoder().encode(saved))
                     store.remember()
                     if live { remembered.insert(host) } else { remembered.remove(host) }
                 case "launcher":

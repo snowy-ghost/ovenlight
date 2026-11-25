@@ -14,7 +14,7 @@ import UserNotifications
 /// asked for full authorization after buying Pilot Light.
 @MainActor
 final class PushRegistration: NSObject, ObservableObject {
-    static let shared = PushRegistration(pinStore: PushRendering.pinStore)
+    static let shared = PushRegistration(pinsFile: PushRendering.pinsFile)
 
     /// The APNs token, in lowercase hex, once iOS gives one.
     @Published private(set) var token: String?
@@ -23,13 +23,13 @@ final class PushRegistration: NSObject, ObservableObject {
     /// The hosts whose connector last answered a registration with `notifies`: their computer
     /// has Pilot Light, which alone leaves copies in the mailbox, so only theirs is asked for
     /// (`MailboxRefresh`), and only theirs gets the token (`due`). Kept across launches, and
-    /// read each time, since a launch prewarmed before the first unlock reads no defaults.
-    var notifies: Set<String> { Set(defaults.stringArray(forKey: Self.notifiesKey) ?? []) }
+    /// read each time, since a launch prewarmed before the first unlock reads no files.
+    var notifies: Set<String> { record(Self.notifiesFile).hosts }
     /// The hosts whose connector took this iPhone's registration at least once, so it holds
     /// one until it's told to forget it.
     private var registered: Set<String> {
-        get { Set(defaults.stringArray(forKey: Self.registeredKey) ?? []) }
-        set { defaults.set(newValue.sorted(), forKey: Self.registeredKey) }
+        get { record(Self.registeredFile).hosts }
+        set { record(Self.registeredFile).hosts = newValue }
     }
     /// Notifications turned off for Ovenlight in iOS Settings: every app registers as off,
     /// so connectors send nothing that would only be dropped, and the Pilot Light screen and
@@ -91,17 +91,16 @@ final class PushRegistration: NSObject, ObservableObject {
     #else
     nonisolated static let sandbox = false
     #endif
-    static let offKey = "pilotLight.off"
-    static let notifiesKey = "pilotLight.notifies"
-    static let registeredKey = "pilotLight.registered"
-    static let pinsKey = PushRendering.pinsKey
-    static let pendingKey = "pilotLight.pendingOff"
+    static let offFile = "pilot-light-off.json"
+    static let notifiesFile = "pilot-light-notifies.json"
+    static let registeredFile = "pilot-light-registered.json"
+    static let pendingFile = "pilot-light-pending-off.json"
     /// How long a removal waits for its computer before giving up on it.
     static let pendingFor: TimeInterval = 30 * 24 * 3600
 
     private let defaults: UserDefaults
     /// Where the pins are saved: the app group, for the extension (`PushRendering.pinnedNode`).
-    private let pinStore: UserDefaults
+    let pinsFile: URL
     /// What each connector took since Ovenlight last came to the front, through this iPhone's
     /// node as it is now (`followNodes`). Each return sends every registration once more, so a
     /// connector that lost them, or was updated to take them, gets them, and its answer says
@@ -132,13 +131,16 @@ final class PushRegistration: NSObject, ObservableObject {
     /// Where the binding's mark is kept (`binding`).
     private let directory: URL
 
-    init(defaults: UserDefaults = .standard, pinStore: UserDefaults? = nil, directory: URL = SavedJSON.directory) {
+    init(defaults: UserDefaults = .standard, pinsFile: URL? = nil, directory: URL = SavedJSON.directory) {
         self.defaults = defaults
-        self.pinStore = pinStore ?? defaults
+        self.pinsFile = pinsFile ?? directory.appendingPathComponent(PushRendering.pinsFile.lastPathComponent)
         self.directory = directory
-        off = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
+        off = UnbackedRecord(file: directory.appendingPathComponent(Self.offFile)).hosts
         super.init()
     }
+
+    /// A record of this iPhone's notifications, kept out of backups with the binding's mark.
+    func record(_ name: String) -> UnbackedRecord { UnbackedRecord(file: directory.appendingPathComponent(name)) }
 
     /// From the root view: where taps open apps, and then provisional authorization, which
     /// asks nothing, and an APNs token, which iOS gives through the app delegate.
@@ -255,7 +257,7 @@ final class PushRegistration: NSObject, ObservableObject {
         sent = [:]
         changedBy = [:]
         claimDue = true
-        let saved = Set(defaults.stringArray(forKey: Self.offKey) ?? [])
+        let saved = record(Self.offFile).hosts
         if saved != off { off = saved }
         refused = nil
         syncRelay()
@@ -393,8 +395,8 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// The app node each host was pinned to (`NodePins`), saved where the extension reads it.
     private var pins: [String: NodePins.Pin] {
-        get { pinStore.data(forKey: Self.pinsKey).flatMap { try? JSONDecoder().decode([String: NodePins.Pin].self, from: $0) } ?? [:] }
-        set { pinStore.set(try? JSONEncoder().encode(newValue), forKey: Self.pinsKey) }
+        get { UnbackedRecord(file: pinsFile).read().flatMap { try? JSONDecoder().decode([String: NodePins.Pin].self, from: $0) } ?? [:] }
+        set { UnbackedRecord(file: pinsFile).write(try? JSONEncoder().encode(newValue)) }
     }
 
     /// The app's menu: turns its notifications on or off for this iPhone, and tells its
@@ -402,7 +404,7 @@ final class PushRegistration: NSObject, ObservableObject {
     func setOn(_ on: Bool, for app: WebApp) {
         let host = PushKeys.normalized(app.host)
         if on { off.remove(host) } else { off.insert(host) }
-        defaults.set(off.sorted(), forKey: Self.offKey)
+        record(Self.offFile).hosts = off
         // On its key too, for the extension, should its connector send before it hears.
         _ = PushKeys.key(for: host, owner: !app.isShared, muted: !on, create: false)
         // What was sent, or is on its way, says otherwise now: this goes now, or once that one
@@ -475,6 +477,10 @@ final class PushRegistration: NSObject, ObservableObject {
     func sweep(keeping apps: [WebApp], memberships: [Membership], ledger: MailboxLedger = Mailbox.shared.ledger) {
         let hosts = Set(apps.map { PushKeys.normalized($0.host) })
         let kept = Set(hosts.union([PushKeys.selfHost]).map(PushKeys.account))
+        // Test builds of 1.1.0 kept these in preferences, which a backup carries.
+        ["pilotLight.off", "pilotLight.notifies", "pilotLight.registered", "pilotLight.pendingOff", "keepWarm.misses",
+         "ownerComputerListings", "pilotLightOn", "pilotLight.testSent"].forEach { defaults.removeObject(forKey: $0) }
+        UserDefaults(suiteName: PushRendering.pinsGroup)?.removeObject(forKey: "pilotLight.nodePins")
         // A read that failed is no word of which keys are gone: what's kept of each host
         // stays, so the next sweep can still tell its connector.
         guard let keys = PushKeys.all() else { return }
@@ -490,7 +496,7 @@ final class PushRegistration: NSObject, ObservableObject {
         // Only keys read say which slots are gone: a read that failed would drop every record.
         if let left = PushKeys.all() { ledger.keep(slots: Set(left.map { MailboxSeal.slot(for: $0.key.publicKey) })) }
         // A host can have misses and no key left, and a key read with no host leaves its pin.
-        CopyMisses(defaults: defaults).forget { !hosts.contains($0) }
+        CopyMisses(directory: directory).forget { !hosts.contains($0) }
         if pins.keys.contains(where: { !hosts.contains($0) }) { pins = pins.filter { hosts.contains($0.key) } }
         remember(notifies: notifies.intersection(hosts))
     }
@@ -511,10 +517,10 @@ final class PushRegistration: NSObject, ObservableObject {
         sent[host] = nil
         changedBy[host] = nil
         // An app added at the host later starts with none of these.
-        CopyMisses(defaults: defaults).forget { $0 == host }
+        CopyMisses(directory: directory).forget { $0 == host }
         // Nor a hold its key's node left (`NodePins`), which would drop a key made later at once.
         if pins[host] != nil { pins[host] = nil }
-        if off.remove(host) != nil { defaults.set(off.sorted(), forKey: Self.offKey) }
+        if off.remove(host) != nil { record(Self.offFile).hosts = off }
         removeShown(of: host)
         // Nothing more goes to its connector, and the relay's next set leaves it out.
         remember(notifies: notifies.subtracting([host]))
@@ -688,7 +694,7 @@ final class PushRegistration: NSObject, ObservableObject {
         case .registered(let on):
             sent[host] = body
             if !registered.contains(host) { registered.insert(host) }
-            if let misses { CopyMisses(defaults: defaults).clear(misses, for: host) }
+            if let misses { CopyMisses(directory: directory).clear(misses, for: host) }
             if on == notifies.contains(host) {
                 changedBy[host] = nil
             } else if (changedBy[host] ?? body) == body {
@@ -698,7 +704,7 @@ final class PushRegistration: NSObject, ObservableObject {
         case .unsupported:
             // A connector without Pilot Light: asked again at the next look. Copies missed
             // meanwhile aren't owed to the one that comes with the update.
-            CopyMisses(defaults: defaults).forget { $0 == host }
+            CopyMisses(directory: directory).forget { $0 == host }
             changedBy[host] = nil
             remember(notifies: notifies.subtracting([host]))
         case .refused(let status, _):
@@ -734,7 +740,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// The relay's grants follow, as only these computers' apps have the address.
     private func remember(notifies hosts: Set<String>) {
         guard hosts != notifies else { return }
-        defaults.set(hosts.sorted(), forKey: Self.notifiesKey)
+        record(Self.notifiesFile).hosts = hosts
         syncRelay()
     }
 
@@ -758,7 +764,7 @@ final class PushRegistration: NSObject, ObservableObject {
         let to = notifies.contains(host) ? address(for: key) : nil
         if notifies.contains(host), to == nil, binding?.secret != nil || claimDue { syncRelay(atLook: true) }
         let body = Self.body(key: PushKeys.publicKey(of: key), to: to, alerts: !denied && !off.contains(host), sleep: !denied)
-        let misses = CopyMisses(defaults: defaults).counts(for: host)
+        let misses = CopyMisses(directory: directory).counts(for: host)
         return sent[host] != body || misses != nil ? (body, misses) : nil
     }
 
@@ -862,7 +868,7 @@ final class PushRegistration: NSObject, ObservableObject {
     #endif
 
     /// The Keychain can't read the binding now, or this install's binding is in it while
-    /// defaults read without its mark: they can't be read yet, and with them the hosts the
+    /// defaults read without its mark: they can't be read yet, nor the file of the hosts the
     /// grants come from. No step reaches the relay or writes the binding, which would take a
     /// smaller set or a claim afresh, until both can.
     private var untrusted: Bool {
@@ -1175,8 +1181,8 @@ final class PushRegistration: NSObject, ObservableObject {
 
     /// By `slot`.
     private var pending: [String: Pending] {
-        get { defaults.data(forKey: Self.pendingKey).flatMap { try? JSONDecoder().decode([String: Pending].self, from: $0) } ?? [:] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.pendingKey) }
+        get { record(Self.pendingFile).read().flatMap { try? JSONDecoder().decode([String: Pending].self, from: $0) } ?? [:] }
+        set { record(Self.pendingFile).write(try? JSONEncoder().encode(newValue)) }
     }
 }
 
@@ -1185,8 +1191,8 @@ final class PushRegistration: NSObject, ObservableObject {
 /// only one older than a day (`old`). Each registration takes them to the app's connector,
 /// which tells the owner, and a 200 clears what it took.
 struct CopyMisses {
-    var defaults: UserDefaults
-    static let key = "keepWarm.misses"
+    var directory = SavedJSON.directory
+    static let file = "copy-misses.json"
     static let oldAfter: TimeInterval = 24 * 3600
     /// The most a count reads as, with one below none as none, so counting one more can't overflow.
     static let most = Int(Int32.max)
@@ -1200,11 +1206,13 @@ struct CopyMisses {
 
     private var all: [String: Counts] {
         get {
-            (defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Counts].self, from: $0) } ?? [:])
+            (record.read().flatMap { try? JSONDecoder().decode([String: Counts].self, from: $0) } ?? [:])
                 .mapValues { Counts(none: min(max($0.none, 0), Self.most), old: min(max($0.old, 0), Self.most)) }
         }
-        nonmutating set { defaults.set(try? JSONEncoder().encode(newValue), forKey: Self.key) }
+        nonmutating set { record.write(try? JSONEncoder().encode(newValue)) }
     }
+
+    private var record: UnbackedRecord { UnbackedRecord(file: directory.appendingPathComponent(Self.file)) }
 
     func note(_ kind: Kind, for host: String) {
         var counts = all[PushKeys.normalized(host)] ?? Counts()
@@ -1232,6 +1240,14 @@ struct CopyMisses {
         counts.none = max(counts.none - sent.none, 0)
         counts.old = max(counts.old - sent.old, 0)
         all[host] = counts == Counts() ? nil : counts
+    }
+}
+
+extension UnbackedRecord {
+    /// A record of hosts, as a JSON array of strings.
+    var hosts: Set<String> {
+        get { Set(read().flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []) }
+        nonmutating set { write(try? JSONEncoder().encode(newValue.sorted())) }
     }
 }
 

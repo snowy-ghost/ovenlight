@@ -708,6 +708,7 @@ struct AdminClient {
 /// node per machine once it knows which hosts share a machine (see `load`).
 @MainActor
 final class OwnerSharing: ObservableObject {
+    static let listings = UnbackedRecord(file: SavedJSON.directory.appendingPathComponent("owner-listings.json"))
     static let shared = OwnerSharing()
 
     struct Machine: Identifiable, Equatable {
@@ -851,7 +852,7 @@ final class OwnerSharing: ObservableObject {
         machines = []
         problem = nil
         lastRefresh = nil
-        UserDefaults.standard.ownerComputerListings = []
+        Self.listings.ownerComputerListings = []
     }
 
     /// Everything, unless it was read in the last few seconds or is being read: for the
@@ -928,8 +929,8 @@ final class OwnerSharing: ObservableObject {
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if !found.isEmpty || failedHosts.isEmpty { lastRefresh = .now }
         problem = found.isEmpty ? Self.problem(failed: failedHosts, lockedOut: nodes.owner.isLockedOut) : nil
-        let unpublished = Self.unpublished(answers, previous: UserDefaults.standard.ownerComputerListings)
-        UserDefaults.standard.ownerComputerListings = unpublished.listed
+        let unpublished = Self.unpublished(answers, previous: Self.listings.ownerComputerListings)
+        Self.listings.ownerComputerListings = unpublished.listed
         if !unpublished.gone.isEmpty { GuestManager.shared.unpublished(unpublished.gone) }
     }
 
@@ -1018,15 +1019,12 @@ final class OwnerSharing: ObservableObject {
     #endif
 }
 
-extension UserDefaults {
+extension UnbackedRecord {
     /// What each of the owner's computers listed the last time it answered in full, written
     /// after every pass and forgotten at Sign Out, so the first answer after Ovenlight starts
     /// again is compared with it (`OwnerSharing.unpublished`). Android keeps the same.
     var ownerComputerListings: [OwnerSharing.LastListing] {
-        get { data(forKey: "ownerComputerListings").flatMap { try? JSONDecoder().decode([OwnerSharing.LastListing].self, from: $0) } ?? [] }
-        set {
-            if newValue.isEmpty { removeObject(forKey: "ownerComputerListings") }
-            else { set(try? JSONEncoder().encode(newValue), forKey: "ownerComputerListings") }
-        }
+        get { read().flatMap { try? JSONDecoder().decode([OwnerSharing.LastListing].self, from: $0) } ?? [] }
+        nonmutating set { write(newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)) }
     }
 }

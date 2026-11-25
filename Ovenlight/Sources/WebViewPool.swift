@@ -1026,7 +1026,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let hasCopy = await keepWarm.hasCopy
         if !missCounted, let miss = keepWarm.miss() {
             missCounted = true
-            CopyMisses(defaults: .standard).note(miss, for: app.host)
+            CopyMisses().note(miss, for: app.host)
         }
         // An app with no copy goes on to Can't Reach at once, with no rules to compile.
         guard hasCopy else { return false }

@@ -44,7 +44,7 @@ final class PilotLightStore: ObservableObject {
     /// launches, never with its purchase, only the original transaction of an App Store one:
     /// one that doesn't answer still covers the owner, until that time and the relay's grace
     /// pass. Read again at each refresh while empty, since a launch prewarmed before the first
-    /// unlock reads no defaults.
+    /// unlock can't read its file and takes none.
     @Published private(set) var remembered: [String: Remembered] = PilotLightStore.saved() {
         didSet { coverageChanged() }
     }
@@ -53,9 +53,9 @@ final class PilotLightStore: ObservableObject {
         /// The purchase's original transaction (see `purchase(of:)`).
         var purchase: String?
     }
-    private static let rememberedKey = "pilotLightOn"
+    static let rememberedFile = UnbackedRecord(file: SavedJSON.directory.appendingPathComponent("pilot-light-on.json"))
     private static func saved() -> [String: Remembered] {
-        UserDefaults.standard.data(forKey: rememberedKey).flatMap { try? JSONDecoder().decode([String: Remembered].self, from: $0) } ?? [:]
+        rememberedFile.read().flatMap { try? JSONDecoder().decode([String: Remembered].self, from: $0) } ?? [:]
     }
     /// This iPhone's own original transactions that StoreKit shows refunded (see `ended(_:live:)`),
     /// as the last refresh read them.
@@ -222,7 +222,7 @@ final class PilotLightStore: ObservableObject {
         let kept = Self.remembering(saved, computers: computers, owners: NodeManager.shared.ownersHosts,
                                     superseded: Self.superseded(OwnerSharing.shared.machines, computers: computers), now: .now)
         if kept != remembered { remembered = kept }
-        if kept != saved { UserDefaults.standard.set(try? JSONEncoder().encode(kept), forKey: Self.rememberedKey) }
+        if kept != saved { Self.rememberedFile.write(try? JSONEncoder().encode(kept)) }
     }
 
     /// Stop Using My Own Computers and Sign Out: none of the owner's computers is remembered.
@@ -231,7 +231,7 @@ final class PilotLightStore: ObservableObject {
         reading = [:]
         computers = [:]
         remembered = [:]
-        UserDefaults.standard.removeObject(forKey: Self.rememberedKey)
+        Self.rememberedFile.write(nil)
     }
 
     /// Pilot Light covers this phone and notifications that interrupt haven't been asked for:
@@ -642,7 +642,7 @@ enum TrialReminder {
 /// (`PushKeys.selfHost`) as kind `test`, which the extension shows only when that key opens
 /// it, and sent once per original transaction.
 enum PilotLightTest {
-    static let sentKey = "pilotLight.testSent"
+    static let sentFile = UnbackedRecord(file: SavedJSON.directory.appendingPathComponent("pilot-light-test-sent.json"))
 
     static func message(id: String = MailboxSeal.name(SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }), now: Date = .now) -> Data {
         let fields: [String: Any] = ["v": 1, "kind": "test", "id": id, "at": Int(now.timeIntervalSince1970),
@@ -682,7 +682,8 @@ enum PilotLightTest {
 
     /// Sends the test once per original transaction, counted only once it reached the phone.
     @MainActor
-    static func sendIfDue(defaults: UserDefaults = .standard) async {
+    static func sendIfDue() async {
+        let sent = { sentFile.read().flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [] }
         guard !sending else { return }
         sending = true
         defer { sending = false }
@@ -691,7 +692,7 @@ enum PilotLightTest {
         await PushRegistration.shared.readAuthorization()
         guard let proof = PilotLightStore.shared.proof, PushRegistration.shared.token != nil,
               let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
-              owed(original, sent: defaults.stringArray(forKey: sentKey) ?? [], denied: PushRegistration.shared.denied),
+              owed(original, sent: sent(), denied: PushRegistration.shared.denied),
               // The relay sends only to a grant it holds, so the self key's goes to it first.
               let to = await PushRegistration.shared.confirmed(key),
               let sealed = try? seal(message(), to: key.publicKey),
@@ -704,7 +705,7 @@ enum PilotLightTest {
         defer { session.finishTasksAndInvalidate() }
         guard let (data, response) = try? await session.cappedData(for: request),
               reached(data, status: (response as? HTTPURLResponse)?.statusCode) else { return }
-        defaults.set((defaults.stringArray(forKey: sentKey) ?? []) + [original], forKey: sentKey)
+        sentFile.write(try? JSONEncoder().encode(sent() + [original]))
     }
 }
 
