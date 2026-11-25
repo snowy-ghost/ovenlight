@@ -187,7 +187,8 @@ abstract class Acknowledgements : DefaultTask() {
             append(
                 "OkHttp's PublicSuffixDatabase.list is compiled from the Public Suffix List " +
                     "(https://publicsuffix.org/list/public_suffix_list.dat), under the Mozilla Public License 2.0 " +
-                    "(https://mozilla.org/MPL/2.0/).\n\n",
+                    "(https://mozilla.org/MPL/2.0/). ZXing includes code from Barcode4J, Copyright 2002-2010 Jeremias Märki " +
+                    "and Copyright 2005-2006 Dietmar Bürkle.\n\n",
             )
             append("Apache License 2.0\n------------------\n\n")
             append(apacheLicense.get().asFile.readText())
