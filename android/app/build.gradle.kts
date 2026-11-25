@@ -151,7 +151,7 @@ abstract class Acknowledgements : DefaultTask() {
         val all = (names + urls).joinToString(" ").lowercase()
         return when {
             // Each license of a module with two goes on the screen, so it's checked by hand (inherited).
-            names.distinct().size > 1 -> null
+            Regex("<license>").findAll(text).count() > 1 -> null
             "apache" in all -> "Apache License 2.0"
             // Google Play services' client libraries, under Firebase Cloud Messaging.
             "android software development kit license" in all -> "Android Software Development Kit License (https://developer.android.com/studio/terms)"
