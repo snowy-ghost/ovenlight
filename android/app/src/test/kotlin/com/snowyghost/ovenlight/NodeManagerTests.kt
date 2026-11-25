@@ -1516,6 +1516,27 @@ class NodeManagerTests {
         assertFalse("a stop forgets it", nodes.owner.missedLately(byAddress.host))
     }
 
+    /**
+     * The owner's look where another computer's connector answers and the computer of an app
+     * added by address doesn't, on the connector's port: that app's tile stays bright.
+     */
+    @Test
+    fun testAnAppAddedByAddressStaysBrightWhenAnotherComputerAnswers() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"UserID":1}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        clients.pages["https://desk.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Board","version":1}""".toByteArray())
+        nodes.enableOwner()
+        advanceTimeBy(5_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertEquals(mapOf("laptop.tailabc123.ts.net" to false, "desk.tailabc123.ts.net" to true), nodes.owner.answers.value)
+        val byAddress = WebApp(name = "Notes", startURL = URI("https://laptop.tailabc123.ts.net:8443/"))
+        val board = WebApp(name = "Board", startURL = URI("https://desk.tailabc123.ts.net/"), discovered = true)
+        assertFalse("another computer's answer dimmed an app added by address", nodes.isOffline(byAddress))
+        assertFalse(nodes.isOffline(board))
+    }
+
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */
     @Test
     fun testAPullLeavesTheAutomaticClocksRunning() = runTest {
