@@ -182,7 +182,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         buy = store::buy,
         restore = model::pilotLightRestore,
         manage = { PilotLightStore.openManage(context) },
-        tellUs = { MailDraft.contactUs(context, model.nodes).copy(subject = PilotLightCopy.CHANNEL).takeUnless { it.send(context) } },
+        tellUs = { MailDraft.contactUs(context, model.nodes).leaving().takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         problemShown = store::problemShown,
     )

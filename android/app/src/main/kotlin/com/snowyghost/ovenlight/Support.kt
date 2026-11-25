@@ -39,6 +39,9 @@ data class MailDraft(val to: String = AppLinks.supportEmail, val subject: String
     val mailtoURL: URI?
         get() = uri("mailto:$to?subject=${encoded(subject)}&body=${encoded(body)}")
 
+    /** Tell us why, from Pilot Light's page: this draft under Pilot Light's name, opening on its question. */
+    fun leaving() = copy(subject = PilotLightCopy.CHANNEL, body = "Why I’m leaving:$body")
+
     companion object {
         /**
          * Contact us: room to write, then the lines Report a Problem ends with, and how the
