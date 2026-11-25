@@ -386,7 +386,8 @@ class MembershipNode(
 
     /**
      * The node has looked at its computers once ready, whatever came back: [answers] stays null
-     * through looks that reached no computer, as at a computer with Tailscale and no connector yet.
+     * through the retries as it comes up, which reach no computer at one with Tailscale and no
+     * connector yet.
      */
     private val mutableLooked = MutableStateFlow(false)
     val looked: StateFlow<Boolean> = mutableLooked
@@ -885,7 +886,12 @@ class MembershipNode(
         } else {
             send(NodeEvent.Unreachable)
             val state = mutableState.value
-            if (state == NodeState.Ready) mutableLooked.value = true
+            if (state == NodeState.Ready) {
+                mutableLooked.value = true
+                // Out of retries with none answering: each computer counts as not answering, so
+                // its tile says so, until a look hears from one.
+                keep(hosts.associateWith { false })
+            }
             if (state is NodeState.Retrying) {
                 delay(min(500.0 * 2.0.pow(state.attempt - 1), 4_000.0).toLong())
             } else if (state == NodeState.Ready && isOwner && mutableDiscovered.value != outcome.apps) {
@@ -918,7 +924,10 @@ class MembershipNode(
     private fun record(outcome: Discovery.Outcome, hosts: List<String>) {
         // Only a working path, or no computer online at all, says anything about them.
         if (!outcome.reachable && hosts.isNotEmpty()) return
-        val answers = hosts.associateWith { outcome.answered[it] ?: false }
+        keep(hosts.associateWith { outcome.answered[it] ?: false })
+    }
+
+    private fun keep(answers: Map<String, Boolean>) {
         val at = now()
         for ((host, answered) in answers) heard[host] = Heard(at, answered)
         if (answers != mutableAnswers.value) mutableAnswers.value = answers

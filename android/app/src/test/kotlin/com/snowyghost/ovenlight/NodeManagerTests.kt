@@ -1462,6 +1462,35 @@ class NodeManagerTests {
         assertEquals("$gaps", listOf(10_000L, 20_000L, 60_000L), gaps.filter { it >= 10_000 }.take(3))
     }
 
+    /**
+     * A node that comes up to find none of its computers answering, through all its retries,
+     * marks every one as not answering, so each tile says so, until a look hears from one.
+     */
+    @Test
+    fun testALookNobodyAnsweredMarksEveryComputerAway() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        clients.respond = { null }
+        nodes.enableOwner()
+        advanceTimeBy(2_000)
+        assertTrue(nodes.owner.state.value is NodeState.Retrying)
+        assertNull("nothing said while it retries", nodes.owner.answers.value)
+        advanceTimeBy(15_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertEquals(mapOf("laptop.tailabc123.ts.net" to false, "desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+        for (host in listOf("laptop.tailabc123.ts.net", "desk.tailabc123.ts.net")) {
+            assertTrue(NodeManager.isOffline(host, nodes.owner.state.value, nodes.owner.answers.value))
+            assertTrue(nodes.owner.missedLately(host))
+        }
+
+        clients.pages["https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"] = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.respond = null
+        nodes.owner.rediscover()
+        assertEquals(mapOf("laptop.tailabc123.ts.net" to true, "desk.tailabc123.ts.net" to false), nodes.owner.answers.value)
+    }
+
     /** A pulled look, which someone can repeat at will, leaves Ovenlight's own minute between looks where it was. */
     @Test
     fun testAPullLeavesTheAutomaticClocksRunning() = runTest {
@@ -1914,7 +1943,7 @@ class NodeManagerTests {
         assertFalse(nodes.owner.looked.value)
         advanceTimeBy(30_000)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
-        assertNull("no computer answered", nodes.owner.answers.value)
+        assertEquals("no computer answered", mapOf("laptop.tailabc123.ts.net" to false), nodes.owner.answers.value)
         assertTrue(nodes.owner.looked.value)
 
         launch { nodes.restart() }
