@@ -1710,6 +1710,89 @@ class WebViewPoolTests {
     }
 
     /**
+     * [app]'s node ready with its computer answering, then silent from here on, each probe taking
+     * 2 seconds to miss, with nothing known of a miss before. Returns the addresses asked.
+     */
+    private fun goneQuiet(app: WebApp): MutableList<String> {
+        connect(app)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        assertFalse(onMain { nodes.owner.missedLately(app.host) })
+        val asked = CopyOnWriteArrayList<String>()
+        clients.answering = { request ->
+            asked += request.url.toString()
+            delay(2_000)
+            null
+        }
+        return asked
+    }
+
+    /** With nothing known of its computer, an app with a copy shows it once the gate's first probe misses. */
+    @Test
+    fun testACopyOpensAfterTheFirstMissedProbe() {
+        val app = recipes()
+        val asked = goneQuiet(app)
+        val opened = SystemClock.elapsedRealtime()
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } } }
+        waitFor("the copy", millis = 8_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertTrue("well before the reach limit", SystemClock.elapsedRealtime() - opened < 8_000)
+        assertEquals(AppLoadGate.Copy, onMain { page.gate.value })
+        assertTrue(asked.any { it.endsWith(OvenlightManifest.path) })
+    }
+
+    /** An app without a copy probes on to the reach limit, then says it can't reach the computer. */
+    @Test
+    fun testAnAppWithoutACopyKeepsProbingToItsLimit() {
+        val app = recipes()
+        CopyStore.shared.remove(app.dataStoreID)
+        val asked = goneQuiet(app)
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        Thread.sleep(6_000)
+        assertEquals("still probing after a miss", AppLoadGate.Probing, onMain { page.gate.value })
+        assertTrue(asked.count { it.endsWith(OvenlightManifest.path) } >= 2)
+        waitFor("Can't Reach at the limit", millis = 15_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
+        assertNull(onMain { page.copyMade.value })
+    }
+
+    /**
+     * An open carrying a share probes on past a miss, since its copy would drop the share: the
+     * share is still waiting after the first probe misses, and goes once the second answers.
+     */
+    @Test
+    fun testAnOpenCarryingAShareStillProbesToItsLimit() {
+        val app = recipes()
+        connect(app)
+        waitFor("the node ready") { onMain { nodes.owner.state.value == NodeState.Ready } }
+        // The first probe misses at once; the second takes 3 seconds to answer.
+        val probes = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (!request.url.toString().endsWith(OvenlightManifest.path)) {
+                    answer(request)
+                } else if (probes.getAndIncrement() == 0) {
+                    null
+                } else {
+                    delay(3_000)
+                    answer(request)
+                }
+            }
+        }
+        val page = onMain {
+            pool.page(app).apply {
+                testAnswers = { request -> if (request.url.path == "/share") thanks() else live() }
+                share(shareTo(app))
+            }
+        }
+        waitFor("the second probe") { probes.get() >= 2 }
+        Thread.sleep(1_500)
+        assertNotNull("still waiting after the miss", onMain { page.pendingShare })
+        assertNull(onMain { page.copyMade.value })
+        waitFor("the share's page", millis = 15_000) { evaluate(page.view, "document.title") == "Thanks" }
+        assertNull(onMain { page.copyMade.value })
+        assertNull(pool.shareFailure.value)
+    }
+
+    /**
      * A live page back on screen checks that its computer is still there, and Ovenlight leaving
      * ends the check, which would count the time away: the return starts a new one.
      */

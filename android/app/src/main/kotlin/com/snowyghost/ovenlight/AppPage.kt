@@ -582,6 +582,7 @@ class AppPage(
         val opened = TimeSource.Monotonic.markNow()
         val deadline = NodeDeadline()
         var probingSince: TimeMark? = null
+        var copyTried = false
         while (mutableGate.value == AppLoadGate.Waiting || mutableGate.value == AppLoadGate.Probing) {
             // Not even a probe goes through a node the app's route no longer names.
             if (!routeIsCurrent()) return
@@ -633,6 +634,18 @@ class AppPage(
                     Reach.Unreachable -> Unit
                 }
                 if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
+                // One missed probe and a copy on hand: the copy shows, and goes live as soon as the
+                // computer answers. A copy that fails to open leaves the probes to their limit. Not
+                // with a share on its way, which the copy would drop, nor after a load that reached
+                // the computer and failed, which probes on. A reload over a live page gives way the
+                // same, as on iPhone.
+                if (!copyTried && pendingShare == null && failedLoads == 0 && keepWarm?.hasCopy == true) {
+                    copyTried = true
+                    if (showCopy()) {
+                        OvenlightLog.i("${app.host}: unreachable")
+                        return retryQuietly()
+                    }
+                }
                 delay(1_000)
             } else {
                 advance(AppLoadGate.Event.NodeNotReady)
