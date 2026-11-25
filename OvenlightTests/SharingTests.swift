@@ -3488,41 +3488,38 @@ final class AdminAPITests: XCTestCase {
     /// answer ever still removes nothing, and Sign Out forgets the listing.
     @MainActor
     func testTheLastListingOutlivesARelaunch() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: #function) }
+        let file = URL.throwaway(for: self).appendingPathComponent("owner-listings.json"), saved = UnbackedRecord(file: file)
         let both = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"])
-        let first = OwnerSharing.unpublished([both], previous: defaults.ownerComputerListings)
+        let first = OwnerSharing.unpublished([both], previous: saved.ownerComputerListings)
         XCTAssertEqual(first.gone, [], "a first answer ever removes nothing")
-        defaults.ownerComputerListings = first.listed
+        saved.ownerComputerListings = first.listed
 
-        let saved = try XCTUnwrap(defaults.data(forKey: "ownerComputerListings"))
-        let shape = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [[String: Any]])
+        let shape = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(saved.read())) as? [[String: Any]])
         XCTAssertEqual(shape.first?["adminHost"] as? String, "chores.t.ts.net")
         XCTAssertEqual(shape.first?["apps"] as? [[String: String]], [["slug": "chores", "host": "chores.t.ts.net"],
                                                                    ["slug": "notes", "host": "notes.t.ts.net"]])
 
         // Started again: only what was saved is left, and the computer answers without Notes.
-        let relaunched = try XCTUnwrap(UserDefaults(suiteName: #function))
+        let relaunched = UnbackedRecord(file: file)
         let chores = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])
         XCTAssertEqual(OwnerSharing.unpublished([chores], previous: relaunched.ownerComputerListings).gone, ["notes.t.ts.net"])
 
-        UserDefaults.standard.ownerComputerListings = first.listed
+        OwnerSharing.listings.ownerComputerListings = first.listed
         OwnerSharing.shared.forget()
-        XCTAssertNil(UserDefaults.standard.data(forKey: "ownerComputerListings"), "Sign Out forgets the listing")
+        XCTAssertNil(OwnerSharing.listings.read(), "Sign Out forgets the listing")
     }
 
     /// After a relaunch, a computer that doesn't answer the first pass keeps its saved listing,
     /// so its next answer still removes what it stopped listing.
     func testAComputerSilentAfterARelaunchStillLosesWhatItStopsListing() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: #function) }
+        let saved = UnbackedRecord(file: URL.throwaway(for: self).appendingPathComponent("owner-listings.json"))
         let mac = ["chores.t.ts.net": "chores", "notes.t.ts.net": "notes"], pc = ["coach.t.ts.net": "coach"]
-        defaults.ownerComputerListings = [last(mac), last(pc)]
-        let first = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: defaults.ownerComputerListings)
+        saved.ownerComputerListings = [last(mac), last(pc)]
+        let first = OwnerSharing.unpublished([OwnerSharing.Listing(adminHost: "coach.t.ts.net", hosts: pc)], previous: saved.ownerComputerListings)
         XCTAssertEqual(first.gone, [])
-        defaults.ownerComputerListings = first.listed
+        saved.ownerComputerListings = first.listed
         let chores = OwnerSharing.Listing(adminHost: "chores.t.ts.net", hosts: ["chores.t.ts.net": "chores"])
-        XCTAssertEqual(OwnerSharing.unpublished([chores], previous: defaults.ownerComputerListings).gone, ["notes.t.ts.net"])
+        XCTAssertEqual(OwnerSharing.unpublished([chores], previous: saved.ownerComputerListings).gone, ["notes.t.ts.net"])
     }
 
     /// An unpublished app goes as Remove App takes it, a shared app and one added by its

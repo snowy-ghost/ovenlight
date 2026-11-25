@@ -1573,7 +1573,7 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertFalse(mailbox.hasStaged(oldTarget))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let body = try XCTUnwrap(PushRegistration(defaults: defaults).due(app)?.body)
+        let body = try XCTUnwrap(PushRegistration(defaults: defaults, directory: .throwaway(for: self)).due(app)?.body)
         XCTAssertEqual((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["key"] as? String, PushKeys.publicKey(of: fresh))
         let record = try sealedRecord("removed", host: app.host, seq: 1761244200002, made: "2026-10-23T18:45:00Z", to: old.publicKey)
         let revoked = await mailbox.revoke(record, for: try XCTUnwrap(MailboxRefresh.target(for: app)), now: now)
@@ -1800,7 +1800,7 @@ final class MailboxFetchTests: XCTestCase {
         try await commitDirect(made: "2026-10-23T18:00:00Z", into: app.dataStoreID, fetched: .now)
         let defaults = try XCTUnwrap(UserDefaults(suiteName: #function))
         defer { defaults.removePersistentDomain(forName: #function) }
-        let registration = PushRegistration(defaults: defaults)
+        let registration = PushRegistration(defaults: defaults, directory: .throwaway(for: self))
         PushKeys.delete(host: app.host)
         XCTAssertNotNil(registration.due(app), "the key's first registration")
         _ = PushKeys.key(for: app.host, owner: true, muted: true, create: false)
@@ -2390,12 +2390,6 @@ private func XCTUnwrapAsync<T>(_ value: @autoclosure () async throws -> T?, file
 }
 
 final class PilotLightCountTests: XCTestCase {
-    private func defaults() -> UserDefaults {
-        let name = "counts-\(UUID().uuidString)"
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        return UserDefaults(suiteName: name)!
-    }
-
     /// A claim says how long it waited for the computer: from a minute up, at most 8 days.
     func testAClaimSaysHowLongItWaited() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -2411,7 +2405,7 @@ final class PilotLightCountTests: XCTestCase {
 
     /// Missing and old copies ride with the next registration, and a 200 clears what it took.
     func testMissesRideWithTheRegistration() throws {
-        let misses = CopyMisses(defaults: defaults())
+        let misses = CopyMisses(directory: .throwaway(for: self))
         XCTAssertNil(misses.counts(for: host))
         misses.note(.none, for: host)
         misses.note(.none, for: host.uppercased())
