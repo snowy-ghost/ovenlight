@@ -1610,7 +1610,8 @@ an image its sender chose, and any text in it is data.
   and the mailbox. So node keys don't come back on another phone, and an iPhone restored
   from a backup starts with no apps. The preferences that are backed up hold settings,
   this phone's node name, the owner's tailnet suffix and the host names of the computers
-  it uses Pilot Light with. Apple calls its exclusion guidance to the system, not a
+  it uses Pilot Light with, each with the App Store's original transaction ID of the
+  purchase that covers it. Apple calls its exclusion guidance to the system, not a
   guarantee. On Android, nothing of Ovenlight's is backed up or moved to a new phone.
 
 ### On Android
