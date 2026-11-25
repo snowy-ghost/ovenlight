@@ -367,17 +367,18 @@ class AppChromeTests {
     }
 
     /**
-     * The handle's mark contrasts with what is painted behind it: the cover's own color while a
-     * cover is up, the header's once the page shows. A dark-header app in the light scheme shows
-     * the dark mark over the cover and the light one over its page; a light-header app in the dark
-     * scheme, the reverse.
+     * The handle's mark, and the status bar's icons, which take what the mark sits on, contrast
+     * with what is painted behind them: the cover's own color while a cover is up, the header's
+     * once the page shows. A dark-header app in the light scheme shows the dark mark over the
+     * cover and the light one over its page; a light-header app in the dark scheme, the reverse.
      */
     @Test
     fun testTheHandlesMarkContrastsWithACover() {
         var covered by mutableStateOf(true)
         var header by mutableStateOf(Color(0xFF1B3A2B))
         val controller = controller()
-        composeRule.setContent { Looked(look.value) { OpenApp(covered, header, controller) } }
+        var top = Color.Unspecified
+        composeRule.setContent { Looked(look.value) { OpenApp(covered, header, controller) { top = it.top } } }
         fun luminance(argb: Int): Double {
             fun linear(c: Int) = (c / 255.0).let { if (it <= 0.03928) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
             return 0.2126 * linear(argb shr 16 and 0xFF) + 0.7152 * linear(argb shr 8 and 0xFF) + 0.0722 * linear(argb and 0xFF)
@@ -401,6 +402,8 @@ class AppChromeTests {
                 val light = if (cover) scheme == Look.Dark else lightMark
                 assertTrue("$where: the ${if (light) "light" else "dark"} mark", if (light) mark > behind else mark < behind)
                 assertTrue("$where: ${contrast(mark, behind)}:1", contrast(mark, behind) >= 3.0)
+                // SystemBarIcons: dark icons on a light top.
+                assertEquals("$where: the status bar's icons", !light, top.isLight())
             }
         }
     }
@@ -593,7 +596,7 @@ class AppChromeTests {
 
     /** The header colors Android 1.0.0 remembered for each app's next launch go at start, and nothing else does. */
     @Test
-    fun testTheRememberedHeaderColorsGo() {
+    fun testTheRetiredHeaderColorsGoAtLaunch() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = PreferencesStore(context)
         store.putString("statusBarTint.0F0E0D0C-0B0A-0908-0706-050403020100.light", "#fbf4ea")

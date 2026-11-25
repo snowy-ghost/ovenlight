@@ -583,7 +583,7 @@ class PageScriptTests {
         assertEquals("[]", eval("JSON.stringify(window.seen)"))
     }
 
-    /** A wide-gamut header color, past sRGB's range, still reads as a color the band can take. */
+    /** Android only: a wide-gamut header color, past sRGB's range, still reads as a color the band can take ([PageLook.color]). */
     @Test
     fun testAWideGamutHeaderIsRead() {
         open(
