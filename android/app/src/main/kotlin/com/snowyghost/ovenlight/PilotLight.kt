@@ -19,11 +19,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -644,10 +646,32 @@ class PilotLightStore(
     /**
      * While the purchase screen is open, after [opened]'s look: another at each change of
      * [changes] (the owner's node coming up, their computers coming online, their apps found), as
-     * the iPhone's screen looks again.
+     * the iPhone's screen looks again. While a row reads not watching yet ([awaitsWatch]), it
+     * looks 15 s on, since a computer checks in within seconds of taking a purchase, then each
+     * minute, until every row is watched.
      */
-    suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) =
+    suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) = coroutineScope {
+        launch {
+            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() }.distinctUntilChanged().collectLatest {
+                var wait = WATCH_LOOK_FIRST
+                while (awaitsWatch()) {
+                    delay(wait)
+                    look(apps())
+                    wait = LOOK_EVERY
+                }
+            }
+        }
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
+    }
+
+    /** A sleep alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    private fun awaitsWatch(): Boolean {
+        if (!isActive) return false
+        val online = computers.online()
+        return mutableComputers.value.any { (host, computer) ->
+            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched } == true
+        }
+    }
 
     /**
      * Asks Play for this account's subscription, as Restore Purchases does, and hands it on. Only
@@ -1152,6 +1176,7 @@ class PilotLightStore(
 
         private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
+        private const val WATCH_LOOK_FIRST = 15_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
         private const val RESTORE_EVERY = 4 * 3_600_000L
 

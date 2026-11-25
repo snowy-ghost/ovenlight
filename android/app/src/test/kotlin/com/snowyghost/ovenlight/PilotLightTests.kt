@@ -108,6 +108,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     var gate: CompletableDeferred<Unit>? = null
     val puts = mutableListOf<Pair<String, String>>()
 
+    /** How many `GET`s a computer with a status answered. */
+    var reads = 0
+
     /** Holds each purchase handed on, once in [puts], until it completes. */
     var putGate: CompletableDeferred<Unit>? = null
 
@@ -139,6 +142,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
         if (host in unreachable) return PilotLightAnswer.Failed
         val status = statuses[host] ?: return PilotLightAnswer.Failed
         if (proof == null) {
+            reads += 1
             gate?.await()
             return PilotLightAnswer.Status(status)
         }
@@ -1689,6 +1693,50 @@ class PilotLightTests {
         changes.value = setOf("a.ts.net", "b.ts.net", "c.ts.net")
         runCurrent()
         assertEquals("closed: no look of its own", setOf("a.ts.net", "b.ts.net"), store.computerStates.value.keys)
+    }
+
+    /**
+     * While the screen is open, a computer whose sleep alert is on but not watched yet is looked
+     * at again, 15 s on and then each minute, until it is: it checks in within seconds of taking
+     * a purchase. One asleep is asked nothing, and the looks end with the screen.
+     */
+    @Test
+    fun testAnUnwatchedComputerIsLookedAtAgainWhileTheScreenIsOpen() = runTest {
+        val unwatched = PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true))
+        val computers = FakeComputers("a.ts.net" to unwatched)
+        val store = store(computers)
+        store.look(emptyList())
+        val changes = MutableStateFlow<Any?>(null)
+        var open = launch { store.lookAgainWhileOpen(changes) { emptyList() } }
+        val read = computers.reads
+        advanceTimeBy(14_000)
+        assertEquals("not before 15 s", read, computers.reads)
+        advanceTimeBy(1_001)
+        assertEquals("looked at 15 s on", read + 1, computers.reads)
+        advanceTimeBy(60_000)
+        assertEquals("and again a minute later", read + 2, computers.reads)
+        computers.statuses["a.ts.net"] = unwatched.copy(checkedIn = wall)
+        advanceTimeBy(60_000)
+        assertEquals(read + 3, computers.reads)
+        assertEquals(PilotLightComputer.Status(unwatched.copy(checkedIn = wall)), store.computerStates.value["a.ts.net"])
+        advanceTimeBy(180_000)
+        assertEquals("watched now, so the looks end", read + 3, computers.reads)
+        open.cancel()
+
+        computers.statuses["a.ts.net"] = unwatched
+        store.look(emptyList())
+        computers.onlineHosts = emptySet()
+        open = launch { store.lookAgainWhileOpen(changes) { emptyList() } }
+        advanceTimeBy(180_000)
+        assertEquals("one asleep is asked nothing", read + 4, computers.reads)
+        open.cancel()
+
+        computers.onlineHosts = null
+        open = launch { store.lookAgainWhileOpen(changes) { emptyList() } }
+        runCurrent()
+        open.cancel()
+        advanceTimeBy(180_000)
+        assertEquals("the screen closed, and its looks with it", read + 4, computers.reads)
     }
 
     /** A change that lands while a look is under way is read once it ends, as that look chose its computers when it began. */
