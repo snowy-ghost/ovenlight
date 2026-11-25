@@ -173,7 +173,7 @@ private struct AppPage: View {
                     leave: leaveAction,
                     lock: { lock.lock() },
                     aboutLabel: { if copyLabel != nil { aboutCopy = true } else if callsLabel != nil { aboutCalls = true } },
-                    notifications: app.hasConnector ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
+                    notifications: push.showsSwitch(for: app) ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 label: label,
                 band: bandBelowSafeArea,
