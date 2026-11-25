@@ -487,6 +487,21 @@ class PilotLightScreenTests {
         assertLacks(BillingProblem.Offline.message)
     }
 
+    /** Android only: while Play is asked, Restore subscription waits with its spinner and takes no second tap. */
+    @Test
+    fun testARestoreTakesOneTapUntilPlayAnswers() {
+        var asked = 0
+        var answer: ((String?) -> Unit)? = null
+        composeRule.setContent { PilotLightScreen(PilotLightScreenState(plans = listOf(yearly), restore = { asked++; answer = it }), onBack = {}) }
+        reach(PilotLightCopy.RESTORE).performClick()
+        reach(PilotLightCopy.RESTORE).assertIsNotEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, asked) }
+        composeRule.runOnIdle { answer!!(PilotLightCopy.RESTORE_NONE) }
+        assertShows(PilotLightCopy.RESTORE_NONE)
+        reach(PilotLightCopy.RESTORE).assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(2, asked) }
+    }
+
     /**
      * Pilot Light on while Android blocks Ovenlight's notifications: one line says so, with the
      * way to its settings, and goes as they come back on. Each app's menu switch reads off

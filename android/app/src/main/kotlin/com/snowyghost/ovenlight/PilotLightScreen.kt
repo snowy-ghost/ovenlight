@@ -44,6 +44,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -69,6 +70,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -201,6 +203,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     var shown by remember { mutableStateOf(false) }
     // What Restore subscription found, for this visit: a return from elsewhere restores too, and says nothing.
     var restored by remember { mutableStateOf<String?>(null) }
+    var restoring by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         if (shown) {
             restore {}
@@ -219,9 +222,13 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     // Anyone without Pilot Light has the offer pinned under what it does, and a subscriber nothing to buy.
     val offer: (@Composable ColumnScope.() -> Unit)? = if (subscribed) null else {
         {
-            Offer(state, canManage, asksWhyLeaving, tellUs, restored, buy = { plan -> state.buy(plan, activity) }) {
+            Offer(state, canManage, asksWhyLeaving, tellUs, restored, restoring, buy = { plan -> state.buy(plan, activity) }) {
                 restored = null
-                state.restore { restored = it }
+                restoring = true
+                state.restore {
+                    restored = it
+                    restoring = false
+                }
             }
         }
     }
@@ -339,11 +346,12 @@ private fun SmallPrint(state: PilotLightScreenState) {
 /**
  * The pinned offer: Play's plans, the first chosen, with Try it free and the line that it renews,
  * or while they can't show, why, with its spinner or Try again; then Restore subscription and
- * the privacy policy, and what a restore they tapped found.
+ * the privacy policy, and what a restore they tapped found, with a spinner in its button while
+ * Play is asked.
  */
 @Composable
 private fun Offer(
-    state: PilotLightScreenState, canManage: Boolean, asksWhyLeaving: Boolean, tellUs: () -> Unit, restored: String?,
+    state: PilotLightScreenState, canManage: Boolean, asksWhyLeaving: Boolean, tellUs: () -> Unit, restored: String?, restoring: Boolean,
     buy: (PilotLightPlan) -> Unit, restore: () -> Unit,
 ) {
     Column(Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -370,7 +378,13 @@ private fun Offer(
         FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
             if (canManage) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
             if (asksWhyLeaving) TextButton(onClick = tellUs) { Text(PilotLightCopy.TELL_US) }
-            TextButton(onClick = restore) { Text(PilotLightCopy.RESTORE) }
+            TextButton(onClick = restore, enabled = !restoring) {
+                if (restoring) {
+                    CircularProgressIndicator(Modifier.size(18.dp).clearAndSetSemantics {}, color = LocalContentColor.current, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(PilotLightCopy.RESTORE)
+            }
             TextButton(onClick = state.privacyPolicy) { Text(stringResource(R.string.settings_privacy_policy)) }
         }
         restored?.let { Small(it, center.semantics { liveRegion = LiveRegionMode.Polite }, TextAlign.Center) }
