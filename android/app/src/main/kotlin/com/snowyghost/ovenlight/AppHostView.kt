@@ -7,6 +7,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,6 +62,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -128,8 +130,9 @@ object NodeActionOverlay {
 
 /**
  * One open app, full screen: a band at the top in the page's header color, behind the status bar
- * and the chrome's handle, and below it the web view and, until its first page loads, the overlay
- * its connection needs, Can't Reach, or its launch placeholder. A page that asks for
+ * and the chrome's handle, and below it the web view. Until its first page loads, the overlay its
+ * connection needs, Can't Reach, or its launch placeholder covers all of it, band included, and
+ * fades away over the page's colors ([COVER_FADE_MILLIS]). A page that asks for
  * `viewport-fit=cover` runs to the bottom and side edges; one that doesn't sits inside the cutout,
  * and runs under the gesture handle as on iOS, or above three-button navigation on its
  * background color. Back goes back in the page while nothing covers it, then closes the app,
@@ -150,6 +153,9 @@ fun AppHostView(model: AppModel, app: WebApp, origin: TransformOrigin = Transfor
     val fromLauncher = rememberSaveable { mutableStateOf(true) }
     key(page) { AppPageView(model, page, listed, origin, fromLauncher, onClose) }
 }
+
+/** How long a cover takes to come or go, and the band to change between two pages. */
+internal const val COVER_FADE_MILLIS = 250
 
 /** The [page] of [app], as the registry lists it now. */
 @Composable
@@ -183,13 +189,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
             page.detach()
         }
     }
-    val tint = rememberStatusBarTint(app)
-
     val plain = LocalOvenColors.current.pageBackground
-    val color = { css: String? -> css?.let(StatusBarTint::opaqueHex)?.let(::themeColor) }
-    // The band under the status bar and the handle: the page's header, or until it loads the one from its last load.
-    val header = if (loaded) color(look.header) else tint
-    val band by animateColorAsState(header ?: plain, tween(250), label = "band")
     // The owner's through the manager, which waits on a landed sign-in rather than restart ([NodeManager.restart]).
     val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { if (node === model.nodes.owner) model.nodes.restart() else node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
@@ -198,14 +198,13 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     val pull = rememberAppPull()
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
-    // Behind three-button navigation: the page's background, or the covers' until it shows.
-    val behindButtons = if (showing == Cover.None) color(look.background) ?: plain else plain
     // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
     val covered = showing.covers
-    SystemBarIcons(band, behindButtons)
-    Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
+    val colors = coverColors(covered, PageLook.color(look.header), PageLook.color(look.background), plain)
+    SystemBarIcons(colors.top, behindButtons = colors.bottom)
+    Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(colors.background).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
-        Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(chromeBand))
+        Box(Modifier.fillMaxWidth().background(colors.band).windowInsetsPadding(chromeTop).height(chromeBand))
         Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = chromeBand)) {
             AndroidView(
                 // The activity's context before the view joins its window, where WebView registers its
@@ -217,15 +216,19 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)),
                 update = { it.coveredBy(showing) },
             )
-            // Its background keeps an empty web view's white from showing as the covers fade.
-            if (covered) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
-            AnimatedContent(
-                targetState = showing,
-                transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
-                label = "app cover",
-            ) { cover ->
-                // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        }
+        // Its background keeps an empty web view's white from showing as one cover fades into another.
+        if (covered) Box(Modifier.fillMaxSize().background(plain).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+        AnimatedContent(
+            targetState = showing,
+            transitionSpec = { fadeIn(tween(COVER_FADE_MILLIS)) togetherWith fadeOut(tween(COVER_FADE_MILLIS)) },
+            label = "app cover",
+        ) { cover ->
+            if (cover == Cover.None) return@AnimatedContent
+            // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                // Its words below the band, as the page's are.
+                Box(Modifier.fillMaxSize().background(plain).windowInsetsPadding(chromeTop).padding(top = chromeBand)) {
                     when (cover) {
                         Cover.None -> Unit
                         Cover.Placeholder -> LaunchPlaceholder(app, icon)
@@ -256,7 +259,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action, explained = showing != Cover.None && showing != Cover.Placeholder, pull = pull)
+        AppChromeHost(model, page, app, icon, colors.top, exits, nodeAction = (showing as? Cover.Node)?.action, covered = colors.cover > 0f, pull = pull)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }
@@ -341,6 +344,39 @@ internal sealed interface Cover {
             }
         }
     }
+}
+
+/**
+ * The colors of an open app as a cover comes and goes. A cover is Ovenlight's own surface, in the
+ * app's plain background: it covers the band and the bottom too, and comes and goes in one fade
+ * ([cover], 1 while it is up), as its words do.
+ */
+internal data class CoverColors(
+    val cover: Float,
+    /** The band under the status bar and the handle: the page's header. */
+    val band: Color,
+    /** The page's own background, which the cover leaves on. */
+    val background: Color,
+    /** What the status bar's icons and the handle's mark sit on: the band, under what is left of the cover. */
+    val top: Color,
+    /** What three-button navigation's sit on: the page's background, under what is left of the cover. */
+    val bottom: Color,
+)
+
+/**
+ * The [CoverColors] for a page whose header and background read as [header] and [background],
+ * each [plain] when the page gives none. Under a cover the band takes a new header at once, so the
+ * cover leaves over the colors the page shows; between two shown pages it fades.
+ */
+@Composable
+internal fun coverColors(covered: Boolean, header: Color?, background: Color?, plain: Color): CoverColors {
+    val cover by animateFloatAsState(if (covered) 1f else 0f, tween(COVER_FADE_MILLIS), label = "cover")
+    val target = header ?: plain
+    val fading by animateColorAsState(target, if (cover > 0f) snap() else tween(COVER_FADE_MILLIS), label = "band")
+    // The snap lands a frame later: under a cover the band is the header in this very frame.
+    val band = if (cover > 0f) target else fading
+    val page = background ?: plain
+    return CoverColors(cover, band, page, top = lerp(band, plain, cover), bottom = lerp(page, plain, cover))
 }
 
 /** The status bar's icons over [band], and the navigation bar's over [behindButtons]: the colors behind them. */
