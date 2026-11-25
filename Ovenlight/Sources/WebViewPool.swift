@@ -691,9 +691,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     await giveUp()
                     return await retryQuietly(through: node)
                 }
-                // A node that failed, short of stuck, won't come back by itself: no wait for it.
+                // A node that failed, short of stuck, won't come back by itself: no wait for it,
+                // unless a share waits, which the copy would drop (`failShare`) before its moment.
                 // Logged once the copy shows: with none, this runs at each wake of the wait below.
-                if nodeIsConnectingOrFailed, node.state.isOff || Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait, await showCopy() {
+                if nodeIsConnectingOrFailed, (node.state.isOff && pendingShare == nil) || Date.now.timeIntervalSince(opened) >= KeepWarm.nodeWait,
+                   await showCopy() {
                     logGivingUp(AppLoadGate.nodeGiveUp(node.state))
                     return await retryQuietly(through: node)
                 }

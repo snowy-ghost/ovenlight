@@ -4616,6 +4616,32 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(coordinator.copyMade, "the copy didn't go live")
     }
 
+    /// The same, for an open carrying a share: the share still waits right after the open, and
+    /// the copy shows only at `nodeWait`, as before.
+    func testAFailedNodeKeepsAWaitingShareForItsMoment() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        node.pretend(.error(ConnectionCopy.stopped))
+        XCTAssertTrue(node.state.isOff)
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (coordinator, _, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        let share = try XCTUnwrap(URL(string: "https://\(appHost)/share?text=Soup"))
+        coordinator.share(URLRequest(url: share))
+        let start = ContinuousClock.now
+        coordinator.openGate()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(coordinator.pendingShare?.url, share, "the share went at once")
+        XCTAssertNil(coordinator.copyMade)
+        while coordinator.copyMade == nil, ContinuousClock.now - start < .seconds(KeepWarm.nodeWait + 5) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNotNil(coordinator.copyMade, "no copy at nodeWait")
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - start, .seconds(KeepWarm.nodeWait))
+    }
+
     /// The app's computer answers, and its app too, through `node`.
     private func computerBack(_ node: MembershipNode) {
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
