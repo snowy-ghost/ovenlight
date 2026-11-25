@@ -7,6 +7,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.min
@@ -371,6 +372,19 @@ class MembershipNode(
     val answers: StateFlow<Map<String, Boolean>?> = mutableAnswers
 
     /**
+     * Each host's last word, from a look or an app's check ([canReach]), and when it came, for
+     * [missedLately]. A check before the first look counts here, though [answers] stays null.
+     * Looks and checks run on different threads.
+     */
+    private val heard = ConcurrentHashMap<String, Heard>()
+
+    private class Heard(val at: Long, val answered: Boolean)
+
+    /** Whether [host]'s last word, from a look or an app's check, was a miss under [MISSED_LATELY_MILLIS] ago. */
+    fun missedLately(host: String): Boolean =
+        heard[Discovery.normalizedHost(host)]?.let { !it.answered && now() - it.at < MISSED_LATELY_MILLIS } == true
+
+    /**
      * The node has looked at its computers once ready, whatever came back: [answers] stays null
      * through looks that reached no computer, as at a computer with Tailscale and no connector yet.
      */
@@ -695,6 +709,7 @@ class MembershipNode(
             registeredWith = null
             preferences.remove(onlineReportedKey)
             mutableAnswers.value = null
+            heard.clear()
             mutableLooked.value = false
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
@@ -904,6 +919,8 @@ class MembershipNode(
         // Only a working path, or no computer online at all, says anything about them.
         if (!outcome.reachable && hosts.isNotEmpty()) return
         val answers = hosts.associateWith { outcome.answered[it] ?: false }
+        val at = now()
+        for ((host, answered) in answers) heard[host] = Heard(at, answered)
         if (answers != mutableAnswers.value) mutableAnswers.value = answers
     }
 
@@ -922,6 +939,7 @@ class MembershipNode(
         } else {
             GuestProbe.whoami(host, fetch, ::heard)
         }
+        heard[host] = Heard(now(), reach != Reach.Unreachable)
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lookSoon()
@@ -1000,6 +1018,13 @@ class MembershipNode(
          * that failed goes again and one whose page is slow to come isn't asked over.
          */
         fun asksForSignInPage(atPoll: Int): Boolean = atPoll >= 10 && atPoll % 10 == 0 && (atPoll / 10).let { it and (it - 1) == 0 }
+
+        /**
+         * How long a miss counts as fresh ([missedLately]): the longest a silent host goes
+         * between misses while Ovenlight is in front (a minute's look, the 10 second poll and a
+         * probe), so one from before a long while away counts for nothing.
+         */
+        const val MISSED_LATELY_MILLIS = 90_000L
     }
 }
 

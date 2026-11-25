@@ -1504,6 +1504,41 @@ class NodeManagerTests {
         assertEquals(mapOf("laptop.tailabc123.ts.net" to true), nodes.owner.answers.value)
     }
 
+    /** A host's last miss, from an app's check or a look, counts as fresh for 90 seconds, an answer ends it, and a sign-out forgets it. */
+    @Test
+    fun testAMissCountsAsFreshForNinetySeconds() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val manifest = "https://laptop.tailabc123.ts.net/.well-known/ovenlight.json"
+        val answer = FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray())
+        clients.pages[manifest] = answer
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = laptop)
+        nodes.enableOwner()
+        advanceTimeBy(2_500)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val app = WebApp(name = "Recipe Box", startURL = URI("https://laptop.tailabc123.ts.net/"))
+        assertFalse("it answered", nodes.owner.missedLately(app.host))
+
+        clients.pages.remove(manifest)
+        assertEquals(Reach.Unreachable, nodes.owner.canReach(app))
+        assertTrue(nodes.owner.missedLately(app.host))
+        advanceTimeBy(MembershipNode.MISSED_LATELY_MILLIS - 1_000)
+        assertTrue("still fresh", nodes.owner.missedLately(app.host))
+        advanceTimeBy(1_000)
+        assertFalse("too old to count", nodes.owner.missedLately(app.host))
+
+        assertEquals(Reach.Unreachable, nodes.owner.canReach(app))
+        clients.pages[manifest] = answer
+        assertEquals(Reach.Reached, nodes.owner.canReach(app))
+        assertFalse("an answer since", nodes.owner.missedLately(app.host))
+
+        clients.pages.remove(manifest)
+        assertEquals(Reach.Unreachable, nodes.owner.canReach(app))
+        backgroundScope.launch { nodes.owner.logOutAndForget() }
+        advanceTimeBy(1_000)
+        assertFalse("signed out", nodes.owner.missedLately(app.host))
+    }
+
     private val recipesApp = WebApp(name = "Recipe Box", startURL = URI("https://recipes.tailabc123.ts.net/"))
 
     /**
