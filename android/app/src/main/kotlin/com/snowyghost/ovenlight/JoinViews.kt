@@ -848,8 +848,8 @@ fun LauncherWelcome(
             Modifier.verticalScroll(rememberScrollState()).heightIn(min = maxHeight).fillMaxWidth().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 1.4 to 1 above and below, so the block's middle sits at about 58 percent of the height.
-            Spacer(Modifier.weight(1.4f).heightIn(min = 24.dp))
+            // 1.08 to 1 above and below, as on iPhone, so the block's middle sits a little below the middle.
+            Spacer(Modifier.weight(1.08f).heightIn(min = 24.dp))
             val wide = Modifier.widthIn(max = 440.dp).fillMaxWidth()
             val leadIn = MaterialTheme.typography.bodyMedium
             Text(LauncherWelcome.title, Modifier.semantics { heading() }, style = OvenType.displayTitle, color = colors.onSurface, textAlign = TextAlign.Center)
