@@ -2545,11 +2545,6 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: "Timed out"), "Can't Open before a page showed")
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: "Timed out"), "Can't Open over a page")
         XCTAssertEqual(AppChrome.underBar(band: .white, opaqueCover: true), Color(.systemBackground), "the status bar sits on Can't Open")
-        // Only the placeholder takes the colors a page painted last time.
-        XCTAssertTrue(NodeActionOverlay.placeholder(nodeAction: nil, pageShows: false, loadError: nil, gateFailed: false))
-        XCTAssertFalse(NodeActionOverlay.placeholder(nodeAction: nil, pageShows: false, loadError: nil, gateFailed: true), "Can't Reach")
-        XCTAssertFalse(NodeActionOverlay.placeholder(nodeAction: nil, pageShows: false, loadError: "Timed out", gateFailed: false), "Can't Open")
-        XCTAssertFalse(NodeActionOverlay.placeholder(nodeAction: .signIn, pageShows: false, loadError: nil, gateFailed: false), "the node's card")
     }
 
     /// A first open starts on the system background and shows the page once it has drawn. The

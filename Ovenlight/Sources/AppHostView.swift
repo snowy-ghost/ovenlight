@@ -101,10 +101,9 @@ private struct AppPage: View {
         let shown = cover.revealed && coordinator.pageShows
         // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
         let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError)
-        // The placeholder starts in the colors the page painted the last time it showed.
-        let launchColors = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError,
-                                                         gateFailed: gateFailure != nil)
-            ? cover.colors[colorScheme] : nil
+        // The placeholder, the one of them drawn below with no error, starts in the colors the
+        // page painted the last time it showed.
+        let launchColors = opaqueCover && coordinator.loadError == nil && gateFailure == nil ? cover.colors[colorScheme] : nil
         let underBar = launchColors?.band ?? AppChrome.underBar(band: band, opaqueCover: opaqueCover)
         ZStack {
             // Neither the side nor the band animates on its own: the screen over them fades.
@@ -527,12 +526,6 @@ struct NodeActionOverlay: View {
     /// around it, and on the system background before.
     static func opaque(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
         loadError != nil || (nodeAction == nil && !pageShows)
-    }
-
-    /// Whether that opaque screen is the launch placeholder, the one that starts in the page's
-    /// own colors: not Can't Open, nor Can't Reach (`gateFailed`).
-    static func placeholder(nodeAction: Action?, pageShows: Bool, loadError: String?, gateFailed: Bool) -> Bool {
-        opaque(nodeAction: nodeAction, pageShows: pageShows, loadError: loadError) && loadError == nil && !gateFailed
     }
 
     /// What the cover over the page says, for VoiceOver as it appears: the node's screen, in
