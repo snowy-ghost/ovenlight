@@ -579,7 +579,8 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * page's theme color, else what the page paints at its top: the first `theme-color` whose
          * `media` matches, read through a canvas so any CSS color comes back as `#rrggbb` or
          * `rgba()` without touching the page's DOM, else the background of the topmost element at
-         * the top center, or of the nearest element around it that has one. The background is the
+         * the top center, or of the nearest element around it that has one, where `html` with none
+         * passes on `body`'s, as the canvas above a body's margin shows it. The background is the
          * computed one of `html`, or of `body`, which paints the page when `html` has none, else
          * that same top color, as a page dark only on a full-height element inside is. An element
          * that paints something other than a color there (a background image, a gradient among
@@ -619,8 +620,10 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     const c = srgb(style.backgroundColor);
     return shows(c) ? c : null;
   };
+  // Where the walk reaches html with nothing, the canvas there is body's, which html passes on when it paints none.
+  const canvasAt = e => e === document.documentElement ? paints(e) ?? (document.body && paints(document.body)) : paints(e);
   let top = null;
-  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) top = paints(e);
+  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) top = canvasAt(e);
   const background = [document.documentElement, document.body].map(e => e && paints(e)).find(c => c) ?? top;
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;

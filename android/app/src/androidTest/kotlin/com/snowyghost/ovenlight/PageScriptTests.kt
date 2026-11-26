@@ -624,6 +624,8 @@ class PageScriptTests {
         }
         assertEquals("a color", "#1c1f26", read("<body style=\"background: #1c1f26\"><p>hi").background?.let(StatusBarTint::opaqueHex))
         assertEquals("is remembered", "#1c1f26", remembered())
+        assertEquals("the band too, over the canvas above the body's margin", "#1c1f26",
+            read("<body style=\"background: #1c1f26\"><p>hi").header?.let(StatusBarTint::opaqueHex))
         val gradient = read("<body style=\"margin: 0; min-height: 100vh; background: linear-gradient(#0b1020, #1c2440)\"><p>hi")
         assertEquals("a gradient is unknown", PageLook.Unknown(header = true, background = true), gradient.unknown)
         assertNull("and removes what was remembered", remembered())
