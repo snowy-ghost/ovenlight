@@ -579,6 +579,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             return (fields?.get(name) as? JsonPrimitive)?.booleanOrNull == true
         }
 
+        private val hex = Regex("^#[0-9a-f]{6}$")
         private val rgb = Regex("""^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$""")
 
         /**
@@ -588,7 +589,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          */
         fun color(css: String?): Color? {
             val text = css?.trim()?.lowercase() ?: return null
-            if (Regex("^#[0-9a-f]{6}$").matches(text)) return themeColor(text)
+            if (hex.matches(text)) return themeColor(text)
             val match = rgb.matchEntire(text) ?: return null
             val alpha = match.groupValues[4].takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 1.0
             if (alpha <= 0.5) return null
