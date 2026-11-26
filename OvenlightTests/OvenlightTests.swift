@@ -2644,7 +2644,8 @@ final class LaunchCoverTests: XCTestCase {
     /// a first one does. A layer under the content in one color leaves that color. A page that
     /// paints nothing there leaves the canvas's color, white for a page with no dark look of its
     /// own, even with pale captions or white text over an image, so long as most of its text
-    /// shows on the canvas.
+    /// shows on the canvas. What covers under half the screen at its center (a button, a logo, an
+    /// SVG, a card) is passed over for what is behind it; a card over half is the background.
     func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
         try await warmUp()
         let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
@@ -2704,18 +2705,28 @@ final class LaunchCoverTests: XCTestCase {
             XCTAssertTrue(kept, "white text on a painted navbar over a page that paints nothing")
         }
         let hero = "<img style='display:block;width:100%;height:200px' src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>\">"
-        for (kind, page) in [("pale secondary text among the rest", """
+        // What is under half the screen at its center is passed over whole; a card over half is the background.
+        let centered = "<body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#fff'>"
+        let logo = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>"
+        let card = { (inset: String) in "<body style='margin:0'><p>Notes</p><div style='position:fixed;inset:\(inset);background:#111827;color:#fff'>Card</div></body>" }
+        let white = [255, 255, 255]
+        for (kind, page, color) in [("pale secondary text among the rest", """
             <body style='margin:0'><h1>Inbox</h1><p>Three new messages from the team about the plan.</p>
             <p style='color:#9ca3af'>Updated just now</p><p style='color:#d1d5db'>/</p></body>
-            """), ("white text over a hero image", """
+            """, white), ("white text over a hero image", """
             <body style='margin:0'><div style='position:relative'>\(hero)<p style='position:absolute;top:0;margin:16px;color:#fff'>Welcome</p></div>
             <p>Everything you need to plan the week, in one place.</p></body>
-            """)] {
+            """, white),
+            ("a small button on a white page", centered + "<button style='background:#1d4ed8;color:#fff;border:0;padding:12px 24px'>Go</button></body>", white),
+            ("a small logo on a white page", centered + "<img width=64 height=64 src=\"\(logo)\"></body>", white),
+            ("a small inline SVG on a white page", centered + "<svg width=64 height=64><circle cx=32 cy=32 r=32 fill='#e07a5f'/></svg></body>", white),
+            ("a dark card under half the screen on a page that paints nothing", card("35vh 20vw"), white),
+            ("a dark card over half the screen", card("10vh 5vw"), [0x11, 0x18, 0x27])] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, _ in
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
-                let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
-                XCTAssertTrue(kept, "\(kind) over a page that paints nothing starts in the canvas's color")
+                let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == color }
+                XCTAssertTrue(kept, "\(kind) starts in \(color), not \(StatusBarTint.background(for: app, in: .dark)?.rgb ?? [])")
             }
         }
         StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
@@ -2738,9 +2749,10 @@ final class LaunchCoverTests: XCTestCase {
 
     /// With no theme color, the band takes the first color in what is stacked at the top center:
     /// a linear gradient's first color, or the color behind a gradient that starts see-through or
-    /// behind a canvas. Where there is none, the canvas's color, or on a page that declares no
-    /// color scheme the launch screen's, which isn't remembered: a canvas there is white under a
-    /// dark screen. The next launch starts in the band the page showed.
+    /// behind a canvas or anything narrower than most of the screen, such as a pill. Where there
+    /// is none, the canvas's color, or on a page that declares no color scheme the launch
+    /// screen's, which isn't remembered: a canvas there is white under a dark screen. The next
+    /// launch starts in the band the page showed.
     func testTheBandOverATopThatIsNotOneColor() async throws {
         try await warmUp()
         let app = WebApp(name: "Band", startURL: URL(string: "https://band.tail7draw.example.net/")!)
@@ -2778,6 +2790,10 @@ final class LaunchCoverTests: XCTestCase {
                 <style>header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ccc }</style>
                 <body style='margin:0'><header style='position:relative;height:60px'>H</header></body>
                 """, [255, 255, 255], [255, 255, 255]),
+            ("a narrow pill over a dark header", """
+                <body style='margin:0'><header style='background:#102030;height:56px;text-align:center'>
+                <span style='display:inline-block;background:#e07a5f;padding:8px 16px'>Pill</span></header><p>P</p></body>
+                """, [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
         ]
         func rgb(_ color: UIColor?) -> [Int]? {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

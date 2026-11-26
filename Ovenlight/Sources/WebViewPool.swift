@@ -2021,7 +2021,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// each with its length (`onCanvas`), which `took` checks the claim against, and whether the
     /// page declares no color scheme, or null when asked without the text (the drawing wait's
     /// `checked` false). What lets taps through (`pointer-events: none`) isn't in the stack, and
-    /// what is mostly see-through as drawn (`faint`) is passed over. A canvas turns any CSS color
+    /// what is mostly see-through as drawn (`faint`) or too small to be the background (`large`:
+    /// under half the screen in the middle, under 90 percent of its width at the top, measured
+    /// on the replaced element for what is in one) is passed over. A canvas turns any CSS color
     /// into sRGB. `painted` is the script's own.
     ///
     /// The top, under the band, has no `"unknown"`: a linear gradient there counts as its first
@@ -2093,13 +2095,24 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return [...colors.values()];
         })();
         const declared = () => getComputedStyle(document.documentElement).colorScheme !== "normal" || document.querySelector("meta[name=color-scheme i]");
+        // Big enough to be the background, by its box clipped to the viewport: at the top, 90
+        // percent of the width; in the middle, half the area. The root and the body always are.
+        const large = (element, band) => {
+            if (element === document.documentElement || element === document.body) return true;
+            const { clientWidth: width, clientHeight: height } = document.documentElement;
+            const box = element.getBoundingClientRect();
+            const across = Math.min(box.right, width) - Math.max(box.left, 0);
+            if (band) return across >= 0.9 * width;
+            return across > 0 && across * (Math.min(box.bottom, height) - Math.max(box.top, 0)) >= 0.5 * width * height;
+        };
         const painted = (y, band, checked = true) => {
             const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
             let passed = false;
             for (const element of stack) {
                 if (!element || faint(element)) continue;
-                const style = getComputedStyle(element);
                 const replaced = element.closest("canvas, video, img, svg, iframe, embed, object");
+                if (!large(replaced ?? element, band)) continue;
+                const style = getComputedStyle(element);
                 if (replaced || style.backgroundImage !== "none") {
                     if (!band) return "unknown";
                     const stop = !replaced && firstStop(style.backgroundImage);
