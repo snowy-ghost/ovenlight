@@ -48,12 +48,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal const val REVEAL_CAP_MILLIS = 500L
 
 /**
- * How long after a page shows, or loads again, its look is watched, read every
- * [LOOK_WATCH_MILLIS] so the band follows a page that turns dark by script just after it shows,
- * and the last reading remembered.
+ * How long after a page shows, or loads again, its look is watched, read about every frame
+ * ([LOOK_WATCH_MILLIS]) so the band follows a page that turns dark by script as it shows, while
+ * the fade has barely begun, and the last reading remembered.
  */
 internal const val LOOK_SETTLES_MILLIS = 1_000L
-private const val LOOK_WATCH_MILLIS = 100L
+private const val LOOK_WATCH_MILLIS = 16L
 
 /**
  * Returns once a page that has just loaded is [ready] (asked again until it is), and then a frame
@@ -1473,7 +1473,8 @@ class AppPage(
     }
 
     private suspend fun settle(unloads: Int) {
-        repeat((LOOK_SETTLES_MILLIS / LOOK_WATCH_MILLIS).toInt()) {
+        val until = SystemClock.elapsedRealtime() + LOOK_SETTLES_MILLIS
+        while (SystemClock.elapsedRealtime() < until) {
             delay(LOOK_WATCH_MILLIS)
             if (!readLookAgain(unloads)) return
         }
