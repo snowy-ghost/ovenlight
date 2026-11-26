@@ -2000,7 +2000,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         const paints = style => style.backgroundImage !== "none" || opaque(style.backgroundColor);
         // A linear gradient's first color: after its direction or color space, a color function.
         const firstStop = image => {
-            const stop = /^linear-gradient\\((?:[^,()]*,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
+            const stop = /^linear-gradient\\((?:(?:to [a-z ]+|-?[\\d.]+(?:deg|rad|grad|turn))?\\s*(?:in [a-z0-9- ]+)?,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
             return stop && opaque(stop[1]);
         };
         const declared = () => getComputedStyle(document.documentElement).colorScheme !== "normal" || document.querySelector("meta[name=color-scheme i]");
