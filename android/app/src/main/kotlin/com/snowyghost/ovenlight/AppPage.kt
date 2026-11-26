@@ -1499,7 +1499,8 @@ class AppPage(
                     },
                 )
             } while (!view.isAttachedToWindow || navigating)
-            if (!readLookAgain(documents, remember = true)) return@launch
+            // A renderer that never answers doesn't keep the cover up: past the backstop the page shows as it is.
+            if (withTimeoutOrNull(REVEAL_BACKSTOP_MILLIS) { readLookAgain(documents, remember = true) } == false) return@launch
             drawn.value = true
             if (settle(documents)) readLookAgain(documents, remember = true)
         }
