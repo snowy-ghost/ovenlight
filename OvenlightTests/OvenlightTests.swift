@@ -2503,9 +2503,9 @@ final class LaunchCoverTests: XCTestCase {
     }
 
     /// A page that another takes the place of as it loads (`location.replace`, a meta refresh)
-    /// stays under the cover until the one that replaced it has drawn, however long that one
-    /// takes to come, and leaves nothing to remember. A navigation that ends without a page
-    /// leaves the page it started from to draw, as it was.
+    /// stays under the cover until the one that replaced it has drawn, for up to `leavingWait`,
+    /// and leaves nothing to remember. A navigation that ends without a page, or doesn't end in
+    /// that time, leaves the page it started from to draw, as it was.
     func testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() async throws {
         try await warmUp()
         // Each empty, and on to the next page 300 ms past its load, inside its wait.
@@ -2515,6 +2515,8 @@ final class LaunchCoverTests: XCTestCase {
             "/next": .init(delay: 2.5, body: "<body style='background:#14213d'><p>Next</p></body>"),
             "/stay": .init(body: stub("/none")),
             "/none": .init(body: "", noContent: true),
+            "/wait": .init(body: stub("/never")),
+            "/never": .init(delay: 30, body: "<p>Never</p>"),
         ])
         defer { server.stop() }
         let app = WebApp(name: "Hop", startURL: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/")))
@@ -2537,6 +2539,18 @@ final class LaunchCoverTests: XCTestCase {
             let shown = try await soon(within: 4) { coordinator.pageShows }
             XCTAssertTrue(shown, "a page whose next one never came stayed under the cover")
             XCTAssertEqual(webView.url?.path, "/stay")
+        }
+        // One whose next page doesn't come within the time it is given shows as it is.
+        let saved = WebCoordinator.leavingWait
+        WebCoordinator.leavingWait = .seconds(1)
+        defer { WebCoordinator.leavingWait = saved }
+        let waits = WebApp(name: "Wait", startURL: app.startURL.appending(path: "wait"))
+        try await inWindow(waits, style: .dark) { webView, coordinator in
+            webView.load(URLRequest(url: waits.startURL))
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let shown = try await soon(within: 3) { coordinator.pageShows }
+            XCTAssertTrue(shown, "a page whose next one didn't come stayed under the cover")
         }
     }
 

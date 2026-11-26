@@ -1887,10 +1887,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             self?.drew(drawing, after: unloads, painted: painted, asked: asked)
         }
         Task { [weak self] in
-            // Counted from the load, but not before it is marked loaded (`readCover`), nor while
-            // a navigation is under way.
+            // Counted from the load, but not before it is marked loaded (`readCover`).
             repeat { try? await Task.sleep(for: .seconds(Self.unanswered)) }
-            while self?.hasLoadedOnce == false && self?.unloads == unloads || self?.underWay.isEmpty == false
+            while self?.hasLoadedOnce == false && self?.unloads == unloads
             self?.drew(drawing, after: unloads, painted: nil, asked: asked)
         }
     }
@@ -2083,8 +2082,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if let navigation { underWay.append(navigation) }
         // The page waiting to draw is leaving: its wait is no answer (`drawing`).
-        if !drawn { drawing += 1 }
+        guard !drawn else { return }
+        drawing += 1
+        let drawing = drawing, unloads = unloads
+        Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.leavingWait)) != nil, let self,
+                  self.drawing == drawing, self.unloads == unloads, hasLoadedOnce, !drawn else { return }
+            Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): its next page didn't come")
+            superseded = Array((superseded + underWay).suffix(20))
+            underWay = []
+            drawAgain()
+        }
     }
+
+    /// How long a page that leaves for another before it has drawn stays covered with no next
+    /// page and no word of one, before the page still there shows: WebKit can drop a navigation
+    /// without a word (see `clearPage`), and Ovenlight's own load to a fragment reports no end.
+    static var leavingWait: Duration = .seconds(10)
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if isClearing(navigation) { return endClearing(false) }
