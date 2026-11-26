@@ -290,8 +290,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 webView?.observe(\.underPageBackgroundColor, options: .initial) { [weak self] view, _ in
                     MainActor.assumeIsolated {
                         self?.underPageColor = view.underPageBackgroundColor
-                        // Its background changed, as in a light or dark switch: so may what it paints.
-                        self?.readPainted()
+                        // Its background changed: so may what it paints.
+                        self?.readColors()
                     }
                 },
             ].compactMap { $0 }
@@ -356,7 +356,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var underPageColor: UIColor?
     private var colorWatchers: [NSKeyValueObservation] = []
     /// What the page paints at its top, read once it has drawn and again a second later
-    /// (`paintedScript`): a page that puts its look up by script reports a white background to
+    /// (`paintedScript`, `readColors`): a page that puts its look up by script reports a white background to
     /// WebKit under a dark screen. Nil until then, or where nothing is painted there.
     @Published private(set) var paintedColor: UIColor?
     /// What the page shows at its top: its theme color, or what it paints there.
@@ -1822,6 +1822,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// page whose script hasn't put its screen up yet. One that takes longer than `drawingWait`
     /// past its load shows as it is, and so does one out of its window, where no frame comes.
     private func awaitDrawing(in webView: WKWebView) {
+        // A page that follows a page on screen shows as it is: only its colors are new.
+        if drawn { return readColorsAgain() }
         let unloads = unloads
         Task { [weak self, weak webView] in
             let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000],
@@ -1835,22 +1837,32 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The page that loaded after `unloads` has drawn, painting `painted` at its top, or its wait
-    /// ran out. The band takes what it paints as it shows, and again a second later.
+    /// ran out. The band and the side take its colors as it shows, and again a second later.
     private func drew(after unloads: Int, painted: UIColor?) {
         guard self.unloads == unloads, !drawn else { return }
         if let painted { paintedColor = painted }
+        if let webView, webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
         drawn = true
-        if painted == nil { readPainted() }
+        readColorsAgain(now: painted == nil)
+    }
+
+    /// Reads the page's colors (`readColors`) now, if `now`, and again `paintedAgain` later, for a
+    /// page whose look comes in after it drew, or after a light or dark switch.
+    func readColorsAgain(now: Bool = true) {
+        if now { readColors() }
+        let unloads = unloads
         Task { [weak self] in
             try? await Task.sleep(for: Self.paintedAgain)
             guard let self, self.unloads == unloads else { return }
-            readPainted()
+            readColors()
         }
     }
 
-    /// Reads what the page that has drawn paints at its top.
-    private func readPainted() {
+    /// Reads what the page that has drawn paints at its top, and the color WebKit paints around
+    /// it, which WebKit doesn't report as it changes with the appearance.
+    private func readColors() {
         guard drawn, let webView else { return }
+        if webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
         let unloads = unloads
         webView.evaluateJavaScript("(() => { \(Self.paintedScript) })()", in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.unloads == unloads, drawn else { return }

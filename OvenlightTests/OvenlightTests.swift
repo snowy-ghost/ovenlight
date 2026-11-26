@@ -2268,8 +2268,8 @@ final class ChromeTipTests: XCTestCase {
 
 final class StatusBarTintTests: XCTestCase {
     /// The band above a page with no theme color takes what the page paints at its top, and the
-    /// side takes the page's background, in light and dark: WebKit reports a transparent view's
-    /// under-page color as its own default.
+    /// side takes the page's background, in light and dark, including a page that paints none of
+    /// its own: WebKit reports a transparent view's under-page color as its own default.
     @MainActor
     func testTheBandTakesThePagesBackgroundWithoutAThemeColor() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -2305,6 +2305,12 @@ final class StatusBarTintTests: XCTestCase {
             XCTAssertEqual(hex(coordinator.underPageColor), "#faf5ee", "the side, \(mode)")
             for _ in 0..<20 where !coordinator.pageShows { try await Task.sleep(for: .milliseconds(100)) }
             XCTAssertEqual(hex(coordinator.headerColor), "#203040", "the band's color with no theme color, \(mode)")
+            // A page with no background of its own takes the appearance's.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<meta name=color-scheme content='light dark'><p>Notes</p>")
+            let canvas = style == .dark ? "#000000" : "#ffffff"
+            for _ in 0..<20 where hex(coordinator.headerColor) != canvas { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(coordinator.headerColor), canvas, "a page that paints nothing, \(mode)")
+            XCTAssertEqual(hex(coordinator.underPageColor), canvas, "its side, \(mode)")
         }
     }
 
