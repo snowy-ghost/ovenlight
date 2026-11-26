@@ -2441,6 +2441,24 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// An app removed while a reading of its colors is under way leaves nothing remembered.
+    func testAnAppRemovedAsItsColorsAreReadLeavesNoColors() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Gone", startURL: URL(string: "https://gone.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#203040'><p>Gone</p></body>")
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            // Its follow-up reading is due a second on.
+            WebViewPool.shared.discard(app.id)
+            StatusBarTint.forget(app)
+            try await Task.sleep(for: WebCoordinator.paintedAgain + .milliseconds(500))
+            XCTAssertNil(StatusBarTint.background(for: app, in: .dark), "a removed app's colors were remembered")
+            XCTAssertNil(StatusBarTint.color(for: app, in: .dark), "a removed app's header was remembered")
+        }
+    }
+
     /// A page that loads out of its window, as one opened by a share does before its sheet
     /// closes, stays under the cover until it is in one and has drawn there.
     func testAPageLoadedOutOfItsWindowShowsOnceItHasDrawnInOne() async throws {
@@ -2550,10 +2568,12 @@ final class LaunchCoverTests: XCTestCase {
         }
         XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "a first open starts plain")
         try await inWindow(app, style: .dark) { webView, coordinator in
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+            // The first time white until it has shown, then dark, before the reading a second on.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='margin:0;background:#fff'><p>Late</p></body>")
             let shown = try await soon { coordinator.pageShows }
             XCTAssertTrue(shown)
             XCTAssertEqual(hex(coordinator.paintedBackground), "#ffffff", "the first open shows the page as it drew")
+            _ = try await webView.evaluateJavaScript("document.body.style.background = '#14213d'")
             let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
             XCTAssertTrue(kept, "the later reading is the one remembered")
         }

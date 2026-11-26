@@ -348,6 +348,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Counts the waits for a page to draw: the wait for a document that took an earlier one's
     /// place, as a page that replaces itself as it loads, supersedes the earlier one's.
     private var drawing = 0
+    /// The reading of the page's colors under way (`readColors`), and whether another is owed
+    /// once it answers: true if that one is to be remembered.
+    private var readingColors: Int?
+    private var colorsRead = 0
+    private var colorsOwed: Bool?
     /// The page lays itself out to the bottom and side edges (`viewport-fit=cover`), read as
     /// each page finishes loading and before the first one shows, so it never moves. One that
     /// doesn't stays inside the side safe areas.
@@ -1147,6 +1152,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped, !rendererEnds.stopped else {
             crossing = false
             keepWarm.close()
+            // A wait to draw the crossing cut short starts again.
+            drawAgain()
             return false
         }
         keepWarm.route()
@@ -1864,6 +1871,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// is in one (`appeared`). One whose process doesn't answer shows after `unanswered`.
     private func awaitDrawing(in webView: WKWebView) {
         // A page that follows a page on screen shows as it is: only its colors are new.
+        // The document a reading was under way in has gone, and may never answer.
+        readingColors = nil
         if drawn { return readColorsAgain() }
         self.drawing += 1
         let unloads = unloads, drawing = drawing, asked = Self.scheme(of: webView)
@@ -1880,7 +1889,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             self?.drew(drawing, after: unloads, painted: painted, asked: asked)
         }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.unanswered))
+            // Counted from the load, but not before it is marked loaded (`readCover`).
+            repeat { try? await Task.sleep(for: .seconds(Self.unanswered)) } while self?.hasLoadedOnce == false && self?.unloads == unloads
             self?.drew(drawing, after: unloads, painted: nil, asked: asked)
         }
     }
@@ -1908,6 +1918,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// for the next launch in that appearance, unless the page's appearance changed before it
     /// answered, as iOS changes it for its snapshots as the app goes to the background.
     private func took(_ painted: Any?, asked: ColorScheme? = nil) {
+        guard !stopped else { return }
         let colors = (painted as? [Any]) ?? []
         let top = colors.first.flatMap(Self.color), middle = colors.dropFirst().first.flatMap(Self.color)
         if top != paintedColor { paintedColor = top }
@@ -1943,12 +1954,22 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// it, which WebKit doesn't report as it changes with the appearance. Remembered for the
     /// next launch if `remembering` (`took`).
     private func readColors(remembering: Bool = false) {
-        guard drawn, let webView else { return }
+        guard drawn, !stopped, let webView else { return }
         if webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
-        let unloads = unloads, asked = Self.scheme(of: webView)
+        // One at a time, for a page whose background changes every frame: the next goes once
+        // this one answers.
+        if readingColors != nil { return colorsOwed = colorsOwed == true || remembering }
+        colorsRead += 1
+        let unloads = unloads, asked = Self.scheme(of: webView), reading = colorsRead
+        readingColors = reading
         webView.evaluateJavaScript("(() => { \(Self.paintedScript) })()", in: nil, in: .defaultClient) { [weak self] result in
-            guard let self, self.unloads == unloads, drawn else { return }
-            took(try? result.get(), asked: remembering ? asked : nil)
+            guard let self, readingColors == reading else { return }
+            readingColors = nil
+            if self.unloads == unloads, drawn { took(try? result.get(), asked: remembering ? asked : nil) }
+            if let owed = colorsOwed {
+                colorsOwed = nil
+                readColors(remembering: owed)
+            }
         }
     }
 
