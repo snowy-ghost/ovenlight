@@ -141,8 +141,9 @@ class AppPage(
     val refusedWrites: StateFlow<Int> = mutableRefusedWrites
 
     /**
-     * Times the app came back live: a live page that loaded after a copy, or calls that reach the
-     * computer again after it couldn't be reached, so TalkBack can say the app is live again.
+     * Times the app came back live: a live page that loaded after a copy whose page showed, or
+     * calls that reach the computer again after it couldn't be reached, so TalkBack can say the
+     * app is live again.
      */
     private val mutableBackLive = MutableStateFlow(0)
     val backLive: StateFlow<Int> = mutableBackLive
@@ -243,6 +244,12 @@ class AppPage(
      * loading until a live page has, and the page the copy opened on.
      */
     private var returnTo: String? = null
+
+    /**
+     * Whether the live page [returnTo] loads says Live again: only after a copy whose label could
+     * have shown, its page loaded as it left (see [leaveCopy]).
+     */
+    private var liveAgainDue = false
 
     /**
      * The page the next live load opens: one a tapped notification names (see [open]), or where
@@ -575,6 +582,8 @@ class AppPage(
         // The page before this one showed its copy, and this one goes on from there.
         if (copyBefore != null) {
             returnTo = copyBefore.returnTo
+            // The copy showed in the page before, if this one's copy doesn't open.
+            liveAgainDue = true
             pinnedTap = copyBefore.tap
             if (showCopy(lookingForLive = copyBefore.looksForLive)) {
                 // A page on screen came on before its copy opened, when appeared() had nothing to
@@ -1112,6 +1121,7 @@ class AppPage(
         if (leavingCopy) return false
         leavingCopy = true
         try {
+            liveAgainDue = loaded.value
             val before = view.url
             if (!clearCopysPage() || copyMade.value == null || destroyed) {
                 keepWarm.server?.leaving = false
@@ -1547,7 +1557,7 @@ class AppPage(
                     // A POST's own answer is no page to load again, nor the share's.
                     if (byGet && landed == null) livePage = url
                     if (lostLoads > 0 && cameBack == null) cameBack = SystemClock.elapsedRealtime()
-                    if (returnTo != null) mutableBackLive.value += 1
+                    if (returnTo != null && liveAgainDue) mutableBackLive.value += 1
                     returnTo = null
                     firstPage = null
                     // Its redirects included.
