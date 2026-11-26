@@ -1010,7 +1010,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return loadPage(url, in: webView)
             }
             return webView.reload()
-        case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())
+        case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Self.emptyPageData)
         }
     }
 
@@ -1269,6 +1269,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         HTTPURLResponse(url: page, statusCode: 200, httpVersion: "HTTP/1.1",
                         headerFields: ["Content-Type": "text/html", "Cache-Control": "no-store"])!
     }
+
+    /// The empty page takes the phone's appearance, so it is dark in dark mode, not white.
+    static let emptyPageData = Data(#"<meta name="color-scheme" content="light dark">"#.utf8)
 
     /// The empty page loaded, with nothing else on its way, or it didn't (see `clearPage`).
     private func endClearing(_ loaded: Bool) {

@@ -1652,7 +1652,7 @@ final class PageLoadPathsTests: XCTestCase {
         "let navigation = webView.load(request)",
         "case .request(let request): return webView.load(request)",
         "return webView.reload()",
-        "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())",
+        "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Self.emptyPageData)",
     ]
 
     func testEveryPageLoadGoesThroughTheGate() throws {
