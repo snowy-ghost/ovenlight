@@ -30,7 +30,6 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,28 +40,30 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** How long past its load a page has to paint content before it shows anyway ([awaitDrawn]). */
-internal const val PAINT_WAIT_MILLIS = 500L
+/**
+ * How long past its load a page may take to be ready and drawn ([awaitDrawn]) before it shows as
+ * it is. WebView also keeps a frame's callback while the view is off screen.
+ */
+internal const val REVEAL_CAP_MILLIS = 500L
 
-/** How long a drawn frame is waited for: WebView keeps the callback while the view is off screen, and a lost one mustn't hold the cover up. */
-internal const val FRAME_WAIT_MILLIS = 1_000L
-/** How long after a page shows its look is read once more. */
+/** How long after a page shows, or loads again, its look is read once more, and remembered. */
 internal const val LOOK_SETTLES_MILLIS = 1_000L
 
 /**
- * Returns once a page that has just loaded has drawn: [frame] has returned, which WebView does once
- * a frame holding the DOM as it was is ready to draw (postVisualStateCallback), and the page has
- * painted content ([painted], asked again until it has) or had [PAINT_WAIT_MILLIS] to. Loading
- * alone says nothing of paint: a page can finish before its first frame, or build its screen by
- * script after.
+ * Returns once a page that has just loaded is [ready] (asked again until it is), and then a frame
+ * holding it is drawn: [frame] has returned, which WebView does once a frame holding the DOM as it
+ * was is ready to draw (postVisualStateCallback). Past [REVEAL_CAP_MILLIS] it returns anyway.
+ * Loading alone says nothing of paint: a page can finish before its first frame, or build its
+ * screen by script after, on a document that is still blank and white.
  */
-internal suspend fun awaitDrawn(frame: suspend () -> Unit, painted: suspend () -> Boolean) = coroutineScope {
-    val paint = async { withTimeoutOrNull(PAINT_WAIT_MILLIS) { while (!painted()) delay(PAINT_POLL_MILLIS) } }
-    withTimeoutOrNull(FRAME_WAIT_MILLIS) { frame() }
-    paint.await()
+internal suspend fun awaitDrawn(ready: suspend () -> Boolean, frame: suspend () -> Unit) {
+    withTimeoutOrNull(REVEAL_CAP_MILLIS) {
+        while (!ready()) delay(READY_POLL_MILLIS)
+        frame()
+    }
 }
 
-private const val PAINT_POLL_MILLIS = 50L
+private const val READY_POLL_MILLIS = 50L
 
 /**
  * One app's web view and everything about loading it (iOS's WebCoordinator): its profile, its
@@ -117,6 +118,9 @@ class AppPage(
     /** The page has loaded and drawn ([awaitDrawn]): what lifts the covers. */
     val hasDrawn: StateFlow<Boolean> = drawn
     private var drawing: Job? = null
+    private val settled = MutableStateFlow<PageLook?>(null)
+    /** The look as it was a second after the page showed, or loaded again: what the next open starts in. */
+    val settledLook: StateFlow<PageLook?> = settled
     private val error = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = error
 
@@ -1419,14 +1423,18 @@ class AppPage(
     }
 
     /**
-     * Marks the page drawn once its next frame holds what has loaded, and it has painted content
-     * ([awaitDrawn]), with its look read again. One that has gone meanwhile doesn't count.
+     * Marks the page drawn once it has content on screen ([awaitDrawn]): it has painted text or an
+     * image, which a blank document hasn't, and a frame holding it is drawn. Its look is read again
+     * as it shows, and settles a second later ([settleLater]). One that has gone meanwhile doesn't
+     * count. [atLoad]: the look script's answer at the load, the first one asked.
      */
-    private fun showOnceDrawn(paintedAtLoad: Boolean) {
+    private fun showOnceDrawn(atLoad: String?) {
         val unloads = unloads
         drawing?.cancel()
         drawing = scope.launch {
+            var answer = atLoad
             awaitDrawn(
+                ready = { PageLook.hasPainted(answer ?: view.evaluate(PageLook.script)).also { answer = null } },
                 frame = {
                     suspendCancellableCoroutine { done ->
                         view.postVisualStateCallback(unloads.toLong(), object : WebView.VisualStateCallback() {
@@ -1434,15 +1442,26 @@ class AppPage(
                         })
                     }
                 },
-                painted = { paintedAtLoad || view.evaluate(PageLook.painted) == "true" },
             )
-            // Read again as it shows, since a page may have painted its colors since it loaded,
-            // and once more after, for one that turns dark by script soon after.
             if (!readLookAgain(unloads)) return@launch
             drawn.value = true
-            delay(LOOK_SETTLES_MILLIS)
-            readLookAgain(unloads)
+            settle(unloads)
         }
+    }
+
+    /**
+     * Reads the look once more a second after a load that came once the page had shown, for a
+     * page that sets its colors by script soon after, and remembers that one ([settledLook]).
+     */
+    private fun settleLater() {
+        val unloads = unloads
+        drawing?.cancel()
+        drawing = scope.launch { settle(unloads) }
+    }
+
+    private suspend fun settle(unloads: Int) {
+        delay(LOOK_SETTLES_MILLIS)
+        if (readLookAgain(unloads)) settled.value = look.value
     }
 
     /** The page's look, read again unless it has gone. False once it has. */
@@ -1614,7 +1633,7 @@ class AppPage(
                 }
                 look.value = PageLook.decoded(it, canvas)
                 loaded.value = true
-                if (!drawn.value) showOnceDrawn(paintedAtLoad = PageLook.hasPainted(it))
+                if (!drawn.value) showOnceDrawn(atLoad = it) else settleLater()
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
                 failedLoads = 0

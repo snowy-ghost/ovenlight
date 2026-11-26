@@ -10,7 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -26,28 +26,34 @@ class AppLoadGateTests {
         events.fold(from) { gate, event -> gate.next(event) }
 
     /**
-     * A loaded page shows only once WebView says a frame holding it is ready to draw, and once it
-     * has painted content or had half a second past its load to. A frame that never comes holds
-     * the cover a second at most.
+     * A loaded page shows only once it has content on screen and WebView has drawn a frame holding
+     * it, asked for only after the content is there: a blank white document that a script fills a
+     * moment later is drawn too, and must not show. Half a second past the load it shows anyway.
      */
     @Test
     fun testThePageShowsOnlyOnceItHasDrawn() = runTest {
-        // When awaitDrawn returned, in ms past the load, for a frame and a first paint at those times (null: never).
-        suspend fun TestScope.shownAt(frameAt: Long?, paintAt: Long?): Long {
+        // When awaitDrawn returned and when it asked for a frame, in ms past the load, for content
+        // there from [readyAt] (null: never) and a frame [frameTakes] after it is asked for (null: never).
+        suspend fun TestScope.shownAt(readyAt: Long?, frameTakes: Long?): Pair<Long, Long> {
             val start = currentTime
             var shown = -1L
-            val frame = CompletableDeferred<Unit>()
-            launch { awaitDrawn(frame = { if (frameAt == null) awaitCancellation() else frame.await() }, painted = { paintAt != null && currentTime - start >= paintAt }); shown = currentTime - start }
-            if (frameAt != null) { advanceTimeBy(frameAt); runCurrent(); frame.complete(Unit) }
+            var asked = -1L
+            launch {
+                awaitDrawn(
+                    ready = { readyAt != null && currentTime - start >= readyAt },
+                    frame = { asked = currentTime - start; if (frameTakes == null) awaitCancellation() else delay(frameTakes) },
+                )
+                shown = currentTime - start
+            }
             advanceTimeBy(2_000)
             runCurrent()
-            return shown
+            return shown to asked
         }
-        assertEquals("painted at load: the frame", 40L, shownAt(frameAt = 40, paintAt = 0))
-        assertEquals("a slow frame holds a painted page", 300L, shownAt(frameAt = 300, paintAt = 0))
-        assertEquals("painted after the frame", 200L, shownAt(frameAt = 40, paintAt = 200))
-        assertEquals("never painted: half a second", PAINT_WAIT_MILLIS, shownAt(frameAt = 40, paintAt = null))
-        assertEquals("no frame: a second", FRAME_WAIT_MILLIS, shownAt(frameAt = null, paintAt = 0))
+        assertEquals("content at load: the next frame", 40L to 0L, shownAt(readyAt = 0, frameTakes = 40))
+        assertEquals("a script's content 120 ms in: a frame asked for once it is there", 190L to 150L, shownAt(readyAt = 120, frameTakes = 40))
+        assertEquals("never any content: as it is, at the cap", REVEAL_CAP_MILLIS to -1L, shownAt(readyAt = null, frameTakes = 40))
+        assertEquals("no frame: the cap", REVEAL_CAP_MILLIS to 0L, shownAt(readyAt = 0, frameTakes = null))
+        assertEquals("one cap for both waits", REVEAL_CAP_MILLIS to 450L, shownAt(readyAt = 420, frameTakes = 100))
     }
 
     @Test
