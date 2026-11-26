@@ -2570,9 +2570,9 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
-    /// Until the page shows, the placeholder is over the band, the side and the page, and the
-    /// status bar reads on it. The band and the side take the page's colors under it, so the
-    /// placeholder's fade is the only change on screen.
+    /// The placeholder is opaque until the page shows, and the status bar reads on it until then
+    /// and on the band after. The band and the side are the system background until the page
+    /// shows, then the page's colors.
     func testTheCoverCoversTheBandAndLeavesInOneFade() {
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: nil), "the placeholder")
         XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: nil), "the page itself")
@@ -2602,11 +2602,6 @@ final class LaunchCoverTests: XCTestCase {
         try await warmUp()
         let app = WebApp(name: "Late", startURL: URL(string: "https://late.tail7draw.example.net/")!)
         defer { StatusBarTint.forget(app) }
-        func hex(_ color: UIColor?) -> String? {
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
-            return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
-        }
         // The middle as the first open shows: the body's white, or nothing painted.
         for (kind, body, first) in [("a white body", "margin:0;background:#fff", "#ffffff" as String?), ("the canvas", "margin:0", nil)] {
             StatusBarTint.forget(app)
@@ -2618,7 +2613,7 @@ final class LaunchCoverTests: XCTestCase {
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='\(body)'><p>Late</p></body>")
                 let shown = try await soon { coordinator.pageShows }
                 XCTAssertTrue(shown)
-                XCTAssertEqual(hex(coordinator.paintedBackground), first, "\(kind): the first open shows the page as it drew")
+                XCTAssertEqual(Self.hex(coordinator.paintedBackground), first, "\(kind): the first open shows the page as it drew")
                 _ = try await webView.evaluateJavaScript("document.body.style.background = '#14213d'")
                 let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
                 XCTAssertTrue(kept, "\(kind): the later reading is the one remembered")
@@ -2629,7 +2624,7 @@ final class LaunchCoverTests: XCTestCase {
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
                 let shown = try await soon { coordinator.pageShows }
                 XCTAssertTrue(shown)
-                XCTAssertEqual(hex(coordinator.paintedBackground), "#14213d", "\(kind): the later open waits for the page to paint it")
+                XCTAssertEqual(Self.hex(coordinator.paintedBackground), "#14213d", "\(kind): the later open waits for the page to paint it")
             }
         }
     }
@@ -2639,10 +2634,10 @@ final class LaunchCoverTests: XCTestCase {
     /// what the walk can't see (a positioned `::before`, a layer that lets taps through or one in
     /// a shadow root) under text that barely shows on the canvas, leaves no color for a later
     /// open to start in, and takes away the one an earlier load left: that open starts plain, as
-    /// a first one does. A
-    /// layer under the content in one color leaves that color. A page that paints nothing there
-    /// leaves the canvas's color, white for a page with no dark look of its own, even with pale
-    /// captions or white text over an image, so long as most of its text shows on the canvas.
+    /// a first one does. A layer under the content in one color leaves that color. A page that
+    /// paints nothing there leaves the canvas's color, white for a page with no dark look of its
+    /// own, even with pale captions or white text over an image, so long as most of its text
+    /// shows on the canvas.
     func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
         try await warmUp()
         let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
