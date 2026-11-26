@@ -3788,7 +3788,7 @@ class WebViewPoolTests {
      * page was still watching its look: no reading writes its colors back after they're forgotten.
      */
     @Test
-    fun testNothingIsRememberedForAnAppAfterItGoes() {
+    fun testAnAppRemovedAsItsColorsAreReadLeavesNoColors() {
         val (app, _) = darkThenWhite()
         assertEquals("as it shows", listOf("#111827"), remembered(app))
         // As the registry removes it: its page goes, then what was remembered.
@@ -3798,6 +3798,7 @@ class WebViewPoolTests {
         }
         Thread.sleep(LOOK_SETTLES_MILLIS + 500)
         assertEquals(emptyList<String>(), remembered(app))
+        assertEquals("nor its header", emptyList<String>(), StatusBarTint(PreferencesStore(context)).let { tint -> listOf(false, true).mapNotNull { tint.color(app, it) } })
     }
 
     /**

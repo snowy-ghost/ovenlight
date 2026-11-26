@@ -660,11 +660,12 @@ class PageScriptTests {
 
     /**
      * Content the first paint misses still counts: a form control, a frame or an embed that takes
-     * up room, in an open shadow root too, and a main document that isn't HTML. A blank page, or
+     * up room, in an open shadow root too, and a main document that isn't HTML (plain text here,
+     * since WebView hands a PDF to the download listener rather than showing it). A blank page, or
      * a control that takes no room, doesn't. The view is never painted here, so the first paint never comes.
      */
     @Test
-    fun testContentTheFirstPaintMissesCounts() {
+    fun testContentInShadowRootsFormsFramesAndPDFsShowsAtOnce() {
         fun painted(html: String): Boolean {
             open("<!doctype html><meta charset=\"utf-8\"><title>page</title>$html", laidOut = true)
             return PageLook.hasPainted(eval(PageLook.script))
