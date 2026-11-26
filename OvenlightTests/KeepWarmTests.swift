@@ -1345,7 +1345,7 @@ private final class Browser: NSObject, WKNavigationDelegate {
         await withCheckedContinuation { continuation in
             finished = continuation
             let page = webView.url!
-            webView.loadSimulatedRequest(URLRequest(url: page), response: WebCoordinator.emptyPage(at: page), responseData: Data())
+            webView.loadSimulatedRequest(URLRequest(url: page), response: WebCoordinator.emptyPage(at: page), responseData: WebCoordinator.emptyPageData)
         }
     }
 

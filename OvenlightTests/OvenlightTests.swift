@@ -1652,7 +1652,7 @@ final class PageLoadPathsTests: XCTestCase {
         "let navigation = webView.load(request)",
         "case .request(let request): return webView.load(request)",
         "return webView.reload()",
-        "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())",
+        "case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Self.emptyPageData)",
     ]
 
     func testEveryPageLoadGoesThroughTheGate() throws {
@@ -2242,9 +2242,8 @@ final class ChromeTipTests: XCTestCase {
         }
     }
 
-    /// Over Can't Reach, Can't Open or the connecting screen, whose background runs up under the
-    /// status bar, the handle's mark contrasts with that screen rather than the app's header, in
-    /// light and dark. Where the band has height of its own, the mark stays on the band.
+    /// Over Can't Reach, Can't Open or the connecting screen, which covers the band, the handle's
+    /// mark contrasts with that screen rather than the app's header, in light and dark.
     @MainActor
     func testTheHandlesMarkContrastsWithACover() throws {
         var light = EnvironmentValues()
@@ -2252,14 +2251,13 @@ final class ChromeTipTests: XCTestCase {
         var dark = EnvironmentValues()
         dark.colorScheme = .dark
         let darkHeader = try XCTUnwrap(Color(hex: "#1C3D5A")), lightHeader = try XCTUnwrap(Color(hex: "#FFD60A"))
-        func mark(_ header: Color, covered: Bool, band: CGFloat = 0, in environment: EnvironmentValues) -> Color {
-            AppChrome.mark(on: AppChrome.underBar(band: header, belowSafeArea: band, opaqueCover: covered), in: environment)
+        func mark(_ header: Color, covered: Bool, in environment: EnvironmentValues) -> Color {
+            AppChrome.mark(on: AppChrome.underBar(band: header, opaqueCover: covered), in: environment)
         }
         XCTAssertEqual(mark(darkHeader, covered: true, in: light), .black, "a dark header's app, over a cover in light mode")
         XCTAssertEqual(mark(darkHeader, covered: false, in: light), .white, "over its page")
         XCTAssertEqual(mark(lightHeader, covered: true, in: dark), .white, "a light header's app, over a cover in dark mode")
         XCTAssertEqual(mark(lightHeader, covered: false, in: dark), .black, "over its page")
-        XCTAssertEqual(mark(darkHeader, covered: true, band: 56, in: light), .white, "the Duo's band holds the handle over a cover")
     }
 
     func testTheTipSaysWhatTheHandleDoes() {
@@ -2269,8 +2267,9 @@ final class ChromeTipTests: XCTestCase {
 }
 
 final class StatusBarTintTests: XCTestCase {
-    /// The band above a page with no theme color takes the page's background, in light and
-    /// dark: WebKit reports a transparent view's under-page color as its own default.
+    /// The band above a page with no theme color takes what the page paints at its top, and the
+    /// side takes the page's background, in light and dark, including a page that paints none of
+    /// its own: WebKit reports a transparent view's under-page color as its own default.
     @MainActor
     func testTheBandTakesThePagesBackgroundWithoutAThemeColor() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -2287,29 +2286,623 @@ final class StatusBarTintTests: XCTestCase {
                 window.isHidden = true
                 WebViewPool.shared.discard(app.id)
             }
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<style>body{background:#faf5ee}</style><p>Notes</p>")
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <style>body{background:#faf5ee;margin:0}</style>
+                <header style="background:#203040;color:#fff;height:60px">Notes</header><p>Today</p>
+                """)
             func loaded() async -> Bool { (try? await webView.evaluateJavaScript("document.readyState") as? String) == "complete" }
             for _ in 0..<100 where !(await loaded()) { try await Task.sleep(for: .milliseconds(100)) }
             let ready = await loaded()
             XCTAssertTrue(ready, "the page didn't load")
-            func hex() -> String? {
+            func hex(_ color: UIColor?) -> String? {
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                guard let color = coordinator.underPageColor?.resolvedColor(with: window.traitCollection),
+                guard let color = color?.resolvedColor(with: window.traitCollection),
                       color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
                 return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
             }
-            for _ in 0..<20 where hex() != "#faf5ee" { try await Task.sleep(for: .milliseconds(100)) }
-            XCTAssertEqual(hex(), "#faf5ee", "\(style == .dark ? "dark" : "light")")
-            XCTAssertEqual(coordinator.headerColor, coordinator.underPageColor, "the band's color with no theme color")
+            let mode = style == .dark ? "dark" : "light"
+            for _ in 0..<20 where hex(coordinator.underPageColor) != "#faf5ee" { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(coordinator.underPageColor), "#faf5ee", "the side, \(mode)")
+            for _ in 0..<20 where !coordinator.pageShows { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(coordinator.headerColor), "#203040", "the band's color with no theme color, \(mode)")
+            // A page with no background of its own takes the appearance's.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<meta name=color-scheme content='light dark'><p>Notes</p>")
+            let canvas = style == .dark ? "#000000" : "#ffffff"
+            for _ in 0..<20 where hex(coordinator.headerColor) != canvas { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(coordinator.headerColor), canvas, "a page that paints nothing, \(mode)")
+            XCTAssertEqual(hex(coordinator.underPageColor), canvas, "its side, \(mode)")
         }
+    }
+
+    /// Beside a remembered background, the band is the remembered header, or plain where the top
+    /// answered plain, never the manifest's theme color.
+    func testAPlainTopStartsPlainBesideAThemeColor() throws {
+        let app = WebApp(name: "Theme", startURL: URL(string: "https://theme.tailabc123.ts.net/")!, themeColorHex: "#e05a00")
+        defer { StatusBarTint.forget(app) }
+        StatusBarTint.remember(header: nil, background: .white, for: app, in: .light)
+        let band = try XCTUnwrap(StatusBarTint.launchColors(for: app, in: .light)?.band)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        XCTAssertTrue(UIColor(band).getRed(&r, green: &g, blue: &b, alpha: &a))
+        XCTAssertEqual([r, g, b], [1, 1, 1], "the band starts plain, white in light mode")
     }
 
     /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
     func testAWideGamutHeaderIsRemembered() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
         defer { StatusBarTint.forget(app) }
-        StatusBarTint.remember(UIColor(displayP3Red: 1, green: 0.2, blue: 0, alpha: 1), for: app, in: .dark)
+        StatusBarTint.remember(header: UIColor(displayP3Red: 1, green: 0.2, blue: 0, alpha: 1), background: nil, for: app, in: .dark)
         XCTAssertNotNil(StatusBarTint.color(for: app, in: .dark))
+    }
+}
+
+/// How an app's page comes out from under its launch cover.
+@MainActor
+final class LaunchCoverTests: XCTestCase {
+    /// Runs `body` with `app`'s page in a window of its own, in `style`, then lets the page go.
+    private func inWindow(_ app: WebApp, style: UIUserInterfaceStyle = .light,
+                          _ body: (WKWebView, WebCoordinator) async throws -> Void) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = UIViewController()
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            WebViewPool.shared.discard(app.id)
+        }
+        try await body(webView, coordinator)
+    }
+
+    /// The first page this process draws takes a few hundred milliseconds to its first frame, so
+    /// a test that times frames shows one first.
+    private func warmUp() async throws {
+        let warm = WebApp(name: "Warm", startURL: URL(string: "https://warm.tail7draw.example.net/")!)
+        try await inWindow(warm) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: warm.startURL), responseHTML: "<p>Warm</p>")
+            _ = try await soon { coordinator.pageShows }
+        }
+    }
+
+    /// Polls `condition` every 10 ms for up to `seconds`, and returns its last answer.
+    private func soon(within seconds: Double = 5, _ condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<Int(seconds * 100) where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        return condition()
+    }
+
+    /// A page shows once it has drawn content, not at its load: a document with nothing in it
+    /// yet, its script's text included, stays under the cover until text comes. One that never
+    /// gets any shows as it is once `drawingWait` is over, counted in its own process: one whose
+    /// process is busy shows once it has answered.
+    func testThePageShowsOnlyOnceItHasDrawn() async throws {
+        try await warmUp()
+        let board = WebApp(name: "Board", startURL: URL(string: "https://board.tail7draw.example.net/")!)
+        try await inWindow(board) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: board.startURL), responseHTML: "<body><script>window.board = 1</script></body>")
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertFalse(coordinator.pageShows, "an empty document showed")
+            _ = try await webView.evaluateJavaScript("document.body.append('Board')")
+            let drawn = ContinuousClock.now
+            let shown = try await soon(within: 2) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            XCTAssertLessThan(ContinuousClock.now - drawn, .milliseconds(300), "it waited out the time past its load, not for its text")
+        }
+        let blank = WebApp(name: "Blank", startURL: URL(string: "https://blank.tail7draw.example.net/")!)
+        try await inWindow(blank) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: blank.startURL), responseHTML: "")
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let loadedAt = ContinuousClock.now
+            let shown = try await soon(within: 2) { coordinator.pageShows }
+            XCTAssertTrue(shown, "a page that never draws stayed under the cover")
+            XCTAssertGreaterThan(ContinuousClock.now - loadedAt, .milliseconds(300), "a blank document showed before its time was up")
+        }
+        // Its process busy from 300 ms past its load until text comes, past the time to draw:
+        // the page stays under the cover while its process can't draw it.
+        let busy = WebApp(name: "Busy", startURL: URL(string: "https://busy.tail7draw.example.net/")!)
+        try await inWindow(busy) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: busy.startURL), responseHTML: """
+                <body><script>onload = () => setTimeout(() => {
+                    const end = Date.now() + 2000; while (Date.now() < end) {} document.body.append("Busy") }, 300)</script></body>
+                """)
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            try await Task.sleep(for: .milliseconds(600))
+            XCTAssertFalse(coordinator.pageShows, "the page showed while its process was too busy to draw it")
+            let shown = try await soon(within: 4) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+        }
+    }
+
+    /// Content the wait for it sees as soon as it's there: text in an open shadow root, a form
+    /// with only its controls, a frame, and a document that isn't HTML, such as a PDF. None of
+    /// them waits out the time to draw.
+    func testContentInShadowRootsFormsFramesAndPDFsShowsAtOnce() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Parts", startURL: URL(string: "https://parts.tail7draw.example.net/")!)
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400)).pdfData { context in
+            context.beginPage()
+            ("Parts" as NSString).draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+        }
+        let pages: [(String, (WKWebView) -> Void)] = [
+            ("a shadow root", { $0.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body><parts-app></parts-app><script>
+                document.querySelector("parts-app").attachShadow({ mode: "open" }).innerHTML = "<p>Parts</p>"</script></body>
+                """) }),
+            ("a form", { $0.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body><input placeholder=Name></body>") }),
+            ("a frame", { $0.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body><iframe srcdoc='<p>Parts</p>'></iframe></body>") }),
+            ("a PDF", { $0.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "parts.pdf")),
+                                                response: URLResponse(url: app.startURL.appending(path: "parts.pdf"), mimeType: "application/pdf",
+                                                                      expectedContentLength: pdf.count, textEncodingName: nil),
+                                                responseData: pdf) }),
+        ]
+        for (kind, load) in pages {
+            try await inWindow(app) { webView, coordinator in
+                load(webView)
+                let loaded = try await soon { coordinator.hasLoadedOnce }
+                XCTAssertTrue(loaded, "\(kind) didn't load")
+                let loadedAt = ContinuousClock.now
+                let shown = try await soon(within: 3) { coordinator.pageShows }
+                XCTAssertTrue(shown, "\(kind) never showed")
+                XCTAssertLessThan(ContinuousClock.now - loadedAt, .milliseconds(300), "\(kind) waited out the time to draw")
+            }
+        }
+    }
+
+    /// An app removed while a reading of its colors is under way leaves nothing remembered.
+    func testAnAppRemovedAsItsColorsAreReadLeavesNoColors() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Gone", startURL: URL(string: "https://gone.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#203040'><p>Gone</p></body>")
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            // Its follow-up reading is due a second on.
+            WebViewPool.shared.discard(app.id)
+            StatusBarTint.forget(app)
+            try await Task.sleep(for: WebCoordinator.paintedAgain + .milliseconds(500))
+            XCTAssertNil(StatusBarTint.background(for: app, in: .dark), "a removed app's colors were remembered")
+            XCTAssertNil(StatusBarTint.color(for: app, in: .dark), "a removed app's header was remembered")
+        }
+    }
+
+    /// A page that loads out of its window, as one opened by a share does before its sheet
+    /// closes, stays under the cover until it is in one and has drawn there.
+    func testAPageLoadedOutOfItsWindowShowsOnceItHasDrawnInOne() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Away", startURL: URL(string: "https://away.tail7draw.example.net/")!)
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        defer { WebViewPool.shared.discard(app.id) }
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Away</p>")
+        let loaded = try await soon { coordinator.hasLoadedOnce }
+        XCTAssertTrue(loaded, "the page didn't load")
+        try await Task.sleep(for: .seconds(WebCoordinator.unanswered + 0.5))
+        XCTAssertFalse(coordinator.pageShows, "a page out of its window showed")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        coordinator.appeared()
+        let shown = try await soon(within: 2) { coordinator.pageShows }
+        XCTAssertTrue(shown, "the page never showed in its window")
+    }
+
+    /// A warm reopen, the page taken out of its window and put back, shows it straight away:
+    /// it never goes back under the cover.
+    func testAWarmReopenNeverCoversThePage() async throws {
+        let app = WebApp(name: "Warm Again", startURL: URL(string: "https://again.tail7draw.example.net/")!)
+        try await inWindow(app) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Again</p>")
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            let parent = try XCTUnwrap(webView.superview)
+            webView.removeFromSuperview()
+            let covered = try await soon(within: 0.3) { !coordinator.pageShows }
+            parent.addSubview(webView)
+            coordinator.appeared()
+            // Anything that covered it again would be in this update or the next frame.
+            let coveredAgain = try await soon(within: 0.3) { !coordinator.pageShows }
+            XCTAssertFalse(covered || coveredAgain, "the reopened page went back under the cover")
+        }
+    }
+
+    /// A page that another takes the place of as it loads (`location.replace`, a meta refresh)
+    /// stays under the cover until the one that replaced it has drawn, for up to `leavingWait`,
+    /// and leaves nothing to remember. A navigation that ends without a page, or doesn't end in
+    /// that time, leaves the page it started from to draw, as it was.
+    func testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() async throws {
+        try await warmUp()
+        // Each empty, and on to the next page 300 ms past its load, inside its wait.
+        let stub = { (next: String) in "<body><script>onload = () => setTimeout(() => location.replace('\(next)'), 300)</script></body>" }
+        let server = try await PageServer([
+            "/": .init(body: stub("/next")),
+            "/next": .init(delay: 2.5, body: "<body style='background:#14213d'><p>Next</p></body>"),
+            "/stay": .init(body: stub("/none")),
+            "/none": .init(body: "", noContent: true),
+            "/wait": .init(body: stub("/late")),
+            "/late": .init(delay: 2.5, body: "<meta name=viewport content='width=device-width, viewport-fit=cover'><p>Late</p>"),
+        ])
+        defer { server.stop() }
+        let app = WebApp(name: "Hop", startURL: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/")))
+        defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.load(URLRequest(url: app.startURL))
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let shown = try await soon(within: 6) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the next page never showed")
+            XCTAssertEqual(webView.url?.path, "/next", "the cover lifted onto the page it replaced")
+            XCTAssertEqual(Self.hex(coordinator.paintedBackground), "#14213d", "the cover lifted before the next page drew")
+            XCTAssertEqual(StatusBarTint.background(for: app, in: .dark)?.rgb, [0x14, 0x21, 0x3d], "the page it replaced was remembered")
+        }
+        let stays = WebApp(name: "Stay", startURL: app.startURL.appending(path: "stay"))
+        try await inWindow(stays, style: .dark) { webView, coordinator in
+            webView.load(URLRequest(url: stays.startURL))
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let shown = try await soon(within: 4) { coordinator.pageShows }
+            XCTAssertTrue(shown, "a page whose next one never came stayed under the cover")
+            XCTAssertEqual(webView.url?.path, "/stay")
+        }
+        // One whose next page doesn't come within the time it is given shows as it is, and the next
+        // page counts when it does come.
+        let saved = WebCoordinator.leavingWait
+        WebCoordinator.leavingWait = .seconds(1)
+        defer { WebCoordinator.leavingWait = saved }
+        let waits = WebApp(name: "Wait", startURL: app.startURL.appending(path: "wait"))
+        try await inWindow(waits, style: .dark) { webView, coordinator in
+            webView.load(URLRequest(url: waits.startURL))
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let shown = try await soon(within: 3) { coordinator.pageShows }
+            XCTAssertTrue(shown, "a page whose next one didn't come stayed under the cover")
+            XCTAssertFalse(coordinator.fitsCover, "the cover lifted onto the next page, not the one still there")
+            let counted = try await soon(within: 3) { coordinator.fitsCover }
+            XCTAssertTrue(counted, "the next page's load didn't count")
+        }
+    }
+
+    /// The placeholder is opaque until the page shows, and the status bar reads on it until then
+    /// and on the band after. The band and the side are the system background until the page
+    /// shows, then the page's colors.
+    func testTheCoverCoversTheBandAndLeavesInOneFade() {
+        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: nil), "the placeholder")
+        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: nil), "the page itself")
+        XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: true), Color(.systemBackground), "the status bar sits on the placeholder")
+        XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: false), .black, "and on the band once it has gone")
+        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: false), Color(uiColor: .systemBackground), "no page yet")
+        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: true), Color(uiColor: .black), "the page's color")
+        XCTAssertEqual(AppChrome.bandColor(page: nil, pageShows: true), Color(uiColor: .systemBackground), "a page that reports none")
+    }
+
+    /// The node's card is a card, with the band and the side around it, and those are the system
+    /// background until the page shows, as the web view is under the card. Can't Open is opaque
+    /// over the band whether or not a page showed.
+    func testTheNodesCardAndErrorsStayOnTheSystemBackground() {
+        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .signIn, pageShows: false, loadError: nil), "the node's card before a page")
+        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .ownerApproval, pageShows: true, loadError: nil), "the node's card over a page")
+        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: "Timed out"), "Can't Open before a page showed")
+        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: "Timed out"), "Can't Open over a page")
+        XCTAssertEqual(AppChrome.underBar(band: .white, opaqueCover: true), Color(.systemBackground), "the status bar sits on Can't Open")
+    }
+
+    /// A first open starts on the system background and shows the page once it has drawn. The
+    /// background it paints is remembered, its later reading kept, and a later open in the same
+    /// appearance starts in it and waits for the page to paint it again: from a white body, or
+    /// from the canvas where nothing is painted, on a page with no color scheme or one that
+    /// declares both on a light phone.
+    func testALaterOpenStartsInTheAppsOwnColors() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Late", startURL: URL(string: "https://late.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        // The middle as the first open shows: the body's white, or nothing painted.
+        let cases: [(String, String, String, String?, UIUserInterfaceStyle)] = [
+            ("a white body", "", "margin:0;background:#fff", "#ffffff", .dark),
+            ("the canvas", "", "margin:0", nil, .dark),
+            ("a light canvas in both schemes", "<meta name=color-scheme content='light dark'>", "margin:0", nil, .light),
+        ]
+        for (kind, head, body, first, style) in cases {
+            StatusBarTint.forget(app)
+            let (scheme, other): (ColorScheme, ColorScheme) = style == .dark ? (.dark, .light) : (.light, .dark)
+            // White as it loads, dark by its script a quarter second on.
+            let page = "\(head)<body style='\(body)'><p>Late</p><script>setTimeout(() => document.body.style.background = '#14213d', 250)</script></body>"
+            XCTAssertNil(StatusBarTint.launchColors(for: app, in: scheme), "\(kind): a first open starts plain")
+            try await inWindow(app, style: style) { webView, coordinator in
+                // The first time white until it has shown, then dark, before the reading a second on.
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "\(head)<body style='\(body)'><p>Late</p></body>")
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown)
+                XCTAssertEqual(Self.hex(coordinator.paintedBackground), first, "\(kind): the first open shows the page as it drew")
+                _ = try await webView.evaluateJavaScript("document.body.style.background = '#14213d'")
+                let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: scheme)?.rgb == [0x14, 0x21, 0x3d] }
+                XCTAssertTrue(kept, "\(kind): the later reading is the one remembered")
+            }
+            XCTAssertNotNil(StatusBarTint.launchColors(for: app, in: scheme), "\(kind): a later open starts in the page's colors")
+            XCTAssertNil(StatusBarTint.launchColors(for: app, in: other), "\(kind): in the appearance it was seen in")
+            try await inWindow(app, style: style) { webView, coordinator in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown)
+                XCTAssertEqual(Self.hex(coordinator.paintedBackground), "#14213d", "\(kind): the later open waits for the page to paint it")
+            }
+        }
+    }
+
+    /// A page that paints its middle in something other than one color (a gradient on its body,
+    /// a canvas over it or under what is on top, a gradient on a layer under its content), or in
+    /// what the walk can't see (a positioned `::before`, a layer that lets taps through or one in
+    /// a shadow root) under text that barely shows on the canvas, leaves no color for a later
+    /// open to start in, and takes away the one an earlier load left: that open starts plain, as
+    /// a first one does. A layer under the content in one color leaves that color. A page that
+    /// paints nothing there leaves the canvas's color, white for a page with no dark look of its
+    /// own, even with pale captions or white text over an image, so long as most of its text
+    /// shows on the canvas. What covers under half the screen at its center (a button, a logo, an
+    /// SVG, a card) is passed over for what is behind it; a card over half is the background.
+    func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        let gradient = "<body style='margin:0;min-height:100vh;background-image:linear-gradient(#0b1020,#1a2440)'><p style='color:#fff'>Glow</p></body>"
+        let canvas = """
+            <body style='margin:0'><canvas width=390 height=844 style='display:block;width:100vw;height:100vh'></canvas>
+            <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
+            """
+        let dark = "<meta name=color-scheme content=dark>"
+        let layer = { (paint: String) in
+            "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-10;background:\(paint)'></div><p style='color:#fff'>Layer</p></body>"
+        }
+        let overlay = """
+            <body style='margin:0'><canvas width=390 height=844 style='display:block;width:100vw;height:100vh'></canvas>
+            <div style='position:fixed;inset:0;display:grid;place-items:center'><p style='color:#fff'>Overlay</p></div>
+            <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
+            """
+        let tall = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>"
+        let through = "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-1;background:#0b1020;pointer-events:none'></div><p style='color:#fff'>Through</p></body>"
+        let menu = "<nav style='display:none'>" + String(repeating: "<a href='#'>Link</a>", count: 300) + "</nav>"
+        let shadow = """
+            <body style='margin:0'><app-shell><template shadowrootmode=open>
+            <div style='position:fixed;inset:0;z-index:-1;background:#0b1020'></div><p style='color:#fff'>Shadow</p></template></app-shell></body>
+            """
+        for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas),
+                             ("a gradient layer", layer("linear-gradient(#0b1020,#1a2440)")), ("a canvas under an overlay", overlay),
+                             ("a ::before layer on a tall page", tall),
+                             ("a layer that lets taps through", through), ("a layer in a shadow root", shadow),
+                             ("a hidden menu before a layer that lets taps through", through.replacingOccurrences(of: "<body style='margin:0'>", with: "<body style='margin:0'>" + menu))] {
+            StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+            try await inWindow(app, style: .dark) { webView, coordinator in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown, "\(kind) never showed")
+                let gone = try await soon(within: 2) { StatusBarTint.background(for: app, in: .dark) == nil }
+                XCTAssertTrue(gone, "\(kind) left a color to start in")
+                XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "\(kind): a later open starts plain")
+            }
+        }
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: layer("#14213d"))
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
+            XCTAssertTrue(kept, "a layer under the content in one color")
+        }
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Plain</p>")
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "a page that paints nothing starts in the canvas's color")
+        }
+        StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='margin:0'><nav style='background:#111;color:#fff;padding:12px'>Brand</nav><p>Navbar</p></body>
+                """)
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "white text on a painted navbar over a page that paints nothing")
+        }
+        let hero = "<img style='display:block;width:100%;height:200px' src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>\">"
+        // What is under half the screen at its center is passed over whole; a card over half is the background.
+        let centered = "<body style='margin:0;min-height:100vh;display:grid;place-items:center;background:#fff'>"
+        let logo = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>"
+        let card = { (inset: String) in "<body style='margin:0'><p>Notes</p><div style='position:fixed;inset:\(inset);background:#111827;color:#fff'>Card</div></body>" }
+        let white = [255, 255, 255]
+        for (kind, page, color) in [("pale secondary text among the rest", """
+            <body style='margin:0'><h1>Inbox</h1><p>Three new messages from the team about the plan.</p>
+            <p style='color:#9ca3af'>Updated just now</p><p style='color:#d1d5db'>/</p></body>
+            """, white), ("white text over a hero image", """
+            <body style='margin:0'><div style='position:relative'>\(hero)<p style='position:absolute;top:0;margin:16px;color:#fff'>Welcome</p></div>
+            <p>Everything you need to plan the week, in one place.</p></body>
+            """, white),
+            ("a small button on a white page", centered + "<button style='background:#1d4ed8;color:#fff;border:0;padding:12px 24px'>Go</button></body>", white),
+            ("a small logo on a white page", centered + "<img width=64 height=64 src=\"\(logo)\"></body>", white),
+            ("a small inline SVG on a white page", centered + "<svg width=64 height=64><circle cx=32 cy=32 r=32 fill='#e07a5f'/></svg></body>", white),
+            ("a dark card under half the screen on a page that paints nothing", card("35vh 20vw"), white),
+            ("a dark card over half the screen", card("10vh 5vw"), [0x11, 0x18, 0x27]),
+            ("a full-screen layer on a tall page with no doctype", "<body style='margin:0;min-height:300vh'><div style='position:fixed;inset:0;z-index:-1;background:#14213d'></div><p style='color:#fff'>Tall</p></body>", [0x14, 0x21, 0x3d])] {
+            StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+            try await inWindow(app, style: .dark) { webView, _ in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == color }
+                XCTAssertTrue(kept, "\(kind) starts in \(color), not \(StatusBarTint.background(for: app, in: .dark)?.rgb ?? [])")
+            }
+        }
+        StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='margin:0'><div style='position:fixed;inset:0;background:#3f37c9;opacity:0.2'></div><p>Wash</p></body>
+                """)
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "a faint wash over a page that paints nothing starts in the canvas's color")
+        }
+        StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='margin:0'><div style='opacity:0.2'><div style='position:fixed;inset:0;background:#3f37c9'></div></div><p>Wash</p></body>
+                """)
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "a layer in a faint parent over a page that paints nothing starts in the canvas's color")
+        }
+    }
+
+    /// With no theme color, the band takes the first color in what is stacked at the top center:
+    /// a linear gradient's first color, or the color behind a gradient that starts see-through or
+    /// behind a canvas or anything narrower than most of the screen, such as a pill. Where there
+    /// is none, the canvas's color, or on a page that declares no color scheme the launch
+    /// screen's, which isn't remembered: a canvas there is white under a dark screen. The next
+    /// launch starts in the band the page showed.
+    func testTheBandOverATopThatIsNotOneColor() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Band", startURL: URL(string: "https://band.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        let canvas = """
+            <canvas width=390 height=844 style='display:block;width:100vw;height:100vh'></canvas>
+            <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script>
+            """
+        let tailwind = "linear-gradient(to bottom in oklab, oklch(0.208 0.042 265.755) 0%, rgb(0, 0, 0) 100%)"
+        let image = "<img style='display:block;width:100%;height:200px' src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>\">"
+        // What the band shows, and what the next launch's band starts in: nil for nothing remembered.
+        let cases: [(String, String, [Int], [Int]?)] = [
+            ("an rgb gradient", "<body style='margin:0;min-height:100vh;background-image:linear-gradient(#0b1020,#1a2440)'><p>G</p></body>",
+             [0x0b, 0x10, 0x20], [0x0b, 0x10, 0x20]),
+            ("Tailwind 4's gradient", "<body style='margin:0;min-height:100vh;background-image:\(tailwind)'><p>T</p></body>",
+             [0x0f, 0x17, 0x2b], [0x0f, 0x17, 0x2b]),
+            ("a see-through first stop", """
+                <body style='margin:0;background:#102030'><div style='position:fixed;top:0;left:0;right:0;height:200px;
+                background-image:linear-gradient(rgba(255,0,0,0.2),red)'></div><p>S</p></body>
+                """, [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a canvas over a body color", "<body style='margin:0;background:#102030'>\(canvas)</body>", [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a canvas over nothing", "<body style='margin:0'>\(canvas)</body>", [0, 0, 0], nil),
+            ("a canvas over nothing, dark by CSS", "<style>:root { color-scheme: dark }</style><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
+            ("a canvas over nothing, dark by meta", "<meta name=color-scheme content=dark><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
+            ("an image over a white page", "<body style='margin:0'>\(image)<p>I</p></body>", [0, 0, 0], [0, 0, 0]),
+            ("a ::before layer on a tall page", """
+                <style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style>
+                <body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>
+                """, [0, 0, 0], nil),
+            ("pale secondary text among the rest", """
+                <body style='margin:0'><h1>Inbox</h1><p>Three new messages from the team about the plan.</p>
+                <p style='color:#9ca3af'>Updated just now</p><p style='color:#d1d5db'>/</p></body>
+                """, [255, 255, 255], [255, 255, 255]),
+            ("a rule under a see-through header", """
+                <style>header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ccc }</style>
+                <body style='margin:0'><header style='position:relative;height:60px'>H</header></body>
+                """, [255, 255, 255], [255, 255, 255]),
+            ("a narrow pill over a dark header", """
+                <body style='margin:0'><header style='background:#102030;height:56px;text-align:center'>
+                <span style='display:inline-block;background:#e07a5f;padding:8px 16px'>Pill</span></header><p>P</p></body>
+                """, [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a header 85 percent wide over a white body", "<body style='margin:0;background:#fff'><header style='width:85%;margin:0 auto;height:56px;background:#102030;color:#fff'>H</header><p>W</p></body>", [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a narrow logo over a top that paints nothing", "<body style='margin:0'>\(image.replacingOccurrences(of: "width:100%;height:200px", with: "margin:0 auto;width:120px;height:40px"))<p>L</p></body>", [255, 255, 255], [255, 255, 255]),
+        ]
+        func rgb(_ color: UIColor?) -> [Int]? {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+            return [r, g, b].map { Int(($0 * 255).rounded()) }
+        }
+        func near(_ a: [Int]?, _ b: [Int]?) -> Bool {
+            guard let a, let b else { return a == nil && b == nil }
+            return zip(a, b).allSatisfy { abs($0 - $1) <= 2 }
+        }
+        // The header remembered, or the placeholder's band where only a background is.
+        func band() -> [Int]? { (StatusBarTint.color(for: app, in: .dark) ?? StatusBarTint.launchColors(for: app, in: .dark)?.band).flatMap { rgb(UIColor($0)) } }
+        for (kind, page, shows, kept) in cases {
+            StatusBarTint.remember(header: .red, background: .red, for: app, in: .dark)
+            try await inWindow(app, style: .dark) { webView, coordinator in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown, "\(kind) never showed")
+                let remembered = try await soon(within: 2) { near(band(), kept) }
+                XCTAssertTrue(near(rgb(coordinator.headerColor), shows), "\(kind): the band shows \(rgb(coordinator.headerColor) ?? [])")
+                XCTAssertTrue(remembered, "\(kind): the next launch's band starts in \(band() ?? [])")
+            }
+        }
+    }
+
+    private static func hex(_ color: UIColor?) -> String? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+    }
+
+    /// A later open starts in what the page painted as it showed and a second later, each in the
+    /// appearance it was asked for in: not in the colors of a page it went on to, before that
+    /// second or after it, and not from a reading whose appearance changed before it answered.
+    func testOnlyTheRevealsReadingsAreRemembered() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Editor", startURL: URL(string: "https://editor.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#102030'><p>Start</p></body>")
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x10, 0x20, 0x30] }
+            XCTAssertTrue(kept, "the start page's background")
+            // On to the next page within the second: the reading a second on finds it there.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "draft")),
+                                         responseHTML: "<body style='background:#ff0000'><p>Draft</p></body>")
+            try await Task.sleep(for: WebCoordinator.paintedAgain + .milliseconds(500))
+            XCTAssertEqual(Self.hex(coordinator.paintedBackground), "#ff0000", "the next page's colors reach the band")
+            XCTAssertEqual(StatusBarTint.background(for: app, in: .dark)?.rgb, [0x10, 0x20, 0x30], "a page it went on to within the second")
+        }
+        StatusBarTint.forget(app)
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#102030'><p>Start</p></body>")
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x10, 0x20, 0x30] }
+            XCTAssertTrue(kept, "the start page's background")
+            // Past the reading a second on.
+            try await Task.sleep(for: .milliseconds(1200))
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "draft")),
+                                         responseHTML: "<body style='background:#ff0000'><p>Draft</p></body>")
+            let next = try await soon { Self.hex(coordinator.paintedBackground) == "#ff0000" }
+            XCTAssertTrue(next, "the next page's colors reach the band")
+            try await Task.sleep(for: .milliseconds(1300))
+            XCTAssertEqual(StatusBarTint.background(for: app, in: .dark)?.rgb, [0x10, 0x20, 0x30], "a page it went on to")
+        }
+        StatusBarTint.forget(app)
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            // Its text, and so the reading as it shows, comes 300 ms past its load, and the
+            // appearance changes meanwhile.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='background:#102030'><script>setTimeout(() => document.body.append("Start"), 300)</script></body>
+                """)
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            webView.window?.overrideUserInterfaceStyle = .light
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            XCTAssertNil(StatusBarTint.background(for: app, in: .light), "a reading asked for in dark and answered in light")
+            XCTAssertNil(StatusBarTint.background(for: app, in: .dark), "a reading asked for in dark and answered in light")
+            let light = try await soon(within: 2) { StatusBarTint.background(for: app, in: .light) != nil }
+            XCTAssertTrue(light, "the reading a second on, asked for and answered in light")
+            XCTAssertNil(StatusBarTint.background(for: app, in: .dark), "nothing in dark")
+        }
+    }
+
+    /// The tip waits for the fade of the screen over the page to end (`LaunchCover.faded`), not
+    /// for the page to show, and a fade the page went back under can't end the next one's. The
+    /// screen comes back in what the page painted as it showed, from its first update: a first
+    /// open, which started plain, comes back in the colors its reveal remembered.
+    @MainActor
+    func testTheTipComesInAfterThePagesFade() {
+        let app = WebApp(name: "Tip", startURL: URL(string: "https://tip.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        let cover = LaunchCover(app: app, pageShows: false)
+        XCTAssertNil(cover.colors[.dark], "a first open starts plain")
+        // The reveal's reading, remembered before the page shows.
+        StatusBarTint.remember(header: .black, background: UIColor(red: 0x14 / 255, green: 0x21 / 255, blue: 0x3d / 255, alpha: 1), for: app, in: .dark)
+        let first = cover.lift()
+        XCTAssertEqual(cover.colors[.dark]?.page.rgb, [0x14, 0x21, 0x3d], "back under it, the screen is in the plain colors for an update")
+        XCTAssertTrue(cover.revealed)
+        XCTAssertFalse(cover.faded, "the page shows, its screen still fading")
+        cover.cover()
+        let second = cover.lift()
+        cover.fadeEnded(first)
+        XCTAssertFalse(cover.faded, "the fade from before the page went back under ended the next one's")
+        cover.fadeEnded(second)
+        XCTAssertTrue(cover.faded, "once it has faded")
+        XCTAssertTrue(LaunchCover(app: app, pageShows: true).faded, "a warm reopen has no fade to wait for")
     }
 }
 

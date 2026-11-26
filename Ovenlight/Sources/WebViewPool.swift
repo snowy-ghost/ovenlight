@@ -2,9 +2,29 @@ import AVFoundation
 import Combine
 import os
 import SafariServices
+import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import WebKit
+
+/// Waits for the screen's next frame.
+@MainActor
+private final class NextFrame: NSObject {
+    private let done: () -> Void
+
+    private init(_ done: @escaping () -> Void) { self.done = done }
+
+    static func wait() async {
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            CADisplayLink(target: NextFrame { next.resume() }, selector: #selector(tick)).add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        link.invalidate()
+        done()
+    }
+}
 
 /// Keeps a live web view per recently used app, so switching apps doesn't reload them.
 /// Changes when a view on screen is replaced, so its `AppHostView` fetches the new one.
@@ -288,7 +308,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     MainActor.assumeIsolated { self?.themeColor = view.themeColor }
                 },
                 webView?.observe(\.underPageBackgroundColor, options: .initial) { [weak self] view, _ in
-                    MainActor.assumeIsolated { self?.underPageColor = view.underPageBackgroundColor }
+                    MainActor.assumeIsolated {
+                        self?.underPageColor = view.underPageBackgroundColor
+                        // Its background changed: so may what it paints.
+                        self?.readColors()
+                    }
                 },
             ].compactMap { $0 }
         }
@@ -299,15 +323,33 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// an error's own words.
     private(set) var loadFailure: String?
     /// A page that stops counting as loaded stops watching its calls: its next one starts afresh.
-    @Published var hasLoadedOnce = false { didSet { if !hasLoadedOnce { endCalls() } else { crossing = false } } }
+    @Published var hasLoadedOnce = false {
+        didSet {
+            if !hasLoadedOnce {
+                endCalls()
+                if drawn { drawn = false }
+                if paintedColor != nil { paintedColor = nil }
+                paintedBackground = nil
+            } else {
+                crossing = false
+            }
+        }
+    }
     /// The live page is giving way to its copy: the cover goes up before the empty page
     /// replaces it (see `openCopy`). Ends as a page loads, or when the page doesn't give way.
     @Published private(set) var crossing = false
+    /// The page that loaded has drawn, or ran out of time to (see `awaitDrawing`).
+    @Published private(set) var drawn = false
     /// Whether the person sees the page, rather than the placeholder over it.
-    var pageShows: Bool { hasLoadedOnce && !crossing }
+    var pageShows: Bool { hasLoadedOnce && drawn && !crossing }
     /// Counts the times the page on screen stopped counting as loaded, so an answer about an
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
+    /// Counts the waits for a page to draw, and the navigations that void one: a page that
+    /// leaves for another before it has drawn, as one that replaces itself as it loads, stays
+    /// covered for the next document's own wait, up to `leavingWait` (see
+    /// `didStartProvisionalNavigation`).
+    private var drawing = 0
     /// The page lays itself out to the bottom and side edges (`viewport-fit=cover`), read as
     /// each page finishes loading and before the first one shows, so it never moves. One that
     /// doesn't stays inside the side safe areas.
@@ -339,8 +381,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var themeColor: UIColor?
     @Published private(set) var underPageColor: UIColor?
     private var colorWatchers: [NSKeyValueObservation] = []
-    /// What the page shows at its top, as WebKit reads it.
-    var headerColor: UIColor? { themeColor ?? underPageColor }
+    /// What the page paints at its top (`paintedScript`), read as it draws and a second later,
+    /// and again as WebKit's color under it changes, the appearance switches or a later page
+    /// loads (`readColors`, `readColorsAgain`): a page that puts its look up by script reports a
+    /// white background to WebKit under a dark screen. Nil until then, or where nothing is
+    /// painted there. The system background where what is there isn't one color and nothing under
+    /// it is, on a page that declares no color scheme, whose canvas would be white under a dark
+    /// screen.
+    @Published private(set) var paintedColor: UIColor?
+    /// What the page paints in the middle of the screen, read with `paintedColor`. Not
+    /// published: nothing on screen draws it.
+    private(set) var paintedBackground: UIColor?
+    /// What the page shows at its top: its theme color, what it paints there, or the color
+    /// WebKit paints around it.
+    var headerColor: UIColor? { themeColor ?? paintedColor ?? underPageColor }
 
     /// Publishes only a real change: the gate's waits go round every second, and an equal
     /// assignment would redraw the page's cover each time.
@@ -449,11 +503,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     var lastTouch = Date.distantPast
     /// This opening's missing or old copy is counted already (see `CopyMisses`).
     private var missCounted = false
-    /// Navigations started and not yet ended, and those that were under way when Ovenlight
-    /// began a load of its own (see `isCurrent`). Held, not named, so an ended navigation's
-    /// identity can't pass to a new one.
+    /// Navigations started and not yet ended, those that were under way when Ovenlight
+    /// began a load of its own (see `isCurrent`), and those still going that the page stopped
+    /// waiting on (`leavingWait`), whose end counts as ever. Held, not named, so an ended
+    /// navigation's identity can't pass to a new one.
     private var underWay: [WKNavigation] = []
     private var superseded: [WKNavigation] = []
+    private var outwaited: [WKNavigation] = []
     /// Where the live page moves once it has loaded, when the page to return to differs from
     /// the copy's only by its fragment (see `load`).
     private var fragmentAfterLoad: URL?
@@ -541,6 +597,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         presentWaitingDownloads()
         pageAppeared()
+        drawAgain()
+    }
+
+    /// A page that loaded out of its window waits to draw again once it is in one (see `drew`),
+    /// as does one whose navigation to another ended without one. Not while one is under way,
+    /// whose document draws next.
+    private func drawAgain() {
+        if hasLoadedOnce, !drawn, !stopped, underWay.isEmpty, let webView { awaitDrawing(in: webView) }
     }
 
     /// Reopening an app that couldn't reach its computer, or couldn't load, tries again.
@@ -976,8 +1040,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if own {
             loadError = nil
             navigations = PageNavigations()
-            superseded = Array((superseded + underWay).suffix(20))
+            superseded = Array((superseded + underWay + outwaited).suffix(20))
             underWay = []
+            outwaited = []
             fragmentAfterLoad = nil
             givenUp = nil
         }
@@ -990,7 +1055,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return loadPage(url, in: webView)
             }
             return webView.reload()
-        case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Data())
+        case .empty(let page): return webView.loadSimulatedRequest(URLRequest(url: page), response: Self.emptyPage(at: page), responseData: Self.emptyPageData)
         }
     }
 
@@ -1022,6 +1087,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func isCurrent(_ navigation: WKNavigation?) -> Bool {
         guard let navigation else { return true }
         underWay.removeAll { $0 === navigation }
+        outwaited.removeAll { $0 === navigation }
         guard let index = superseded.firstIndex(where: { $0 === navigation }) else { return true }
         superseded.remove(at: index)
         return false
@@ -1095,6 +1161,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         guard !stopped, await clearPage(at: current.map { appsOwn($0) ?? app.startURL }), !stopped, !rendererEnds.stopped else {
             crossing = false
             keepWarm.close()
+            // A wait to draw the crossing cut short starts again.
+            drawAgain()
             return false
         }
         keepWarm.route()
@@ -1249,6 +1317,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         HTTPURLResponse(url: page, statusCode: 200, httpVersion: "HTTP/1.1",
                         headerFields: ["Content-Type": "text/html", "Cache-Control": "no-store"])!
     }
+
+    /// The empty page takes the phone's appearance, so it is dark in dark mode, not white.
+    static let emptyPageData = Data(#"<meta name="color-scheme" content="light dark">"#.utf8)
 
     /// The empty page loaded, with nothing else on its way, or it didn't (see `clearPage`).
     private func endClearing(_ loaded: Bool) {
@@ -1789,7 +1860,326 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             fitsCover = cover
             hasLoadedOnce = true
         }
+        awaitDrawing(in: webView)
     }
+
+    /// How long past its load a page may take to draw before it shows as it is, counted in the
+    /// page's own process (`drawingScript`), which a busy one runs hundreds of milliseconds
+    /// after WebKit reports the load, with nothing drawn yet.
+    static let drawingWait: TimeInterval = 0.5
+    /// How long past its load a page whose process hasn't answered at all shows as it is.
+    static let unanswered: TimeInterval = 2
+    /// When what the page paints is read again, for a page whose look comes in after it drew.
+    static let paintedAgain: Duration = .seconds(1)
+
+    /// The page shows once it has drawn: it has content (`drawingScript`), two of its frames
+    /// have gone by since, and then one of the screen's, since the script's answer and WebKit's
+    /// frame reach Ovenlight apart. So the placeholder never fades onto WebKit's blank document,
+    /// or onto a page whose script hasn't put its screen up yet. One that takes longer than
+    /// `drawingWait` shows as it is. One out of its window, where no frame comes, waits until it
+    /// is in one (`appeared`). One whose process doesn't answer shows after `unanswered`.
+    private func awaitDrawing(in webView: WKWebView) {
+        // A page that follows a page on screen shows as it is: only its colors are new.
+        if drawn { return readColorsAgain() }
+        self.drawing += 1
+        let unloads = unloads, drawing = drawing, asked = Self.scheme(of: webView)
+        // The background this app's page painted the last time it showed in this appearance,
+        // which the placeholder over it is in.
+        let background: Any = StatusBarTint.background(for: app, in: asked)?.rgb ?? NSNull()
+        Task { [weak self, weak webView] in
+            // A script the next document cut short is no answer: that document's own wait shows
+            // the page, or the backstop below does.
+            guard let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000, "background": background],
+                                                                        contentWorld: .defaultClient)
+            else { return }
+            await NextFrame.wait()
+            self?.drew(drawing, after: unloads, painted: painted, asked: asked)
+        }
+        Task { [weak self] in
+            // Counted from the load, but not before it is marked loaded (`readCover`).
+            repeat { try? await Task.sleep(for: .seconds(Self.unanswered)) }
+            while self?.hasLoadedOnce == false && self?.unloads == unloads
+            self?.drew(drawing, after: unloads, painted: nil, asked: asked)
+        }
+    }
+
+    /// The page that loaded after `unloads`, in the last wait to start (`drawing`), has drawn,
+    /// painting `painted` (`paintedScript`) as it was asked in `asked`, or nil where no answer
+    /// came (`unanswered`). The band and the side take its colors as it shows, and again a second
+    /// later. Those two readings are what its next launch starts in: later ones, of the pages it
+    /// goes on to or as its colors change, are not.
+    private func drew(_ drawing: Int, after unloads: Int, painted: Any?, asked: ColorScheme) {
+        // Out of its window WebKit hasn't drawn it, whatever the script says.
+        guard self.drawing == drawing, self.unloads == unloads, !drawn, webView?.window != nil else { return }
+        if let webView, webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
+        if painted != nil { took(painted, asked: asked) }
+        drawn = true
+        if painted == nil { readColors(remembering: true) }
+        readColors(after: Self.paintedAgain, remembering: true)
+    }
+
+    /// The page's appearance, which its colors are remembered under.
+    private static func scheme(of webView: WKWebView?) -> ColorScheme {
+        webView?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+    }
+
+    /// Takes what the page paints (`paintedScript`). A reading asked for in `asked` is remembered
+    /// for the next launch in that appearance, unless the page's appearance changed before it
+    /// answered, as iOS changes it for its snapshots as the app goes to the background.
+    private func took(_ painted: Any?, asked: ColorScheme?) {
+        guard !stopped else { return }
+        let colors = ((painted as? [Any]) ?? []).enumerated().map { checked($0.element, top: $0.offset == 0) }
+        let top = colors.first.flatMap { $0 as? String == "plain" ? UIColor.systemBackground.resolvedColor(with: webView?.traitCollection ?? .current) : Self.color($0) }
+        let middle = colors.dropFirst().first.flatMap(Self.color)
+        if top != paintedColor { paintedColor = top }
+        paintedBackground = middle
+        guard let asked, asked == Self.scheme(of: webView), colors.count == 2 else { return }
+        StatusBarTint.remember(header: themeColor ?? startColor(colors[0]), background: startColor(colors[1]), for: app, in: asked)
+    }
+
+    /// A claim that the canvas shows at a point (`paintingScript`), checked against the text on it
+    /// and the canvas's color as it is about to be taken: where at least half of that text, by
+    /// length, barely shows on it (a contrast under 3), something unseen is behind it, a
+    /// background drawn where the walk can't see. A pale caption or two among the rest isn't. The
+    /// claim is then false, as for what isn't one color: `"unknown"` in the middle, and at the top
+    /// the band rule's end for what it passed, plain on a page that declares no color scheme.
+    private func checked(_ painted: Any, top: Bool) -> Any {
+        guard let claim = painted as? [String: Any] else { return painted }
+        let text = (claim["text"] as? [[Any]] ?? []).compactMap { run -> (color: UIColor, length: Double)? in
+            guard run.count == 2, let color = Self.color(run[0]), let length = run[1] as? NSNumber else { return nil }
+            return (color, length.doubleValue)
+        }
+        guard let canvas = underPageColor else { return NSNull() }
+        let pale = text.filter { Self.contrast($0.color, canvas) < 3 }.reduce(0) { $0 + $1.length }
+        guard !text.isEmpty, pale * 2 >= text.reduce(0, { $0 + $1.length }) else { return NSNull() }
+        guard top else { return "unknown" }
+        return claim["plain"] as? Bool == true ? "plain" : NSNull()
+    }
+
+    /// The contrast ratio of two colors, as WCAG has it: 1 to 21.
+    static func contrast(_ a: UIColor, _ b: UIColor) -> CGFloat {
+        func luminance(_ color: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((min(max(c, 0), 1) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    /// What a later open starts in for what the page paints at a point (`paintingScript`): its
+    /// color, or where nothing is painted the canvas's, which WebKit reports as the color under
+    /// the page. None where what is painted there isn't one color.
+    private func startColor(_ painted: Any) -> UIColor? {
+        painted is String ? nil : Self.color(painted) ?? underPageColor
+    }
+
+    /// Reads the page's colors now and again `paintedAgain` later, for a page whose look comes
+    /// in after it drew, or after a light or dark switch.
+    func readColorsAgain() {
+        readColors()
+        readColors(after: Self.paintedAgain)
+    }
+
+    private func readColors(after delay: Duration, remembering: Bool = false) {
+        let unloads = unloads, item = webView?.backForwardList.currentItem
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, self.unloads == unloads else { return }
+            // Remembered only for the page it was asked about, not one the person went on to.
+            readColors(remembering: remembering && webView?.backForwardList.currentItem === item)
+        }
+    }
+
+    /// Reads what the page that has drawn paints at its top, and the color WebKit paints around
+    /// it, which WebKit doesn't report as it changes with the appearance. Remembered for the
+    /// next launch if `remembering` (`took`).
+    private func readColors(remembering: Bool = false) {
+        guard drawn, !stopped, let webView else { return }
+        if webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
+        let unloads = unloads, asked = Self.scheme(of: webView)
+        webView.evaluateJavaScript("(() => { \(Self.paintedScript) })()", in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, self.unloads == unloads, drawn else { return }
+            took(try? result.get(), asked: remembering ? asked : nil)
+        }
+    }
+
+    /// An `[r, g, b]` from `paintedScript`, in sRGB.
+    static func color(_ result: Any?) -> UIColor? {
+        guard let rgb = result as? [NSNumber], rgb.count == 3 else { return nil }
+        return UIColor(red: CGFloat(rgb[0].doubleValue) / 255, green: CGFloat(rgb[1].doubleValue) / 255,
+                       blue: CGFloat(rgb[2].doubleValue) / 255, alpha: 1)
+    }
+
+    /// What the page paints at its top center and in the middle of the screen. Each is one of
+    /// three: the first mostly opaque background color in what is stacked at the point, topmost
+    /// first, then the root and the body, whose backgrounds reach the canvas wherever their boxes
+    /// end, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what isn't one
+    /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed); or,
+    /// where nothing does, so the canvas shows, `{ text, plain }`: the text on the canvas by color,
+    /// each with its length (`onCanvas`), which `took` checks the claim against, and whether the
+    /// page declares no color scheme, or null when asked without the text (the drawing wait's
+    /// `checked` false). What lets taps through (`pointer-events: none`) isn't in the stack, and
+    /// what is mostly see-through as drawn (`faint`) or too small to be the background (`large`:
+    /// under half the screen in the middle, under 80 percent of its width at the top, measured
+    /// on the replaced element for what is in one) is passed over. A canvas turns any CSS color
+    /// into sRGB. `painted` is the script's own.
+    ///
+    /// The top, under the band, has no `"unknown"`: a linear gradient there counts as its first
+    /// color, if mostly opaque, and anything else that isn't one color is passed for the color
+    /// behind it. Where none is found after passing some, on a page that declares no color
+    /// scheme, it answers `"plain"`: the band takes the launch screen's color, not a canvas that
+    /// is white under a dark screen. On one that declares one, null: the canvas.
+    static let paintedScript = paintingScript + "return [painted(1, true), painted(innerHeight / 2)];"
+
+    static let paintingScript = """
+        const probe = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+        const opaque = fill => {
+            probe.clearRect(0, 0, 1, 1);
+            probe.fillStyle = "transparent";
+            probe.fillStyle = fill;
+            probe.fillRect(0, 0, 1, 1);
+            const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+            return a >= 128 ? [r, g, b] : null;
+        };
+        const paints = style => style.backgroundImage !== "none" || opaque(style.backgroundColor);
+        // What a node is drawn in: its parent element, or the host of the shadow root it is in.
+        const up = node => node.parentElement ?? node.parentNode?.host;
+        // Mostly see-through as drawn, its ancestors' opacity with its own, as `opaque` passes a color.
+        const faint = element => {
+            let opacity = 1;
+            for (let at = element; at; at = up(at)) opacity *= parseFloat(getComputedStyle(at).opacity);
+            return opacity < 0.5;
+        };
+        // A linear gradient's first color: after its direction or color space, a color function.
+        const firstStop = image => {
+            const stop = /^linear-gradient\\((?:(?:to [a-z ]+|-?[\\d.]+(?:deg|rad|grad|turn))?\\s*(?:in [a-z0-9- ]+)?,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
+            return stop && opaque(stop[1]);
+        };
+        // The text on the canvas, as [color, length] for each distinct color: in the first 300 text
+        // nodes that show, open shadow roots' included, in at most 5000 nodes, those that nothing
+        // under them paints, by their trimmed length, in the color it fills with (WebKit resolves
+        // currentcolor to the text's color). Read once, for the answers that return together.
+        let read;
+        const onCanvas = () => read ??= (() => {
+            const bare = new Map(), colors = new Map();
+            const unpainted = element => {
+                if (!element) return true;
+                if (!bare.has(element)) bare.set(element, !paints(getComputedStyle(element)) && unpainted(up(element)));
+                return bare.get(element);
+            };
+            let count = 0, visited = 0;
+            const walk = root => {
+                // What is in a script, style, noscript or SVG isn't visited.
+                const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+                    node => node.matches?.("script, style, noscript, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+                for (let node; count < 300 && visited++ < 5000 && (node = nodes.nextNode());) {
+                    if (node.nodeType !== Node.TEXT_NODE) {
+                        if (node.shadowRoot) walk(node.shadowRoot);
+                        continue;
+                    }
+                    const element = up(node);
+                    const length = node.data.trim().length;
+                    if (!length || !element) continue;
+                    if (!element.getClientRects().length) continue;
+                    const style = getComputedStyle(element);
+                    if (style.visibility !== "visible" || faint(element)) continue;
+                    count++;
+                    if (!unpainted(element)) continue;
+                    const color = opaque(style.webkitTextFillColor);
+                    if (color) colors.set(color.join(), [color, (colors.get(color.join())?.[1] ?? 0) + length]);
+                }
+            };
+            walk(document.documentElement);
+            return [...colors.values()];
+        })();
+        const declared = () => getComputedStyle(document.documentElement).colorScheme !== "normal" || document.querySelector("meta[name=color-scheme i]");
+        // Big enough to be the background, by its box clipped to the viewport: at the top, 80
+        // percent of the width; in the middle, half the area. The root and the body always are.
+        const large = (element, band) => {
+            if (element === document.documentElement || element === document.body) return true;
+            const width = innerWidth, height = innerHeight;
+            const box = element.getBoundingClientRect();
+            const across = Math.min(box.right, width) - Math.max(box.left, 0);
+            if (band) return across >= 0.8 * width;
+            return across > 0 && across * (Math.min(box.bottom, height) - Math.max(box.top, 0)) >= 0.5 * width * height;
+        };
+        const painted = (y, band, checked = true) => {
+            const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
+            let passed = false;
+            for (const element of stack) {
+                if (!element || faint(element)) continue;
+                const replaced = element.closest("canvas, video, img, svg, iframe, embed, object");
+                if (!large(replaced ?? element, band)) continue;
+                const style = getComputedStyle(element);
+                if (replaced || style.backgroundImage !== "none") {
+                    if (!band) return "unknown";
+                    const stop = !replaced && firstStop(style.backgroundImage);
+                    if (stop) return stop;
+                    passed = true;
+                }
+                const color = opaque(style.backgroundColor);
+                if (color) return color;
+            }
+            if (passed) return declared() ? null : "plain";
+            return checked ? { text: onCanvas(), plain: !declared() } : null;
+        };
+
+        """
+
+    /// Waits up to `wait` milliseconds for the page to have content, and to paint `background`
+    /// in the middle of the screen where it was given one, then two frames, and answers what it
+    /// paints (`paintedScript`). Content is text, or an image, canvas, video, SVG, frame, embed or
+    /// form control with a size, any of it visible, in open shadow roots too: a blank document
+    /// has none. A document that isn't HTML, such as a PDF, has no wait for content. A background
+    /// matches within a few steps of each channel. A middle that paints nothing shows the canvas,
+    /// which matches where it is dark and reads as white elsewhere. It is dark where the page's
+    /// color scheme (the root's, else its meta's) includes dark and leaves out light or the phone
+    /// is dark. A middle that isn't one color matches. In Ovenlight's own script world, as
+    /// `coverScript`.
+    static let drawingScript = paintingScript + """
+        const until = Date.now() + wait;
+        const frame = () => new Promise(next => {
+            requestAnimationFrame(next);
+            setTimeout(next, Math.max(0, until - Date.now()));
+        });
+        const visible = { opacityProperty: true, visibilityProperty: true };
+        const sized = element => {
+            const box = element.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && element.checkVisibility(visible);
+        };
+        const hasContent = root => {
+            const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+            for (let node; (node = nodes.nextNode());) {
+                if (node.nodeType === Node.TEXT_NODE ? node.data.trim() && (node.parentElement ?? node.parentNode.host)?.checkVisibility(visible)
+                    : node.matches("img, canvas, video, svg, iframe, embed, object, input, textarea, select, button") ? sized(node)
+                    : node.shadowRoot && hasContent(node.shadowRoot)) return true;
+            }
+            return false;
+        };
+        const html = ["text/html", "application/xhtml+xml"].includes(document.contentType);
+        const darkCanvas = () => {
+            const root = getComputedStyle(document.documentElement).colorScheme;
+            const scheme = (root !== "normal" ? root : document.querySelector("meta[name=color-scheme i]")?.content ?? "").toLowerCase().split(/\\s+/);
+            return scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+        };
+        const near = color => {
+            if (color === null) {
+                if (darkCanvas()) return true;
+                color = [255, 255, 255];
+            }
+            return !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
+        };
+        while (html && !(document.body && hasContent(document.body)) && Date.now() < until) await frame();
+        // The text on the canvas is read for the answer only.
+        while (background && !near(painted(innerHeight / 2, false, false)) && Date.now() < until) await frame();
+        if (Date.now() < until) {
+            await frame();
+            await frame();
+        }
+        return [painted(1, true), painted(innerHeight / 2)];
+        """
 
     /// Whether the page's viewport, its last viewport meta, asks for `viewport-fit=cover`. The
     /// script runs in Ovenlight's own JavaScript world: in the page's, a page that replaced
@@ -1802,18 +2192,39 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if let navigation { underWay.append(navigation) }
+        // The page waiting to draw is leaving: its wait is no answer (`drawing`).
+        guard !drawn else { return }
+        drawing += 1
+        let drawing = drawing, unloads = unloads
+        Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.leavingWait)) != nil, let self,
+                  self.drawing == drawing, self.unloads == unloads, hasLoadedOnce, !drawn else { return }
+            Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): its next page didn't come")
+            outwaited = Array((outwaited + underWay).suffix(20))
+            underWay = []
+            drawAgain()
+        }
     }
+
+    /// How long a page that leaves for another before it has drawn stays covered with no next
+    /// page and no word of one, before the page still there shows: WebKit can drop a navigation
+    /// without a word (see `clearPage`), and Ovenlight's own load to a fragment reports no end.
+    static var leavingWait: Duration = .seconds(10)
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if isClearing(navigation) { return endClearing(false) }
         guard isCurrent(navigation) else { return }
         handle(error)
+        // Ended without a page (cancelled, or a download) and without an error: the page it
+        // started from is still there to draw.
+        if loadError == nil { drawAgain() }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if isClearing(navigation) { return endClearing(false) }
         guard isCurrent(navigation) else { return }
         handle(error)
+        if loadError == nil { drawAgain() }
     }
 
     /// The page is gone (iOS reclaims the process under memory pressure), so the placeholder
