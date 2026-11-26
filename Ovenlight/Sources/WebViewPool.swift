@@ -1932,14 +1932,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// A claim that the canvas shows at a point (`paintingScript`), checked against the text on it
-    /// and the canvas's color as it is about to be taken: text that barely shows on it (a contrast
-    /// under 3) has something unseen behind it, a background drawn where the walk can't see. The
+    /// and the canvas's color as it is about to be taken: where at least half of that text, by
+    /// length, barely shows on it (a contrast under 3), something unseen is behind it, a
+    /// background drawn where the walk can't see. A pale caption or two among the rest isn't. The
     /// claim is then false, as for what isn't one color: `"unknown"` in the middle, and at the top
     /// the band rule's end for what it passed, plain on a page that declares no color scheme.
     private func checked(_ painted: Any, top: Bool) -> Any {
         guard let claim = painted as? [String: Any] else { return painted }
-        let text = (claim["text"] as? [Any] ?? []).compactMap(Self.color)
-        guard let canvas = underPageColor, text.contains(where: { Self.contrast($0, canvas) < 3 }) else { return NSNull() }
+        let text = (claim["text"] as? [[Any]] ?? []).compactMap { run -> (color: UIColor, length: Double)? in
+            guard run.count == 2, let color = Self.color(run[0]), let length = run[1] as? NSNumber else { return nil }
+            return (color, length.doubleValue)
+        }
+        guard let canvas = underPageColor else { return NSNull() }
+        let pale = text.filter { Self.contrast($0.color, canvas) < 3 }.reduce(0) { $0 + $1.length }
+        guard !text.isEmpty, pale * 2 >= text.reduce(0, { $0 + $1.length }) else { return NSNull() }
         guard top else { return "unknown" }
         return claim["plain"] as? Bool == true ? "plain" : NSNull()
     }
@@ -2005,8 +2011,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// first, then the root and the body, whose backgrounds reach the canvas wherever their boxes
     /// end, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what isn't one
     /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed); or,
-    /// where nothing does, so the canvas shows, `{ text, plain }`: the colors of the text on the
-    /// canvas (`onCanvas`), which `took` checks the claim against, and whether the page declares
+    /// where nothing does, so the canvas shows, `{ text, plain }`: the text on the canvas by color,
+    /// each with its length (`onCanvas`), which `took` checks the claim against, and whether the page declares
     /// no color scheme. What lets taps through (`pointer-events: none`) isn't in the stack, and
     /// what is mostly see-through as drawn (`faint`) is passed over. A canvas turns any CSS color
     /// into sRGB. `painted` is the script's own.
@@ -2040,9 +2046,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const stop = /^linear-gradient\\((?:(?:to [a-z ]+|-?[\\d.]+(?:deg|rad|grad|turn))?\\s*(?:in [a-z0-9- ]+)?,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
             return stop && opaque(stop[1]);
         };
-        // The distinct colors of the text on the canvas: in the first 300 text nodes that show,
-        // those that nothing under them paints. Its fill where that isn't the text's color. Read
-        // once, for the answers that return together.
+        // The text on the canvas, as [color, length] for each distinct color: in the first 300 text
+        // nodes that show, those that nothing under them paints, by their trimmed length. Its fill
+        // where that isn't the text's color. Read once, for the answers that return together.
         let read;
         const onCanvas = () => read ??= (() => {
             const bare = new Map(), colors = new Map();
@@ -2054,14 +2060,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const nodes = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
             for (let node, count = 0; count < 300 && (node = nodes.nextNode());) {
                 const element = node.parentElement;
-                if (!node.data.trim() || !element || element.closest("script, style, noscript, template, svg")) continue;
+                const length = node.data.trim().length;
+                if (!length || !element || element.closest("script, style, noscript, template, svg")) continue;
                 count++;
                 if (!element.getClientRects().length) continue;
                 const style = getComputedStyle(element);
                 if (style.visibility !== "visible" || faint(element) || !unpainted(element)) continue;
                 const fill = style.webkitTextFillColor;
                 const color = opaque(fill && fill !== "currentcolor" ? fill : style.color);
-                if (color) colors.set(color.join(), color);
+                if (color) colors.set(color.join(), [color, (colors.get(color.join())?.[1] ?? 0) + length]);
             }
             return [...colors.values()];
         })();

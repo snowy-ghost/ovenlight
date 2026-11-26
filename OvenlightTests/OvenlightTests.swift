@@ -2623,7 +2623,8 @@ final class LaunchCoverTests: XCTestCase {
     /// text that barely shows on the canvas, leaves no color for a later open to start in, and
     /// takes away the one an earlier load left: that open starts plain, as a first one does. A
     /// layer under the content in one color leaves that color. A page that paints nothing there
-    /// leaves the canvas's color, white for a page with no dark look of its own.
+    /// leaves the canvas's color, white for a page with no dark look of its own, even with pale
+    /// captions or white text over an image, so long as most of its text shows on the canvas.
     func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
         try await warmUp()
         let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
@@ -2677,6 +2678,21 @@ final class LaunchCoverTests: XCTestCase {
             let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
             XCTAssertTrue(kept, "white text on a painted navbar over a page that paints nothing")
         }
+        let hero = "<img style='display:block;width:100%;height:200px' src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>\">"
+        for (kind, page) in [("pale secondary text among the rest", """
+            <body style='margin:0'><h1>Inbox</h1><p>Three new messages from the team about the plan.</p>
+            <p style='color:#9ca3af'>Updated just now</p><p style='color:#d1d5db'>/</p></body>
+            """), ("white text over a hero image", """
+            <body style='margin:0'><div style='position:relative'>\(hero)<p style='position:absolute;top:0;margin:16px;color:#fff'>Welcome</p></div>
+            <p>Everything you need to plan the week, in one place.</p></body>
+            """)] {
+            StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+            try await inWindow(app, style: .dark) { webView, _ in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+                XCTAssertTrue(kept, "\(kind) over a page that paints nothing starts in the canvas's color")
+            }
+        }
         StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
         try await inWindow(app, style: .dark) { webView, _ in
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
@@ -2729,6 +2745,10 @@ final class LaunchCoverTests: XCTestCase {
                 <style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style>
                 <body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>
                 """, [0, 0, 0], nil),
+            ("pale secondary text among the rest", """
+                <body style='margin:0'><h1>Inbox</h1><p>Three new messages from the team about the plan.</p>
+                <p style='color:#9ca3af'>Updated just now</p><p style='color:#d1d5db'>/</p></body>
+                """, [255, 255, 255], [255, 255, 255]),
             ("a rule under a see-through header", """
                 <style>header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ccc }</style>
                 <body style='margin:0'><header style='position:relative;height:60px'>H</header></body>
