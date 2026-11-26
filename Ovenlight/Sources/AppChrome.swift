@@ -96,7 +96,8 @@ struct AppChrome: View {
     /// A touch on the page put the tip away for this open: it stays due for the next.
     @State private var tipAway = false
     /// The page's fade has ended since it last showed: the tip comes in over the page it points
-    /// at, not over the screen leaving it. It comes in whole: `TipView` takes no fade.
+    /// at, not over the screen leaving it. It comes in with no animation, so whole, and its fade
+    /// is for leaving as the pill opens.
     @State private var pageSettled = false
     @State private var revealCount = 0
     private let tip = ChromeTip()
@@ -151,7 +152,7 @@ struct AppChrome: View {
         .task(id: isLoaded) {
             pageSettled = false
             guard isLoaded else { return }
-            try? await Task.sleep(for: .milliseconds(300))
+            try? await Task.sleep(for: .seconds(AppHostView.pageFade + 0.05))
             if !Task.isCancelled { pageSettled = true }
         }
     }

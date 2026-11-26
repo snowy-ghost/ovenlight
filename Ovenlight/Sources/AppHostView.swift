@@ -13,6 +13,9 @@ struct AppHostView: View {
     /// Closes it as Leave removes it.
     let onLeave: () -> Void
 
+    /// How long the screen over the page takes to fade once the page shows.
+    static let pageFade: TimeInterval = 0.25
+
     @ObservedObject private var pool = WebViewPool.shared
     // Any change to the nodes can change the app's route, which the pool checks.
     @EnvironmentObject private var node: NodeManager
@@ -88,8 +91,9 @@ private struct AppPage: View {
         let statusBarEdge = safeArea.statusBarEdge
         let side = statusBarEdge == nil ? AppChrome.bandColor(page: coordinator.underPageColor, pageShows: coordinator.pageShows) : band
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
-        let underBar = AppChrome.underBar(band: band, opaqueCover: NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: coordinator.pageShows,
-                                                                                             loadError: coordinator.loadError))
+        // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
+        let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: coordinator.pageShows, loadError: coordinator.loadError)
+        let underBar = AppChrome.underBar(band: band, opaqueCover: opaqueCover)
         ZStack {
             // Neither the side nor the band animates on its own: the screen over them fades.
             side
@@ -118,8 +122,8 @@ private struct AppPage: View {
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
                         .allowsHitTesting(coordinator.pageShows && nodeAction == nil)
-                    // A zIndex keeps each of these over the page as it fades out: without one,
-                    // SwiftUI draws a view leaving a ZStack behind its siblings.
+                    // A zIndex keeps this over the page as it fades out: without one, SwiftUI
+                    // draws a view leaving a ZStack behind its siblings.
                     if let nodeAction {
                         NodeActionOverlay(appName: app.name, action: nodeAction.action) {
                             if case .needsLogin(let url) = node.state {
@@ -140,8 +144,14 @@ private struct AppPage: View {
             }
             // The opaque screens over the page cover the band and the side as well, all of it
             // under the status bar and the handle, and each leaves in one fade.
-            if nodeAction == nil && !coordinator.pageShows && coordinator.loadError == nil {
-                if let failure = gateFailure {
+            if opaqueCover {
+                if let error = coordinator.loadError {
+                    LoadErrorView(title: ConnectionCopy.cantOpen(app.name), message: error,
+                                  retry: { coordinator.reload() }, close: onClose)
+                        .coveringBand(bandBelowSafeArea)
+                        .transition(.opacity)
+                        .zIndex(1)
+                } else if let failure = gateFailure {
                     LoadErrorView(title: failure.title, message: failure.message, symbol: failure.symbol,
                                   retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
                                   close: onClose)
@@ -155,13 +165,6 @@ private struct AppPage: View {
                         .transition(.asymmetric(insertion: .identity, removal: .opacity))
                         .zIndex(1)
                 }
-            }
-            if let error = coordinator.loadError {
-                LoadErrorView(title: ConnectionCopy.cantOpen(app.name), message: error,
-                              retry: { coordinator.reload() }, close: onClose)
-                    .coveringBand(bandBelowSafeArea)
-                    .transition(.opacity)
-                    .zIndex(1)
             }
             AppChrome(
                 app: app,
@@ -260,7 +263,7 @@ private struct AppPage: View {
         .animation(.easeOut(duration: 0.25), value: coordinator.spellsOutCopy)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
-        .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
+        .animation(.easeOut(duration: AppHostView.pageFade), value: coordinator.pageShows)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
         .animation(.easeOut(duration: 0.25), value: coordinator.gate)
         // All but the bottom, which the keyboard moves.
