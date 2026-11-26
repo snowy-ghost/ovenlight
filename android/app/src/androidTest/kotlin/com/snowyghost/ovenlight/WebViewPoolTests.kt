@@ -3787,6 +3787,18 @@ class WebViewPoolTests {
     }
 
     /**
+     * Android only: a fragment move while the page's navigation goes on leaves the page covered:
+     * WebView finishes the move at once and loads on, so the page that shows is the next one.
+     */
+    @Test
+    fun testAFragmentMoveLeavesTheNavigationCovered() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere'); setTimeout(() => location.hash = 'x', 200)", coveredFor = 2_500L, within = 8_000L, shows = "Late") {
+            Thread.sleep(3_000)
+            WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<title>Late</title><h1>Late</h1>".byteInputStream())
+        }
+    }
+
+    /**
      * A blank page whose navigation never says how it ended, here one its computer never answers,
      * stays covered as a slow page would, then shows itself once its computer's time to answer is
      * up: the cover never stays up for good.
@@ -3837,9 +3849,9 @@ class WebViewPoolTests {
     /**
      * A blank start page that, 300 ms after its load, starts a navigation [go] that [answer]
      * ends with no page: the cover stays up while it is under way, at least [coveredFor] from its
-     * start, then lifts onto the start page [within] that.
+     * start, then lifts onto the start page [within] that, or onto the page titled [shows].
      */
-    private fun assertShowsOnceItsNavigationEnds(go: String, coveredFor: Long = 0, within: Long = REVEAL_BACKSTOP_MILLIS * 4, answer: () -> WebResourceResponse): AppPage {
+    private fun assertShowsOnceItsNavigationEnds(go: String, coveredFor: Long = 0, within: Long = REVEAL_BACKSTOP_MILLIS * 4, shows: String = "Stub", answer: () -> WebResourceResponse): AppPage {
         val app = recipes()
         val inWindow = CountDownLatch(1)
         val asked = CountDownLatch(1)
@@ -3868,7 +3880,7 @@ class WebViewPoolTests {
             assertFalse("covered while it is under way", onMain { page.hasDrawn.value })
         }
         waitFor("the start page shows", within - (SystemClock.elapsedRealtime() - went)) { onMain { page.hasDrawn.value } }
-        assertEquals("the start page", "Stub", evaluate(page.view, "document.title"))
+        assertEquals("the page", shows, evaluate(page.view, "document.title"))
         return page
     }
 

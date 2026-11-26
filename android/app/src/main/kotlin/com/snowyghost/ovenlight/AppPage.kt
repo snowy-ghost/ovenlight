@@ -1675,8 +1675,10 @@ class AppPage(
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
-            // Committed or dropped, as a 204 is, the navigation has ended.
-            navigatingSince = null
+            // Committed or dropped, as a 204 is, the navigation has ended: but not by a fragment
+            // move of the document still there, which WebView finishes at once as its load goes on.
+            val moved = url != null && '#' in url && withoutFragment(url) == view.url?.let(::withoutFragment) && view.progress < 100
+            if (!moved) navigatingSince = null
             edges.pageFinished(url)
             bridge.documentFinished()
             if (backFromFailedShare()) return
