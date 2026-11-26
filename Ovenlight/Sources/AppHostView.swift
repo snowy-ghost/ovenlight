@@ -78,6 +78,10 @@ private struct AppPage: View {
     @State private var revealed: Bool
     /// And its fade has ended, for the handle's tip.
     @State private var faded: Bool
+    /// The colors the placeholder starts in, in each appearance: read as it goes up and kept
+    /// until it has gone, so what the page paints as it shows doesn't repaint it as it fades.
+    @State private var startColors: [ColorScheme: LaunchColors]
+    typealias LaunchColors = (page: StatusBarTint.Painted, band: Color)
 
     init(app: WebApp, onClose: @escaping () -> Void, onLeave: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -88,6 +92,13 @@ private struct AppPage: View {
         // A warm reopen goes straight to the live page.
         _revealed = State(initialValue: coordinator.pageShows)
         _faded = State(initialValue: coordinator.pageShows)
+        _startColors = State(initialValue: Self.startColors(for: app))
+    }
+
+    private static func startColors(for app: WebApp) -> [ColorScheme: LaunchColors] {
+        var colors: [ColorScheme: LaunchColors] = [:]
+        for scheme in [ColorScheme.light, .dark] { colors[scheme] = StatusBarTint.launchColors(for: app, in: scheme) }
+        return colors
     }
 
     var body: some View {
@@ -102,9 +113,9 @@ private struct AppPage: View {
         // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
         let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError)
         // The placeholder starts in the colors the page painted the last time it showed.
-        let launchColors = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError,
+        let launchColors: LaunchColors? = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError,
                                                          gateFailed: gateFailure != nil)
-            ? StatusBarTint.launchColors(for: app, in: colorScheme) : nil
+            ? startColors[colorScheme] : nil
         let underBar = launchColors?.band ?? AppChrome.underBar(band: band, opaqueCover: opaqueCover)
         ZStack {
             // Neither the side nor the band animates on its own: the screen over them fades.
@@ -290,6 +301,7 @@ private struct AppPage: View {
             guard shows else {
                 revealed = false
                 faded = false
+                startColors = Self.startColors(for: app)
                 return
             }
             withAnimation(AppHostView.reveal) {
