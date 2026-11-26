@@ -285,7 +285,11 @@ class AppChromeTests {
         var container = Color.Unspecified
         loaded = true
         val controller = ChromeController(MemoryStore())
-        show(recipes, controller) { container = MaterialTheme.colorScheme.surfaceContainer }
+        // Over a painted page, as an open app has, so only the tip is in the tip's color.
+        show(recipes, controller) {
+            container = cardColor
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        }
         composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
         val band = node("Show app menu").getUnclippedBoundsInRoot()
         val density = composeRule.density
