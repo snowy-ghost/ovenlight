@@ -343,6 +343,38 @@ class AppChromeTests {
         }
     }
 
+    /**
+     * Android only: a cover leaves the whole page in one fade, so mid-fade its top left and its
+     * bottom right are the same blend of the cover and a white page, not one still under the
+     * cover and the other already the page's.
+     */
+    @Test
+    fun testTheCoverFadesAsOneAcrossTheScreen() {
+        var covered by mutableStateOf(true)
+        look.value = Look.Dark
+        composeRule.setContent {
+            Looked(look.value) {
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.White)) {
+                    CoverLayer(if (covered) Cover.CantReach(ConnectionCopy.cantReachDetail(recipes)) else Cover.None, LocalOvenColors.current.pageBackground) { cover ->
+                        if (cover is Cover.CantReach) LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), cover.detail, retry = {}, close = {})
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS / 2L)
+        val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val corners = listOf(pixels.getPixel(2, 2), pixels.getPixel(pixels.width - 3, pixels.height - 3))
+        fun hex(argb: Int) = "#%06x".format(argb and 0xFFFFFF)
+        val red = corners.map { it shr 16 and 0xFF }
+        assertTrue("mid-fade, neither the cover nor the page: ${corners.map(::hex)}", red.all { it in 16..239 })
+        assertTrue("one fade: the top left ${hex(corners[0])}, the bottom right ${hex(corners[1])}", kotlin.math.abs(red[0] - red[1]) <= 4)
+        composeRule.mainClock.autoAdvance = true
+    }
+
     /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */
     @Test
     fun testTheHandlesTapOrItsCloseButtonClosesTheTipForGood() {
