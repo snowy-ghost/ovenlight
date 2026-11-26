@@ -196,6 +196,8 @@ class ChromeRulesTests {
         assertEquals(themeColor("#336699"), tint.color(app, dark = false))
         assertNull(tint.color(app, dark = true))
         assertNull(tint.color(app.copy(themeColorHex = null), dark = false))
+        tint.rememberBackground("#ffffff", app, dark = false)
+        assertNull("not once a page has shown with no band of its own", tint.color(app, dark = false))
     }
 
     @Test
