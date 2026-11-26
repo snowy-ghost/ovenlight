@@ -342,10 +342,12 @@ if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
   if [[ $SCENARIO == refund ]]; then
     [[ -f $D/relay/scripts/fake-play.mjs ]] || fail "no scripts/fake-play.mjs at $RELAY_REF"
     PLAYPORT=$(port)
+    # Set here, not inside the subshell below, so the wait for the refusal sees it too.
+    : "${REFUND_PERIOD:=120}"
     # Play's API at the fake, signed in to as FCM is, at the fake FCM's /token.
     grep '^FCM_SERVICE_ACCOUNT=' $D/relay/.dev.vars | sed 's/^FCM_/PLAY_/' >> $D/relay/.dev.vars
     printf 'PLAY_BASE="http://127.0.0.1:%s"\n' $PLAYPORT >> $D/relay/.dev.vars
-    ( cd $D/relay && exec node scripts/fake-play.mjs $PLAYPORT ${REFUND_PERIOD:=120} > $D/play.jsonl 2> $D/play.log ) &
+    ( cd $D/relay && exec node scripts/fake-play.mjs $PLAYPORT $REFUND_PERIOD > $D/play.jsonl 2> $D/play.log ) &
     pids="$pids $!"
   fi
   ( cd $D/relay && exec node scripts/fake-apns.mjs $APNSPORT > $D/apns.jsonl 2> $D/apns.log ) &
