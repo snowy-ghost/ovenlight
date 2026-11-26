@@ -650,6 +650,9 @@ class PageScriptTests {
         assertEquals("a layer under the content is its color", "#0b1020", layer.background?.let(StatusBarTint::opaqueHex))
         assertEquals("the band's too", "#0b1020", layer.header?.let(StatusBarTint::opaqueHex))
         assertEquals("and is remembered", "#0b1020", remembered())
+        val gradientLayer = read("<div style=\"position: fixed; inset: 0; z-index: -10; background: linear-gradient(#0b1020, #1c2440)\"></div><p>hi")
+        assertTrue("a gradient layer under the content is unknown", gradientLayer.unknown.background)
+        assertNull("and removes what was remembered", remembered())
         val overlaid = read(
             "<body style=\"margin: 0\"><canvas id=c style=\"position: fixed; inset: 0; width: 100vw; height: 100vh\"></canvas>" +
                 "<div style=\"position: fixed; inset: 0; display: grid; place-items: center\"><p>Play</p></div>" +
@@ -704,9 +707,13 @@ class PageScriptTests {
         assertTrue("a canvas over nothing, with no color scheme, is unknown", bare.unknown.header)
         assertNull("the plain background", bare.header)
         assertNull("with nothing remembered for the band", tint.color(app, dark = true))
-        val schemed = read("<meta name=color-scheme content=dark><body style=\"margin: 0\">$canvas")
-        assertEquals("with a color scheme, the canvas's color", PageLook.DARK_CANVAS, hex(schemed))
-        assertFalse(schemed.unknown.header)
+        for ((how, scheme) in listOf("by meta" to "<meta name=color-scheme content=dark>", "by CSS" to "<style>:root { color-scheme: dark }</style>")) {
+            read("<body style=\"margin: 0\">$canvas")
+            val schemed = read("$scheme<body style=\"margin: 0\">$canvas")
+            assertEquals("with a color scheme $how, the canvas's color", PageLook.DARK_CANVAS, hex(schemed))
+            assertFalse(schemed.unknown.header)
+            assertEquals("remembered", themeColor(PageLook.DARK_CANVAS), tint.color(app, dark = true))
+        }
     }
 
     @Test
