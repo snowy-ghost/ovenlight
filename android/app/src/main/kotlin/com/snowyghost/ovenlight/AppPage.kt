@@ -1715,9 +1715,8 @@ class AppPage(
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
             val atLoad: (String?) -> Unit = atLoad@{
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
-                // a page that has since gone no longer counts, nor one another document has replaced:
-                // that one's own finish counts for it.
-                if (destroyed || navigationFailed || this@AppPage.unloads != unloads || this@AppPage.documents != documents) return@atLoad
+                // a page that has since gone no longer counts.
+                if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@atLoad
                 // Only now has the share got there, unless this is the connector's 502, which WebView
                 // may finish before it reports the error.
                 if (landed != null && pendingShare === landed) {
@@ -1725,13 +1724,19 @@ class AppPage(
                 }
                 if (backFromFailedShare() || PageLook.isBlank(it)) return@atLoad
                 val inCopy = copyMade.value != null
+                // A reading of a document another has since replaced says nothing of the one on
+                // screen, whose own finish reads it. The page's bookkeeping below still counts.
+                val onScreen = this@AppPage.documents == documents
                 if (!loaded.value && !inCopy && PageLook.appIsDown(it)) {
+                    if (!onScreen) return@atLoad
                     navigationFailed = true
                     return@atLoad appIsDown()
                 }
-                look.value = PageLook.decoded(it)
-                loaded.value = true
-                if (!drawn.value) showOnceDrawn(atLoad = it, documents) else settleLater(documents)
+                if (onScreen) {
+                    look.value = PageLook.decoded(it)
+                    loaded.value = true
+                    if (!drawn.value) showOnceDrawn(atLoad = it, documents) else settleLater(documents)
+                }
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
                 failedLoads = 0

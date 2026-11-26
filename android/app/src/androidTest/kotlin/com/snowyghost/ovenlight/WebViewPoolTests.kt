@@ -4114,6 +4114,9 @@ class WebViewPoolTests {
      * A load's reading that lands once the next document has started, as a page that sends
      * itself on at load can have it, never shows the next one: on a later open, that one shows
      * only once its own reading finds the remembered color, though the first page painted it.
+     * The first page's own bookkeeping still counts: as a notification's tapped page, it is no
+     * longer pinned to its node. It moves on by location.href, since after location.replace the
+     * next page's history item keeps the first one's original URL, and its own finish ends the tap.
      */
     @Test
     fun testALoadsReadingThatLandsAfterTheNextDocumentStartsNeverShowsIt() {
@@ -4122,9 +4125,11 @@ class WebViewPoolTests {
         onMain { StatusBarTint(PreferencesStore(context)).rememberBackground(dark, app, dark = false) }
         var first: (() -> Unit)? = null
         val readings = CopyOnWriteArrayList<String>()
+        val nodes = CopyOnWriteArrayList<String?>()
         fun html(body: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream())
         // The first page's reading is held until the next page's comes, and lands after it.
         val page = open(app, then = {
+            open(app.startURL.toString(), "n1")
             testHoldsAtLoad = { release ->
                 readings += view.url?.toUri()?.path.orEmpty()
                 val held = first
@@ -4132,9 +4137,10 @@ class WebViewPoolTests {
                 if (held != null) testHoldsAtLoad = null
             }
         }) { request ->
+            if (request.url.path == "/") nodes += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
             when (request.url.path) {
                 "/" -> html("<!doctype html><title>First</title><body style='background: $dark'><button>First</button>" +
-                    "<script>addEventListener('load', () => setTimeout(() => location.replace('/next'), 300))</script>")
+                    "<script>addEventListener('load', () => setTimeout(() => location.href = '/next', 300))</script>")
                 "/next" -> html("<!doctype html><title>Next</title><body><p>Next</p>" +
                     "<script>addEventListener('load', () => setTimeout(() => document.body.style.background = '$dark', 300))</script>")
                 else -> null
@@ -4152,6 +4158,9 @@ class WebViewPoolTests {
             val shown = shownOn.poll(10, TimeUnit.SECONDS)
             assertEquals("the readings, the first held until the next one's came", listOf("/", "/next"), readings.toList())
             assertEquals("what showed", "\"Next rgb(20, 33, 61)\"", shown)
+            onMain { page.loadStart() }
+            waitFor("the first page again") { nodes.size == 2 }
+            assertEquals("the node each load of the tapped page named", listOf("n1", null), nodes.toList())
         } finally {
             onMain { watch.cancel() }
         }
