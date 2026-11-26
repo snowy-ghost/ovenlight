@@ -13,6 +13,9 @@ struct AppHostView: View {
     /// Closes it as Leave removes it.
     let onLeave: () -> Void
 
+    /// How long the screen over the page takes to fade once the page shows.
+    static let pageFade: TimeInterval = 0.25
+
     @ObservedObject private var pool = WebViewPool.shared
     // Any change to the nodes can change the app's route, which the pool checks.
     @EnvironmentObject private var node: NodeManager
@@ -51,7 +54,6 @@ private struct AppPage: View {
     @EnvironmentObject private var lock: LockManager
     @EnvironmentObject private var node: NodeManager
     @EnvironmentObject private var registry: AppRegistry
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     private let webView: WKWebView
     @ObservedObject private var coordinator: WebCoordinator
@@ -82,21 +84,26 @@ private struct AppPage: View {
 
     var body: some View {
         let icon = registry.icon(for: app)
-        // The page's header once it has loaded, and the one from its last load until then.
-        let band = (coordinator.pageShows ? coordinator.headerColor.map(Color.init) : StatusBarTint.color(for: app, in: colorScheme))
-            ?? Color(.systemBackground)
+        // The page's own header, which the band switches to under the screen over it, before that
+        // screen fades.
+        let band = AppChrome.bandColor(page: coordinator.headerColor, pageShows: coordinator.pageShows)
         // The side a status bar runs down, if it does.
         let statusBarEdge = safeArea.statusBarEdge
+        let side = statusBarEdge == nil ? AppChrome.bandColor(page: coordinator.underPageColor, pageShows: coordinator.pageShows) : band
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
-        let underBar = AppChrome.underBar(band: band, belowSafeArea: bandBelowSafeArea,
-                                          opaqueCover: coordinator.loadError != nil || (nodeAction == nil && !coordinator.pageShows))
+        // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
+        let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: coordinator.pageShows, loadError: coordinator.loadError)
+        let underBar = AppChrome.underBar(band: band, opaqueCover: opaqueCover)
         ZStack {
-            (statusBarEdge == nil ? Color(uiColor: coordinator.underPageColor ?? .systemBackground) : band)
+            // Neither the side nor the band animates on its own: the screen over them fades.
+            side
                 .ignoresSafeArea()
+                .animation(nil, value: side)
             VStack(spacing: 0) {
                 // No page runs under the status bar or the handle, which lives in this band.
                 band
                     .ignoresSafeArea(edges: [.top, .horizontal])
+                    .animation(nil, value: band)
                     .frame(height: bandBelowSafeArea)
                 ZStack {
                     // Files that finished while the person was back in the launcher, once the
@@ -109,14 +116,18 @@ private struct AppPage: View {
                         coordinator.appeared()
                         if nodeAction == nil { webView.becomeFirstResponder() }
                     })
+                        // Until the page shows, the node's card sits on the system background,
+                        // not on whatever the web view draws before then, such as a white blank
+                        // document in dark mode. An overlay, so WebKit still sees its view.
+                        .overlay { if !coordinator.pageShows { Color(.systemBackground) } }
                         .ignoresSafeArea(edges: coordinator.fitsCover
                                          ? Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? [])
                                          : .bottom)
                         // Moves at once, under the placeholder, rather than with its fade.
                         .transaction { $0.animation = nil }
                         .allowsHitTesting(coordinator.pageShows && nodeAction == nil)
-                    // A zIndex keeps each of these over the page as it fades out: without one,
-                    // SwiftUI draws a view leaving a ZStack behind its siblings.
+                    // A zIndex keeps this over the page as it fades out: without one, SwiftUI
+                    // draws a view leaving a ZStack behind its siblings.
                     if let nodeAction {
                         NodeActionOverlay(appName: app.name, action: nodeAction.action) {
                             if case .needsLogin(let url) = node.state {
@@ -132,26 +143,31 @@ private struct AppPage: View {
                             onClose()
                         }
                         .zIndex(1)
-                    } else if !coordinator.pageShows && coordinator.loadError == nil {
-                        if let failure = gateFailure {
-                            LoadErrorView(title: failure.title, message: failure.message, symbol: failure.symbol,
-                                          retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
-                                          close: onClose)
-                                .transition(.opacity)
-                                .zIndex(1)
-                        } else {
-                            // Up at once and opaque, so nothing under it shows as it changes.
-                            LaunchPlaceholder(app: app, icon: icon)
-                                .transition(.asymmetric(insertion: .identity, removal: .opacity))
-                                .zIndex(1)
-                        }
                     }
-                    if let error = coordinator.loadError {
-                        LoadErrorView(title: ConnectionCopy.cantOpen(app.name), message: error,
-                                      retry: { coordinator.reload() }, close: onClose)
-                            .transition(.opacity)
-                            .zIndex(1)
-                    }
+                }
+            }
+            // The opaque screens over the page cover the band and the side as well, all of it
+            // under the status bar and the handle, and each leaves in one fade.
+            if opaqueCover {
+                if let error = coordinator.loadError {
+                    LoadErrorView(title: ConnectionCopy.cantOpen(app.name), message: error,
+                                  retry: { coordinator.reload() }, close: onClose)
+                        .coveringBand(bandBelowSafeArea)
+                        .transition(.opacity)
+                        .zIndex(1)
+                } else if let failure = gateFailure {
+                    LoadErrorView(title: failure.title, message: failure.message, symbol: failure.symbol,
+                                  retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
+                                  close: onClose)
+                        .coveringBand(bandBelowSafeArea)
+                        .transition(.opacity)
+                        .zIndex(1)
+                } else {
+                    // Up at once, so nothing under it shows as it changes.
+                    LaunchPlaceholder(app: app, icon: icon)
+                        .coveringBand(bandBelowSafeArea)
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                        .zIndex(1)
                 }
             }
             AppChrome(
@@ -251,12 +267,9 @@ private struct AppPage: View {
         .animation(.easeOut(duration: 0.25), value: coordinator.spellsOutCopy)
         .animation(.easeOut(duration: 0.25), value: coordinator.copyMade)
         .animation(.easeOut(duration: 0.25), value: coordinator.calls.failing)
-        .animation(.easeOut(duration: 0.25), value: coordinator.pageShows)
+        .animation(.easeOut(duration: AppHostView.pageFade), value: coordinator.pageShows)
         .animation(.easeOut(duration: 0.25), value: coordinator.loadError)
         .animation(.easeOut(duration: 0.25), value: coordinator.gate)
-        .onChange(of: coordinator.pageShows ? coordinator.headerColor : nil, initial: true) { _, header in
-            if let header { StatusBarTint.remember(header, for: app, in: colorScheme) }
-        }
         // All but the bottom, which the keyboard moves.
         .onGeometryChange(for: EdgeInsets.self) {
             EdgeInsets(top: $0.safeAreaInsets.top, leading: $0.safeAreaInsets.leading, bottom: 0, trailing: $0.safeAreaInsets.trailing)
@@ -426,6 +439,14 @@ struct WebViewContainer: UIViewRepresentable {
     }
 }
 
+private extension View {
+    /// Opaque, in the system background, from the top of the screen: over the band `height`
+    /// below the top safe area, and the status bar's side and top.
+    func coveringBand(_ height: CGFloat) -> some View {
+        padding(.top, height).background(Color(.systemBackground))
+    }
+}
+
 struct FeedbackCapture: Identifiable {
     let id = UUID()
     var image: UIImage?
@@ -467,6 +488,13 @@ struct NodeActionOverlay: View {
     /// the placeholder or Can't Reach before it shows, or a load error.
     static func covers(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
         nodeAction != nil || !pageShows || loadError != nil
+    }
+
+    /// Whether what covers the page is opaque: the launch placeholder or Can't Reach before it
+    /// shows, or a load error. The node's screen is a card: on the page once it shows, which shows
+    /// around it, and on the system background before.
+    static func opaque(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
+        loadError != nil || (nodeAction == nil && !pageShows)
     }
 
     /// What the cover over the page says, for VoiceOver as it appears: the node's screen, in
@@ -601,7 +629,6 @@ struct LoadErrorView: View {
             ScrollView { content.padding(.vertical, 24) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
     }
 
     private var content: some View {
