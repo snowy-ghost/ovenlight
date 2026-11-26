@@ -2,6 +2,7 @@ import AVFoundation
 import Combine
 import os
 import SafariServices
+import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import WebKit
@@ -381,8 +382,6 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var paintedColor: UIColor?
     /// What the page paints in the middle of the screen, read with `paintedColor`.
     @Published private(set) var paintedBackground: UIColor?
-    /// The page's own background, which its next launch in this appearance starts in.
-    var backgroundColor: UIColor? { paintedBackground ?? underPageColor }
     /// What the page shows at its top: its theme color, or what it paints there.
     var headerColor: UIColor? { themeColor ?? paintedColor ?? underPageColor }
 
@@ -1858,69 +1857,78 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func awaitDrawing(in webView: WKWebView) {
         // A page that follows a page on screen shows as it is: only its colors are new.
         if drawn { return readColorsAgain() }
-        let unloads = unloads
+        let unloads = unloads, asked = Self.scheme(of: webView)
         // The background this app's page painted the last time it showed in this appearance,
         // which the placeholder over it is in.
-        let background: Any = StatusBarTint.background(for: app, style: Self.scheme(of: webView))?.rgb ?? NSNull()
+        let background: Any = StatusBarTint.background(for: app, in: asked)?.rgb ?? NSNull()
         Task { [weak self, weak webView] in
             let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000, "background": background],
                                                                   contentWorld: .defaultClient)
             await NextFrame.wait()
-            self?.drew(after: unloads, painted: painted)
+            self?.drew(after: unloads, painted: painted, asked: asked)
         }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.unanswered))
-            self?.drew(after: unloads, painted: nil)
+            self?.drew(after: unloads, painted: nil, asked: asked)
         }
     }
 
-    /// The page that loaded after `unloads` has drawn, painting `painted` (`paintedScript`), or
-    /// its wait ran out. The band and the side take its colors as it shows, and again a second
-    /// later.
-    private func drew(after unloads: Int, painted: Any?) {
+    /// The page that loaded after `unloads` has drawn, painting `painted` (`paintedScript`) as
+    /// it was asked in `asked`, or its wait ran out. The band and the side take its colors as it
+    /// shows, and again a second later. Those two readings are what its next launch starts in:
+    /// later ones, of the pages it goes on to or as its colors change, are not.
+    private func drew(after unloads: Int, painted: Any?, asked: ColorScheme) {
         guard self.unloads == unloads, !drawn else { return }
         if let webView, webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
-        if painted != nil { took(painted) }
+        if painted != nil { took(painted, asked: asked) }
         drawn = true
-        readColorsAgain(now: painted == nil)
+        if painted == nil { readColors(remembering: true) }
+        readColors(after: Self.paintedAgain, remembering: true)
     }
 
     /// The page's appearance, which its colors are remembered under.
-    private static func scheme(of webView: WKWebView?) -> UIUserInterfaceStyle {
-        webView?.traitCollection.userInterfaceStyle ?? .light
+    private static func scheme(of webView: WKWebView?) -> ColorScheme {
+        webView?.traitCollection.userInterfaceStyle == .dark ? .dark : .light
     }
 
-    /// Takes what the page paints (`paintedScript`), and remembers its background for the next
-    /// launch: the last reading is the one kept.
-    private func took(_ painted: Any?) {
+    /// Takes what the page paints (`paintedScript`). A reading asked for in `asked` is remembered
+    /// for the next launch in that appearance, unless the page's appearance changed before it
+    /// answered, as iOS changes it for its snapshots as the app goes to the background.
+    private func took(_ painted: Any?, asked: ColorScheme? = nil) {
         let colors = (painted as? [Any]) ?? []
         let top = colors.first.flatMap(Self.color), middle = colors.dropFirst().first.flatMap(Self.color)
         if top != paintedColor { paintedColor = top }
         if middle != paintedBackground { paintedBackground = middle }
-        StatusBarTint.rememberBackground(backgroundColor, for: app, style: Self.scheme(of: webView))
+        guard let asked, asked == Self.scheme(of: webView) else { return }
+        StatusBarTint.remember(header: headerColor, background: paintedBackground ?? underPageColor, for: app, in: asked)
     }
 
-    /// Reads the page's colors (`readColors`) now, if `now`, and again `paintedAgain` later, for a
-    /// page whose look comes in after it drew, or after a light or dark switch.
-    func readColorsAgain(now: Bool = true) {
-        if now { readColors() }
+    /// Reads the page's colors now and again `paintedAgain` later, for a page whose look comes
+    /// in after it drew, or after a light or dark switch.
+    func readColorsAgain() {
+        readColors()
+        readColors(after: Self.paintedAgain)
+    }
+
+    private func readColors(after delay: Duration, remembering: Bool = false) {
         let unloads = unloads
         Task { [weak self] in
-            try? await Task.sleep(for: Self.paintedAgain)
+            try? await Task.sleep(for: delay)
             guard let self, self.unloads == unloads else { return }
-            readColors()
+            readColors(remembering: remembering)
         }
     }
 
     /// Reads what the page that has drawn paints at its top, and the color WebKit paints around
-    /// it, which WebKit doesn't report as it changes with the appearance.
-    private func readColors() {
+    /// it, which WebKit doesn't report as it changes with the appearance. Remembered for the
+    /// next launch if `remembering` (`took`).
+    private func readColors(remembering: Bool = false) {
         guard drawn, let webView else { return }
         if webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
-        let unloads = unloads
+        let unloads = unloads, asked = Self.scheme(of: webView)
         webView.evaluateJavaScript("(() => { \(Self.paintedScript) })()", in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.unloads == unloads, drawn else { return }
-            took(try? result.get())
+            took(try? result.get(), asked: remembering ? asked : nil)
         }
     }
 

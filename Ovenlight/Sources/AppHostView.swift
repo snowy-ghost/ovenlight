@@ -311,9 +311,6 @@ private struct AppPage: View {
                 withAnimation(.easeOut(duration: 0.25)) { faded = true }
             }
         }
-        .onChange(of: coordinator.pageShows ? coordinator.headerColor : nil, initial: true) { _, header in
-            if let header { StatusBarTint.remember(header, for: app, in: colorScheme) }
-        }
         .onChange(of: colorScheme) { coordinator.readColorsAgain() }
         // All but the bottom, which the keyboard moves.
         .onGeometryChange(for: EdgeInsets.self) {

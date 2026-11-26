@@ -35,23 +35,15 @@ enum StatusBarTint {
         return scheme == .light ? Color(hex: app.themeColorHex) : nil
     }
 
-    static func remember(_ color: UIColor?, for app: WebApp, in scheme: ColorScheme) {
-        guard let hex = hex(color) else { return }
-        UserDefaults.standard.set(hex, forKey: key(app, scheme))
+    /// Remembers the header and the background a page painted as it showed in `scheme`.
+    static func remember(header: UIColor?, background: UIColor?, for app: WebApp, in scheme: ColorScheme) {
+        if let hex = hex(header) { UserDefaults.standard.set(hex, forKey: key(app, scheme)) }
+        if let hex = hex(background) { UserDefaults.standard.set(hex, forKey: backgroundKey(app, scheme)) }
     }
 
     /// The page's background from its last load in `scheme`.
     static func background(for app: WebApp, in scheme: ColorScheme) -> Painted? {
         UserDefaults.standard.string(forKey: backgroundKey(app, scheme)).flatMap(Painted.init)
-    }
-
-    static func background(for app: WebApp, style: UIUserInterfaceStyle) -> Painted? {
-        background(for: app, in: ColorScheme(style) ?? .light)
-    }
-
-    static func rememberBackground(_ color: UIColor?, for app: WebApp, style: UIUserInterfaceStyle) {
-        guard let hex = hex(color) else { return }
-        UserDefaults.standard.set(hex, forKey: backgroundKey(app, ColorScheme(style) ?? .light))
     }
 
     /// What the placeholder over the page is in: the page's background and header from its last

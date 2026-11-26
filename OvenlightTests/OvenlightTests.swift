@@ -2318,7 +2318,7 @@ final class StatusBarTintTests: XCTestCase {
     func testAWideGamutHeaderIsRemembered() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
         defer { StatusBarTint.forget(app) }
-        StatusBarTint.remember(UIColor(displayP3Red: 1, green: 0.2, blue: 0, alpha: 1), for: app, in: .dark)
+        StatusBarTint.remember(header: UIColor(displayP3Red: 1, green: 0.2, blue: 0, alpha: 1), background: nil, for: app, in: .dark)
         XCTAssertNotNil(StatusBarTint.color(for: app, in: .dark))
     }
 }
@@ -2454,7 +2454,7 @@ final class LaunchCoverTests: XCTestCase {
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
             let shown = try await soon { coordinator.pageShows }
             XCTAssertTrue(shown)
-            XCTAssertEqual(hex(coordinator.backgroundColor), "#ffffff", "the first open shows the page as it drew")
+            XCTAssertEqual(hex(coordinator.paintedBackground), "#ffffff", "the first open shows the page as it drew")
             let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
             XCTAssertTrue(kept, "the later reading is the one remembered")
         }
@@ -2464,7 +2464,53 @@ final class LaunchCoverTests: XCTestCase {
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
             let shown = try await soon { coordinator.pageShows }
             XCTAssertTrue(shown)
-            XCTAssertEqual(hex(coordinator.backgroundColor), "#14213d", "the later open waits for the page to paint it")
+            XCTAssertEqual(hex(coordinator.paintedBackground), "#14213d", "the later open waits for the page to paint it")
+        }
+    }
+
+    private static func hex(_ color: UIColor?) -> String? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+    }
+
+    /// A later open starts in what the page painted as it showed and a second later, each in the
+    /// appearance it was asked for in: not in the colors of a page it went on to, and not from a
+    /// reading whose appearance changed before it answered.
+    func testOnlyTheRevealsReadingsAreRemembered() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Editor", startURL: URL(string: "https://editor.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#102030'><p>Start</p></body>")
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x10, 0x20, 0x30] }
+            XCTAssertTrue(kept, "the start page's background")
+            // Past the reading a second on.
+            try await Task.sleep(for: .milliseconds(1200))
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "draft")),
+                                         responseHTML: "<body style='background:#ff0000'><p>Draft</p></body>")
+            let next = try await soon { Self.hex(coordinator.paintedBackground) == "#ff0000" }
+            XCTAssertTrue(next, "the next page's colors reach the band")
+            try await Task.sleep(for: .milliseconds(1300))
+            XCTAssertEqual(StatusBarTint.background(for: app, in: .dark)?.rgb, [0x10, 0x20, 0x30], "a page it went on to")
+        }
+        StatusBarTint.forget(app)
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            // Its text, and so the reading as it shows, comes 300 ms past its load, and the
+            // appearance changes meanwhile.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='background:#102030'><script>setTimeout(() => document.body.append("Start"), 300)</script></body>
+                """)
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            webView.window?.overrideUserInterfaceStyle = .light
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            XCTAssertNil(StatusBarTint.background(for: app, in: .light), "a reading asked for in dark and answered in light")
+            XCTAssertNil(StatusBarTint.background(for: app, in: .dark), "a reading asked for in dark and answered in light")
+            let light = try await soon(within: 2) { StatusBarTint.background(for: app, in: .light) != nil }
+            XCTAssertTrue(light, "the reading a second on, asked for and answered in light")
+            XCTAssertNil(StatusBarTint.background(for: app, in: .dark), "nothing in dark")
         }
     }
 
