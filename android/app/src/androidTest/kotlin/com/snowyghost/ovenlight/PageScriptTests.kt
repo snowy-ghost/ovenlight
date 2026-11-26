@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.content.Context
+import android.view.View
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -25,6 +26,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -113,10 +115,18 @@ class PageScriptTests {
         }
     }
 
-    /** Loads [html] at the app's origin, or [url] (served below), and waits for the page script's answer. */
-    private fun open(html: String = page, beforeBridge: String? = null, until: String = "complete", url: String? = null, answered: Boolean = true) {
+    /**
+     * Loads [html] at the app's origin, or [url] (served below), and waits for the page script's
+     * answer. [laidOut]: the view is a phone's size, though out of any window, so it lays the page
+     * out as on screen but never paints it.
+     */
+    private fun open(html: String = page, beforeBridge: String? = null, until: String = "complete", url: String? = null, answered: Boolean = true, laidOut: Boolean = false) {
         onMain {
             view = WebView(context)
+            if (laidOut) {
+                view.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(2400, View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, 1080, 2400)
+            }
             WebViewSetup.configure(view)
             view.webViewClient = object : TestWebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) = bridge.documentStarted()
@@ -142,6 +152,7 @@ class PageScriptTests {
                             return body.read()
                         }
                     })
+                    "${base}empty.txt" -> WebResourceResponse("text/plain", "utf-8", "".byteInputStream())
                     "${base}export.csv" -> WebResourceResponse("text/csv", "utf-8", 200, "OK", mapOf("Content-Disposition" to "attachment"), "flour,500\n".byteInputStream())
                     else -> null
                 }
@@ -608,7 +619,7 @@ class PageScriptTests {
         val tint = StatusBarTint(store)
         fun remembered() = tint.background(app, dark = true)
         fun read(html: String): PageLook {
-            open("<!doctype html><meta charset=\"utf-8\"><title>page</title>$html")
+            open("<!doctype html><meta charset=\"utf-8\"><title>page</title>$html", laidOut = true)
             return PageLook.decoded(eval(PageLook.script)).also { tint.remember(it, app, dark = true) }
         }
         assertEquals("a color", "#1c1f26", read("<body style=\"background: #1c1f26\"><p>hi").background?.let(StatusBarTint::opaqueHex))
@@ -643,5 +654,28 @@ class PageScriptTests {
         Thread.sleep(1_500)
         assertHeardWithinCaps()
         assertTrue("heard ${heard.size}", heard.isEmpty())
+    }
+
+    /**
+     * Content the first paint misses still counts: a form control, a frame or an embed that takes
+     * up room, in an open shadow root too, and a main document that isn't HTML. A blank page, or
+     * a control that takes no room, doesn't. The view is never painted here, so the first paint never comes.
+     */
+    @Test
+    fun testContentTheFirstPaintMissesCounts() {
+        fun painted(html: String): Boolean {
+            open("<!doctype html><meta charset=\"utf-8\"><title>page</title>$html", laidOut = true)
+            return PageLook.hasPainted(eval(PageLook.script))
+        }
+        assertFalse("a blank page", painted(""))
+        assertFalse("a hidden field", painted("<input type=hidden>"))
+        assertTrue("a field", painted("<input>"))
+        assertTrue("a frame", painted("<iframe src=about:blank></iframe>"))
+        assertTrue(
+            "a button in an open shadow root",
+            painted("<div id=host></div><script>host.attachShadow({ mode: 'open' }).append(document.createElement('button'))</script>"),
+        )
+        open(url = "${base}empty.txt", answered = false, laidOut = true)
+        assertTrue("an empty text document", PageLook.hasPainted(eval(PageLook.script)))
     }
 }

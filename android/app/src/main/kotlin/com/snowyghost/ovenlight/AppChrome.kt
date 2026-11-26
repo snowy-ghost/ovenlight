@@ -631,16 +631,26 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
+  // Content the first paint can miss: form controls, frames and embeds that take up room, in open shadow roots too.
+  const sized = root => [...root.querySelectorAll("input, textarea, select, button, iframe, embed, object")]
+      .some(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) ||
+    [...root.querySelectorAll("*")].some(e => e.shadowRoot && sized(e.shadowRoot));
+  const contentful = () => { try { return sized(document) === true; } catch { return false; } };
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
     header: color(srgb(header) ?? known(top)), background: color(known(background)), darkCanvas: dark === true, down: down === true,
     headerUnknown: !header && top === "unknown", backgroundUnknown: background === "unknown",
-    blank: location.href === "about:blank", painted: performance.getEntriesByName("first-contentful-paint").length > 0,
+    blank: location.href === "about:blank",
+    painted: document.contentType !== "text/html" || performance.getEntriesByName("first-contentful-paint").length > 0 || contentful(),
     waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
 })()"""
 
         /**
          * Whether the page the script read has content on screen: its first contentful paint,
-         * which text, an image, a canvas, a video or an SVG makes, and a blank document doesn't.
+         * which text, an image, a canvas, a video or an SVG makes, and a blank document doesn't,
+         * or a form control, frame or embed that takes up room, which the first paint can miss,
+         * in an open shadow root too. A main document that isn't HTML, such as an image or plain
+         * text, waits for nothing. A screen drawn by CSS alone, such as a gradient, waits out
+         * [REVEAL_CAP_MILLIS].
          */
         fun hasPainted(result: String?): Boolean = flag(result, "painted")
 
