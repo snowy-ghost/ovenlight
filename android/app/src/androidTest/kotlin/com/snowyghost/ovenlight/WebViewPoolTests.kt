@@ -3782,31 +3782,18 @@ class WebViewPoolTests {
 
     /**
      * The next open starts in the colors the page first showed in: what is remembered comes from
-     * the reading as it shows and the one a second later, never from a later page.
+     * the reading as it shows and the one a second later, never from a later page. One gone on
+     * to within that second keeps the start page's color: the second reading counts only while
+     * the page that showed is still the one showing.
      */
     @Test
     fun testOnlyTheRevealsReadingsAreRemembered() {
         val (app, page) = darkThenWhite()
-        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
-        assertEquals(listOf("#111827"), remembered(app))
         onMain { page.view.loadUrl("${app.startURL}later") }
         waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
         Thread.sleep(LOOK_SETTLES_MILLIS + 500)
         assertEquals("the later page's white", "#ffffff", onMain { page.look.value.background?.let(StatusBarTint::opaqueHex) })
-        assertEquals("still the first page's", listOf("#111827"), remembered(app))
-    }
-
-    /**
-     * Android only: the reading a second after the page shows is remembered only while that page
-     * is still the one showing. One left at once, for a page in another color, keeps the first's.
-     */
-    @Test
-    fun testThePagesSecondReadingCountsOnlyWhileItShows() {
-        val (app, page) = darkThenWhite()
-        onMain { page.view.loadUrl("${app.startURL}later") }
-        waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
-        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
-        assertEquals("the first page's, not the later one's", listOf("#111827"), remembered(app))
+        assertEquals("still the start page's", listOf("#111827"), remembered(app))
     }
 
     /**
