@@ -16,6 +16,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.core.graphics.toColorInt
 import androidx.webkit.WebViewCompat
 import com.snowyghost.ovenlight.core.Core
 import java.time.Instant
@@ -146,7 +147,7 @@ class AppPage(
     var remembered: String? = null
         set(value) {
             field = value
-            view.setBackgroundColor(android.graphics.Color.parseColor(canvas))
+            view.setBackgroundColor(canvas.toColorInt())
         }
 
     /**
