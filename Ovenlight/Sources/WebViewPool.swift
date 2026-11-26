@@ -288,7 +288,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     MainActor.assumeIsolated { self?.themeColor = view.themeColor }
                 },
                 webView?.observe(\.underPageBackgroundColor, options: .initial) { [weak self] view, _ in
-                    MainActor.assumeIsolated { self?.underPageColor = view.underPageBackgroundColor }
+                    MainActor.assumeIsolated {
+                        self?.underPageColor = view.underPageBackgroundColor
+                        // Its background changed, as in a light or dark switch: so may what it paints.
+                        self?.readPainted()
+                    }
                 },
             ].compactMap { $0 }
         }
@@ -304,6 +308,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if !hasLoadedOnce {
                 endCalls()
                 if drawn { drawn = false }
+                if paintedColor != nil { paintedColor = nil }
             } else {
                 crossing = false
             }
@@ -350,8 +355,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var themeColor: UIColor?
     @Published private(set) var underPageColor: UIColor?
     private var colorWatchers: [NSKeyValueObservation] = []
-    /// What the page shows at its top, as WebKit reads it.
-    var headerColor: UIColor? { themeColor ?? underPageColor }
+    /// What the page paints at its top, read once it has drawn and again a second later
+    /// (`paintedScript`): a page that puts its look up by script reports a white background to
+    /// WebKit under a dark screen. Nil until then, or where nothing is painted there.
+    @Published private(set) var paintedColor: UIColor?
+    /// What the page shows at its top: its theme color, or what it paints there.
+    var headerColor: UIColor? { themeColor ?? paintedColor ?? underPageColor }
 
     /// Publishes only a real change: the gate's waits go round every second, and an equal
     /// assignment would redraw the page's cover each time.
@@ -1805,6 +1814,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// How long past its load a page may take to draw before it shows as it is.
     static let drawingWait: TimeInterval = 0.5
+    /// When what the page paints is read again, for a page whose look comes in after it drew.
+    static let paintedAgain: Duration = .seconds(1)
 
     /// The page shows once it has drawn: it has content (`drawingScript`) and two frames have
     /// gone by since, so the placeholder never fades onto WebKit's blank document, or onto a
@@ -1813,25 +1824,73 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func awaitDrawing(in webView: WKWebView) {
         let unloads = unloads
         Task { [weak self, weak webView] in
-            _ = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000],
-                                                        contentWorld: .defaultClient)
-            self?.drew(after: unloads)
+            let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000],
+                                                                  contentWorld: .defaultClient)
+            self?.drew(after: unloads, painted: Self.color(painted))
         }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.drawingWait))
-            self?.drew(after: unloads)
+            self?.drew(after: unloads, painted: nil)
         }
     }
 
-    /// The page that loaded after `unloads` has drawn, or its wait ran out.
-    private func drew(after unloads: Int) {
+    /// The page that loaded after `unloads` has drawn, painting `painted` at its top, or its wait
+    /// ran out. The band takes what it paints as it shows, and again a second later.
+    private func drew(after unloads: Int, painted: UIColor?) {
         guard self.unloads == unloads, !drawn else { return }
+        if let painted { paintedColor = painted }
         drawn = true
+        if painted == nil { readPainted() }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.paintedAgain)
+            guard let self, self.unloads == unloads else { return }
+            readPainted()
+        }
     }
 
-    /// Waits up to `wait` milliseconds for the page to have content, then two frames. Content is
-    /// text, or an image, canvas, video or SVG with a size, any of it visible: a blank document
-    /// has none. In Ovenlight's own script world, as `coverScript`.
+    /// Reads what the page that has drawn paints at its top.
+    private func readPainted() {
+        guard drawn, let webView else { return }
+        let unloads = unloads
+        webView.evaluateJavaScript("(() => { \(Self.paintedScript) })()", in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, self.unloads == unloads, drawn else { return }
+            let painted = Self.color(try? result.get())
+            if painted != paintedColor { paintedColor = painted }
+        }
+    }
+
+    /// An `[r, g, b]` from `paintedScript`, in sRGB.
+    static func color(_ result: Any?) -> UIColor? {
+        guard let rgb = result as? [NSNumber], rgb.count == 3 else { return nil }
+        return UIColor(red: CGFloat(rgb[0].doubleValue) / 255, green: CGFloat(rgb[1].doubleValue) / 255,
+                       blue: CGFloat(rgb[2].doubleValue) / 255, alpha: 1)
+    }
+
+    /// The color the page paints at its top center, `[r, g, b]` in sRGB, or null: the background
+    /// of the topmost thing there, or of the first under it that is mostly opaque, walking up to
+    /// the body, whose background the whole page takes. A canvas turns any CSS color into sRGB.
+    static let paintedScript = """
+        const probe = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+        const opaque = element => {
+            const fill = getComputedStyle(element).backgroundColor;
+            probe.clearRect(0, 0, 1, 1);
+            probe.fillStyle = "transparent";
+            probe.fillStyle = fill;
+            probe.fillRect(0, 0, 1, 1);
+            const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
+            return a >= 128 ? [r, g, b] : null;
+        };
+        for (let element = document.elementFromPoint(innerWidth / 2, 1); element; element = element.parentElement) {
+            const color = opaque(element);
+            if (color) return color;
+        }
+        return document.body ? opaque(document.body) : null;
+        """
+
+    /// Waits up to `wait` milliseconds for the page to have content, then two frames, and answers
+    /// what it paints (`paintedScript`). Content is text, or an image, canvas, video or SVG with a
+    /// size, any of it visible: a blank document has none. In Ovenlight's own script world, as
+    /// `coverScript`.
     static let drawingScript = """
         const until = Date.now() + wait;
         const frame = () => new Promise(next => {
@@ -1855,6 +1914,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             await frame();
             await frame();
         }
+        return (() => { \(paintedScript) })();
         """
 
     /// Whether the page's viewport, its last viewport meta, asks for `viewport-fit=cover`. The

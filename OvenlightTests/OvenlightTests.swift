@@ -2267,8 +2267,9 @@ final class ChromeTipTests: XCTestCase {
 }
 
 final class StatusBarTintTests: XCTestCase {
-    /// The band above a page with no theme color takes the page's background, in light and
-    /// dark: WebKit reports a transparent view's under-page color as its own default.
+    /// The band above a page with no theme color takes what the page paints at its top, and the
+    /// side takes the page's background, in light and dark: WebKit reports a transparent view's
+    /// under-page color as its own default.
     @MainActor
     func testTheBandTakesThePagesBackgroundWithoutAThemeColor() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -2285,20 +2286,25 @@ final class StatusBarTintTests: XCTestCase {
                 window.isHidden = true
                 WebViewPool.shared.discard(app.id)
             }
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<style>body{background:#faf5ee}</style><p>Notes</p>")
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <style>body{background:#faf5ee;margin:0}</style>
+                <header style="background:#203040;color:#fff;height:60px">Notes</header><p>Today</p>
+                """)
             func loaded() async -> Bool { (try? await webView.evaluateJavaScript("document.readyState") as? String) == "complete" }
             for _ in 0..<100 where !(await loaded()) { try await Task.sleep(for: .milliseconds(100)) }
             let ready = await loaded()
             XCTAssertTrue(ready, "the page didn't load")
-            func hex() -> String? {
+            func hex(_ color: UIColor?) -> String? {
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-                guard let color = coordinator.underPageColor?.resolvedColor(with: window.traitCollection),
+                guard let color = color?.resolvedColor(with: window.traitCollection),
                       color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
                 return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
             }
-            for _ in 0..<20 where hex() != "#faf5ee" { try await Task.sleep(for: .milliseconds(100)) }
-            XCTAssertEqual(hex(), "#faf5ee", "\(style == .dark ? "dark" : "light")")
-            XCTAssertEqual(coordinator.headerColor, coordinator.underPageColor, "the band's color with no theme color")
+            let mode = style == .dark ? "dark" : "light"
+            for _ in 0..<20 where hex(coordinator.underPageColor) != "#faf5ee" { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(coordinator.underPageColor), "#faf5ee", "the side, \(mode)")
+            for _ in 0..<20 where !coordinator.pageShows { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(hex(coordinator.headerColor), "#203040", "the band's color with no theme color, \(mode)")
         }
     }
 
