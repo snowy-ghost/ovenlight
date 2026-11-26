@@ -631,9 +631,8 @@ class PageScriptTests {
         val canvasPage = "<body style=\"margin: 0\"><canvas id=c style=\"display: block; width: 100vw; height: 100vh\"></canvas>" +
             "<script>const g = c.getContext('2d'); g.fillStyle = '#0b1020'; g.fillRect(0, 0, c.width, c.height)</script>"
         val gradient = read(gradientPage)
-        assertEquals("a gradient is unknown", PageLook.Unknown(header = true, background = true), gradient.unknown)
+        assertEquals("a gradient is unknown behind the page", PageLook.Unknown(background = true), gradient.unknown)
         assertNull("and removes what was remembered", remembered())
-        assertNull("the header too", tint.color(app, dark = true))
         read("<body style=\"background: #1c1f26\"><p>hi")
         val canvas = read(canvasPage)
         assertTrue("a canvas over the top is unknown: ${canvas.unknown}", canvas.unknown.background)
@@ -648,6 +647,48 @@ class PageScriptTests {
         assertEquals("nothing painted is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
         assertEquals(PageLook.LIGHT_CANVAS, remembered())
+    }
+
+    /**
+     * With no theme color, the band over a top that isn't one color: a linear gradient gives its
+     * first stop, when that is mostly opaque, and past it, or past a canvas, the walk goes on to
+     * the color declared behind. Reaching the root with none, it is the canvas's color on a page
+     * that declares a color scheme, and otherwise unknown: the plain background, with nothing
+     * remembered for the band.
+     */
+    @Test
+    fun testTheBandOverATopThatIsNotOneColor() {
+        val tint = StatusBarTint(MemoryStore())
+        fun read(html: String): PageLook {
+            open("<!doctype html><meta charset=\"utf-8\"><title>page</title>$html", laidOut = true)
+            return PageLook.decoded(eval(PageLook.script)).also { tint.remember(it, app, dark = true) }
+        }
+        fun hex(look: PageLook) = look.header?.let(StatusBarTint::opaqueHex)
+        val full = "margin: 0; min-height: 100vh"
+        assertEquals("a gradient's first stop", "#0b1020", hex(read("<body style=\"$full; background: linear-gradient(#0b1020, #1c2440)\"><p>hi")))
+        assertEquals("is remembered for the band", themeColor("#0b1020"), tint.color(app, dark = true))
+        val tailwind = read("<body style=\"$full; background-image: linear-gradient(to bottom in oklab, oklch(0.208 0.042 265.755) 0%, rgb(0, 0, 0) 100%)\"><p>hi")
+        assertTrue(
+            "a direction and an oklch first stop, Tailwind 4's: ${tailwind.header}",
+            hex(tailwind)?.drop(1)?.chunked(2)?.all { it.toInt(16) < 64 } == true,
+        )
+        assertEquals(
+            "a see-through first stop falls through to the color behind", "#1c1f26",
+            hex(read("<body style=\"$full; background: linear-gradient(rgba(0, 0, 0, 0), #000) #1c1f26\"><p>hi")),
+        )
+        val seeThrough = read("<body style=\"$full; background-image: linear-gradient(rgba(0, 0, 0, 0.2), #000)\"><p>hi")
+        assertEquals("and with nothing behind, unknown", PageLook.Unknown(header = true, background = true), seeThrough.unknown)
+        assertNull("the plain background", seeThrough.header)
+        val canvas = "<canvas id=c style=\"display: block; width: 100vw; height: 100vh\"></canvas>" +
+            "<script>const g = c.getContext('2d'); g.fillStyle = '#0b1020'; g.fillRect(0, 0, c.width, c.height)</script>"
+        assertEquals("a canvas over a body color", "#1c1f26", hex(read("<body style=\"margin: 0; background: #1c1f26\">$canvas")))
+        val bare = read("<body style=\"margin: 0\">$canvas")
+        assertTrue("a canvas over nothing, with no color scheme, is unknown", bare.unknown.header)
+        assertNull("the plain background", bare.header)
+        assertNull("with nothing remembered for the band", tint.color(app, dark = true))
+        val schemed = read("<meta name=color-scheme content=dark><body style=\"margin: 0\">$canvas")
+        assertEquals("with a color scheme, the canvas's color", PageLook.DARK_CANVAS, hex(schemed))
+        assertFalse(schemed.unknown.header)
     }
 
     @Test

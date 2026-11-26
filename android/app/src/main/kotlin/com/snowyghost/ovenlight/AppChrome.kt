@@ -580,11 +580,16 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * `media` matches, read through a canvas so any CSS color comes back as `#rrggbb` or
          * `rgba()` without touching the page's DOM, else the background of the topmost element at
          * the top center, or of the nearest element around it that has one, where `html` with none
-         * passes on `body`'s, as the canvas above a body's margin shows it. The background is the
+         * passes on `body`'s, as the canvas above a body's margin shows it. There a linear
+         * gradient is its first stop when that is mostly opaque, and past anything else that isn't
+         * one color (another image, or a canvas, video, image, SVG or frame) the walk goes on for
+         * the color declared behind it. With none, past such a thing, on a page that declares no
+         * color scheme, the header is unknown: the band takes the plain background and nothing is
+         * remembered for it, since the canvas there is only WebView's default. The background is the
          * computed one of `html`, or of `body`, which paints the page when `html` has none, else
-         * that same top color, as a page dark only on a full-height element inside is. An element
+         * the top's color, as a page dark only on a full-height element inside is. An element
          * that paints something other than a color there (a background image, a gradient among
-         * them, or a canvas, video, image, SVG or frame) makes that color unknown: nothing is
+         * them, or a canvas, video, image, SVG or frame) makes it unknown: nothing is
          * remembered for it, and the chrome shows the plain background ([unknown]). Any color
          * past sRGB's range (Chromium keeps `color(display-p3 …)` or `oklch()` as written) is
          * drawn on the canvas, which is sRGB, and its nearest sRGB color read back. With none,
@@ -624,12 +629,27 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const canvasAt = e => e === document.documentElement ? paints(e) ?? (document.body && paints(document.body)) : paints(e);
   let top = null;
   for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) top = canvasAt(e);
+  // The band: a linear gradient counts as its first stop, when mostly opaque; past anything else
+  // that isn't one color, the color declared behind it.
+  const opaque = c => typeof c === "string" && (c[0] === "#" || !/^rgba\(/.test(c) || +/([\d.]+)\)$/.exec(c)?.[1] > 0.5);
+  const stop = e => {
+    const g = getComputedStyle(e).backgroundImage;
+    const m = typeof g === "string" && g.length <= 1024 ? /^linear-gradient\((?:[^,(]*,\s*)?([a-z-]+\([^()]*\))/i.exec(g) : null;
+    const c = m && srgb(m[1]);
+    return opaque(c) ? c : null;
+  };
+  let passed = false;
+  const bandAt = e => { const p = paints(e); if (p !== "unknown") return p; passed = true; return stop(e) ?? (c => shows(c) ? c : null)(srgb(getComputedStyle(e).backgroundColor)); };
+  let band = null;
+  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !band && n < 64; e = e.parentElement, n++)
+    band = e === document.documentElement ? bandAt(e) ?? (document.body && bandAt(document.body)) : bandAt(e);
   const background = [document.documentElement, document.body].map(e => e && paints(e)).find(c => c) ?? top;
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
   const schemes = (own && own !== "normal" ? own : meta ?? "").split(/\s+/);
   const dark = schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+  const declared = (own && own !== "normal") || meta !== undefined;
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
@@ -640,8 +660,8 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     [...root.querySelectorAll("*")].some(e => e.shadowRoot && sized(e.shadowRoot));
   const contentful = () => { try { return sized(document) === true; } catch { return false; } };
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(srgb(header) ?? known(top)), background: color(known(background)), darkCanvas: dark === true, down: down === true,
-    headerUnknown: !header && top === "unknown", backgroundUnknown: background === "unknown",
+    header: color(srgb(header) ?? band), background: color(known(background)), darkCanvas: dark === true, down: down === true,
+    headerUnknown: !header && !band && passed && !declared, backgroundUnknown: background === "unknown",
     blank: location.href === "about:blank",
     painted: document.contentType !== "text/html" || performance.getEntriesByName("first-contentful-paint").length > 0 || contentful(),
     waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
