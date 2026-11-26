@@ -3761,6 +3761,56 @@ class WebViewPoolTests {
         waitFor("the next page's color is remembered") { listOf(false, true).mapNotNull { tint.background(app, it) } == listOf("#0b1020") }
     }
 
+    /** Android only: a blank page whose navigation gets a 204 shows itself once the navigation ends. */
+    @Test
+    fun testAPageWhoseNavigationGetsNoPageShowsItself() = assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
+        WebResourceResponse("text/html", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+    }
+
+    /** Android only: a blank page whose navigation turns out to be a download shows itself. */
+    @Test
+    fun testAPageWhoseNavigationIsADownloadShowsItself() = assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
+        WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Content-Disposition" to "attachment; filename=\"a.bin\"", "Cache-Control" to "no-store"), "a".byteInputStream())
+    }
+
+    /** Android only: a blank page that stops the navigation it started shows itself. */
+    @Test
+    fun testAPageThatStopsItsNavigationShowsItself() = assertShowsOnceItsNavigationEnds("location.replace('/nowhere'); setTimeout(() => stop(), 200)") {
+        Thread.sleep(5_000)
+        WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<title>Late</title><h1>Late</h1>".byteInputStream())
+    }
+
+    /**
+     * A blank start page that, 300 ms after its load, starts a navigation [go] that [answer]
+     * ends with no page: the cover stays up while it is under way, then lifts onto the start page.
+     */
+    private fun assertShowsOnceItsNavigationEnds(go: String, answer: () -> WebResourceResponse) {
+        val app = recipes()
+        val inWindow = CountDownLatch(1)
+        val asked = CountDownLatch(1)
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/" -> {
+                    inWindow.await(5, TimeUnit.SECONDS)
+                    WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                        "<!doctype html><title>Stub</title><script>addEventListener('load', () => setTimeout(() => { $go }, 300))</script>".byteInputStream())
+                }
+                "/nowhere" -> {
+                    asked.countDown()
+                    answer()
+                }
+                else -> null
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        onMain { pool.onScreen = app.id }
+        inWindow.countDown()
+        assertTrue("the navigation never went", asked.await(10, TimeUnit.SECONDS))
+        waitFor("the start page shows", REVEAL_BACKSTOP_MILLIS * 4) { onMain { page.hasDrawn.value } }
+        assertEquals("the start page", "Stub", evaluate(page.view, "document.title"))
+    }
+
     /** The app's page as it first shows in a dark background, and its later page in white, on screen. */
     private fun darkThenWhite(): Pair<WebApp, AppPage> {
         val app = recipes()
