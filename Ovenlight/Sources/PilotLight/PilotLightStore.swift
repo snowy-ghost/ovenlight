@@ -487,12 +487,13 @@ final class PilotLightStore: ObservableObject {
         }
     }
 
-    /// The Pilot Light screen's looks while a row reads not watching yet: soon, since a
-    /// computer checks in within seconds of taking a purchase, then each `lookEvery`, until
-    /// every row is watched or the screen goes.
-    func lookWhileUnwatched(apps: [WebApp], first: Duration = .seconds(15), every: Duration = .seconds(lookEvery)) async {
-        var wait = first
-        while Self.awaitsWatch(computers, covered: isActive, online: NodeManager.shared.ownersOnlineHosts) {
+    /// The Pilot Light screen's looks while Pilot Light is on: each `lookEvery`, so a refund or a
+    /// lapse a computer learns of shows, until it's off or the screen goes. While a row reads
+    /// not watching yet, the first comes sooner (`first`), since a computer checks in within
+    /// seconds of taking a purchase.
+    func lookWhileCovered(apps: [WebApp], first: Duration = .seconds(15), every: Duration = .seconds(lookEvery)) async {
+        var wait = Self.awaitsWatch(computers, covered: isActive, online: NodeManager.shared.ownersOnlineHosts) ? first : every
+        while isActive {
             do { try await Task.sleep(for: wait) } catch { return }
             await look(apps: apps)
             wait = every
@@ -1039,10 +1040,9 @@ struct PilotLightView: View {
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
             await store.look(apps: registry.apps)
         }
-        // A computer that took the purchase checks in within seconds, so its row isn't left
-        // reading not watching yet.
-        .task(id: awaitsWatch) {
-            if awaitsWatch { await store.lookWhileUnwatched(apps: registry.apps) }
+        // And on a timer while Pilot Light is on (`lookWhileCovered`).
+        .task(id: [store.isActive, awaitsWatch]) {
+            await store.lookWhileCovered(apps: registry.apps)
         }
     }
 
