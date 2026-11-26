@@ -110,10 +110,13 @@ private struct AppPage: View {
         let statusBarEdge = safeArea.statusBarEdge
         let side = statusBarEdge == nil ? AppChrome.bandColor(page: coordinator.underPageColor, pageShows: coordinator.pageShows) : band
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
+        // The screen over the page goes as the page shows, and is back the moment it doesn't, in
+        // the same update as the band and the overlay under it.
+        let shown = revealed && coordinator.pageShows
         // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
-        let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError)
+        let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError)
         // The placeholder starts in the colors the page painted the last time it showed.
-        let launchColors: LaunchColors? = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError,
+        let launchColors: LaunchColors? = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError,
                                                          gateFailed: gateFailure != nil)
             ? startColors[colorScheme] : nil
         let underBar = launchColors?.band ?? AppChrome.underBar(band: band, opaqueCover: opaqueCover)
