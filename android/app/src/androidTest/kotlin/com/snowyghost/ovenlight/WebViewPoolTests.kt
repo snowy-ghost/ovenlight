@@ -3797,6 +3797,19 @@ class WebViewPoolTests {
     }
 
     /**
+     * Android only: the reading a second after the page shows is remembered only while that page
+     * is still the one showing. One left at once, for a page in another color, keeps the first's.
+     */
+    @Test
+    fun testThePagesSecondReadingCountsOnlyWhileItShows() {
+        val (app, page) = darkThenWhite()
+        onMain { page.view.loadUrl("${app.startURL}later") }
+        waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals("the first page's, not the later one's", listOf("#111827"), remembered(app))
+    }
+
+    /**
      * Nothing is remembered for an app once it has gone, as it is removed or left, though its
      * page was still watching its look: no reading writes its colors back after they're forgotten.
      */
