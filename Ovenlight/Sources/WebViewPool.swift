@@ -6,6 +6,25 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import WebKit
 
+/// Waits for the screen's next frame.
+@MainActor
+private final class NextFrame: NSObject {
+    private let done: () -> Void
+
+    private init(_ done: @escaping () -> Void) { self.done = done }
+
+    static func wait() async {
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            CADisplayLink(target: NextFrame { next.resume() }, selector: #selector(tick)).add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        link.invalidate()
+        done()
+    }
+}
+
 /// Keeps a live web view per recently used app, so switching apps doesn't reload them.
 /// Changes when a view on screen is replaced, so its `AppHostView` fetches the new one.
 @MainActor
@@ -1825,10 +1844,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// When what the page paints is read again, for a page whose look comes in after it drew.
     static let paintedAgain: Duration = .seconds(1)
 
-    /// The page shows once it has drawn: it has content (`drawingScript`) and two frames have
-    /// gone by since, so the placeholder never fades onto WebKit's blank document, or onto a
-    /// page whose script hasn't put its screen up yet. One that takes longer than `drawingWait`
-    /// past its load shows as it is, and so does one out of its window, where no frame comes.
+    /// The page shows once it has drawn: it has content (`drawingScript`), two of its frames
+    /// have gone by since, and then one of the screen's, since the script's answer and WebKit's
+    /// frame reach Ovenlight apart. So the placeholder never fades onto WebKit's blank document,
+    /// or onto a page whose script hasn't put its screen up yet. One that takes longer than
+    /// `drawingWait` past its load shows as it is, and so does one out of its window, where no
+    /// frame comes.
     private func awaitDrawing(in webView: WKWebView) {
         // A page that follows a page on screen shows as it is: only its colors are new.
         if drawn { return readColorsAgain() }
@@ -1839,6 +1860,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         Task { [weak self, weak webView] in
             let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000, "background": background],
                                                                   contentWorld: .defaultClient)
+            await NextFrame.wait()
             self?.drew(after: unloads, painted: painted)
         }
         Task { [weak self] in
