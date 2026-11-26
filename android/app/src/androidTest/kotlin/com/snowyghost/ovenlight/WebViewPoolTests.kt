@@ -3839,13 +3839,17 @@ class WebViewPoolTests {
     }
 
     /** The app's page as it first shows in a dark background, and its later page in white, on screen. */
-    private fun darkThenWhite(): Pair<WebApp, AppPage> {
+    private fun darkThenWhite(laterImage: CountDownLatch? = null): Pair<WebApp, AppPage> {
         val app = recipes()
         fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
         val page = open(app) { request ->
             when (request.url.path) {
                 "/" -> page("<!doctype html><title>Start</title><body style='background: #111827'><h1>Start</h1>")
-                "/later" -> page("<!doctype html><title>Later</title><body style='background: #ffffff'><h1>Later</h1>")
+                "/later" -> page("<!doctype html><title>Later</title><body style='background: #ffffff'><h1>Later</h1>" + if (laterImage != null) "<img src='/later.png'>" else "")
+                "/later.png" -> {
+                    laterImage?.await(30, TimeUnit.SECONDS)
+                    WebResourceResponse("image/png", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+                }
                 else -> null
             }
         }
@@ -3861,16 +3865,25 @@ class WebViewPoolTests {
      * The next open starts in the colors the page first showed in: what is remembered comes from
      * the reading as it shows and the one a second later, never from a later page. One gone on
      * to within that second keeps the start page's color: the second reading counts only while
-     * the page that showed is still the one showing.
+     * the page that showed is still the one showing, here with the later page still loading as
+     * that second ends.
      */
     @Test
     fun testOnlyTheRevealsReadingsAreRemembered() {
-        val (app, page) = darkThenWhite()
-        onMain { page.view.loadUrl("${app.startURL}later") }
-        waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
-        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
-        assertEquals("the later page's white", "#ffffff", onMain { page.look.value.background?.let(StatusBarTint::opaqueHex) })
-        assertEquals("still the start page's", listOf("#111827"), remembered(app))
+        val image = CountDownLatch(1)
+        try {
+            val (app, page) = darkThenWhite(laterImage = image)
+            onMain { page.view.loadUrl("${app.startURL}later") }
+            waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
+            Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+            assertEquals("still the start page's", listOf("#111827"), remembered(app))
+            image.countDown()
+            waitFor("the later page's white") { onMain { page.look.value.background?.let(StatusBarTint::opaqueHex) } == "#ffffff" }
+            Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+            assertEquals("and after it loads", listOf("#111827"), remembered(app))
+        } finally {
+            image.countDown()
+        }
     }
 
     /**
