@@ -5,7 +5,7 @@
 # connector runs from this run's folder with its own HOME, config and state, logs in only to
 # the local Headscale, and stops by its recorded pid.
 #
-#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | groups | shortcuts | conditions | perf | keepwarm | pilotlight] [avd]
+#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | groups | shortcuts | conditions | perf | keepwarm | pilotlight | refund] [avd]
 #
 # gates runs Phase 1's checks G2 to G5 through the debug lab. signin taps the welcome's
 # Connect my computer and follows the sign-in page in Chrome's Custom Tab, approves the phone
@@ -76,6 +76,16 @@
 # saying it's a copy, and goes live once the connector is back. A copy left for Home goes live
 # on return, and in airplane mode a cold open shows the copy at once and says the phone is
 # offline.
+# refund, a stand-in for Play Console's refund of a subscription's newest order, plays one through
+# the relay's real lookup: the connector holds a Play purchase (play:<token>) the relay looks up at
+# a fake Play Developer API (PLAY_BASE, RELAY_REF's scripts/fake-play.mjs) that renews it every
+# REFUND_PERIOD seconds (120 unless told otherwise), as a license tester's renewals come minutes
+# apart. The owner's phone registers with its FCM address and notifications allowed, so the
+# connector checks in each minute, and Settings > Pilot Light says Pilot Light is on. Then the
+# fake refunds and revokes the purchase (SUBSCRIPTION_STATE_EXPIRED), the relay asks Play at the
+# period's end and refuses the next check-in 402 not_subscribed, `ovenlight pilot-light` says the
+# relay no longer accepts the purchase, and the screen, left open, offers the plans at its next
+# look. Play's notification isn't played: the relay takes only one Google signed.
 # pilotlight runs Pilot Light's mailbox and notifications against a frozen copy of the relay under
 # wrangler dev (RELAY_REF of RELAY_REPO, by default the commit checked out in
 # ~/src/ovenlight-relay, so a run tests the relay it was handed) with a
@@ -192,7 +202,7 @@ until_ok() {
 }
 
 [[ -x $HS ]] || fail "no headscale at $HS"
-[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|groups|shortcuts|conditions|perf|keepwarm|pilotlight)$ ]] || fail "unknown scenario $SCENARIO"
+[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|groups|shortcuts|conditions|perf|keepwarm|pilotlight|refund)$ ]] || fail "unknown scenario $SCENARIO"
 [[ -z ${OVENLIGHT_E2E_CONDITION:-} || $OVENLIGHT_E2E_CONDITION =~ ^(dark|font|threebutton|landscape)$ ]] || fail "unknown condition $OVENLIGHT_E2E_CONDITION"
 
 say "the test CA in $CA, made once, and a *.$BASE certificate for this run"
@@ -309,7 +319,7 @@ if [[ $SCENARIO == perf ]]; then
 fi
 
 RELAY_ENV=
-if [[ $SCENARIO == pilotlight ]]; then
+if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
   RELAY_REPO=${RELAY_REPO:-$HOME/src/ovenlight-relay}
   say "the relay at ${RELAY_REF:=$(git -C $RELAY_REPO rev-parse --short HEAD)} in $RELAY_REPO, a frozen copy under wrangler dev, with a fake APNs, a fake FCM, a fake App Store and a test root"
   mkdir -p $D/relay
@@ -329,6 +339,15 @@ if [[ $SCENARIO == pilotlight ]]; then
     -e "s|http://127.0.0.1:8792|http://127.0.0.1:$FCMPORT|g" $D/relay/.dev.vars
   # FCM_BASE, and the token_uri in FCM_SERVICE_ACCOUNT.
   [[ $(grep -c "127.0.0.1:$FCMPORT" $D/relay/.dev.vars) == 2 ]] || fail "the relay's FCM settings don't name the fake FCM"
+  if [[ $SCENARIO == refund ]]; then
+    [[ -f $D/relay/scripts/fake-play.mjs ]] || fail "no scripts/fake-play.mjs at $RELAY_REF"
+    PLAYPORT=$(port)
+    # Play's API at the fake, signed in to as FCM is, at the fake FCM's /token.
+    grep '^FCM_SERVICE_ACCOUNT=' $D/relay/.dev.vars | sed 's/^FCM_/PLAY_/' >> $D/relay/.dev.vars
+    printf 'PLAY_BASE="http://127.0.0.1:%s"\n' $PLAYPORT >> $D/relay/.dev.vars
+    ( cd $D/relay && exec node scripts/fake-play.mjs $PLAYPORT ${REFUND_PERIOD:=120} > $D/play.jsonl 2> $D/play.log ) &
+    pids="$pids $!"
+  fi
   ( cd $D/relay && exec node scripts/fake-apns.mjs $APNSPORT > $D/apns.jsonl 2> $D/apns.log ) &
   pids="$pids $!"
   ( cd $D/relay && exec node scripts/fake-appstore.mjs $STOREPORT > $D/appstore.jsonl 2> $D/appstore.log ) &
@@ -357,8 +376,10 @@ for app in $apps; do
   c publish --config $D/config.json --state $D/st --port $(port) --name "$name" --slug $app \
     --run "python3 $ROOT/android/e2e/app.py" --dir "$D/$app" >> $D/publish.log 2>&1 || fail "publish $app: $(cat $D/publish.log)"
 done
-# As the owner's Ovenlight would have sent it (PUT /v1/pilot-light), signed by the relay's test root.
-if [[ $SCENARIO == pilotlight ]]; then
+# As the owner's Ovenlight would have sent it (PUT /v1/pilot-light): signed by the relay's test
+# root, or for refund, a Play purchase's token.
+[[ $SCENARIO != refund ]] || echo "play:e2e$(openssl rand -hex 24).AO-J1Oe2e$(openssl rand -hex 24)" > $D/proof.txt
+if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
   mkdir -p -m 700 $D/st
   python3 -c 'import json, sys; json.dump({"proof": open(sys.argv[1]).read().strip(), "connector": "e2eConnectorAAAAAAAAAA"}, open(sys.argv[2], "w"))' $D/proof.txt $D/st/pilot-light.json
   chmod 600 $D/st/pilot-light.json
@@ -1061,7 +1082,7 @@ EOF
   exit 0
 fi
 
-if [[ $SCENARIO == pilotlight ]]; then
+if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
   mode_start=$SECONDS
   # keepwarm's page, with a write: a note posted to the app, then read back from it.
   cat > $D/recipes/index.html <<'EOF'
@@ -1282,6 +1303,69 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     shot pilotlight-$pass-copy
     note "the mailbox's copy opened: $(screen_text | grep -E '^(origin|note|save|copy at) ' | tr '\n' '|')"
   }
+
+  if [[ $SCENARIO == refund ]]; then
+    pilot() { c pilot-light --config $D/config.json --state $D/st 2>&1; }
+    pilot_says() { pilot | grep -F -- "$1" >/dev/null; }
+    # Settings > Pilot Light, from the launcher.
+    pilot_light_screen() {
+      open_settings
+      await_text 10 "Pilot Light" || fail "no Pilot Light row in Settings: $(screen_text | tr '\n' '|')"
+      shot $1
+      tap_text "Pilot Light"
+    }
+    say "refund: the owner's computer holds a Play purchase, which the relay looked up at the fake Play"
+    until_ok 60 pilot_says 'Pilot Light: on (this period runs to' || fail "the connector doesn't hold the purchase: $(pilot)"
+    note "$(pilot | grep 'Pilot Light: on (this period runs to')"
+    grep '"subscriptionState":"SUBSCRIPTION_STATE_ACTIVE"' $D/play.jsonl >/dev/null || fail "the relay never asked the fake Play"
+
+    say "refund: the owner's phone registers with its FCM address and notifications allowed, so the connector checks in each minute"
+    shareable_recipes Owen
+    use_relay $owner_token
+    n=$(sent_count)
+    launch --ei keepWarmSettleSeconds 2 --es controlURL $CTRL --es authKey $KEY
+    claimed $n $owner_token
+    until_ok 120 registration owner $owner_token 0 || fail "no registration for the owner's phone: $(cat $D/st/push.json 2>/dev/null)"
+    allow_notifications 30 || { shot refund-ask-failed; fail "Ovenlight didn't ask for notifications: $(screen_text | tr '\n' '|')"; }
+    until_ok 60 registration owner $owner_token 1 || fail "the registration didn't turn alerts on: $(cat $D/st/push.json)"
+    await_text 60 Recipes Pantry || fail "no launcher with both apps: $(screen_text | tr '\n' '|')"
+
+    say "refund: Settings > Pilot Light says Pilot Light is on"
+    pilot_light_screen refund-settings-on
+    await_text 60 "Pilot Light is on" || fail "Settings > Pilot Light didn't say Pilot Light is on: $(screen_text | tr '\n' '|')"
+    shot refund-on
+    note "$(screen_text | grep -xF -e 'Pilot Light is on' -e 'You manage Pilot Light with the store you bought it from.' | tr '\n' ' ')"
+
+    say "refund: Play refunds the newest order and revokes the subscription"
+    curl -s -X POST http://127.0.0.1:$PLAYPORT/refund > $D/refund.json || fail "the fake Play took no refund"
+    refunded=$SECONDS
+    since_refund=$(phone_now)
+
+    say "refund: the relay asks Play at the period's end, and refuses the connector's next check-in"
+    until_ok $((REFUND_PERIOD + 180)) pilot_says "Pilot Light's relay no longer accepts the purchase this computer holds" ||
+      fail "the connector still says: $(pilot)"
+    pilot > $OUT/refund-connector.txt
+    grep '"subscriptionState":"SUBSCRIPTION_STATE_EXPIRED"' $D/play.jsonl >/dev/null || fail "the relay never asked the fake Play after the refund"
+    note "$((SECONDS - refunded)) s after the refund: $(grep -F 'no longer accepts' $OUT/refund-connector.txt)"
+    note "$(grep -F 'last refused' $OUT/refund-connector.txt || true)"
+    note "$(grep -F 'Pilot Light: the relay refused' $D/connector.log | tail -1 | sed -E 's/^[0-9/]+ [0-9:.]+ //')"
+
+    say "refund: Pilot Light's screen, left open, looks again and offers the plans"
+    start=$SECONDS
+    # The headline's space before Light is a no-break one.
+    await_matching 120 '^When your computer sleeps, Pilot.Light stays lit\.$' || fail "Pilot Light's screen still shows: $(screen_text | tr '\n' '|')"
+    ! screen_text | grep -xF "Pilot Light is on" >/dev/null || fail "Pilot Light's screen offers the plans and still says it's on"
+    shot refund-off
+    note "the plans, $((SECONDS - start)) s after the connector said so, $((SECONDS - refunded)) s after the refund"
+    a shell input keyevent KEYCODE_BACK; sleep 1
+    await_text 10 "Require screen lock" || fail "no Settings: $(screen_text | tr '\n' '|')"
+    shot refund-settings-off
+    until_ok 120 logged "$since_refund" "notifications: Firebase's registration deleted" ||
+      fail "the phone kept its registration: $(a logcat -d -T "$since_refund" -s Ovenlight 2>/dev/null | tail -20)"
+    note "and the phone deleted its Firebase registration, as a lapse does"
+    say "PASSED in $((SECONDS - mode_start)) s"
+    exit 0
+  fi
 
   say "pilotlight: the owner's computer holds a purchase the relay's test root signed"
   c pilot-light --config $D/config.json --state $D/st > $D/pilot.txt 2>&1 || fail "pilot-light: $(cat $D/pilot.txt)"
