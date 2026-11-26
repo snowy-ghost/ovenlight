@@ -155,11 +155,12 @@ class AppPage(
 
     /**
      * The background the app's page last showed in this appearance, as `#rrggbb`, which a later
-     * open starts in and waits for the page to paint before it shows ([showOnceDrawn]). The web
-     * view's own color stays its white whatever is remembered: WebView draws it wherever a page
-     * whose scheme is light paints nothing, so it is part of how the page looks.
+     * open starts in and waits for the page to paint before it shows ([showOnceDrawn]), read as
+     * each reading asks, so a page loaded out of its window has it too. The web view's own color
+     * stays its white whatever is remembered: WebView draws it wherever a page whose scheme is
+     * light paints nothing, so it is part of how the page looks.
      */
-    var remembered: String? = null
+    val remembered: String? get() = tint.background(app, isNight())
 
     /**
      * Send feedback while it's open. It outlasts the lock, which takes the screen apart, and goes

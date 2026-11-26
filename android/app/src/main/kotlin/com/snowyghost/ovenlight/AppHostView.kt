@@ -193,9 +193,8 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     val tint = rememberStatusBarTint(app, covered = !drawn)
     // A later open starts in the page's own background as it last showed in this appearance, and
-    // the page shows once it has painted that, or at the cap.
+    // the page shows once it has painted that, or at the cap ([AppPage.remembered]).
     val opening = rememberPageBackground(app, covered = !drawn)
-    LaunchedEffect(page, opening) { page.remembered = opening }
 
     val plain = LocalOvenColors.current.pageBackground
     val color = { css: String? -> css?.let(StatusBarTint::opaqueHex)?.let(::themeColor) }

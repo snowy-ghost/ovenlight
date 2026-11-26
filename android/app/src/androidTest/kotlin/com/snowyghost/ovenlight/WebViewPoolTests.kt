@@ -3983,8 +3983,12 @@ class WebViewPoolTests {
         )
         val box = pageBox()
         for ((name, body) in pages) {
-            onMain { box.removeAllViews(); pool.discard(app.id) }
-            val page = open(app, then = { remembered = dark }) { request ->
+            onMain {
+                box.removeAllViews()
+                pool.discard(app.id)
+                StatusBarTint(PreferencesStore(context)).rememberBackground(dark, app, dark = false)
+            }
+            val page = open(app) { request ->
                 if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream()) else null
             }
             box.show(page)
@@ -4089,7 +4093,7 @@ class WebViewPoolTests {
         assertEquals("the first open on white", "#ffffff", drawnAt(first.view, 0.95f, 0.9f))
         assertEquals("the panel", panel, drawnAt(first.view, 0.5f, 0.5f))
         onMain { box.removeAllViews(); pool.discard(app.id) }
-        val later = open(app, then = { remembered = stored }) { request ->
+        val later = open(app) { request ->
             when (request.url.path) {
                 "/" -> answer(request)
                 "/export" -> WebResourceResponse("text/plain", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "Exported".byteInputStream())
@@ -4115,12 +4119,12 @@ class WebViewPoolTests {
     fun testALoadsReadingThatLandsAfterTheNextDocumentStartsNeverShowsIt() {
         val app = recipes()
         val dark = "#14213d"
+        onMain { StatusBarTint(PreferencesStore(context)).rememberBackground(dark, app, dark = false) }
         var first: (() -> Unit)? = null
         val readings = CopyOnWriteArrayList<String>()
         fun html(body: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream())
         // The first page's reading is held until the next page's comes, and lands after it.
         val page = open(app, then = {
-            remembered = dark
             testHoldsAtLoad = { release ->
                 readings += view.url?.toUri()?.path.orEmpty()
                 val held = first
