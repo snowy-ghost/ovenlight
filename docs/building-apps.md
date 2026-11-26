@@ -392,10 +392,10 @@ the top center, just below the status bar, with the way home and the app's menu 
 and Send Feedback among them). It tucks up under the status bar the moment your page
 appears, leaving a small handle above your page. Pulling down at the top of the page or
 tapping the handle brings it back, and scrolling down or tapping the page tucks it away
-again. Pulling down on the handle itself goes home. The pill stays out while its
-one-time tip shows, and always while VoiceOver or TalkBack is on. While Ovenlight shows
-a copy of the app ([below](#when-the-computer-is-away)), the pill also says when the
-copy was made, and the handle becomes a small tag that says so. So:
+again. Pulling down on the handle itself goes home. The first time, a one-time tip under
+the handle explains it. The pill stays out while VoiceOver or TalkBack is on. While
+Ovenlight shows a copy of the app ([below](#when-the-computer-is-away)), the pill also
+says when the copy was made, and the handle becomes a small tag that says so. So:
 
 - Let the page itself scroll, not a full-height inner container
   (`height: 100vh; overflow: auto`): Ovenlight watches the page's scrolling, so inside
@@ -416,9 +416,8 @@ rule), so add an entry as the person moves to a screen, not on load.
 **Status bar and color.** The status bar's text turns light or dark to read on your
 header's color. Support both modes with `prefers-color-scheme` (a `theme-color` for each,
 as in the head above) and give `html` a background color, which also fills what shows
-when the page is pulled down. Ovenlight remembers the `theme-color` of the last page the
-app showed (its background without one), for light and dark mode, and paints the top with
-it while the app next opens.
+when the page is pulled down. While the app opens, Ovenlight shows its own launch screen.
+Once your page shows, the top takes your `theme-color` (your background without one).
 
 **Type.** Use the system font at the reader's text size, and size the rest in `rem` so it
 scales. On iPhone, `-apple-system-body` follows Dynamic Type. Android's WebView ignores
