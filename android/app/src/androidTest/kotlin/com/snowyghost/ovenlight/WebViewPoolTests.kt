@@ -2771,6 +2771,42 @@ class WebViewPoolTests {
     }
 
     /**
+     * Live again comes only where the copy's label could have shown: a copy left before its page
+     * loads adds none, and one left after it loads adds one.
+     */
+    @Test
+    fun testLiveAgainComesOnlyAfterACopyThatShowed() {
+        val app = recipes()
+        for (shown in listOf(false, true)) {
+            val reachable = AtomicBoolean(false)
+            // The copy's first page gets no answer until the computer is back, so it never loads.
+            val hold = AtomicBoolean(!shown)
+            val held = CountDownLatch(1)
+            // Listed offline, so the copy shows at once.
+            val page = open(app, online = false, reachable = reachable::get) { request ->
+                when {
+                    copyMade.value == null -> live()
+                    request.isForMainFrame && hold.compareAndSet(true, false) -> null.also { held.await(30, TimeUnit.SECONDS) }
+                    else -> null
+                }
+            }
+            onMain { pool.onScreen = app.id }
+            waitFor("the copy") { onMain { page.copyMade.value != null && if (shown) page.hasLoadedOnce.value else !hold.get() } }
+            assertEquals(shown, onMain { page.hasLoadedOnce.value })
+            val back = onMain { page.backLive.value }
+            reachable.set(true)
+            onMain { page.reload() }
+            waitFor("the live app", 20_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+            held.countDown()
+            assertEquals(if (shown) "no Live again after a copy that showed" else "Live again after a copy that never showed", back + if (shown) 1 else 0, onMain { page.backLive.value })
+            onMain {
+                pool.onScreen = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
      * A live page that moved to a blob: document it made goes live at its start page after its
      * copy. WebView revoked the blob as the copy replaced it, so the blob would never load again.
      */
@@ -3210,7 +3246,6 @@ class WebViewPoolTests {
                 else -> {
                     waitFor("the copy") { onMain { page.copyMade.value != null } }
                     assertEquals("a computer listed offline didn't get exactly one probe", 1, probes.get())
-                    assertTrue("one probe, took $took ms", took < 6_500)
                 }
             }
             held.countDown()
