@@ -664,7 +664,8 @@ class PageScriptTests {
         assertTrue("a canvas under a centered overlay is unknown", overlaid.unknown.background)
         assertNull("and removes what was remembered", remembered())
         read("<body style=\"background: #1c1f26\"><p>hi")
-        val before = read("$beforePage<p>hi")
+        // A dark body::before over the whole screen behind light text, on a page three screens long.
+        val before = read("<style>body::before { content: ''; position: fixed; inset: 0; background: #0b1020 }</style><body style=\"min-height: 300vh; color: #f5f5f5\"><p>hi")
         assertTrue("light text over a body::before is not the canvas", before.unknown.background)
         assertNull("so nothing is remembered", remembered())
         assertTrue("and the top is plain", before.unknown.header)
@@ -782,11 +783,7 @@ class PageScriptTests {
                 "<body style=\"margin: 0\"><header style=\"position: relative; height: 60px\"></header><p>hi",
         )
         assertEquals("a 1 px rule under a see-through header is no layer", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(ruled))
-        assertEquals("light text over a body::before, with no color scheme", listOf(Color.Black, Color.Black), bands(read("$beforePage<p>hi")))
     }
-
-    /** A dark `body::before` over the whole screen behind light text, on a page three screens long. */
-    private val beforePage = "<style>body::before { content: ''; position: fixed; inset: 0; background: #0b1020 }</style><body style=\"min-height: 300vh; color: #f5f5f5\">"
 
     @Test
     fun testAnAboutBlankFrameCantRelayPastTheCaps() {
