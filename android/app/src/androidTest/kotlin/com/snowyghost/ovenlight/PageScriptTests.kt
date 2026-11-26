@@ -647,7 +647,7 @@ class PageScriptTests {
             assertNull("$kind removes what was remembered", remembered())
         }
         // What paints at a point is the whole stack there, not only the top element's own.
-        val layer = read("<div style=\"position: fixed; inset: 0; z-index: -1; background: #0b1020\"></div><p>hi")
+        val layer = read("<div style=\"position: fixed; inset: 0; z-index: -10; background: #0b1020\"></div><p>hi")
         assertEquals("a layer under the content is its color", "#0b1020", layer.background?.let(StatusBarTint::opaqueHex))
         assertEquals("the band's too", "#0b1020", layer.header?.let(StatusBarTint::opaqueHex))
         assertEquals("and is remembered", "#0b1020", remembered())
