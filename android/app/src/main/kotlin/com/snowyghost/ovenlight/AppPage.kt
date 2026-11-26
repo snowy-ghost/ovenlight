@@ -216,6 +216,9 @@ class AppPage(
     @Volatile
     internal var testAnswers: ((WebResourceRequest) -> WebResourceResponse?)? = null
 
+    /** Holds a load's look reading until the device test lets it go, for a reading that lands late. */
+    internal var testHoldsAtLoad: ((release: () -> Unit) -> Unit)? = null
+
     /** Downloads are under way (set by [downloads]); the pool keeps such pages. */
     var isDownloading = false
 
@@ -1475,10 +1478,9 @@ class AppPage(
      * While a navigation of the page's own is under way ([navigating]) it doesn't show, its cap
      * and the backstop included: the next document's commit ends this wait and its load starts
      * its own, and one that ends with no page, or never says, leaves this one to go on for the
-     * document still there.
+     * document still there. [documents]: the document [atLoad] was read in.
      */
-    private fun showOnceDrawn(atLoad: String?) {
-        val documents = documents
+    private fun showOnceDrawn(atLoad: String?, documents: Int) {
         drawing?.cancel()
         drawing = scope.launch {
             var answer = atLoad
@@ -1518,9 +1520,8 @@ class AppPage(
         }
     }
 
-    /** Watches the look for a second after a load that came once the page had shown, for a page that sets its colors by script soon after. */
-    private fun settleLater() {
-        val documents = documents
+    /** Watches the look for a second after a load of [documents] that came once the page had shown, for a page that sets its colors by script soon after. */
+    private fun settleLater(documents: Int) {
         drawing?.cancel()
         drawing = scope.launch { settle(documents) }
     }
@@ -1705,28 +1706,30 @@ class AppPage(
                 sharedIndex = view.copyBackForwardList().currentIndex
             }
             val unloads = unloads
+            val documents = documents
             // The history item's own, unless a next page has already taken its place.
             val item = view.copyBackForwardList().currentItem?.takeIf { withoutFragment(it.url) == withoutFragment(url) }
             val byGet = loadedByGet(mainFrameRequest, url, item?.originalUrl, sharedAddress)
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
-            view.evaluateJavascript(PageLook.script) {
+            val atLoad: (String?) -> Unit = atLoad@{
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
-                // a page that has since gone no longer counts.
-                if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@evaluateJavascript
+                // a page that has since gone no longer counts, nor one another document has replaced:
+                // that one's own finish counts for it.
+                if (destroyed || navigationFailed || this@AppPage.unloads != unloads || this@AppPage.documents != documents) return@atLoad
                 // Only now has the share got there, unless this is the connector's 502, which WebView
                 // may finish before it reports the error.
                 if (landed != null && pendingShare === landed) {
                     if (PageLook.appIsDown(it)) shareLoadFailed() else pendingShare = null
                 }
-                if (backFromFailedShare() || PageLook.isBlank(it)) return@evaluateJavascript
+                if (backFromFailedShare() || PageLook.isBlank(it)) return@atLoad
                 val inCopy = copyMade.value != null
                 if (!loaded.value && !inCopy && PageLook.appIsDown(it)) {
                     navigationFailed = true
-                    return@evaluateJavascript appIsDown()
+                    return@atLoad appIsDown()
                 }
                 look.value = PageLook.decoded(it)
                 loaded.value = true
-                if (!drawn.value) showOnceDrawn(atLoad = it) else settleLater()
+                if (!drawn.value) showOnceDrawn(atLoad = it, documents) else settleLater(documents)
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
                 failedLoads = 0
@@ -1749,6 +1752,7 @@ class AppPage(
                     view.loadUrl(page)
                 }
             }
+            view.evaluateJavascript(PageLook.script) { answer -> testHoldsAtLoad?.invoke { atLoad(answer) } ?: atLoad(answer) }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {

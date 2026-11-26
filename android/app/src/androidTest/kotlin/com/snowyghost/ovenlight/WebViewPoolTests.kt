@@ -38,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
@@ -50,6 +51,7 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -67,6 +69,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -4101,6 +4104,53 @@ class WebViewPoolTests {
         waitFor("the second document loads") { evaluate(later.view, "document.contentType + ' ' + document.readyState") == "text/plain complete" }
         Thread.sleep(500)
         assertEquals("the second document's unpainted area", "#ffffff", drawnAt(later.view, 0.95f, 0.9f))
+    }
+
+    /**
+     * A load's reading that lands once the next document has started, as a page that sends
+     * itself on at load can have it, never shows the next one: on a later open, that one shows
+     * only once its own reading finds the remembered color, though the first page painted it.
+     */
+    @Test
+    fun testALoadsReadingThatLandsAfterTheNextDocumentStartsNeverShowsIt() {
+        val app = recipes()
+        val dark = "#14213d"
+        var first: (() -> Unit)? = null
+        val readings = CopyOnWriteArrayList<String>()
+        fun html(body: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream())
+        // The first page's reading is held until the next page's comes, and lands after it.
+        val page = open(app, then = {
+            remembered = dark
+            testHoldsAtLoad = { release ->
+                readings += view.url?.toUri()?.path.orEmpty()
+                val held = first
+                if (held == null) first = release else { release(); held() }
+                if (held != null) testHoldsAtLoad = null
+            }
+        }) { request ->
+            when (request.url.path) {
+                "/" -> html("<!doctype html><title>First</title><body style='background: $dark'><button>First</button>" +
+                    "<script>addEventListener('load', () => setTimeout(() => location.replace('/next'), 300))</script>")
+                "/next" -> html("<!doctype html><title>Next</title><body><p>Next</p>" +
+                    "<script>addEventListener('load', () => setTimeout(() => document.body.style.background = '$dark', 300))</script>")
+                else -> null
+            }
+        }
+        val shownOn = ArrayBlockingQueue<String>(1)
+        val watch = onMain {
+            OvenlightApp.model.scope.launch {
+                page.hasDrawn.first { it }
+                page.view.evaluateJavascript("document.title + ' ' + getComputedStyle(document.body).backgroundColor") { shownOn.offer(it) }
+            }
+        }
+        pageBox().show(page)
+        try {
+            val shown = shownOn.poll(10, TimeUnit.SECONDS)
+            assertEquals("the readings, the first held until the next one's came", listOf("/", "/next"), readings.toList())
+            assertEquals("what showed", "\"Next rgb(20, 33, 61)\"", shown)
+        } finally {
+            onMain { watch.cancel() }
+        }
     }
 
     /**
