@@ -2148,7 +2148,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         const html = ["text/html", "application/xhtml+xml"].includes(document.contentType);
         const darkCanvas = () => {
             const root = getComputedStyle(document.documentElement).colorScheme;
-            const scheme = (root !== "normal" ? root : document.querySelector("meta[name=color-scheme i]")?.content ?? "").split(/\\s+/);
+            const scheme = (root !== "normal" ? root : document.querySelector("meta[name=color-scheme i]")?.content ?? "").toLowerCase().split(/\\s+/);
             return scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
         };
         const near = color => {
