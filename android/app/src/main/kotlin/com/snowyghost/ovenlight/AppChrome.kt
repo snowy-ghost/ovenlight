@@ -658,24 +658,25 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
       .filter(e => !(under(e).opacity < 0.5));
   };
   // The text that sits on the canvas itself, which says whether the canvas is what shows there:
-  // each color with the length of its text, trimmed, over the first 300 nodes of visible text,
-  // open shadow roots included, that nothing under them paints behind and that are at least half
-  // opaque as drawn, past script, style, noscript and svg and text that takes no room. At most
-  // 3000 nodes are visited. Chromium's computed -webkit-text-fill-color is always a color, the
-  // text's own where none is set.
+  // each color with the length of its text, trimmed, over the first 300 nodes of visible text
+  // (open shadow roots included, at least half opaque as drawn, past script, style, noscript and
+  // svg and text that takes no room) that nothing under them paints behind. At most 5000 nodes
+  // are visited. Chromium's computed -webkit-text-fill-color is always a color, the text's own
+  // where none is set.
   const onCanvas = () => {
     const lengths = new Map(), roots = [document.documentElement];
     let counted = 0, visited = 0;
-    while (roots.length > 0 && counted < 300 && visited < 3000) {
+    while (roots.length > 0 && counted < 300 && visited < 5000) {
       const walk = document.createTreeWalker(roots.shift(), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-      for (let n = walk.currentNode; n && counted < 300 && visited < 3000; n = walk.nextNode()) {
+      for (let n = walk.currentNode; n && counted < 300 && visited < 5000; n = walk.nextNode()) {
         visited += 1;
         if (n.nodeType !== 3) { if (n.shadowRoot) roots.push(n.shadowRoot); continue; }
         const length = n.data.trim().length, e = n.parentElement;
         if (length === 0 || !e || e.closest("script, style, noscript, svg") || e.getClientRects().length === 0) continue;
         const s = getComputedStyle(e), d = under(e);
-        if (s.visibility !== "visible" || d.paints || d.opacity < 0.5) continue;
+        if (s.visibility !== "visible" || d.opacity < 0.5) continue;
         counted += 1;
+        if (d.paints) continue;
         const c = srgb(s.webkitTextFillColor || s.color);
         if (typeof c === "string" && c.length <= 128 && (lengths.has(c) || lengths.size < 32)) lengths.set(c, (lengths.get(c) ?? 0) + length);
       }
