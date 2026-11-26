@@ -385,9 +385,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// and again as WebKit's color under it changes, the appearance switches or a later page
     /// loads (`readColors`, `readColorsAgain`): a page that puts its look up by script reports a
     /// white background to WebKit under a dark screen. Nil until then, or where nothing is
-    /// painted there. The system
-    /// background where what is there isn't one color and nothing under it is, on a page that
-    /// declares no color scheme, whose canvas would be white under a dark screen.
+    /// painted there. The system background where what is there isn't one color and nothing under
+    /// it is, on a page that declares no color scheme, whose canvas would be white under a dark
+    /// screen.
     @Published private(set) var paintedColor: UIColor?
     /// What the page paints in the middle of the screen, read with `paintedColor`. Not
     /// published: nothing on screen draws it.
