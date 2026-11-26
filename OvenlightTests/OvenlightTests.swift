@@ -2406,6 +2406,49 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// A page that loads out of its window, as one opened by a share does before its sheet
+    /// closes, stays under the cover until it is in one and has drawn there.
+    func testAPageLoadedOutOfItsWindowShowsOnceItHasDrawnInOne() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Away", startURL: URL(string: "https://away.tail7draw.example.net/")!)
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        defer { WebViewPool.shared.discard(app.id) }
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Away</p>")
+        let loaded = try await soon { coordinator.hasLoadedOnce }
+        XCTAssertTrue(loaded, "the page didn't load")
+        try await Task.sleep(for: .seconds(WebCoordinator.unanswered + 0.5))
+        XCTAssertFalse(coordinator.pageShows, "a page out of its window showed")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        coordinator.appeared()
+        let shown = try await soon(within: 2) { coordinator.pageShows }
+        XCTAssertTrue(shown, "the page never showed in its window")
+    }
+
+    /// A warm reopen, the page taken out of its window and put back, shows it straight away:
+    /// it never goes back under the cover.
+    func testAWarmReopenNeverCoversThePage() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Warm Again", startURL: URL(string: "https://again.tail7draw.example.net/")!)
+        try await inWindow(app) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Again</p>")
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            let parent = try XCTUnwrap(webView.superview)
+            webView.removeFromSuperview()
+            let covered = try await soon(within: 0.3) { !coordinator.pageShows }
+            parent.addSubview(webView)
+            coordinator.appeared()
+            let coveredAgain = try await soon(within: WebCoordinator.unanswered + 0.5) { !coordinator.pageShows }
+            XCTAssertFalse(covered || coveredAgain, "the reopened page went back under the cover")
+        }
+    }
+
     /// A page that another takes the place of as it loads (`location.replace`, a meta refresh)
     /// stays under the cover until the one that replaced it has drawn: the first one's wait,
     /// cut short, is no answer.

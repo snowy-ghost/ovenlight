@@ -587,6 +587,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
         presentWaitingDownloads()
         pageAppeared()
+        drawAgain()
+    }
+
+    /// A page that loaded out of its window waits to draw again once it is in one (see `drew`).
+    private func drawAgain() {
+        if hasLoadedOnce, !drawn, !stopped, let webView { awaitDrawing(in: webView) }
     }
 
     /// Reopening an app that couldn't reach its computer, or couldn't load, tries again.
@@ -1854,9 +1860,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// have gone by since, and then one of the screen's, since the script's answer and WebKit's
     /// frame reach Ovenlight apart. So the placeholder never fades onto WebKit's blank document,
     /// or onto a page whose script hasn't put its screen up yet. One that takes longer than
-    /// `drawingWait` shows as it is, and so does one out of its window, where no frame comes:
-    /// the script answers then all the same. One whose process doesn't answer shows after
-    /// `unanswered`.
+    /// `drawingWait` shows as it is. One out of its window, where no frame comes, waits until it
+    /// is in one (`appeared`). One whose process doesn't answer shows after `unanswered`.
     private func awaitDrawing(in webView: WKWebView) {
         // A page that follows a page on screen shows as it is: only its colors are new.
         if drawn { return readColorsAgain() }
@@ -1885,7 +1890,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// shows, and again a second later. Those two readings are what its next launch starts in:
     /// later ones, of the pages it goes on to or as its colors change, are not.
     private func drew(_ drawing: Int, after unloads: Int, painted: Any?, asked: ColorScheme) {
-        guard self.drawing == drawing, self.unloads == unloads, !drawn else { return }
+        // Out of its window WebKit hasn't drawn it, whatever the script says.
+        guard self.drawing == drawing, self.unloads == unloads, !drawn, webView?.window != nil else { return }
         if let webView, webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
         if painted != nil { took(painted, asked: asked) }
         drawn = true
