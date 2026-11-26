@@ -136,7 +136,12 @@ class OpenPageTests {
         // The registry drops the app's views, which WebView takes only on the main thread.
         if (::app.isInitialized) runBlocking(Dispatchers.Main) { model.registry.remove(app.id) }
         if (::scenario.isInitialized) scenario.close()
-        if (namedTheTailnet) onMain { model.nodes.rememberOwnerSuffix(null) }
+        if (namedTheTailnet) {
+            onMain { model.nodes.rememberOwnerSuffix(null) }
+            // Its removal is an apply the ending test process can drop, which would leave the next
+            // run's apps with no sign-in screen. The same settings, written through now.
+            PreferencesStore(instrumentation.targetContext).flush()
+        }
     }
 
     // Helpers
