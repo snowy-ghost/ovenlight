@@ -25,9 +25,10 @@ extension View {
     }
 }
 
-/// The color each app paints behind the status bar, remembered per appearance from its
-/// last load, so the next launch starts with the right header color. Before the first load
-/// the manifest's theme color stands in, in light mode only, since pages often darken it.
+/// The colors each app paints, remembered per appearance from its last load: the header behind
+/// the status bar, and the page's background. A later launch starts in them. Before the first
+/// load the manifest's theme color stands in for the header, in light mode only, since pages
+/// often darken it.
 enum StatusBarTint {
     static func color(for app: WebApp, in scheme: ColorScheme) -> Color? {
         if let hex = UserDefaults.standard.string(forKey: key(app, scheme)) { return Color(hex: hex) }
@@ -35,20 +36,67 @@ enum StatusBarTint {
     }
 
     static func remember(_ color: UIColor?, for app: WebApp, in scheme: ColorScheme) {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0.5 else { return }
-        // A wide-gamut color reads past 0...1 in sRGB: its nearest sRGB color stands in.
-        func byte(_ component: CGFloat) -> Int { Int((min(max(component, 0), 1) * 255).rounded()) }
-        let hex = String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
+        guard let hex = hex(color) else { return }
         UserDefaults.standard.set(hex, forKey: key(app, scheme))
     }
 
+    /// The page's background from its last load in `scheme`.
+    static func background(for app: WebApp, in scheme: ColorScheme) -> Painted? {
+        UserDefaults.standard.string(forKey: backgroundKey(app, scheme)).flatMap(Painted.init)
+    }
+
+    static func background(for app: WebApp, style: UIUserInterfaceStyle) -> Painted? {
+        background(for: app, in: ColorScheme(style) ?? .light)
+    }
+
+    static func rememberBackground(_ color: UIColor?, for app: WebApp, style: UIUserInterfaceStyle) {
+        guard let hex = hex(color) else { return }
+        UserDefaults.standard.set(hex, forKey: backgroundKey(app, ColorScheme(style) ?? .light))
+    }
+
+    /// What the placeholder over the page is in: the page's background and header from its last
+    /// load in `scheme`, or nothing before a load has been seen. Can't Reach and Can't Open, and
+    /// the card the node's screen sits on, stay on the system background.
+    static func launchColors(for app: WebApp, in scheme: ColorScheme) -> (page: Painted, band: Color)? {
+        guard let page = background(for: app, in: scheme) else { return nil }
+        return (page, color(for: app, in: scheme) ?? page.color)
+    }
+
     static func forget(_ app: WebApp) {
-        for scheme in [ColorScheme.light, .dark] { UserDefaults.standard.removeObject(forKey: key(app, scheme)) }
+        for scheme in [ColorScheme.light, .dark] {
+            UserDefaults.standard.removeObject(forKey: key(app, scheme))
+            UserDefaults.standard.removeObject(forKey: backgroundKey(app, scheme))
+        }
+    }
+
+    /// An sRGB color as `#rrggbb`. A wide-gamut color reads past 0...1 in sRGB: its nearest
+    /// sRGB color stands in. Nil for a color mostly transparent.
+    private static func hex(_ color: UIColor?) -> String? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0.5 else { return nil }
+        func byte(_ component: CGFloat) -> Int { Int((min(max(component, 0), 1) * 255).rounded()) }
+        return String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
     }
 
     private static func key(_ app: WebApp, _ scheme: ColorScheme) -> String {
         "statusBarTint.\(app.id.uuidString).\(scheme == .dark ? "dark" : "light")"
+    }
+
+    private static func backgroundKey(_ app: WebApp, _ scheme: ColorScheme) -> String {
+        "pageBackground.\(app.id.uuidString).\(scheme == .dark ? "dark" : "light")"
+    }
+
+    /// A remembered `#rrggbb`.
+    struct Painted {
+        let rgb: [Int]
+
+        init?(_ hex: String) {
+            guard hex.count == 7, hex.first == "#", let value = Int(hex.dropFirst(), radix: 16) else { return nil }
+            rgb = [value >> 16 & 0xff, value >> 8 & 0xff, value & 0xff]
+        }
+
+        var color: Color { Color(.sRGB, red: Double(rgb[0]) / 255, green: Double(rgb[1]) / 255, blue: Double(rgb[2]) / 255) }
+        var isLight: Bool { color.isLight(in: EnvironmentValues()) }
     }
 }
 

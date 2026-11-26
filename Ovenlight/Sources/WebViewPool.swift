@@ -309,6 +309,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 endCalls()
                 if drawn { drawn = false }
                 if paintedColor != nil { paintedColor = nil }
+                if paintedBackground != nil { paintedBackground = nil }
             } else {
                 crossing = false
             }
@@ -359,6 +360,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// (`paintedScript`, `readColors`): a page that puts its look up by script reports a white background to
     /// WebKit under a dark screen. Nil until then, or where nothing is painted there.
     @Published private(set) var paintedColor: UIColor?
+    /// What the page paints in the middle of the screen, read with `paintedColor`.
+    @Published private(set) var paintedBackground: UIColor?
+    /// The page's own background, which its next launch in this appearance starts in.
+    var backgroundColor: UIColor? { paintedBackground ?? underPageColor }
     /// What the page shows at its top: its theme color, or what it paints there.
     var headerColor: UIColor? { themeColor ?? paintedColor ?? underPageColor }
 
@@ -1828,10 +1833,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A page that follows a page on screen shows as it is: only its colors are new.
         if drawn { return readColorsAgain() }
         let unloads = unloads
+        // The background this app's page painted the last time it showed in this appearance,
+        // which the placeholder over it is in.
+        let background: Any = StatusBarTint.background(for: app, style: Self.scheme(of: webView))?.rgb ?? NSNull()
         Task { [weak self, weak webView] in
-            let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000],
+            let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000, "background": background],
                                                                   contentWorld: .defaultClient)
-            self?.drew(after: unloads, painted: Self.color(painted))
+            self?.drew(after: unloads, painted: painted)
         }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.drawingWait))
@@ -1839,14 +1847,30 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         }
     }
 
-    /// The page that loaded after `unloads` has drawn, painting `painted` at its top, or its wait
-    /// ran out. The band and the side take its colors as it shows, and again a second later.
-    private func drew(after unloads: Int, painted: UIColor?) {
+    /// The page that loaded after `unloads` has drawn, painting `painted` (`paintedScript`), or
+    /// its wait ran out. The band and the side take its colors as it shows, and again a second
+    /// later.
+    private func drew(after unloads: Int, painted: Any?) {
         guard self.unloads == unloads, !drawn else { return }
-        if let painted { paintedColor = painted }
         if let webView, webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
+        if painted != nil { took(painted) }
         drawn = true
         readColorsAgain(now: painted == nil)
+    }
+
+    /// The page's appearance, which its colors are remembered under.
+    private static func scheme(of webView: WKWebView?) -> UIUserInterfaceStyle {
+        webView?.traitCollection.userInterfaceStyle ?? .light
+    }
+
+    /// Takes what the page paints (`paintedScript`), and remembers its background for the next
+    /// launch: the last reading is the one kept.
+    private func took(_ painted: Any?) {
+        let colors = (painted as? [Any]) ?? []
+        let top = colors.first.flatMap(Self.color), middle = colors.dropFirst().first.flatMap(Self.color)
+        if top != paintedColor { paintedColor = top }
+        if middle != paintedBackground { paintedBackground = middle }
+        StatusBarTint.rememberBackground(backgroundColor, for: app, style: Self.scheme(of: webView))
     }
 
     /// Reads the page's colors (`readColors`) now, if `now`, and again `paintedAgain` later, for a
@@ -1869,8 +1893,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let unloads = unloads
         webView.evaluateJavaScript("(() => { \(Self.paintedScript) })()", in: nil, in: .defaultClient) { [weak self] result in
             guard let self, self.unloads == unloads, drawn else { return }
-            let painted = Self.color(try? result.get())
-            if painted != paintedColor { paintedColor = painted }
+            took(try? result.get())
         }
     }
 
@@ -1881,10 +1904,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                        blue: CGFloat(rgb[2].doubleValue) / 255, alpha: 1)
     }
 
-    /// The color the page paints at its top center, `[r, g, b]` in sRGB, or null: the background
-    /// of the topmost thing there, or of the first under it that is mostly opaque, walking up to
-    /// the body, whose background the whole page takes. A canvas turns any CSS color into sRGB.
-    static let paintedScript = """
+    /// The colors the page paints at its top center and in the middle of the screen, each
+    /// `[r, g, b]` in sRGB, or null: the background of the topmost thing there, or of the first
+    /// under it that is mostly opaque, walking up to the body, whose background the whole page
+    /// takes. A canvas turns any CSS color into sRGB. `painted` is the script's own.
+    static let paintedScript = paintingScript + "return [painted(1), painted(innerHeight / 2)];"
+
+    static let paintingScript = """
         const probe = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
         const opaque = element => {
             const fill = getComputedStyle(element).backgroundColor;
@@ -1895,18 +1921,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
             return a >= 128 ? [r, g, b] : null;
         };
-        for (let element = document.elementFromPoint(innerWidth / 2, 1); element; element = element.parentElement) {
-            const color = opaque(element);
-            if (color) return color;
-        }
-        return document.body ? opaque(document.body) : null;
+        const painted = y => {
+            for (let element = document.elementFromPoint(innerWidth / 2, y); element; element = element.parentElement) {
+                const color = opaque(element);
+                if (color) return color;
+            }
+            return document.body ? opaque(document.body) : null;
+        };
+
         """
 
-    /// Waits up to `wait` milliseconds for the page to have content, then two frames, and answers
-    /// what it paints (`paintedScript`). Content is text, or an image, canvas, video or SVG with a
-    /// size, any of it visible: a blank document has none. In Ovenlight's own script world, as
-    /// `coverScript`.
-    static let drawingScript = """
+    /// Waits up to `wait` milliseconds for the page to have content, and to paint `background`
+    /// in the middle of the screen where it was given one, then two frames, and answers what it
+    /// paints (`paintedScript`). Content is text, or an image, canvas, video or SVG with a size,
+    /// any of it visible: a blank document has none. A background matches within a few steps of
+    /// each channel, and one the page paints nowhere matches. In Ovenlight's own script world,
+    /// as `coverScript`.
+    static let drawingScript = paintingScript + """
         const until = Date.now() + wait;
         const frame = () => new Promise(next => {
             requestAnimationFrame(next);
@@ -1924,12 +1955,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return box.width > 0 && box.height > 0 && media.checkVisibility(visible);
             });
         };
+        const near = color => !color || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
         while (!hasContent() && Date.now() < until) await frame();
+        while (background && !near(painted(innerHeight / 2)) && Date.now() < until) await frame();
         if (Date.now() < until) {
             await frame();
             await frame();
         }
-        return (() => { \(paintedScript) })();
+        return [painted(1), painted(innerHeight / 2)];
         """
 
     /// Whether the page's viewport, its last viewport meta, asks for `viewport-fit=cover`. The

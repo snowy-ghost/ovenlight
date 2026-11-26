@@ -101,7 +101,11 @@ private struct AppPage: View {
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
         // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
         let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError)
-        let underBar = AppChrome.underBar(band: band, opaqueCover: opaqueCover)
+        // The placeholder starts in the colors the page painted the last time it showed.
+        let launchColors = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: revealed, loadError: coordinator.loadError,
+                                                         gateFailed: gateFailure != nil)
+            ? StatusBarTint.launchColors(for: app, in: colorScheme) : nil
+        let underBar = launchColors?.band ?? AppChrome.underBar(band: band, opaqueCover: opaqueCover)
         ZStack {
             // Neither the side nor the band animates on its own: the screen over them fades.
             side
@@ -173,7 +177,9 @@ private struct AppPage: View {
                 } else {
                     // Up at once, so nothing under it shows as it changes.
                     LaunchPlaceholder(app: app, icon: icon)
-                        .coveringBand(bandBelowSafeArea)
+                        .environment(\.colorScheme, launchColors.map { $0.page.isLight ? .light : .dark } ?? colorScheme)
+                        .coveringBand(bandBelowSafeArea, page: launchColors?.page.color, band: launchColors?.band,
+                                      under: Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? []))
                         .transition(.asymmetric(insertion: .identity, removal: .opacity))
                         .zIndex(1)
                 }
@@ -468,9 +474,15 @@ struct WebViewContainer: UIViewRepresentable {
 
 private extension View {
     /// Opaque, in the system background, from the top of the screen: over the band `height`
-    /// below the top safe area, and the status bar's side and top.
-    func coveringBand(_ height: CGFloat) -> some View {
-        padding(.top, height).background(Color(.systemBackground))
+    /// below the top safe area, and the status bar's side and top. Or in `page`, out to the
+    /// safe area's edges `under`, and `band` above it and down the status bar's side.
+    @ViewBuilder
+    func coveringBand(_ height: CGFloat, page: Color? = nil, band: Color? = nil, under: Edge.Set = []) -> some View {
+        if let page, let band {
+            background(page, ignoresSafeAreaEdges: under).padding(.top, height).background(band)
+        } else {
+            padding(.top, height).background(Color(.systemBackground))
+        }
     }
 }
 
@@ -522,6 +534,12 @@ struct NodeActionOverlay: View {
     /// around it, and on the system background before.
     static func opaque(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
         loadError != nil || (nodeAction == nil && !pageShows)
+    }
+
+    /// Whether that opaque screen is the launch placeholder, the one that starts in the page's
+    /// own colors: not Can't Open, nor Can't Reach (`gateFailed`).
+    static func placeholder(nodeAction: Action?, pageShows: Bool, loadError: String?, gateFailed: Bool) -> Bool {
+        opaque(nodeAction: nodeAction, pageShows: pageShows, loadError: loadError) && loadError == nil && !gateFailed
     }
 
     /// What the cover over the page says, for VoiceOver as it appears: the node's screen, in

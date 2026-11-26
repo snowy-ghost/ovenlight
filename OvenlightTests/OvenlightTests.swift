@@ -2412,6 +2412,44 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: "Timed out"), "Can't Open before a page showed")
         XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: "Timed out"), "Can't Open over a page")
         XCTAssertEqual(AppChrome.underBar(band: .white, opaqueCover: true), Color(.systemBackground), "the status bar sits on Can't Open")
+        // Only the placeholder takes the colors a page painted last time.
+        XCTAssertTrue(NodeActionOverlay.placeholder(nodeAction: nil, pageShows: false, loadError: nil, gateFailed: false))
+        XCTAssertFalse(NodeActionOverlay.placeholder(nodeAction: nil, pageShows: false, loadError: nil, gateFailed: true), "Can't Reach")
+        XCTAssertFalse(NodeActionOverlay.placeholder(nodeAction: nil, pageShows: false, loadError: "Timed out", gateFailed: false), "Can't Open")
+        XCTAssertFalse(NodeActionOverlay.placeholder(nodeAction: .signIn, pageShows: false, loadError: nil, gateFailed: false), "the node's card")
+    }
+
+    /// A first open starts on the system background and shows the page once it has drawn. The
+    /// background it paints is remembered, its later reading kept, and a later open in the same
+    /// appearance starts in it and waits for the page to paint it again.
+    func testALaterOpenStartsInTheAppsOwnColors() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Late", startURL: URL(string: "https://late.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        // White as it loads, dark by its script a quarter second on.
+        let page = "<body style='margin:0;background:#fff'><p>Late</p><script>setTimeout(() => document.body.style.background = '#14213d', 250)</script></body>"
+        func hex(_ color: UIColor?) -> String? {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+            return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+        }
+        XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "a first open starts plain")
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown)
+            XCTAssertEqual(hex(coordinator.backgroundColor), "#ffffff", "the first open shows the page as it drew")
+            let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
+            XCTAssertTrue(kept, "the later reading is the one remembered")
+        }
+        XCTAssertNotNil(StatusBarTint.launchColors(for: app, in: .dark), "a later open starts in the page's colors")
+        XCTAssertNil(StatusBarTint.launchColors(for: app, in: .light), "in the appearance it was seen in")
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+            let shown = try await soon { coordinator.pageShows }
+            XCTAssertTrue(shown)
+            XCTAssertEqual(hex(coordinator.backgroundColor), "#14213d", "the later open waits for the page to paint it")
+        }
     }
 
     /// The tip waits for the page's fade to end (`AppPage.faded`), and never shows before the page.
