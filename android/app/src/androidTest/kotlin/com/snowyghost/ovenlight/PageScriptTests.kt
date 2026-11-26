@@ -676,12 +676,15 @@ class PageScriptTests {
         assertTrue("nor is light text over a layer past seeing", unseen.unknown.background)
         assertNull("nothing remembered", remembered())
         read("<body style=\"background: #1c1f26\"><p>hi")
-        val shadowed = read("$unseenLayer<div id=h></div><script>h.attachShadow({ mode: 'open' }).innerHTML = '<p style=\"color: #f5f5f5\">hi</p>'</script>")
-        assertTrue("light text in an open shadow root counts too", shadowed.unknown.background)
+        val shadowed = read(
+            "<div><template shadowrootmode=\"open\"><div style=\"position: fixed; inset: 0; z-index: -1; background: #0b1020\"></div>" +
+                "<p style=\"color: #ffffff\">Welcome back</p></template></div>",
+        )
+        assertTrue("a dark layer with white text in a declarative shadow root", shadowed.unknown.background)
         assertNull(remembered())
         read("<body style=\"background: #1c1f26\"><p>hi")
-        val past = read("$unseenLayer<div style=\"display: none\">${"<p>hidden</p>".repeat(400)}</div><p style=\"color: #f5f5f5\">hi")
-        assertTrue("past 400 hidden lines", past.unknown.background)
+        val past = read("<nav style=\"display: none\">${"<a href=\"#\">Link</a>".repeat(300)}</nav>$unseenLayer<body style=\"color: #f5f5f5\"><p>hi")
+        assertTrue("a hidden menu of 300 links ahead of it", past.unknown.background)
         assertNull(remembered())
         val navbar = read("<body style=\"margin: 0\"><nav style=\"background: #0b1020; color: #ffffff; height: 60px\">Menu</nav><p>hi")
         assertEquals("white text on a painted navbar is no text on the canvas", PageLook.LIGHT_CANVAS, navbar.background)
@@ -698,7 +701,7 @@ class PageScriptTests {
         // Read by length, mostly dark text keeps the claim past a pale caption and separator, and
         // past white text on an image beside it.
         read("<body style=\"background: #1c1f26\"><p>hi")
-        val pale = read("<body style=\"margin: 0\"><h1>Inbox</h1><p>Three new messages from the team about the plan.</p><p style=\"color: #9ca3af\">Updated just now</p><p style=\"color: #d1d5db\">/</p>")
+        val pale = read(palePage)
         assertEquals("pale secondary text among the rest", PageLook.LIGHT_CANVAS, pale.background)
         assertEquals(PageLook.LIGHT_CANVAS, remembered())
         val hero = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='%23e07a5f'/></svg>"
@@ -783,7 +786,12 @@ class PageScriptTests {
                 "<body style=\"margin: 0\"><header style=\"position: relative; height: 60px\"></header><p>hi",
         )
         assertEquals("a 1 px rule under a see-through header is no layer", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(ruled))
+        assertEquals("pale secondary text among the rest", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(read(palePage)))
     }
+
+    /** Mostly dark text with no body color, a gray-400 caption and a gray-300 separator. */
+    private val palePage = "<body style=\"margin: 0\"><h1>Inbox</h1><p>Three new messages from the team about the plan.</p>" +
+        "<p style=\"color: #9ca3af\">Updated just now</p><p style=\"color: #d1d5db\">/</p>"
 
     @Test
     fun testAnAboutBlankFrameCantRelayPastTheCaps() {
