@@ -584,8 +584,9 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end: the
          * first mostly opaque background color, or "not one color" for replaced content (a canvas,
          * video, image, SVG or frame), a background image, a gradient among them, or a positioned
-         * `::before` or `::after` that paints. A layer under half opaque is passed over, and one with `pointer-events: none` is past seeing.
-         * For the header, a linear gradient is its first stop when that is mostly opaque (only a
+         * `::before` or `::after` that paints and covers its element's box. A layer under half
+         * opaque is passed over, and one with `pointer-events: none` is past seeing. For the
+         * header, a linear gradient is its first stop when that is mostly opaque (only a
          * direction, an angle or a color space comes before it), and past
          * anything else that isn't one color the read goes on for the color declared behind it.
          * With none, past such a thing, on a page that declares no color scheme, the header is
@@ -622,11 +623,14 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const opaque = c => typeof c === "string" && (c[0] === "#" || !/^rgba\(/.test(c) || +/([\d.]+)\)$/.exec(c)?.[1] > 0.5);
   const fill = style => (c => opaque(c) ? c : null)(srgb(style.backgroundColor));
   // What one layer paints: a mostly opaque color, "unknown" for anything that isn't one color
-  // (replaced content, a background image, or a positioned ::before or ::after that paints), or null.
+  // (replaced content, a background image, or a positioned ::before or ::after that paints over
+  // the element's whole box, a size it doesn't give counting as whole), or null.
   const layer = e => {
+    const box = e.getBoundingClientRect();
     for (const p of ["::before", "::after"]) {
       const s = getComputedStyle(e, p);
-      if (/^(absolute|fixed)$/.test(s.position) && !/^(none|normal)$/.test(s.content) && (s.backgroundImage !== "none" || fill(s))) return "unknown";
+      const whole = !(parseFloat(s.width) < box.width - 1) && !(parseFloat(s.height) < box.height - 1);
+      if (/^(absolute|fixed)$/.test(s.position) && !/^(none|normal)$/.test(s.content) && (s.backgroundImage !== "none" || fill(s)) && whole) return "unknown";
     }
     const style = getComputedStyle(e);
     return /^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none" ? "unknown" : fill(style);
