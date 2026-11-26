@@ -3781,10 +3781,32 @@ class WebViewPoolTests {
     }
 
     /**
-     * A blank start page that, 300 ms after its load, starts a navigation [go] that [answer]
-     * ends with no page: the cover stays up while it is under way, then lifts onto the start page.
+     * A blank page whose navigation never says how it ended, here one its computer never answers,
+     * stays covered as a slow page would, then shows itself once its computer's time to answer is
+     * up: the cover never stays up for good.
      */
-    private fun assertShowsOnceItsNavigationEnds(go: String, answer: () -> WebResourceResponse) {
+    @Test
+    fun testAPageWhoseNavigationNeverEndsShowsItselfInTime() {
+        val answered = CountDownLatch(1)
+        try {
+            assertShowsOnceItsNavigationEnds(
+                "location.replace('/nowhere')", coveredFor = 5_000L,
+                within = AppLoadGate.reachTimeout.inWholeMilliseconds + REVEAL_BACKSTOP_MILLIS + 2_000L,
+            ) {
+                answered.await(30, TimeUnit.SECONDS)
+                WebResourceResponse("text/html", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+            }
+        } finally {
+            answered.countDown()
+        }
+    }
+
+    /**
+     * A blank start page that, 300 ms after its load, starts a navigation [go] that [answer]
+     * ends with no page: the cover stays up while it is under way, at least [coveredFor] from its
+     * start, then lifts onto the start page [within] that.
+     */
+    private fun assertShowsOnceItsNavigationEnds(go: String, coveredFor: Long = 0, within: Long = REVEAL_BACKSTOP_MILLIS * 4, answer: () -> WebResourceResponse) {
         val app = recipes()
         val inWindow = CountDownLatch(1)
         val asked = CountDownLatch(1)
@@ -3807,7 +3829,12 @@ class WebViewPoolTests {
         onMain { pool.onScreen = app.id }
         inWindow.countDown()
         assertTrue("the navigation never went", asked.await(10, TimeUnit.SECONDS))
-        waitFor("the start page shows", REVEAL_BACKSTOP_MILLIS * 4) { onMain { page.hasDrawn.value } }
+        val went = SystemClock.elapsedRealtime()
+        if (coveredFor > 0) {
+            Thread.sleep(coveredFor)
+            assertFalse("covered while it is under way", onMain { page.hasDrawn.value })
+        }
+        waitFor("the start page shows", within - (SystemClock.elapsedRealtime() - went)) { onMain { page.hasDrawn.value } }
         assertEquals("the start page", "Stub", evaluate(page.view, "document.title"))
     }
 

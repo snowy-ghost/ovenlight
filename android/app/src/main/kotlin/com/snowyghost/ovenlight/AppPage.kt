@@ -283,11 +283,19 @@ class AppPage(
     private var navigationFailed = false
 
     /**
-     * The page has asked for a page of its own in the main frame, as `location.replace` or a link
-     * does, and nothing has committed, failed or finished since. While it is, the page doesn't
-     * show ([showOnceDrawn]): what is on screen is on its way out.
+     * When the page last asked for a page of its own in the main frame, as `location.replace` or a
+     * link does, while nothing has committed, failed or finished since.
      */
-    private var navigating = false
+    private var navigatingSince: Long? = null
+
+    /**
+     * A navigation of the page's own is under way ([navigatingSince]), for at most the time its
+     * computer has to answer ([AppLoadGate.reachTimeout]). While it is, the page doesn't show
+     * ([showOnceDrawn]): what is on screen is on its way out. Past that, it is the page there
+     * again, whatever became of a navigation that never said how it ended.
+     */
+    private val navigating: Boolean
+        get() = navigatingSince?.let { SystemClock.elapsedRealtime() - it < AppLoadGate.reachTimeout.inWholeMilliseconds } == true
 
     /** An app-down page or a lost load's error page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
@@ -420,7 +428,7 @@ class AppPage(
         view.webChromeClient = edges.chrome
         // A navigation that turns out to be a download ends there, with no page.
         view.setDownloadListener { url, agent, disposition, type, length ->
-            navigating = false
+            navigatingSince = null
             downloads.onDownloadStart(url, agent, disposition, type, length)
         }
         bridge = PageBridge(view, app.startURL, capture, downloads, scope)
@@ -1476,7 +1484,8 @@ class AppPage(
      *
      * While a navigation of the page's own is under way ([navigating]) it doesn't show, its cap
      * and the backstop included: the next document's commit ends this wait and its load starts
-     * its own, and one that ends with no page leaves this one to go on for the document still there.
+     * its own, and one that ends with no page, or never says, leaves this one to go on for the
+     * document still there.
      */
     private fun showOnceDrawn(atLoad: String?) {
         val documents = documents
@@ -1634,13 +1643,13 @@ class AppPage(
             }
             // The computer answered.
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
-            if (request.isForMainFrame && !overridden) navigating = true
+            if (request.isForMainFrame && !overridden) navigatingSince = SystemClock.elapsedRealtime()
             return overridden
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
-            navigating = false
+            navigatingSince = null
             // Only the tapped page skips the cache ([load]): any other goes as ever, the tap still
             // pinned or not, Back and history.back() included, which shouldOverrideUrlLoading never sees.
             if (url?.let(::withoutFragment) != pinnedTap?.page) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -1667,7 +1676,7 @@ class AppPage(
 
         override fun onPageFinished(view: WebView, url: String?) {
             // Committed or dropped, as a 204 is, the navigation has ended.
-            navigating = false
+            navigatingSince = null
             edges.pageFinished(url)
             bridge.documentFinished()
             if (backFromFailedShare()) return
@@ -1753,7 +1762,7 @@ class AppPage(
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             navigationFailed = true
-            navigating = false
+            navigatingSince = null
             if (clearing != null) {
                 endClearing(false)
                 // As the copy opens, a load of the live page's own fails live as ever.
