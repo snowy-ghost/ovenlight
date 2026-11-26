@@ -3773,4 +3773,21 @@ class WebViewPoolTests {
         assertEquals("the later page's white", "#ffffff", onMain { page.look.value.background?.let(StatusBarTint::opaqueHex) })
         assertEquals("still the first page's", listOf("#111827"), remembered(app))
     }
+
+    /**
+     * Nothing is remembered for an app once it has gone, as it is removed or left, though its
+     * page was still watching its look: no reading writes its colors back after they're forgotten.
+     */
+    @Test
+    fun testNothingIsRememberedForAnAppAfterItGoes() {
+        val (app, _) = darkThenWhite()
+        assertEquals("as it shows", listOf("#111827"), remembered(app))
+        // As the registry removes it: its page goes, then what was remembered.
+        onMain {
+            pool.discard(app.id)
+            StatusBarTint(PreferencesStore(context)).forget(app)
+        }
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals(emptyList<String>(), remembered(app))
+    }
 }

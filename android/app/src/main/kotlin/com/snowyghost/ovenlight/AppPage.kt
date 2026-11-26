@@ -1531,6 +1531,8 @@ class AppPage(
     internal fun destroy() {
         failShare()
         destroyed = true
+        // A reading still to come writes no color back for an app that has gone (see [readLookAgain]).
+        drawing?.cancel()
         feedback.value = null
         edges.destroy()
         gateJob?.cancel()
