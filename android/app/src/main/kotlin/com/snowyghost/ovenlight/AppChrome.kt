@@ -644,7 +644,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     if (!e || e.nodeType !== 1) return { opacity: 1, paints: false };
     let d = drawn.get(e);
     if (!d) {
-      const s = getComputedStyle(e), up = under(e.parentElement);
+      const s = getComputedStyle(e), up = under(e.parentElement ?? e.getRootNode().host);
       d = { opacity: up.opacity * +s.opacity, paints: up.paints || s.backgroundImage !== "none" || fill(s) !== null };
       drawn.set(e, d);
     }
@@ -658,21 +658,26 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
       .filter(e => !(under(e).opacity < 0.5));
   };
   // The text that sits on the canvas itself, which says whether the canvas is what shows there:
-  // each color with the length of its text, trimmed, over the first 300 non-blank text nodes in
-  // document order that are visible, that nothing under them paints behind and that are at least
-  // half opaque as drawn, past script, style, noscript, template and svg and text that takes no room.
+  // each color with the length of its text, trimmed, over the first 300 non-blank text nodes,
+  // open shadow roots included, that are visible, that nothing under them paints behind and that
+  // are at least half opaque as drawn, past script, style, noscript, template and svg and text
+  // that takes no room.
   const onCanvas = () => {
-    const lengths = new Map(), walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
-    for (let n, count = 0; count < 300 && (n = walk.nextNode());) {
-      const length = n.data.trim().length;
-      if (length === 0) continue;
-      count += 1;
-      const e = n.parentElement;
-      if (!e || e.closest("script, style, noscript, template, svg") || e.getClientRects().length === 0) continue;
-      const s = getComputedStyle(e), d = under(e);
-      if (s.visibility !== "visible" || d.paints || d.opacity < 0.5) continue;
-      const c = srgb(s.webkitTextFillColor || s.color);
-      if (typeof c === "string" && c.length <= 128 && (lengths.has(c) || lengths.size < 32)) lengths.set(c, (lengths.get(c) ?? 0) + length);
+    const lengths = new Map(), roots = [document.documentElement];
+    let count = 0;
+    while (roots.length > 0 && count < 300) {
+      const walk = document.createTreeWalker(roots.shift(), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+      for (let n = walk.currentNode; n && count < 300; n = walk.nextNode()) {
+        if (n.nodeType !== 3) { if (n.shadowRoot) roots.push(n.shadowRoot); continue; }
+        const length = n.data.trim().length, e = n.parentElement;
+        if (length === 0) continue;
+        count += 1;
+        if (!e || e.closest("script, style, noscript, template, svg") || e.getClientRects().length === 0) continue;
+        const s = getComputedStyle(e), d = under(e);
+        if (s.visibility !== "visible" || d.paints || d.opacity < 0.5) continue;
+        const c = srgb(s.webkitTextFillColor || s.color);
+        if (typeof c === "string" && c.length <= 128 && (lengths.has(c) || lengths.size < 32)) lengths.set(c, (lengths.get(c) ?? 0) + length);
+      }
     }
     return [...lengths];
   };
