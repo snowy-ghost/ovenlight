@@ -16,7 +16,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.core.graphics.toColorInt
 import androidx.webkit.WebViewCompat
 import com.snowyghost.ovenlight.core.Core
 import java.time.Instant
@@ -145,17 +144,6 @@ class AppPage(
      * open starts in and waits for the page to paint before it shows ([showOnceDrawn]).
      */
     var remembered: String? = null
-        set(value) {
-            field = value
-            view.setBackgroundColor(canvas.toColorInt())
-        }
-
-    /**
-     * What the web view paints where its page paints nothing: the remembered background, so a
-     * later open shows no other color before the page has drawn, else white. Never the system's,
-     * which would hide an unstyled page's dark text.
-     */
-    val canvas: String get() = remembered ?: PageLook.LIGHT_CANVAS
 
     /**
      * Send feedback while it's open. It outlasts the lock, which takes the screen apart, and goes
@@ -1442,7 +1430,7 @@ class AppPage(
         drawing = scope.launch {
             var answer = atLoad
             awaitDrawn(
-                ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
+                ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered).also { answer = null } },
                 frame = {
                     suspendCancellableCoroutine { done ->
                         view.postVisualStateCallback(unloads.toLong(), object : WebView.VisualStateCallback() {
@@ -1476,7 +1464,7 @@ class AppPage(
     private suspend fun readLookAgain(unloads: Int): Boolean {
         val again = view.evaluate(PageLook.script)
         if (destroyed || this.unloads != unloads) return false
-        if (!PageLook.isBlank(again)) PageLook.read(again, canvas)?.let { look.value = it }
+        if (!PageLook.isBlank(again)) PageLook.read(again)?.let { look.value = it }
         return true
     }
 
@@ -1639,7 +1627,7 @@ class AppPage(
                     navigationFailed = true
                     return@evaluateJavascript appIsDown()
                 }
-                look.value = PageLook.decoded(it, canvas)
+                look.value = PageLook.decoded(it)
                 loaded.value = true
                 if (!drawn.value) showOnceDrawn(atLoad = it) else settleLater()
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
