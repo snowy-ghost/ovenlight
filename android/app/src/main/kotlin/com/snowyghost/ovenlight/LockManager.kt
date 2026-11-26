@@ -45,15 +45,15 @@ class PreferencesStore(context: Context) : KeyValueStore {
     // A commit writes the whole of what's in memory, so an empty one lands every apply before it.
     override fun flush() = preferences.edit(commit = true) {}
 
-    /** Drops the settings an earlier release saved that nothing reads now: each key under a [RETIRED] prefix. */
+    /** Drops the settings an earlier release saved that nothing reads now: each key under [RETIRED]. */
     fun dropRetired() {
-        val retired = preferences.all.keys.filter { key -> RETIRED.any(key::startsWith) }
+        val retired = preferences.all.keys.filter { it.startsWith(RETIRED) }
         if (retired.isNotEmpty()) preferences.edit { retired.forEach { remove(it) } }
     }
 
-    companion object {
+    private companion object {
         /** 1.0.0's header color remembered for each app's next launch, `statusBarTint.<app>.<light|dark>`. */
-        val RETIRED = listOf("statusBarTint.")
+        const val RETIRED = "statusBarTint."
     }
 }
 
