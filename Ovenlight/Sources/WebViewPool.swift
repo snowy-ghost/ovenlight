@@ -382,7 +382,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var colorWatchers: [NSKeyValueObservation] = []
     /// What the page paints at its top, read once it has drawn and again a second later
     /// (`paintedScript`, `readColors`): a page that puts its look up by script reports a white background to
-    /// WebKit under a dark screen. Nil until then, or where nothing is painted there.
+    /// WebKit under a dark screen. Nil until then, or where nothing is painted there. The system
+    /// background where what is there isn't one color and nothing under it is, on a page that
+    /// declares no color scheme, whose canvas would be white under a dark screen.
     @Published private(set) var paintedColor: UIColor?
     /// What the page paints in the middle of the screen, read with `paintedColor`.
     @Published private(set) var paintedBackground: UIColor?
@@ -1918,7 +1920,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func took(_ painted: Any?, asked: ColorScheme? = nil) {
         guard !stopped else { return }
         let colors = (painted as? [Any]) ?? []
-        let top = colors.first.flatMap(Self.color), middle = colors.dropFirst().first.flatMap(Self.color)
+        let top = colors.first.flatMap { $0 as? String == "plain" ? UIColor.systemBackground.resolvedColor(with: webView?.traitCollection ?? .current) : Self.color($0) }
+        let middle = colors.dropFirst().first.flatMap(Self.color)
         if top != paintedColor { paintedColor = top }
         if middle != paintedBackground { paintedBackground = middle }
         guard let asked, asked == Self.scheme(of: webView), colors.count == 2 else { return }
@@ -1977,7 +1980,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// positioned `::before` or `::after` that paints, whose reach can't be read); or null where
     /// nothing does, so the canvas shows. What lets taps through (`pointer-events: none`) isn't
     /// in the stack. A canvas turns any CSS color into sRGB. `painted` is the script's own.
-    static let paintedScript = paintingScript + "return [painted(1), painted(innerHeight / 2)];"
+    ///
+    /// The top, under the band, has no `"unknown"`: a linear gradient there counts as its first
+    /// color, if mostly opaque, and anything else that isn't one color is passed for the color
+    /// behind it. Where none is found after passing some, on a page that declares no color
+    /// scheme, it answers `"plain"`: the band takes the launch screen's color, not a canvas that
+    /// is white under a dark screen.
+    static let paintedScript = paintingScript + "return [painted(1, true), painted(innerHeight / 2)];"
 
     static let paintingScript = """
         const probe = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
@@ -1990,20 +1999,36 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return a >= 128 ? [r, g, b] : null;
         };
         const paints = style => style.backgroundImage !== "none" || opaque(style.backgroundColor);
-        const painted = y => {
+        // A linear gradient's first color: after its direction or color space, a color function.
+        const firstStop = image => {
+            const stop = /^linear-gradient\\((?:[^,()]*,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
+            return stop && opaque(stop[1]);
+        };
+        const declared = () => getComputedStyle(document.documentElement).colorScheme !== "normal" || document.querySelector("meta[name=color-scheme i]");
+        const painted = (y, band) => {
             const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
+            let passed = false;
             for (const element of stack) {
                 if (!element) continue;
                 for (const pseudo of ["::before", "::after"]) {
                     const style = getComputedStyle(element, pseudo);
-                    if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)) return "unknown";
+                    if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)) {
+                        if (!band) return "unknown";
+                        passed = true;
+                    }
                 }
                 const style = getComputedStyle(element);
-                if (element.closest("canvas, video, img, svg, iframe, embed, object") || style.backgroundImage !== "none") return "unknown";
+                const replaced = element.closest("canvas, video, img, svg, iframe, embed, object");
+                if (replaced || style.backgroundImage !== "none") {
+                    if (!band) return "unknown";
+                    const stop = !replaced && firstStop(style.backgroundImage);
+                    if (stop) return stop;
+                    passed = true;
+                }
                 const color = opaque(style.backgroundColor);
                 if (color) return color;
             }
-            return null;
+            return band && passed && !declared() ? "plain" : null;
         };
 
         """
@@ -2043,7 +2068,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             await frame();
             await frame();
         }
-        return [painted(1), painted(innerHeight / 2)];
+        return [painted(1, true), painted(innerHeight / 2)];
         """
 
     /// Whether the page's viewport, its last viewport meta, asks for `viewport-fit=cover`. The

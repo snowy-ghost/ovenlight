@@ -2649,6 +2649,58 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// With no theme color, the band takes the first color in what is stacked at the top center:
+    /// a linear gradient's first color, or the color behind a gradient that starts see-through or
+    /// behind a canvas. Where there is none, the canvas's color, or on a page that declares no
+    /// color scheme the launch screen's, which isn't remembered: a canvas there is white under a
+    /// dark screen. The next launch starts in the band the page showed.
+    func testTheBandOverATopThatIsNotOneColor() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Band", startURL: URL(string: "https://band.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        let canvas = """
+            <canvas width=390 height=844 style='display:block;width:100vw;height:100vh'></canvas>
+            <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script>
+            """
+        let tailwind = "linear-gradient(to bottom in oklab, oklch(0.208 0.042 265.755) 0%, rgb(0, 0, 0) 100%)"
+        // What the band shows, and what the next launch's band starts in: nil for nothing remembered.
+        let cases: [(String, String, [Int], [Int]?)] = [
+            ("an rgb gradient", "<body style='margin:0;min-height:100vh;background-image:linear-gradient(#0b1020,#1a2440)'><p>G</p></body>",
+             [0x0b, 0x10, 0x20], [0x0b, 0x10, 0x20]),
+            ("Tailwind 4's gradient", "<body style='margin:0;min-height:100vh;background-image:\(tailwind)'><p>T</p></body>",
+             [0x0f, 0x17, 0x2b], [0x0f, 0x17, 0x2b]),
+            ("a see-through first stop", """
+                <body style='margin:0;background:#102030'><div style='position:fixed;top:0;left:0;right:0;height:200px;
+                background-image:linear-gradient(rgba(255,0,0,0.2),red)'></div><p>S</p></body>
+                """, [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a canvas over a body color", "<body style='margin:0;background:#102030'>\(canvas)</body>", [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a canvas over nothing", "<body style='margin:0'>\(canvas)</body>", [0, 0, 0], nil),
+            ("a canvas over nothing, dark by CSS", "<style>:root { color-scheme: dark }</style><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
+            ("a canvas over nothing, dark by meta", "<meta name=color-scheme content=dark><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
+        ]
+        func rgb(_ color: UIColor?) -> [Int]? {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+            return [r, g, b].map { Int(($0 * 255).rounded()) }
+        }
+        func near(_ a: [Int]?, _ b: [Int]?) -> Bool {
+            guard let a, let b else { return a == nil && b == nil }
+            return zip(a, b).allSatisfy { abs($0 - $1) <= 2 }
+        }
+        func band() -> [Int]? { StatusBarTint.color(for: app, in: .dark).flatMap { rgb(UIColor($0)) } }
+        for (kind, page, shows, kept) in cases {
+            StatusBarTint.remember(header: .red, background: .red, for: app, in: .dark)
+            try await inWindow(app, style: .dark) { webView, coordinator in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown, "\(kind) never showed")
+                let remembered = try await soon(within: 2) { near(band(), kept) }
+                XCTAssertTrue(near(rgb(coordinator.headerColor), shows), "\(kind): the band shows \(rgb(coordinator.headerColor) ?? [])")
+                XCTAssertTrue(remembered, "\(kind): the next launch's band starts in \(band() ?? [])")
+            }
+        }
+    }
+
     private static func hex(_ color: UIColor?) -> String? {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
