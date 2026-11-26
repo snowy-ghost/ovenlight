@@ -467,6 +467,8 @@ class AppChromeTests {
         assertTrue("its own dark", PageLook.readyToShow(answer(painted = true, background = "rgb(20, 26, 42)"), dark, lightCanvas = dark))
         assertTrue("content on the canvas, painted in what is remembered", PageLook.readyToShow(answer(painted = true, background = null), dark, lightCanvas = dark))
         assertTrue("a first open waits for content alone", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), remembered = null))
+        val waited = """{"cover":false,"painted":false,"background":"rgb(255, 255, 255)","waited":true}"""
+        assertTrue("half a second past its load, by its own clock, as it is", PageLook.readyToShow(waited, dark, lightCanvas = dark))
         val white = themeColor(tint.background(recipes, dark = true))!!
         var opening by mutableStateOf<Color?>(white)
         val seen = mutableListOf<Triple<CoverColors, Color, Color>>()

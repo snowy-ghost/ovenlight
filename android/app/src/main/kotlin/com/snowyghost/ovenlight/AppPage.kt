@@ -42,10 +42,18 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * How long past its load a page may take to be ready and drawn ([awaitDrawn]) before it shows as
- * it is. WebView also keeps a frame's callback while the view is off screen.
+ * How long past its load a page may take to be ready ([PageLook.readyToShow]) before it shows as
+ * it is, counted by the page's own clock in its own process ([PageLook.script]), so a busy one is
+ * still drawn before it shows: a timer in the app would run out while the page's process is too
+ * busy to answer, and show a page it has not drawn.
  */
 internal const val REVEAL_CAP_MILLIS = 500L
+
+/**
+ * How long [awaitDrawn] waits in all before the page shows as it is: only for a page's process
+ * that never answers, or a frame's callback WebView keeps while the view is off screen.
+ */
+internal const val REVEAL_BACKSTOP_MILLIS = 2_000L
 
 /**
  * How long after a page shows, or loads again, its look is watched, read about every frame
@@ -58,12 +66,12 @@ private const val LOOK_WATCH_MILLIS = 16L
 /**
  * Returns once a page that has just loaded is [ready] (asked again until it is), and then a frame
  * holding it is drawn: [frame] has returned, which WebView does once a frame holding the DOM as it
- * was is ready to draw (postVisualStateCallback). Past [REVEAL_CAP_MILLIS] it returns anyway.
+ * was is ready to draw (postVisualStateCallback). Past [REVEAL_BACKSTOP_MILLIS] it returns anyway.
  * Loading alone says nothing of paint: a page can finish before its first frame, or build its
  * screen by script after, on a document that is still blank and white.
  */
 internal suspend fun awaitDrawn(ready: suspend () -> Boolean, frame: suspend () -> Unit) {
-    withTimeoutOrNull(REVEAL_CAP_MILLIS) {
+    withTimeoutOrNull(REVEAL_BACKSTOP_MILLIS) {
         while (!ready()) delay(READY_POLL_MILLIS)
         frame()
     }

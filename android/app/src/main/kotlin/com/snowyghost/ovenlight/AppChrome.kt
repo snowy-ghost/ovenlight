@@ -613,7 +613,8 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
     header: color(srgb(header) ?? top), background: color(background), darkCanvas: dark === true, down: down === true,
-    blank: location.href === "about:blank", painted: performance.getEntriesByName("first-contentful-paint").length > 0 };
+    blank: location.href === "about:blank", painted: performance.getEntriesByName("first-contentful-paint").length > 0,
+    waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
 })()"""
 
         /**
@@ -625,9 +626,11 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
         /**
          * Whether the page the script read can show: it has content on screen, and its background
          * is the [remembered] one within a few levels a channel, when the app has one, so a page
-         * that turns dark by script shows already dark.
+         * that turns dark by script shows already dark. Past [REVEAL_CAP_MILLIS] from its load, by
+         * its own clock, it shows as it is.
          */
         fun readyToShow(result: String?, remembered: String?, lightCanvas: String = LIGHT_CANVAS): Boolean {
+            if (flag(result, "waited")) return true
             if (!hasPainted(result)) return false
             val want = remembered?.let(StatusBarTint::opaqueHex) ?: return true
             val painted = read(result, lightCanvas)?.background?.let(StatusBarTint::opaqueHex) ?: return false
