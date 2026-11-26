@@ -2701,6 +2701,10 @@ final class LaunchCoverTests: XCTestCase {
             ("a canvas over nothing, dark by CSS", "<style>:root { color-scheme: dark }</style><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
             ("a canvas over nothing, dark by meta", "<meta name=color-scheme content=dark><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
             ("an image over a white page", "<body style='margin:0'>\(image)<p>I</p></body>", [0, 0, 0], [0, 0, 0]),
+            ("a rule under a see-through header", """
+                <style>header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ccc }</style>
+                <body style='margin:0'><header style='position:relative;height:60px'>H</header></body>
+                """, [255, 255, 255], [255, 255, 255]),
         ]
         func rgb(_ color: UIColor?) -> [Int]? {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0

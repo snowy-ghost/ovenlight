@@ -1976,7 +1976,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// first, then the root and the body, whose backgrounds reach the canvas wherever their boxes
     /// end, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what isn't one
     /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed, or a
-    /// positioned `::before` or `::after` that paints, whose reach can't be read); or null where
+    /// positioned `::before` or `::after` that paints its element's whole box); or null where
     /// nothing does, so the canvas shows. What lets taps through (`pointer-events: none`) isn't
     /// in the stack, and what is mostly see-through (`opacity`) is passed over. A canvas turns
     /// any CSS color into sRGB. `painted` is the script's own.
@@ -2011,9 +2011,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             for (const element of stack) {
                 // Mostly see-through, as `opaque` passes a color.
                 if (!element || parseFloat(getComputedStyle(element).opacity) < 0.5) continue;
+                // A layer over its whole box, not a rule or a badge.
+                const box = element.getBoundingClientRect();
                 for (const pseudo of ["::before", "::after"]) {
                     const style = getComputedStyle(element, pseudo);
-                    if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)) {
+                    if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)
+                        && parseFloat(style.width) >= box.width - 1 && parseFloat(style.height) >= box.height - 1) {
                         if (!band) return "unknown";
                         passed = true;
                     }
