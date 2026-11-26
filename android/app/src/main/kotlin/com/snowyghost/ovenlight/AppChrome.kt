@@ -716,6 +716,13 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
 })()"""
 
         /**
+         * [script] without the text check, for the wait for a page to show ([readyToShow]), which
+         * reads it every 50 ms and asks only whether the background is the remembered one, so a
+         * long page's text walk never runs in it. What is remembered comes from [script].
+         */
+        val revealScript: String = script.replace("const claimed = ", "const claimed = false && ").also { check(it != script) }
+
+        /**
          * Whether the page the script read has content on screen: its first contentful paint,
          * which text, an image, a canvas, a video or an SVG makes, and a blank document doesn't,
          * or a form control, frame or embed that takes up room, which the first paint can miss,

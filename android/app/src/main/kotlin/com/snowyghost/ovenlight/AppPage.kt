@@ -1497,7 +1497,7 @@ class AppPage(
             do {
                 awaitAttached()
                 awaitDrawn(
-                    ready = { !navigating && PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
+                    ready = { !navigating && PageLook.readyToShow(answer ?: view.evaluate(PageLook.revealScript), remembered, canvas).also { answer = null } },
                     frame = {
                         suspendCancellableCoroutine { done ->
                             view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
