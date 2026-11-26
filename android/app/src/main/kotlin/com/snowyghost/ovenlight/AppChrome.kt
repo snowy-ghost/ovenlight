@@ -749,11 +749,11 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * that turns dark by script shows already dark. Past [REVEAL_CAP_MILLIS] from its load, by
          * its own clock, it shows as it is.
          */
-        fun readyToShow(result: String?, remembered: String?, lightCanvas: String = LIGHT_CANVAS): Boolean {
+        fun readyToShow(result: String?, remembered: String?): Boolean {
             if (flag(result, "waited")) return true
             if (!hasPainted(result)) return false
             val want = remembered?.let(StatusBarTint::opaqueHex) ?: return true
-            val look = read(result, lightCanvas) ?: return false
+            val look = read(result) ?: return false
             if (look.unknown.background) return true
             val painted = look.background?.let(StatusBarTint::opaqueHex) ?: return false
             return (0..2).all { channel ->
@@ -787,7 +787,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
 
         /**
          * The canvas under a page that paints nothing: Chromium's under a dark color scheme, else
-         * the web view's own background ([AppPage.canvas]), white unless the app's is remembered.
+         * the web view's own background, which is always white ([AppPage.remembered]).
          */
         const val DARK_CANVAS = "#121212"
         const val LIGHT_CANVAS = "#ffffff"
@@ -795,9 +795,9 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
         /**
          * The script's answer, a JSON object; anything else is a page that didn't ask to cover the
          * screen. A page that paints nothing at its top, and has no theme color, has its canvas
-         * there: [lightCanvas] unless its color scheme is dark.
+         * there: white unless its color scheme is dark.
          */
-        fun decoded(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook = read(result, lightCanvas) ?: PageLook(cover = false)
+        fun decoded(result: String?): PageLook = read(result) ?: PageLook(cover = false)
 
         /**
          * The script's answer, or null for anything but a JSON object, such as a view that went
@@ -806,10 +806,10 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * length, has a contrast under 3 with it, the claim is false, and that answer "not one
          * color" ([Unknown]). With no such text, the claim stands.
          */
-        fun read(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook? {
+        fun read(result: String?): PageLook? {
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else lightCanvas
+            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else LIGHT_CANVAS
             fun bool(name: String) = (fields[name] as? JsonPrimitive)?.booleanOrNull == true
             // Where the page claimed the canvas, text on it that mostly wouldn't read there says
             // something the walk can't see paints behind it: a claim that fails is not one color,
@@ -1432,7 +1432,7 @@ fun AppChromeHost(
     // remembered ([AppPage.showOnceDrawn]).
     LaunchedEffect(page, dark) {
         if (!page.hasLoadedOnce.value) return@LaunchedEffect
-        page.look.value = PageLook.decoded(page.view.evaluate(PageLook.script), page.canvas)
+        page.look.value = PageLook.decoded(page.view.evaluate(PageLook.script))
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }

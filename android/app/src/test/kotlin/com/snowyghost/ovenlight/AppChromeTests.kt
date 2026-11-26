@@ -462,23 +462,26 @@ class AppChromeTests {
         // It waits for the page to paint that background, so one dark by script shows already dark.
         val dark = "#111827"
         fun answer(painted: Boolean, background: String?) = """{"cover":false,"painted":$painted,"background":${background?.let { "\"$it\"" }}}"""
-        assertFalse("a blank document", PageLook.readyToShow(answer(painted = false, background = null), dark, lightCanvas = dark))
-        assertFalse("content, still white", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), dark, lightCanvas = dark))
-        assertTrue("its own dark", PageLook.readyToShow(answer(painted = true, background = "rgb(20, 26, 42)"), dark, lightCanvas = dark))
+        assertFalse("a blank document", PageLook.readyToShow(answer(painted = false, background = null), dark))
+        assertFalse("content, still white", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), dark))
+        assertTrue("its own dark", PageLook.readyToShow(answer(painted = true, background = "rgb(20, 26, 42)"), dark))
         // Content with nothing painted behind it, as a page dark only by its script after load is:
-        // the canvas shows. Where the scheme the page uses is light (none declared, `light`, or
-        // `light dark` on a light phone) WebView draws the web view's own color there, the
-        // remembered one, so it matches (testALaterOpenOfAPageThatPaintsNothingYetShowsOnItsRememberedColor).
-        // Where it uses dark (`dark`, or `light dark` on a dark phone) it draws its own #121212,
-        // which the script reports as darkCanvas, and that doesn't.
-        assertTrue("content on the canvas, painted in what is remembered", PageLook.readyToShow(answer(painted = true, background = null), dark, lightCanvas = dark))
+        // the canvas shows, and it is the page's own. Where the scheme the page uses is light (none
+        // declared, `light`, or `light dark` on a light phone) WebView draws the web view's white,
+        // which Ovenlight never changes, so it waits for the script, up to the cap
+        // (testALaterOpenOfAPageThatPaintsNothingYetWaitsForItsRememberedColor). Where it uses dark
+        // (`dark`, or `light dark` on a dark phone) it draws its own #121212, which the script
+        // reports as darkCanvas, and matches only a remembered #121212.
+        assertFalse("content on the white canvas waits for the remembered dark", PageLook.readyToShow(answer(painted = true, background = null), dark))
         val lightDarkOnALightPhone = """{"cover":false,"painted":true,"background":null,"darkCanvas":false}"""
-        assertTrue("a `light dark` page on a light phone, dark by script, on the remembered dark", PageLook.readyToShow(lightDarkOnALightPhone, dark, lightCanvas = dark))
+        assertFalse("a `light dark` page on a light phone, dark by script, waits for its script", PageLook.readyToShow(lightDarkOnALightPhone, dark))
+        assertTrue("and shows at once where white is remembered", PageLook.readyToShow(lightDarkOnALightPhone, "#ffffff"))
         val onDarkScheme = """{"cover":false,"painted":true,"background":null,"darkCanvas":true}"""
-        assertFalse("content on a dark color scheme's canvas", PageLook.readyToShow(onDarkScheme, dark, lightCanvas = dark))
+        assertFalse("content on a dark color scheme's canvas", PageLook.readyToShow(onDarkScheme, dark))
+        assertTrue("which is #121212", PageLook.readyToShow(onDarkScheme, PageLook.DARK_CANVAS))
         assertTrue("a first open waits for content alone", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), remembered = null))
         val waited = """{"cover":false,"painted":false,"background":"rgb(255, 255, 255)","waited":true}"""
-        assertTrue("half a second past its load, by its own clock, as it is", PageLook.readyToShow(waited, dark, lightCanvas = dark))
+        assertTrue("half a second past its load, by its own clock, as it is", PageLook.readyToShow(waited, dark))
         val white = themeColor(tint.background(recipes, dark = true))!!
         var opening by mutableStateOf<Color?>(white)
         var header by mutableStateOf(tint.color(recipes, dark = true))

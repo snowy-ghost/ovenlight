@@ -254,9 +254,6 @@ class ChromeRulesTests {
         assertEquals(PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
         assertEquals(PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":true}"""))
         assertEquals(PageLook(cover = false, header = "#121212", background = "rgb(1, 2, 3)"), PageLook.decoded("""{"cover":false,"background":"rgb(1, 2, 3)","darkCanvas":true}"""))
-        // A web view painted in the app's remembered background has that canvas, unless the scheme is dark.
-        assertEquals(PageLook(cover = false, header = "#1c1f26", background = "#1c1f26"), PageLook.decoded("""{"cover":false}""", lightCanvas = "#1c1f26"))
-        assertEquals(PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded("""{"cover":false,"darkCanvas":true}""", lightCanvas = "#1c1f26"))
         // No answer, or not the script's, is a page that didn't ask to cover the screen.
         for (result in listOf("null", "42", "\"rgb(1, 2, 3)\"", null)) assertEquals(PageLook(cover = false), PageLook.decoded(result))
         // Android only: a plain-text 502 shown as the page is an app that isn't running.
@@ -267,15 +264,14 @@ class ChromeRulesTests {
     /** "Connecting…" reads on any color an app opens in, a mid-tone either side of the split between light and dark too. */
     /**
      * A claimed canvas is checked against the text on it, with the canvas the answer fills in: the
-     * web view's, white or the remembered one, or Chromium's dark one. Text under a contrast of 3
-     * with it makes the claim "not one color", and at the top plain unless a color scheme is
-     * declared, when the band is the canvas. A color under half opaque says nothing.
+     * web view's white, or Chromium's dark one. Text under a contrast of 3 with it makes the claim
+     * "not one color", and at the top plain unless a color scheme is declared, when the band is
+     * the canvas. A color under half opaque says nothing.
      */
     @Test
     fun testACanvasClaimHoldsOnlyWhereItsTextReads() {
         val light = """{"cover":false,"canvasText":[["rgb(245, 245, 245)",2]]}"""
         assertEquals("light text on white", PageLook(cover = false, unknown = PageLook.Unknown(header = true, background = true)), PageLook.decoded(light))
-        assertEquals("on the remembered dark canvas", PageLook(cover = false, header = "#1c1f26", background = "#1c1f26"), PageLook.decoded(light, lightCanvas = "#1c1f26"))
         assertEquals("on Chromium's dark canvas", PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded(light.replace("{", """{"darkCanvas":true,""")))
         assertEquals(
             "with a color scheme declared, the band is the canvas",

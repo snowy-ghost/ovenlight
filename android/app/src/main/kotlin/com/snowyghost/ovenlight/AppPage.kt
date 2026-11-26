@@ -18,7 +18,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.core.graphics.toColorInt
 import androidx.webkit.WebViewCompat
 import com.snowyghost.ovenlight.core.Core
 import java.time.Instant
@@ -156,20 +155,11 @@ class AppPage(
 
     /**
      * The background the app's page last showed in this appearance, as `#rrggbb`, which a later
-     * open starts in and waits for the page to paint before it shows ([showOnceDrawn]).
+     * open starts in and waits for the page to paint before it shows ([showOnceDrawn]). The web
+     * view's own color stays its white whatever is remembered: WebView draws it wherever a page
+     * whose scheme is light paints nothing, so it is part of how the page looks.
      */
     var remembered: String? = null
-        set(value) {
-            field = value
-            view.setBackgroundColor(canvas.toColorInt())
-        }
-
-    /**
-     * What the web view paints where its page paints nothing: the remembered background, so a
-     * later open shows no other color before the page has drawn, else white. Never the system's,
-     * which would hide an unstyled page's dark text.
-     */
-    val canvas: String get() = remembered ?: PageLook.LIGHT_CANVAS
 
     /**
      * Send feedback while it's open. It outlasts the lock, which takes the screen apart, and goes
@@ -1497,7 +1487,7 @@ class AppPage(
             do {
                 awaitAttached()
                 awaitDrawn(
-                    ready = { !navigating && PageLook.readyToShow(answer ?: view.evaluate(PageLook.revealScript), remembered, canvas).also { answer = null } },
+                    ready = { !navigating && PageLook.readyToShow(answer ?: view.evaluate(PageLook.revealScript), remembered).also { answer = null } },
                     frame = {
                         suspendCancellableCoroutine { done ->
                             view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
@@ -1555,7 +1545,7 @@ class AppPage(
         val again = view.evaluate(PageLook.script)
         if (destroyed || this.documents != documents) return false
         if (PageLook.isBlank(again)) return true
-        val read = PageLook.read(again, canvas) ?: return true
+        val read = PageLook.read(again) ?: return true
         look.value = read
         if (remember && isNight() == dark && !navigating) tint.remember(read, app, dark)
         return true
@@ -1734,7 +1724,7 @@ class AppPage(
                     navigationFailed = true
                     return@evaluateJavascript appIsDown()
                 }
-                look.value = PageLook.decoded(it, canvas)
+                look.value = PageLook.decoded(it)
                 loaded.value = true
                 if (!drawn.value) showOnceDrawn(atLoad = it) else settleLater()
                 // Only a page that counts starts the tries over: an app-down one keeps its count.

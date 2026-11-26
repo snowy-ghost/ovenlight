@@ -38,7 +38,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.graphics.toColorInt
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
@@ -3934,51 +3933,91 @@ class WebViewPoolTests {
         }
     }
 
+    /** A box on screen that shows one page at a time ([show]), as each open of an app has a page of its own. */
+    private fun pageBox(): FrameLayout {
+        lateinit var box: FrameLayout
+        composeRule.setContent { AndroidView({ FrameLayout(it).also { frame -> box = frame } }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        return box
+    }
+
+    /** As AppHostView shows a page: in the activity, and on screen, which a page out of it never draws. */
+    private fun FrameLayout.show(page: AppPage) = onMain {
+        removeAllViews()
+        (page.view.parent as? ViewGroup)?.removeView(page.view)
+        page.attach(context)
+        addView(page.view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pool.onScreen = null
+        pool.onScreen = page.app.id
+    }
+
+    /** The color on screen at ([x], [y]) of [view], as fractions of its width and height. */
+    private fun drawnAt(view: View, x: Float, y: Float): String {
+        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val at = IntArray(2)
+        val (width, height) = onMain { view.getLocationOnScreen(at); view.width to view.height }
+        assertTrue("the view has a size", width > 0 && height > 0)
+        return "#%06x".format(shot.getPixel(at[0] + (width * x).toInt(), at[1] + (height * y).toInt()) and 0xffffff)
+    }
+
     /**
      * A later open of a page with content from the start, no background and no color scheme,
-     * dark only by its script after load, shows on the remembered color, never white: where the
-     * page paints nothing the web view shows its own color, which is the remembered one. So does
-     * one that declares `light dark` on a light phone, since the scheme it uses there is light.
+     * dark only by its script after load, waits for the script to paint the remembered color and
+     * shows on it, or shows on its own white at the cap. So does one that declares `light dark` on
+     * a light phone, since the scheme it uses there is light: the web view is never painted in
+     * the remembered color to stand in for the page.
      */
     @Test
-    fun testALaterOpenOfAPageThatPaintsNothingYetShowsOnItsRememberedColor() {
+    fun testALaterOpenOfAPageThatPaintsNothingYetWaitsForItsRememberedColor() {
         val app = recipes()
         val dark = "#14213d"
-        fun html(head: String) = "<!doctype html>$head<title>Late</title><body style='margin: 0'><p>Late</p><script>setTimeout(() => document.body.style.background = '$dark', 3000)</script>"
-        val pages = mapOf("/" to "", "/both" to "<meta name=color-scheme content='light dark'>")
-        val page = open(app, then = { remembered = dark }) { request ->
-            pages[request.url.path]?.let { WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html(it).byteInputStream()) }
-        }
-        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
-        waitFor("the page shows") { onMain { page.hasDrawn.value } }
-        assertFalse("a light phone", evaluate(page.view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
-        for (path in pages.keys) {
-            if (path != "/") {
-                onMain { page.view.loadUrl("${app.startURL}${path.removePrefix("/")}") }
-                waitFor("$path loads") { evaluate(page.view, "location.pathname + ' ' + document.readyState") == "$path complete" }
+        fun html(head: String, after: Int) = "<!doctype html>$head<title>Late</title><body style='margin: 0'><p>Late</p>" +
+            "<script>addEventListener('load', () => setTimeout(() => document.body.style.background = '$dark', $after))</script>"
+        val pages = listOf(
+            "no scheme" to html("", 200),
+            "light dark" to html("<meta name=color-scheme content='light dark'>", 200),
+            "no scheme, dark past the cap" to html("", 3000),
+        )
+        val box = pageBox()
+        for ((name, body) in pages) {
+            onMain { box.removeAllViews(); pool.discard(app.id) }
+            val page = open(app, then = { remembered = dark }) { request ->
+                if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream()) else null
             }
-            val unpainted = "getComputedStyle(document.body).backgroundColor"
-            assertEquals("$path shown before its script paints it", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
-            val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            assertEquals("$path still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
-            assertEquals("$path on the remembered color", dark, "#%06x".format(shot.getPixel(shot.width / 2, shot.height * 3 / 4) and 0xffffff))
+            box.show(page)
+            waitFor("$name shows") { onMain { page.hasDrawn.value } }
+            val painted = "getComputedStyle(document.body).backgroundColor"
+            if (name == "no scheme") assertFalse("a light phone", evaluate(page.view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+            if (name.endsWith("past the cap")) {
+                assertEquals("$name shown before its script paints it", "rgba(0, 0, 0, 0)", evaluate(page.view, painted))
+                assertEquals("$name on its own white", "#ffffff", drawnAt(page.view, 0.5f, 0.75f))
+                assertEquals("$name still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, painted))
+            } else {
+                assertEquals("$name waited for its script", "rgb(20, 33, 61)", evaluate(page.view, painted))
+                // The frame the reveal waited for is on its way to the screen.
+                var seen = ""
+                try {
+                    waitFor("$name on the remembered color", millis = 3_000) { drawnAt(page.view, 0.5f, 0.75f).also { seen = it } == dark }
+                } catch (e: AssertionError) {
+                    throw AssertionError("${e.message}: $seen")
+                }
+            }
         }
     }
 
     /**
      * Where a page paints nothing, the look reads the canvas as WebView draws it: the web view's
-     * own color, as a page's view has its remembered one ([AppPage.remembered]), where the page's
-     * scheme is light, and Chromium's dark one where it is dark, a meta's keywords matched in any
-     * case. Here on a light phone, each page in a view of its own: a later load in the same view
+     * own white, which Ovenlight never changes ([AppPage.remembered]), where the page's scheme is
+     * light, and Chromium's dark one where it is dark, a meta's keywords matched in any case. Here on a light phone, each page in a view of its own: a later load in the same view
      * can keep the last document's canvas on screen.
      */
     @Test
     fun testAnUnpaintedMiddleReadsAsTheCanvasWebViewDraws() {
-        val remembered = "#14213d"
+        val white = PageLook.LIGHT_CANVAS
         val pages = listOf(
-            "" to remembered,
-            "<meta name=color-scheme content='light dark'>" to remembered,
-            "<meta name=color-scheme content=light>" to remembered,
+            "" to white,
+            "<meta name=color-scheme content='light dark'>" to white,
+            "<meta name=color-scheme content=light>" to white,
             "<meta name=color-scheme content=dark>" to PageLook.DARK_CANVAS,
             "<meta name=color-scheme content='Dark'>" to PageLook.DARK_CANVAS,
             "<style>:root { color-scheme: dark }</style>" to PageLook.DARK_CANVAS,
@@ -3991,10 +4030,9 @@ class WebViewPoolTests {
                 box.removeAllViews()
                 WebView(box.context).also {
                     WebViewSetup.configure(it)
-                    it.setBackgroundColor(remembered.toColorInt())
                     box.addView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
                     // Text that reads on either canvas, so the reading of the canvas stands.
-                    it.loadDataWithBaseURL("https://canvas.example.invalid/", "<!doctype html>$head<title>Bare</title><body style='margin: 0; color: #e8e8e8'><p>Bare", "text/html", "utf-8", null)
+                    it.loadDataWithBaseURL("https://canvas.example.invalid/", "<!doctype html>$head<title>Bare</title><body style='margin: 0; color: #808080'><p>Bare", "text/html", "utf-8", null)
                 }
             }
             try {
@@ -4013,11 +4051,56 @@ class WebViewPoolTests {
                 } catch (e: AssertionError) {
                     throw AssertionError("${e.message}: $seen")
                 }
-                assertEquals("${head.ifEmpty { "no scheme" }} read as what's drawn", drawn, PageLook.read(evaluate(view, PageLook.script), remembered)?.background)
+                assertEquals("${head.ifEmpty { "no scheme" }} read as what's drawn", drawn, PageLook.read(evaluate(view, PageLook.script))?.background)
             } finally {
                 onMain { box.removeAllViews(); view.destroy() }
             }
         }
+    }
+
+    /**
+     * A later open never changes the color a page's unpainted area is drawn in: a bare page whose
+     * middle is a dark panel over half the screen, with dark text on the canvas above and below
+     * it, remembers the panel's color, and on its next open the page around the panel is still
+     * the white it first showed on. So is a second document in the same view, plain text.
+     */
+    @Test
+    fun testALaterOpenNeverChangesTheColorAPagesUnpaintedAreaIsDrawnIn() {
+        val app = recipes()
+        val panel = "#1f2937"
+        val html = "<!doctype html><title>Bare</title><body style='margin: 0'><p style='margin: 0'>Above</p>" +
+            "<div style='position: fixed; left: 0; right: 0; top: 20vh; height: 60vh; background: $panel'></div>" +
+            "<p style='position: fixed; bottom: 0; margin: 0'>Below</p>"
+        val answer: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream()) else null
+        }
+        val box = pageBox()
+        val first = open(app, answers = answer)
+        box.show(first)
+        waitFor("the first open shows") { onMain { first.hasDrawn.value } }
+        assertFalse("a light phone", evaluate(first.view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        val stored = StatusBarTint(PreferencesStore(context)).background(app, dark = false)
+        assertEquals("the panel's color remembered", panel, stored)
+        // Clear of the text, under the panel, and the panel itself, which shows the page is on screen.
+        assertEquals("the first open on white", "#ffffff", drawnAt(first.view, 0.95f, 0.9f))
+        assertEquals("the panel", panel, drawnAt(first.view, 0.5f, 0.5f))
+        onMain { box.removeAllViews(); pool.discard(app.id) }
+        val later = open(app, then = { remembered = stored }) { request ->
+            when (request.url.path) {
+                "/" -> answer(request)
+                "/export" -> WebResourceResponse("text/plain", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "Exported".byteInputStream())
+                else -> null
+            }
+        }
+        box.show(later)
+        waitFor("the later open shows") { onMain { later.hasDrawn.value } }
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals("the later open's unpainted area", "#ffffff", drawnAt(later.view, 0.95f, 0.9f))
+        evaluate(later.view, "location.href = '/export'")
+        waitFor("the second document loads") { evaluate(later.view, "document.contentType + ' ' + document.readyState") == "text/plain complete" }
+        Thread.sleep(500)
+        assertEquals("the second document's unpainted area", "#ffffff", drawnAt(later.view, 0.95f, 0.9f))
     }
 
     /**
