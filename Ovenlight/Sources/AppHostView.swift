@@ -187,7 +187,7 @@ private struct AppPage: View {
                 app: app,
                 icon: icon,
                 webView: webView,
-                cover: cover,
+                isLoaded: cover.faded,
                 isCovered: coordinator.loadError != nil || nodeAction != nil,
                 header: underBar,
                 actions: AppChromeActions(
