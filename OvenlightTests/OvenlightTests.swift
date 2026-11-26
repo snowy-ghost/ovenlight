@@ -2647,6 +2647,7 @@ final class LaunchCoverTests: XCTestCase {
         let before = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body><p style='color:#fff'>Before</p></body>"
         let tall = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>"
         let through = "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-1;background:#0b1020;pointer-events:none'></div><p style='color:#fff'>Through</p></body>"
+        let menu = "<nav style='display:none'>" + String(repeating: "<a href='#'>Link</a>", count: 300) + "</nav>"
         let shadow = """
             <body style='margin:0'><app-shell><template shadowrootmode=open>
             <div style='position:fixed;inset:0;z-index:-1;background:#0b1020'></div><p style='color:#fff'>Shadow</p></template></app-shell></body>
@@ -2654,7 +2655,8 @@ final class LaunchCoverTests: XCTestCase {
         for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas),
                              ("a gradient layer", layer("linear-gradient(#0b1020,#1a2440)")), ("a canvas under an overlay", overlay),
                              ("a positioned ::before", before), ("a ::before layer on a tall page", tall),
-                             ("a layer that lets taps through", through), ("a layer in a shadow root", shadow)] {
+                             ("a layer that lets taps through", through), ("a layer in a shadow root", shadow),
+                             ("a hidden menu before a layer that lets taps through", through.replacingOccurrences(of: "<body style='margin:0'>", with: "<body style='margin:0'>" + menu))] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, coordinator in
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)

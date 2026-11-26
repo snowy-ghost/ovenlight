@@ -2049,9 +2049,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return stop && opaque(stop[1]);
         };
         // The text on the canvas, as [color, length] for each distinct color: in the first 300 text
-        // nodes that show, open shadow roots' included, those that nothing under them paints, by
-        // their trimmed length. Its fill where that isn't the text's color. Read once, for the
-        // answers that return together.
+        // nodes that show, open shadow roots' included, in at most 5000 nodes, those that nothing
+        // under them paints, by their trimmed length. Its fill where that isn't the text's color.
+        // Read once, for the answers that return together.
         let read;
         const onCanvas = () => read ??= (() => {
             const bare = new Map(), colors = new Map();
@@ -2060,10 +2060,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 if (!bare.has(element)) bare.set(element, !paints(getComputedStyle(element)) && unpainted(up(element)));
                 return bare.get(element);
             };
-            let count = 0;
+            let count = 0, visited = 0;
             const walk = root => {
                 const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-                for (let node; count < 300 && (node = nodes.nextNode());) {
+                for (let node; count < 300 && visited++ < 5000 && (node = nodes.nextNode());) {
                     if (node.nodeType !== Node.TEXT_NODE) {
                         if (node.shadowRoot) walk(node.shadowRoot);
                         continue;
@@ -2071,10 +2071,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     const element = up(node);
                     const length = node.data.trim().length;
                     if (!length || !element || element.closest("script, style, noscript, template, svg")) continue;
-                    count++;
                     if (!element.getClientRects().length) continue;
                     const style = getComputedStyle(element);
-                    if (style.visibility !== "visible" || faint(element) || !unpainted(element)) continue;
+                    if (style.visibility !== "visible" || faint(element)) continue;
+                    count++;
+                    if (!unpainted(element)) continue;
                     const fill = style.webkitTextFillColor;
                     const color = opaque(fill && fill !== "currentcolor" ? fill : style.color);
                     if (color) colors.set(color.join(), [color, (colors.get(color.join())?.[1] ?? 0) + length]);
