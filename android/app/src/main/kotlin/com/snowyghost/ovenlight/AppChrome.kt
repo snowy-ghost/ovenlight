@@ -125,6 +125,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.graphics.createBitmap
 import androidx.core.view.drawToBitmap
 import java.net.URI
@@ -1047,22 +1048,24 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            HandleTip(tipShows, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label, pull, actions.home) { controller.reveal() } }
+            HandleTip(tipShows, tagged = label != null, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label, pull, actions.home) { controller.reveal() } }
         }
     }
 }
 
 /**
- * The one-time tip, pointing up at the tucked handle while it [shows]. Tapping the handle or Got
- * it ([close]) closes it for good; Back, or a touch on the page, puts it away for this open
- * ([putAway]), still due. It sits in the chrome's own window rather than a popup, so a keyboard
- * reaches Got it after the handle, and the tip takes no focus as it appears.
+ * The one-time tip, pointing up at the tucked handle while it [shows], its caret [handleTipTop]
+ * under the handle's mark or tag ([tagged]). Tapping the handle or Got it ([close]) closes it for
+ * good; Back, or a touch on the page, puts it away for this open ([putAway]), still due. It sits
+ * in the chrome's own window rather than a popup, so a keyboard reaches Got it after the handle,
+ * and the tip takes no focus as it appears. Its top reaches into the handle's 48 dp target, and
+ * the handle lies over it, so a tap there is still the handle's.
  */
 @Composable
-private fun HandleTip(shows: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        handle()
-        AnimatedVisibility(shows, Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
+private fun HandleTip(shows: Boolean, tagged: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
+    Box(contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.zIndex(1f)) { handle() }
+        AnimatedVisibility(shows, Modifier.padding(top = handleTipTop(chromeBand, tagged), start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
             // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's
             // other surfaces, and Back puts it away before anything else, as the latest to ask.
             CoversPage()
@@ -1105,6 +1108,16 @@ private fun RichTip(close: () -> Unit) {
         }
     }
 }
+
+/** How far the tip's caret points below the bottom of what the handle shows. */
+private val HandleTipGap = 4.dp
+
+/**
+ * Where the tip's caret points, below the top of the [band] ([chromeBand]): [HandleTipGap] under
+ * what the handle shows ([ChromeHandle]), its 4 dp mark or its 18 dp tag, centered in the band's
+ * foot.
+ */
+private fun handleTipTop(band: Dp, tagged: Boolean): Dp = band - ChromeHandleHeight / 2 + (if (tagged) 9.dp else 2.dp) + HandleTipGap
 
 private val CaretUp = GenericShape { size, _ ->
     moveTo(size.width / 2, 0f)
