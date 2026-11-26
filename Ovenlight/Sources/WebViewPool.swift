@@ -1922,13 +1922,38 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// answered, as iOS changes it for its snapshots as the app goes to the background.
     private func took(_ painted: Any?, asked: ColorScheme? = nil) {
         guard !stopped else { return }
-        let colors = (painted as? [Any]) ?? []
+        let colors = ((painted as? [Any]) ?? []).enumerated().map { checked($0.element, top: $0.offset == 0) }
         let top = colors.first.flatMap { $0 as? String == "plain" ? UIColor.systemBackground.resolvedColor(with: webView?.traitCollection ?? .current) : Self.color($0) }
         let middle = colors.dropFirst().first.flatMap(Self.color)
         if top != paintedColor { paintedColor = top }
         if middle != paintedBackground { paintedBackground = middle }
         guard let asked, asked == Self.scheme(of: webView), colors.count == 2 else { return }
         StatusBarTint.remember(header: themeColor ?? startColor(colors[0]), background: startColor(colors[1]), for: app, in: asked)
+    }
+
+    /// A claim that the canvas shows at a point (`paintingScript`), checked against the text on it
+    /// and the canvas's color as it is about to be taken: text that barely shows on it (a contrast
+    /// under 3) has something unseen behind it, a background drawn where the walk can't see. The
+    /// claim is then false, as for what isn't one color: `"unknown"` in the middle, and at the top
+    /// the band rule's end for what it passed, plain on a page that declares no color scheme.
+    private func checked(_ painted: Any, top: Bool) -> Any {
+        guard let claim = painted as? [String: Any] else { return painted }
+        let text = (claim["text"] as? [Any] ?? []).compactMap(Self.color)
+        guard let canvas = underPageColor, text.contains(where: { Self.contrast($0, canvas) < 3 }) else { return NSNull() }
+        guard top else { return "unknown" }
+        return claim["plain"] as? Bool == true ? "plain" : NSNull()
+    }
+
+    /// The contrast ratio of two colors, as WCAG has it: 1 to 21.
+    static func contrast(_ a: UIColor, _ b: UIColor) -> CGFloat {
+        func luminance(_ color: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((min(max(c, 0), 1) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
     /// What a later open starts in for what the page paints at a point (`paintingScript`): its
@@ -1979,11 +2004,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// three: the first mostly opaque background color in what is stacked at the point, topmost
     /// first, then the root and the body, whose backgrounds reach the canvas wherever their boxes
     /// end, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what isn't one
-    /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed, or a
-    /// positioned `::before` or `::after` that paints its element's whole box); or null where
-    /// nothing does, so the canvas shows. What lets taps through (`pointer-events: none`) isn't
-    /// in the stack, and what is mostly see-through (`opacity`) is passed over. A canvas turns
-    /// any CSS color into sRGB. `painted` is the script's own.
+    /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed); or,
+    /// where nothing does, so the canvas shows, `{ text, plain }`: the colors of the text on the
+    /// canvas (`onCanvas`), which `took` checks the claim against, and whether the page declares
+    /// no color scheme. What lets taps through (`pointer-events: none`) isn't in the stack, and
+    /// what is mostly see-through as drawn (`faint`) is passed over. A canvas turns any CSS color
+    /// into sRGB. `painted` is the script's own.
     ///
     /// The top, under the band, has no `"unknown"`: a linear gradient there counts as its first
     /// color, if mostly opaque, and anything else that isn't one color is passed for the color
@@ -2014,22 +2040,37 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const stop = /^linear-gradient\\((?:(?:to [a-z ]+|-?[\\d.]+(?:deg|rad|grad|turn))?\\s*(?:in [a-z0-9- ]+)?,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
             return stop && opaque(stop[1]);
         };
+        // The distinct colors of the text on the canvas: in the first 300 text nodes that show,
+        // those that nothing under them paints. Its fill where that isn't the text's color. Read
+        // once, for the answers that return together.
+        let read;
+        const onCanvas = () => read ??= (() => {
+            const bare = new Map(), colors = new Map();
+            const unpainted = element => {
+                if (!element) return true;
+                if (!bare.has(element)) bare.set(element, !paints(getComputedStyle(element)) && unpainted(element.parentElement));
+                return bare.get(element);
+            };
+            const nodes = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+            for (let node, count = 0; count < 300 && (node = nodes.nextNode());) {
+                const element = node.parentElement;
+                if (!node.data.trim() || !element || element.closest("script, style, noscript, template, svg")) continue;
+                count++;
+                if (!element.getClientRects().length) continue;
+                const style = getComputedStyle(element);
+                if (style.visibility !== "visible" || faint(element) || !unpainted(element)) continue;
+                const fill = style.webkitTextFillColor;
+                const color = opaque(fill && fill !== "currentcolor" ? fill : style.color);
+                if (color) colors.set(color.join(), color);
+            }
+            return [...colors.values()];
+        })();
         const declared = () => getComputedStyle(document.documentElement).colorScheme !== "normal" || document.querySelector("meta[name=color-scheme i]");
-        const painted = (y, band) => {
+        const painted = (y, band, checked = true) => {
             const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
             let passed = false;
             for (const element of stack) {
                 if (!element || faint(element)) continue;
-                // A layer over its whole box, not a rule or a badge.
-                const box = element.getBoundingClientRect();
-                for (const pseudo of ["::before", "::after"]) {
-                    const style = getComputedStyle(element, pseudo);
-                    if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)
-                        && parseFloat(style.width) >= box.width - 1 && parseFloat(style.height) >= box.height - 1) {
-                        if (!band) return "unknown";
-                        passed = true;
-                    }
-                }
                 const style = getComputedStyle(element);
                 const replaced = element.closest("canvas, video, img, svg, iframe, embed, object");
                 if (replaced || style.backgroundImage !== "none") {
@@ -2041,7 +2082,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 const color = opaque(style.backgroundColor);
                 if (color) return color;
             }
-            return band && passed && !declared() ? "plain" : null;
+            if (passed) return declared() ? null : "plain";
+            return checked ? { text: onCanvas(), plain: !declared() } : null;
         };
 
         """
@@ -2076,7 +2118,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         const html = ["text/html", "application/xhtml+xml"].includes(document.contentType);
         const near = color => !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
         while (html && !(document.body && hasContent(document.body)) && Date.now() < until) await frame();
-        while (background && !near(painted(innerHeight / 2)) && Date.now() < until) await frame();
+        // The text on the canvas is read for the answer only.
+        while (background && !near(painted(innerHeight / 2, false, false)) && Date.now() < until) await frame();
         if (Date.now() < until) {
             await frame();
             await frame();

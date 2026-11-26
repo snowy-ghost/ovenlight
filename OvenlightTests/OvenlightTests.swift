@@ -2618,11 +2618,12 @@ final class LaunchCoverTests: XCTestCase {
     }
 
     /// A page that paints its middle in something other than one color (a gradient on its body,
-    /// a canvas over it or under what is on top, a gradient on a layer under its content, a
-    /// positioned `::before`) leaves no color for a later open to start in, and takes away the
-    /// one an earlier load left: that open starts plain, as a first one does. A layer under the
-    /// content in one color leaves that color. A page that paints nothing there leaves the
-    /// canvas's color, white for a page with no dark look of its own.
+    /// a canvas over it or under what is on top, a gradient on a layer under its content), or in
+    /// what the walk can't see (a positioned `::before`, a layer that lets taps through) under
+    /// text that barely shows on the canvas, leaves no color for a later open to start in, and
+    /// takes away the one an earlier load left: that open starts plain, as a first one does. A
+    /// layer under the content in one color leaves that color. A page that paints nothing there
+    /// leaves the canvas's color, white for a page with no dark look of its own.
     func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
         try await warmUp()
         let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
@@ -2642,9 +2643,12 @@ final class LaunchCoverTests: XCTestCase {
             <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
             """
         let before = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body><p style='color:#fff'>Before</p></body>"
+        let tall = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>"
+        let through = "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-1;background:#0b1020;pointer-events:none'></div><p style='color:#fff'>Through</p></body>"
         for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas),
                              ("a gradient layer", layer("linear-gradient(#0b1020,#1a2440)")), ("a canvas under an overlay", overlay),
-                             ("a positioned ::before", before)] {
+                             ("a positioned ::before", before), ("a ::before layer on a tall page", tall),
+                             ("a layer that lets taps through", through)] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, coordinator in
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
@@ -2664,6 +2668,14 @@ final class LaunchCoverTests: XCTestCase {
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Plain</p>")
             let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
             XCTAssertTrue(kept, "a page that paints nothing starts in the canvas's color")
+        }
+        StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='margin:0'><nav style='background:#111;color:#fff;padding:12px'>Brand</nav><p>Navbar</p></body>
+                """)
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "white text on a painted navbar over a page that paints nothing")
         }
         StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
         try await inWindow(app, style: .dark) { webView, _ in
@@ -2713,6 +2725,10 @@ final class LaunchCoverTests: XCTestCase {
             ("a canvas over nothing, dark by CSS", "<style>:root { color-scheme: dark }</style><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
             ("a canvas over nothing, dark by meta", "<meta name=color-scheme content=dark><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
             ("an image over a white page", "<body style='margin:0'>\(image)<p>I</p></body>", [0, 0, 0], [0, 0, 0]),
+            ("a ::before layer on a tall page", """
+                <style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style>
+                <body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>
+                """, [0, 0, 0], nil),
             ("a rule under a see-through header", """
                 <style>header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ccc }</style>
                 <body style='margin:0'><header style='position:relative;height:60px'>H</header></body>
