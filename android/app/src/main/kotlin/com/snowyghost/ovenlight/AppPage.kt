@@ -140,15 +140,21 @@ class AppPage(
     val look = MutableStateFlow(PageLook())
 
     /**
-     * What the web view paints where its page paints nothing, as `#rrggbb`: the app's remembered
-     * background, so a later open shows no other color before the page has drawn, else white.
-     * Never the system's, which would hide an unstyled page's dark text.
+     * The background the app's page last showed in this appearance, as `#rrggbb`, which a later
+     * open starts in and waits for the page to paint before it shows ([showOnceDrawn]).
      */
-    var canvas: String = PageLook.LIGHT_CANVAS
+    var remembered: String? = null
         set(value) {
             field = value
-            view.setBackgroundColor(android.graphics.Color.parseColor(value))
+            view.setBackgroundColor(android.graphics.Color.parseColor(canvas))
         }
+
+    /**
+     * What the web view paints where its page paints nothing: the remembered background, so a
+     * later open shows no other color before the page has drawn, else white. Never the system's,
+     * which would hide an unstyled page's dark text.
+     */
+    val canvas: String get() = remembered ?: PageLook.LIGHT_CANVAS
 
     /**
      * Send feedback while it's open. It outlasts the lock, which takes the screen apart, and goes
@@ -1424,7 +1430,8 @@ class AppPage(
 
     /**
      * Marks the page drawn once it has content on screen ([awaitDrawn]): it has painted text or an
-     * image, which a blank document hasn't, and a frame holding it is drawn. Its look is read again
+     * image, which a blank document hasn't, and on a later open the background it showed last time
+     * ([remembered]), and a frame holding it is drawn. Its look is read again
      * as it shows, and settles a second later ([settleLater]). One that has gone meanwhile doesn't
      * count. [atLoad]: the look script's answer at the load, the first one asked.
      */
@@ -1434,7 +1441,7 @@ class AppPage(
         drawing = scope.launch {
             var answer = atLoad
             awaitDrawn(
-                ready = { PageLook.hasPainted(answer ?: view.evaluate(PageLook.script)).also { answer = null } },
+                ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
                 frame = {
                     suspendCancellableCoroutine { done ->
                         view.postVisualStateCallback(unloads.toLong(), object : WebView.VisualStateCallback() {

@@ -623,6 +623,24 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
         fun hasPainted(result: String?): Boolean = flag(result, "painted")
 
         /**
+         * Whether the page the script read can show: it has content on screen, and its background
+         * is the [remembered] one within a few levels a channel, when the app has one, so a page
+         * that turns dark by script shows already dark.
+         */
+        fun readyToShow(result: String?, remembered: String?, lightCanvas: String = LIGHT_CANVAS): Boolean {
+            if (!hasPainted(result)) return false
+            val want = remembered?.let(StatusBarTint::opaqueHex) ?: return true
+            val painted = read(result, lightCanvas)?.background?.let(StatusBarTint::opaqueHex) ?: return false
+            return (0..2).all { channel ->
+                val at = 1 + channel * 2
+                kotlin.math.abs(want.substring(at, at + 2).toInt(16) - painted.substring(at, at + 2).toInt(16)) <= BACKGROUND_TOLERANCE
+            }
+        }
+
+        /** How far apart, in levels of 255 a channel, a painted background may be from the remembered one and still match. */
+        private const val BACKGROUND_TOLERANCE = 12
+
+        /**
          * Whether the script read the view's first, empty document: WebView finishes a first
          * navigation another replaced before it committed, such as a reload while the start page
          * is on its way, and the one that replaced it finishes in turn.
