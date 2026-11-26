@@ -508,12 +508,12 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
 
 /**
  * The colors each app paints behind the status bar and behind its page, remembered per
- * appearance from its last showing, so the next launch starts in them. Before the first load the
- * manifest's theme color stands in for the header, in light mode only, since pages often darken it.
+ * appearance from its last showing, so the next launch starts in them. A first launch starts
+ * plain, so the manifest's theme color never stands in.
  */
 class StatusBarTint(private val store: KeyValueStore) {
-    fun color(app: WebApp, dark: Boolean): Color? =
-        store.getString(key(app, dark))?.let(::themeColor) ?: if (dark || background(app, dark) != null) null else themeColor(app.themeColorHex)
+    /** The header from the page's last showing in this appearance. */
+    fun color(app: WebApp, dark: Boolean): Color? = store.getString(key(app, dark))?.let(::themeColor)
 
     /** The page's background as `#rrggbb`, which a later open starts in, or null before one has shown. */
     fun background(app: WebApp, dark: Boolean): String? = store.getString(backgroundKey(app, dark))

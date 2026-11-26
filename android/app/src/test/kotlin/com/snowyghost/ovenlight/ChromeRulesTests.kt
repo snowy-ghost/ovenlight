@@ -191,11 +191,12 @@ class ChromeRulesTests {
     private val app = WebApp(name = "Recipes", startURL = URI("https://recipes.tail1.ts.net/"), themeColorHex = "#336699", id = UUID.fromString("0f0e0d0c-0b0a-0908-0706-050403020100"))
 
     @Test
-    fun testBeforeAnyLoadTheManifestColorStandsInInLightModeOnly() {
+    fun testBeforeAnyLoadTheBandIsPlainInBothAppearances() {
         val tint = StatusBarTint(MemoryStore())
-        assertEquals(themeColor("#336699"), tint.color(app, dark = false))
-        assertNull(tint.color(app, dark = true))
-        assertNull(tint.color(app.copy(themeColorHex = null), dark = false))
+        assertNull("no manifest color in light mode", tint.color(app, dark = false))
+        assertNull("nor in dark mode", tint.color(app, dark = true))
+        val plain = Color(0xfff2f2f2)
+        assertEquals("the band starts plain", plain, coverBand(Cover.Placeholder, null, tint.color(app, dark = false), plain))
     }
 
     /**
@@ -230,7 +231,7 @@ class ChromeRulesTests {
         assertEquals(themeColor("#0a141e"), tint.color(app, dark = false))
 
         tint.forget(app)
-        assertEquals("forgotten, the manifest's color again", themeColor("#336699"), tint.color(app, dark = false))
+        assertNull("forgotten, plain again", tint.color(app, dark = false))
         assertNull(tint.color(app, dark = true))
     }
 
