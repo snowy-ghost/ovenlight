@@ -704,7 +704,8 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
-  const schemes = (own && own !== "normal" ? own : meta ?? "").split(/\s+/);
+  // Chromium matches a meta's keywords in any case, and its content comes back as written.
+  const schemes = (own && own !== "normal" ? own : meta ?? "").toLowerCase().split(/\s+/);
   const dark = schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
   const declared = !!((own && own !== "normal") || meta !== undefined);
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();

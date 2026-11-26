@@ -19,6 +19,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.graphics.toColorInt
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
@@ -3960,6 +3962,59 @@ class WebViewPoolTests {
             val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
             assertEquals("$path still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
             assertEquals("$path on the remembered color", dark, "#%06x".format(shot.getPixel(shot.width / 2, shot.height * 3 / 4) and 0xffffff))
+        }
+    }
+
+    /**
+     * Where a page paints nothing, the look reads the canvas as WebView draws it: the web view's
+     * own color, as a page's view has its remembered one ([AppPage.remembered]), where the page's
+     * scheme is light, and Chromium's dark one where it is dark, a meta's keywords matched in any
+     * case. Here on a light phone, each page in a view of its own: a later load in the same view
+     * can keep the last document's canvas on screen.
+     */
+    @Test
+    fun testAnUnpaintedMiddleReadsAsTheCanvasWebViewDraws() {
+        val remembered = "#14213d"
+        val pages = listOf(
+            "" to remembered,
+            "<meta name=color-scheme content='light dark'>" to remembered,
+            "<meta name=color-scheme content=light>" to remembered,
+            "<meta name=color-scheme content=dark>" to PageLook.DARK_CANVAS,
+            "<meta name=color-scheme content='Dark'>" to PageLook.DARK_CANVAS,
+            "<style>:root { color-scheme: dark }</style>" to PageLook.DARK_CANVAS,
+        )
+        lateinit var box: FrameLayout
+        composeRule.setContent { AndroidView({ FrameLayout(it).also { frame -> box = frame } }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        for ((head, drawn) in pages) {
+            val view = onMain {
+                box.removeAllViews()
+                WebView(box.context).also {
+                    WebViewSetup.configure(it)
+                    it.setBackgroundColor(remembered.toColorInt())
+                    box.addView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    // Text that reads on either canvas, so the reading of the canvas stands.
+                    it.loadDataWithBaseURL("https://canvas.example.invalid/", "<!doctype html>$head<title>Bare</title><body style='margin: 0; color: #e8e8e8'><p>Bare", "text/html", "utf-8", null)
+                }
+            }
+            try {
+                if (head == "") assertFalse("a light phone", evaluate(view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+                var seen = "no screenshot"
+                try {
+                    waitFor("${head.ifEmpty { "no scheme" }} drawn on its canvas") {
+                        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return@waitFor false
+                        val at = IntArray(2)
+                        val (width, height) = onMain { view.getLocationOnScreen(at); view.width to view.height }
+                        seen = "#%06x".format(shot.getPixel(at[0] + width / 2, at[1] + height * 3 / 4) and 0xffffff)
+                        seen == drawn
+                    }
+                } catch (e: AssertionError) {
+                    throw AssertionError("${e.message}: $seen")
+                }
+                assertEquals("${head.ifEmpty { "no scheme" }} read as what's drawn", drawn, PageLook.read(evaluate(view, PageLook.script), remembered)?.background)
+            } finally {
+                onMain { box.removeAllViews(); view.destroy() }
+            }
         }
     }
 
