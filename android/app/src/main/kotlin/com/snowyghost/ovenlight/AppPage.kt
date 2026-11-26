@@ -1204,9 +1204,10 @@ class AppPage(
     /**
      * A live page back on screen whose computer no longer answers gives way to its copy, when
      * there is one: the page could only fail to change anything. The page stays on screen
-     * meanwhile, so the node gets 30 seconds to connect, or the phone to come online. The
-     * computer gets one probe when it missed a moment ago ([MembershipNode.missedLately]), else
-     * 5 seconds of probes, from a second in. A page carrying a share gets the gate's 10 seconds
+     * meanwhile, so the node gets 30 seconds to connect, or the phone to come online. A computer
+     * its network lists offline ([MembershipNode.isListedOffline]) or that missed a moment ago
+     * ([MembershipNode.missedLately]) gets one probe, and one nothing is known of gets 5 seconds
+     * of probes, from a second in. A page carrying a share gets the gate's 10 seconds
      * whatever is known, since the copy would drop the share. A page the person has touched since
      * it came back stays, and so does one they're acting in ([actingScript]), until the next
      * return checks again.
@@ -1227,7 +1228,7 @@ class AppPage(
                     LiveLook.Stop -> return@launch
                     LiveLook.Probe -> {
                         // Read before the first probe, whose own miss would count.
-                        if (probingSince == null) knownAway = node.missedLately(app.host)
+                        if (probingSince == null) knownAway = node.missedLately(app.host) || node.isListedOffline(app.host)
                         val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
                         if (node.canReach(app) != Reach.Unreachable) return@launch
                         val carriesShare = pendingShare != null

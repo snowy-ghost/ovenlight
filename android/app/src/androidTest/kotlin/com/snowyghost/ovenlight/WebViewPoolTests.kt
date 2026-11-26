@@ -3150,6 +3150,78 @@ class WebViewPoolTests {
     }
 
     /**
+     * A live page back on screen whose computer its network lists offline gets one probe, as one
+     * that missed a moment ago does: the listing may be from before the computer came back, so the
+     * page gives way only once the probe misses, and stays when it answers. One carrying a share
+     * probes for the gate's 10 seconds all the same. Each probe takes 3 seconds to miss, as in
+     * [testALivePageGivesWayAfterFewerMisses].
+     */
+    @Test
+    fun testALivePageWhoseComputerIsListedOfflineGetsOneProbe() {
+        for ((answering, sharing) in listOf(false to false, true to false, false to true)) {
+            // A miss from the round before is long past.
+            clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+            val app = recipes()
+            val reachable = AtomicBoolean(true)
+            // The share's load gets no answer until the round ends, so the share stays on its way.
+            val held = CountDownLatch(1)
+            val page = open(app, reachable = reachable::get) { request ->
+                when {
+                    copyMade.value != null -> null
+                    request.url.path == "/share" -> null.also { held.await(30, TimeUnit.SECONDS) }
+                    else -> live()
+                }
+            }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            val probes = AtomicInteger()
+            onMain {
+                val answer = clients.respond!!
+                clients.answering = { request ->
+                    if (request.url.toString() == "${app.startURL}.well-known/ovenlight.json" && page.copyMade.value == null) probes.incrementAndGet()
+                    if (reachable.get()) {
+                        answer(request)
+                    } else {
+                        delay(3_000)
+                        null
+                    }
+                }
+                clients.status[Membership.ownerID] = status(
+                    "Running", self = """"Self":{"HostName":"phone","DNSName":"phone.tailabc123.ts.net.","Online":true,"UserID":1},""",
+                    peers = """"k1":{"HostName":"laptop","DNSName":"laptop.tailabc123.ts.net.","Online":false,"UserID":1}""",
+                )
+                if (sharing) page.share(shareTo(app))
+            }
+            assertEquals(sharing, onMain { page.pendingShare != null })
+            reachable.set(answering)
+            waitFor("the laptop listed offline") { onMain { nodes.owner.isListedOffline(app.host) } }
+            assertFalse(onMain { nodes.owner.missedLately(app.host) })
+            probes.set(0)
+            val back = SystemClock.elapsedRealtime()
+            onMain { page.appeared() }
+            assertTrue("no check", onMain { page.checksStillLive })
+            waitFor("the check", 20_000) { onMain { !page.checksStillLive } }
+            val took = SystemClock.elapsedRealtime() - back
+            when {
+                answering -> assertNull("gave way to its copy though its computer answered", onMain { page.copyMade.value })
+                sharing -> {
+                    waitFor("the copy") { onMain { page.copyMade.value != null } }
+                    assertTrue("a page carrying a share probed for less than the gate's time, took $took ms", took >= AppLoadGate.reachTimeout.inWholeMilliseconds)
+                }
+                else -> {
+                    waitFor("the copy") { onMain { page.copyMade.value != null } }
+                    assertEquals("a computer listed offline didn't get exactly one probe", 1, probes.get())
+                    assertTrue("one probe, took $took ms", took < 6_500)
+                }
+            }
+            held.countDown()
+            onMain {
+                clients.answering = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
      * A touch that comes as the copy gets ready, after the check found the page untouched, keeps
      * the live page all the same, even one that comes while the page is still answering whether
      * the person is acting in it.
