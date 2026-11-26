@@ -7,6 +7,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import androidx.compose.ui.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.webkit.WebMessageCompat
@@ -714,6 +715,16 @@ class PageScriptTests {
             assertFalse(schemed.unknown.header)
             assertEquals("remembered", themeColor(PageLook.DARK_CANVAS), tint.color(app, dark = true))
         }
+        // A replaced element at the top over a page white in the middle: on a later open the band
+        // under the cover is the plain one the page shows there, not the remembered white.
+        val banner = read("<body style=\"margin: 0\"><canvas style=\"display: block; width: 100vw; height: 120px\"></canvas><div style=\"background: #ffffff; height: 100vh\"></div>")
+        assertTrue("a banner over nothing is unknown", banner.unknown.header)
+        assertEquals("the white is remembered", "#ffffff", tint.background(app, dark = true))
+        assertNull("its band isn't", tint.color(app, dark = true))
+        assertEquals(
+            "the cover's band is the plain one", Color.Black,
+            coverBand(Cover.Placeholder, themeColor(tint.background(app, dark = true)), tint.color(app, dark = true), plain = Color.Black),
+        )
     }
 
     @Test

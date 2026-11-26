@@ -510,7 +510,8 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
  * manifest's theme color stands in for the header, in light mode only, since pages often darken it.
  */
 class StatusBarTint(private val store: KeyValueStore) {
-    fun color(app: WebApp, dark: Boolean): Color? = store.getString(key(app, dark))?.let(::themeColor) ?: if (dark) null else themeColor(app.themeColorHex)
+    fun color(app: WebApp, dark: Boolean): Color? =
+        store.getString(key(app, dark))?.let(::themeColor) ?: if (dark || background(app, dark) != null) null else themeColor(app.themeColorHex)
 
     /** The page's background as `#rrggbb`, which a later open starts in, or null before one has shown. */
     fun background(app: WebApp, dark: Boolean): String? = store.getString(backgroundKey(app, dark))
@@ -759,12 +760,18 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
 /** Whether dark marks read better than light ones on this color: lighter than where black and white contrast with it equally. */
 fun Color.isLight(): Boolean = luminance() > 0.179f
 
-/** The app's remembered header color in the current appearance, for the band at the top until its first page loads. */
+/**
+ * The app's remembered header color in the current appearance, for the band at the top until its
+ * first page loads. Read again while the page is [covered], as [rememberPageBackground] is.
+ */
 @Composable
-fun rememberStatusBarTint(app: WebApp): Color? {
+fun rememberStatusBarTint(app: WebApp, covered: Boolean): Color? {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).color(app, dark) }
+    val tint = remember { StatusBarTint(PreferencesStore(context)) }
+    val kept = remember(app.id, dark) { mutableStateOf(tint.color(app, dark)) }
+    if (covered) tint.color(app, dark).let { if (it != kept.value) kept.value = it }
+    return kept.value
 }
 
 /**

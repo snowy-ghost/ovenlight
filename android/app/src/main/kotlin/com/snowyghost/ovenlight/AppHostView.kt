@@ -191,7 +191,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
             page.detach()
         }
     }
-    val tint = rememberStatusBarTint(app)
+    val tint = rememberStatusBarTint(app, covered = !drawn)
     // A later open starts in the page's own background as it last showed in this appearance, and
     // the web view paints it too wherever the page has painted nothing yet.
     val opening = rememberPageBackground(app, covered = !drawn)
@@ -210,7 +210,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     val pull = rememberAppPull()
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
-    val colors = coverColors(showing.covers, header, color(look.background), plain, surface = coverSurface(showing, openingColor, plain))
+    val colors = coverColors(
+        showing.covers, header, color(look.background), plain,
+        surface = coverSurface(showing, openingColor, plain), surfaceBand = coverBand(showing, openingColor, tint, plain),
+    )
     // The bars' icons switch once each way: to the cover's from the zoom's first frame, to the
     // page's as the cover starts to leave, and back to the launcher's as the app starts to close.
     val openNow by model.router.openApp.collectAsState()
@@ -234,7 +237,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
             )
         }
         // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
-        CoverLayer(showing, plain, openingColor) { cover ->
+        CoverLayer(showing, plain, openingColor, tint) { cover ->
             when (cover) {
                 Cover.None -> Unit
                 Cover.Placeholder -> LaunchPlaceholder(app, icon, coverSurface(cover, openingColor, plain))
@@ -295,15 +298,25 @@ internal fun coverSurface(cover: Cover, opening: Color?, plain: Color): Color =
     if (cover == Cover.Placeholder || cover == Cover.None) opening ?: plain else plain
 
 /**
+ * The band at the top of [cover]: over the page's remembered background ([opening]), the header
+ * remembered with it, or [plain] where none was, as over a top that isn't one color, which is
+ * what the page shows there too. Plain wherever the cover is ([coverSurface]).
+ */
+internal fun coverBand(cover: Cover, opening: Color?, header: Color?, plain: Color): Color =
+    if (opening != null && (cover == Cover.Placeholder || cover == Cover.None)) header ?: plain else plain
+
+/**
  * What covers an open app's page: [showing]'s own screen ([content]) on its surface
  * ([coverSurface]), over everything, band included, with its words below the band. Each arrives
  * at once on its backing, its words fading in, and leaves in one fade with its words
  * ([COVER_FADE_MILLIS]). One replaces another in the same fade, over that backing.
  */
 @Composable
-internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, content: @Composable (Cover) -> Unit) {
+internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, header: Color? = null, content: @Composable (Cover) -> Unit) {
     // Its background keeps an empty web view from showing as one cover fades into another.
-    if (showing.covers) Box(Modifier.fillMaxSize().background(coverSurface(showing, opening, plain)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+    if (showing.covers) Box(Modifier.fillMaxSize().background(coverSurface(showing, opening, plain)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }) {
+        CoverBand(coverBand(showing, opening, header, plain))
+    }
     // No size transform: Cover.None measures nothing, so one would clip a cover leaving to a box
     // shrinking away, and one arriving to a box growing in. A fixed full size only centers that box.
     AnimatedContent(
@@ -315,10 +328,17 @@ internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, co
         // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             // Its words below the band, as the page's are.
-            Box(Modifier.fillMaxSize().background(coverSurface(cover, opening, plain)).windowInsetsPadding(chromeTop).padding(top = chromeBand)) { content(cover) }
+            Box(Modifier.fillMaxSize().background(coverSurface(cover, opening, plain))) {
+                CoverBand(coverBand(cover, opening, header, plain))
+                Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = chromeBand)) { content(cover) }
+            }
         }
     }
 }
+
+/** The cover's band, where the page's is, under the status bar and the handle. */
+@Composable
+private fun CoverBand(color: Color) = Box(Modifier.fillMaxWidth().background(color).windowInsetsPadding(chromeTop).height(chromeBand))
 
 /** The page under [showing]: under any cover, out of TalkBack's reach and taking no keys, as it takes no touches. */
 internal fun View.coveredBy(showing: Cover) {
@@ -411,10 +431,11 @@ internal data class CoverColors(
  * The [CoverColors] for a page whose header and background read as [header] and [background],
  * each [plain] when the page gives none. A cover arrives at once, as its plain backing does, and
  * leaves in its fade. Under a cover the band takes a new header at once, so the cover leaves over
- * the colors the page shows; between two shown pages it fades.
+ * the colors the page shows; between two shown pages it fades. The cover is in [surface], its
+ * band in [surfaceBand] ([coverBand]).
  */
 @Composable
-internal fun coverColors(covered: Boolean, header: Color?, background: Color?, plain: Color, surface: Color = plain): CoverColors {
+internal fun coverColors(covered: Boolean, header: Color?, background: Color?, plain: Color, surface: Color = plain, surfaceBand: Color = surface): CoverColors {
     val leaving by animateFloatAsState(if (covered) 1f else 0f, if (covered) snap() else coverFade(), label = "cover")
     // As the band's snap below, the arrival's lands a frame later: a cover is 1 in this very frame.
     val cover = if (covered) 1f else leaving
@@ -423,7 +444,7 @@ internal fun coverColors(covered: Boolean, header: Color?, background: Color?, p
     // The snap lands a frame later: under a cover the band is the header in this very frame.
     val band = if (cover > 0f) target else fading
     val page = background ?: plain
-    return CoverColors(cover, band, page, top = lerp(band, surface, cover), bottom = lerp(page, surface, cover))
+    return CoverColors(cover, band, page, top = lerp(band, surfaceBand, cover), bottom = lerp(page, surface, cover))
 }
 
 /**

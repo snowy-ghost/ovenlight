@@ -471,6 +471,7 @@ class AppChromeTests {
         assertTrue("half a second past its load, by its own clock, as it is", PageLook.readyToShow(waited, dark, lightCanvas = dark))
         val white = themeColor(tint.background(recipes, dark = true))!!
         var opening by mutableStateOf<Color?>(white)
+        var header by mutableStateOf(tint.color(recipes, dark = true))
         val seen = mutableListOf<Triple<CoverColors, Color, Color>>()
         look.value = Look.Dark
         composeRule.mainClock.autoAdvance = false
@@ -478,8 +479,8 @@ class AppChromeTests {
             Looked(look.value) {
                 val plain = LocalOvenColors.current.pageBackground
                 val surface = coverSurface(Cover.Placeholder, opening, plain)
-                seen += Triple(coverColors(true, null, null, plain, surface), plain, wordsOn(surface))
-                CoverLayer(Cover.Placeholder, plain, opening) { LaunchPlaceholder(recipes, null, coverSurface(it, opening, plain)) }
+                seen += Triple(coverColors(true, null, null, plain, surface, coverBand(Cover.Placeholder, opening, header, plain)), plain, wordsOn(surface))
+                CoverLayer(Cover.Placeholder, plain, opening, header) { LaunchPlaceholder(recipes, null, coverSurface(it, opening, plain)) }
             }
         }
         composeRule.mainClock.advanceTimeByFrame()
@@ -490,6 +491,13 @@ class AppChromeTests {
         assertEquals("three-button navigation's too", white, colors.bottom)
         assertTrue("a dark phone", plain.luminance() < 0.2f)
         assertTrue("words $words dark enough to read on white", words.luminance() < 0.2f)
+        // Its band not remembered, as over a top that isn't one color: the band is plain.
+        header = null
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("the band plain, the rest in the app's white", listOf(plain.toArgb(), plain.toArgb(), white.toArgb()), painted())
+        assertEquals("the status bar's icons sit on the band", plain, seen.last().first.top)
+        assertEquals("three-button navigation's on the white", white, seen.last().first.bottom)
         // Nothing remembered: a first open.
         opening = null
         Snapshot.sendApplyNotifications()
