@@ -2621,12 +2621,24 @@ final class LaunchCoverTests: XCTestCase {
     }
 
     /// A later open starts in what the page painted as it showed and a second later, each in the
-    /// appearance it was asked for in: not in the colors of a page it went on to, and not from a
-    /// reading whose appearance changed before it answered.
+    /// appearance it was asked for in: not in the colors of a page it went on to, before that
+    /// second or after it, and not from a reading whose appearance changed before it answered.
     func testOnlyTheRevealsReadingsAreRemembered() async throws {
         try await warmUp()
         let app = WebApp(name: "Editor", startURL: URL(string: "https://editor.tail7draw.example.net/")!)
         defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#102030'><p>Start</p></body>")
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x10, 0x20, 0x30] }
+            XCTAssertTrue(kept, "the start page's background")
+            // On to the next page within the second: the reading a second on finds it there.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "draft")),
+                                         responseHTML: "<body style='background:#ff0000'><p>Draft</p></body>")
+            try await Task.sleep(for: WebCoordinator.paintedAgain + .milliseconds(500))
+            XCTAssertEqual(Self.hex(coordinator.paintedBackground), "#ff0000", "the next page's colors reach the band")
+            XCTAssertEqual(StatusBarTint.background(for: app, in: .dark)?.rgb, [0x10, 0x20, 0x30], "a page it went on to within the second")
+        }
+        StatusBarTint.forget(app)
         try await inWindow(app, style: .dark) { webView, coordinator in
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='background:#102030'><p>Start</p></body>")
             let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x10, 0x20, 0x30] }

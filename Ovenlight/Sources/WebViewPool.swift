@@ -1935,11 +1935,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     private func readColors(after delay: Duration, remembering: Bool = false) {
-        let unloads = unloads
+        let unloads = unloads, item = webView?.backForwardList.currentItem
         Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, self.unloads == unloads else { return }
-            readColors(remembering: remembering)
+            // Remembered only for the page it was asked about, not one the person went on to.
+            readColors(remembering: remembering && webView?.backForwardList.currentItem === item)
         }
     }
 
