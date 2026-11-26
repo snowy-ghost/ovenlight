@@ -143,8 +143,9 @@ final class LaunchCover: ObservableObject {
 struct LaunchPlaceholder: View {
     let app: WebApp
     let icon: UIImage?
-    /// In the colors the app painted last time, where the secondary text color may not read:
-    /// the words are in the primary one, which the appearance chosen for that color keeps legible.
+    /// In the colors the app painted last time, where the secondary text color and the system
+    /// gray may not read: the words and the spinner are in the primary color, which the
+    /// appearance chosen for that color keeps legible.
     var inAppsColors = false
 
     @State private var showsSpinner = false
@@ -155,6 +156,7 @@ struct LaunchPlaceholder: View {
             AppIconView(app: app, image: icon, size: 96)
             VStack(spacing: 10) {
                 ProgressView()
+                    .tint(inAppsColors ? Color.primary : nil)
                 Text(ConnectionCopy.connecting)
                     .font(.subheadline)
                     .foregroundStyle(inAppsColors ? Color.primary : Color.secondaryText)
