@@ -2313,6 +2313,74 @@ final class StatusBarTintTests: XCTestCase {
     }
 }
 
+/// How an app's page comes out from under its launch cover.
+@MainActor
+final class LaunchCoverTests: XCTestCase {
+    /// Runs `body` with `app`'s page in a window of its own, in `style`, then lets the page go.
+    private func inWindow(_ app: WebApp, style: UIUserInterfaceStyle = .light,
+                          _ body: (WKWebView, WebCoordinator) async throws -> Void) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = style
+        window.rootViewController = UIViewController()
+        webView.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            WebViewPool.shared.discard(app.id)
+        }
+        try await body(webView, coordinator)
+    }
+
+    /// The first page this process draws takes a few hundred milliseconds to its first frame, so
+    /// a test that times frames shows one first.
+    private func warmUp() async throws {
+        let warm = WebApp(name: "Warm", startURL: URL(string: "https://warm.tail7draw.example.net/")!)
+        try await inWindow(warm) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: warm.startURL), responseHTML: "<p>Warm</p>")
+            _ = try await soon { coordinator.pageShows }
+        }
+    }
+
+    /// Polls `condition` every 10 ms for up to `seconds`, and returns its last answer.
+    private func soon(within seconds: Double = 5, _ condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<Int(seconds * 100) where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        return condition()
+    }
+
+    /// A page shows once it has drawn content, not at its load: a document with nothing in it
+    /// yet, its script's text included, stays under the cover until text comes. One that never
+    /// gets any shows as it is once `drawingWait` is over.
+    func testThePageShowsOnlyOnceItHasDrawn() async throws {
+        try await warmUp()
+        let board = WebApp(name: "Board", startURL: URL(string: "https://board.tail7draw.example.net/")!)
+        try await inWindow(board) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: board.startURL), responseHTML: "<body><script>window.board = 1</script></body>")
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertFalse(coordinator.pageShows, "an empty document showed")
+            _ = try await webView.evaluateJavaScript("document.body.append('Board')")
+            let drawn = ContinuousClock.now
+            let shown = try await soon(within: 2) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
+            XCTAssertLessThan(ContinuousClock.now - drawn, .milliseconds(300), "it waited out the time past its load, not for its text")
+        }
+        let blank = WebApp(name: "Blank", startURL: URL(string: "https://blank.tail7draw.example.net/")!)
+        try await inWindow(blank) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: blank.startURL), responseHTML: "")
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let loadedAt = ContinuousClock.now
+            let shown = try await soon(within: 2) { coordinator.pageShows }
+            XCTAssertTrue(shown, "a page that never draws stayed under the cover")
+            XCTAssertGreaterThan(ContinuousClock.now - loadedAt, .milliseconds(300), "a blank document showed before its time was up")
+        }
+    }
+}
+
 final class AppAddressTests: XCTestCase {
     /// While the owner's computers connect, Add App says it waits for them; signed out, or with
     /// owner mode off, it says to connect.

@@ -299,12 +299,23 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// an error's own words.
     private(set) var loadFailure: String?
     /// A page that stops counting as loaded stops watching its calls: its next one starts afresh.
-    @Published var hasLoadedOnce = false { didSet { if !hasLoadedOnce { endCalls() } else { crossing = false } } }
+    @Published var hasLoadedOnce = false {
+        didSet {
+            if !hasLoadedOnce {
+                endCalls()
+                if drawn { drawn = false }
+            } else {
+                crossing = false
+            }
+        }
+    }
     /// The live page is giving way to its copy: the cover goes up before the empty page
     /// replaces it (see `openCopy`). Ends as a page loads, or when the page doesn't give way.
     @Published private(set) var crossing = false
+    /// The page that loaded has drawn, or ran out of time to (see `awaitDrawing`).
+    @Published private(set) var drawn = false
     /// Whether the person sees the page, rather than the placeholder over it.
-    var pageShows: Bool { hasLoadedOnce && !crossing }
+    var pageShows: Bool { hasLoadedOnce && drawn && !crossing }
     /// Counts the times the page on screen stopped counting as loaded, so an answer about an
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
@@ -1789,7 +1800,62 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             fitsCover = cover
             hasLoadedOnce = true
         }
+        awaitDrawing(in: webView)
     }
+
+    /// How long past its load a page may take to draw before it shows as it is.
+    static let drawingWait: TimeInterval = 0.5
+
+    /// The page shows once it has drawn: it has content (`drawingScript`) and two frames have
+    /// gone by since, so the placeholder never fades onto WebKit's blank document, or onto a
+    /// page whose script hasn't put its screen up yet. One that takes longer than `drawingWait`
+    /// past its load shows as it is, and so does one out of its window, where no frame comes.
+    private func awaitDrawing(in webView: WKWebView) {
+        let unloads = unloads
+        Task { [weak self, weak webView] in
+            _ = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000],
+                                                        contentWorld: .defaultClient)
+            self?.drew(after: unloads)
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.drawingWait))
+            self?.drew(after: unloads)
+        }
+    }
+
+    /// The page that loaded after `unloads` has drawn, or its wait ran out.
+    private func drew(after unloads: Int) {
+        guard self.unloads == unloads, !drawn else { return }
+        drawn = true
+    }
+
+    /// Waits up to `wait` milliseconds for the page to have content, then two frames. Content is
+    /// text, or an image, canvas, video or SVG with a size, any of it visible: a blank document
+    /// has none. In Ovenlight's own script world, as `coverScript`.
+    static let drawingScript = """
+        const until = Date.now() + wait;
+        const frame = () => new Promise(next => {
+            requestAnimationFrame(next);
+            setTimeout(next, Math.max(0, until - Date.now()));
+        });
+        const visible = { opacityProperty: true, visibilityProperty: true };
+        const hasContent = () => {
+            if (!document.body) return false;
+            const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (let text; (text = texts.nextNode());) {
+                if (text.data.trim() && text.parentElement?.checkVisibility(visible)) return true;
+            }
+            return [...document.body.querySelectorAll("img, canvas, video, svg")].some(media => {
+                const box = media.getBoundingClientRect();
+                return box.width > 0 && box.height > 0 && media.checkVisibility(visible);
+            });
+        };
+        while (!hasContent() && Date.now() < until) await frame();
+        if (Date.now() < until) {
+            await frame();
+            await frame();
+        }
+        """
 
     /// Whether the page's viewport, its last viewport meta, asks for `viewport-fit=cover`. The
     /// script runs in Ovenlight's own JavaScript world: in the page's, a page that replaced
