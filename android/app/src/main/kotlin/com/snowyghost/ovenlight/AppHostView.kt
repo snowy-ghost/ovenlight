@@ -266,8 +266,9 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
 
 /**
  * What covers an open app's page: [showing]'s own screen ([content]) on [plain], over everything,
- * band included, with its words below the band. Each comes and goes in one fade
- * ([COVER_FADE_MILLIS]), and one replaces another in the same fade.
+ * band included, with its words below the band. Each arrives at once on its plain backing, its
+ * words fading in, and leaves in one fade with its words ([COVER_FADE_MILLIS]). One replaces
+ * another in the same fade, over that backing.
  */
 @Composable
 internal fun CoverLayer(showing: Cover, plain: Color, content: @Composable (Cover) -> Unit) {
@@ -361,8 +362,8 @@ internal sealed interface Cover {
 
 /**
  * The colors of an open app as a cover comes and goes. A cover is Ovenlight's own surface, in the
- * app's plain background: it covers the band and the bottom too, and comes and goes in one fade
- * ([cover], 1 while it is up), as its words do.
+ * app's plain background: it covers the band and the bottom too, arrives at once ([cover] is 1
+ * from that frame on, while it is up) and leaves in one fade with its words.
  */
 internal data class CoverColors(
     val cover: Float,
