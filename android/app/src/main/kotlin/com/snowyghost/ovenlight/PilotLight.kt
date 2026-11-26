@@ -648,15 +648,15 @@ class PilotLightStore(
     /**
      * While the purchase screen is open, after [opened]'s look: another at each change of
      * [changes] (the owner's node coming up, their computers coming online, their apps found), as
-     * the iPhone's screen looks again. While a row reads not watching yet ([awaitsWatch]), it
-     * looks 15 s on, since a computer checks in within seconds of taking a purchase, then each
-     * minute, until every row is watched.
+     * the iPhone's screen looks again, and each minute while Pilot Light is on, so a refund or a
+     * lapse a computer learns of shows. While a row reads not watching yet ([awaitsWatch]), the
+     * first comes 15 s on, since a computer checks in within seconds of taking a purchase.
      */
     suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) = coroutineScope {
         launch {
-            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() }.distinctUntilChanged().collectLatest {
-                var wait = WATCH_LOOK_FIRST
-                while (awaitsWatch()) {
+            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() to isActive }.distinctUntilChanged().collectLatest { (unwatched, _) ->
+                var wait = if (unwatched) WATCH_LOOK_FIRST else LOOK_EVERY
+                while (isActive) {
                     delay(wait)
                     look(apps())
                     wait = LOOK_EVERY
