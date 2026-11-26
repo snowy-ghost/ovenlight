@@ -71,6 +71,8 @@ struct AppChrome: View {
     let app: WebApp
     let icon: UIImage?
     let webView: WKWebView
+    /// The page shows, and the screen over it has finished fading: the tip comes in over the
+    /// page it points at, not over the screen leaving it.
     let isLoaded: Bool
     /// Can't Open or the node's screen is over the loaded page.
     let isCovered: Bool
@@ -159,10 +161,15 @@ struct AppChrome: View {
     static func tipTop(band: CGFloat) -> CGFloat { band + handleReach }
 
     /// What the status bar and the handle's mark sit on: the band, or the opaque screen over the
-    /// page (Can't Open, Can't Reach, the connecting screen), whose background runs up under the
-    /// status bar where the band has no height of its own below it.
-    static func underBar(band: Color, belowSafeArea: CGFloat, opaqueCover: Bool) -> Color {
-        opaqueCover && belowSafeArea == 0 ? Color(.systemBackground) : band
+    /// page (Can't Open, Can't Reach, the connecting screen), which covers the band too.
+    static func underBar(band: Color, opaqueCover: Bool) -> Color {
+        opaqueCover ? Color(.systemBackground) : band
+    }
+
+    /// The band's or the side's color: the page's once the page shows, and before that the system
+    /// background, whatever WebKit reports for a view with no page yet, as under the node's card.
+    static func bandColor(page: UIColor?, pageShows: Bool) -> Color {
+        Color(uiColor: (pageShows ? page : nil) ?? .systemBackground)
     }
 
     /// The handle's mark on what it sits on (`underBar`).

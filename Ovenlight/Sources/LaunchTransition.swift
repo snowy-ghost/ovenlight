@@ -52,8 +52,8 @@ enum StatusBarTint {
     }
 }
 
-/// What an app shows below its band until its first page finishes loading: its icon in the
-/// middle, the way a Home Screen web app opens.
+/// What an app shows over its page until the page first shows: its icon in the middle, the
+/// way a Home Screen web app opens.
 struct LaunchPlaceholder: View {
     let app: WebApp
     let icon: UIImage?
@@ -75,7 +75,6 @@ struct LaunchPlaceholder: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemBackground))
         // Fast loads never show a spinner; slow ones get one after a beat.
         .task {
             try? await Task.sleep(for: .milliseconds(700))

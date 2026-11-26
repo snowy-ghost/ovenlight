@@ -2242,9 +2242,8 @@ final class ChromeTipTests: XCTestCase {
         }
     }
 
-    /// Over Can't Reach, Can't Open or the connecting screen, whose background runs up under the
-    /// status bar, the handle's mark contrasts with that screen rather than the app's header, in
-    /// light and dark. Where the band has height of its own, the mark stays on the band.
+    /// Over Can't Reach, Can't Open or the connecting screen, which covers the band, the handle's
+    /// mark contrasts with that screen rather than the app's header, in light and dark.
     @MainActor
     func testTheHandlesMarkContrastsWithACover() throws {
         var light = EnvironmentValues()
@@ -2252,14 +2251,13 @@ final class ChromeTipTests: XCTestCase {
         var dark = EnvironmentValues()
         dark.colorScheme = .dark
         let darkHeader = try XCTUnwrap(Color(hex: "#1C3D5A")), lightHeader = try XCTUnwrap(Color(hex: "#FFD60A"))
-        func mark(_ header: Color, covered: Bool, band: CGFloat = 0, in environment: EnvironmentValues) -> Color {
-            AppChrome.mark(on: AppChrome.underBar(band: header, belowSafeArea: band, opaqueCover: covered), in: environment)
+        func mark(_ header: Color, covered: Bool, in environment: EnvironmentValues) -> Color {
+            AppChrome.mark(on: AppChrome.underBar(band: header, opaqueCover: covered), in: environment)
         }
         XCTAssertEqual(mark(darkHeader, covered: true, in: light), .black, "a dark header's app, over a cover in light mode")
         XCTAssertEqual(mark(darkHeader, covered: false, in: light), .white, "over its page")
         XCTAssertEqual(mark(lightHeader, covered: true, in: dark), .white, "a light header's app, over a cover in dark mode")
         XCTAssertEqual(mark(lightHeader, covered: false, in: dark), .black, "over its page")
-        XCTAssertEqual(mark(darkHeader, covered: true, band: 56, in: light), .white, "the Duo's band holds the handle over a cover")
     }
 
     func testTheTipSaysWhatTheHandleDoes() {
@@ -2378,6 +2376,39 @@ final class LaunchCoverTests: XCTestCase {
             XCTAssertTrue(shown, "a page that never draws stayed under the cover")
             XCTAssertGreaterThan(ContinuousClock.now - loadedAt, .milliseconds(300), "a blank document showed before its time was up")
         }
+    }
+
+    /// Until the page shows, the placeholder is over the band, the side and the page, and the
+    /// status bar reads on it. The band and the side take the page's colors under it, so the
+    /// placeholder's fade is the only change on screen.
+    func testTheCoverCoversTheBandAndLeavesInOneFade() {
+        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: nil), "the placeholder")
+        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: nil), "the page itself")
+        XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: true), Color(.systemBackground), "the status bar sits on the placeholder")
+        XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: false), .black, "and on the band once it has gone")
+        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: false), Color(uiColor: .systemBackground), "no page yet")
+        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: true), Color(uiColor: .black), "the page's color")
+        XCTAssertEqual(AppChrome.bandColor(page: nil, pageShows: true), Color(uiColor: .systemBackground), "a page that reports none")
+    }
+
+    /// The node's card is a card, with the band and the side around it, and those are the system
+    /// background until the page shows, as the web view is under the card. Can't Open is opaque
+    /// over the band whether or not a page showed.
+    func testTheNodesCardAndErrorsStayOnTheSystemBackground() {
+        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .signIn, pageShows: false, loadError: nil), "the node's card before a page")
+        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .ownerApproval, pageShows: true, loadError: nil), "the node's card over a page")
+        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: "Timed out"), "Can't Open before a page showed")
+        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: "Timed out"), "Can't Open over a page")
+        XCTAssertEqual(AppChrome.underBar(band: .white, opaqueCover: true), Color(.systemBackground), "the status bar sits on Can't Open")
+    }
+
+    /// The tip waits for the page's fade to end (`AppPage.faded`), and never shows before the page.
+    @MainActor
+    func testTheTipComesInAfterThePagesFade() {
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false),
+                       "while the screen over the page fades")
+        XCTAssertTrue(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false),
+                      "once it has faded")
     }
 }
 
