@@ -1730,8 +1730,8 @@ class PilotLightTests {
 
     /**
      * While the screen is open, a computer whose sleep alert is on but not watched yet is looked
-     * at again, 15 s on and then each minute, until it is: it checks in within seconds of taking
-     * a purchase. One asleep is asked nothing, and the looks end with the screen.
+     * at again 15 s on, since it checks in within seconds of taking a purchase, and then each
+     * minute. One asleep gets no look that soon, and the looks end with the screen.
      */
     @Test
     fun testAnUnwatchedComputerIsLookedAtAgainWhileTheScreenIsOpen() = runTest {
@@ -1753,15 +1753,15 @@ class PilotLightTests {
         assertEquals(read + 3, computers.reads)
         assertEquals(PilotLightComputer.Status(unwatched.copy(checkedIn = wall)), store.computerStates.value["a.ts.net"])
         advanceTimeBy(180_000)
-        assertEquals("watched now, so the looks end", read + 3, computers.reads)
+        assertEquals("watched now, and still each minute while Pilot Light is on", read + 6, computers.reads)
         open.cancel()
 
         computers.statuses["a.ts.net"] = unwatched
         store.look(emptyList())
         computers.onlineHosts = emptySet()
         open = launch { store.lookAgainWhileOpen(changes) { emptyList() } }
-        advanceTimeBy(180_000)
-        assertEquals("one asleep is asked nothing", read + 4, computers.reads)
+        advanceTimeBy(59_000)
+        assertEquals("one asleep gets no look that soon", read + 7, computers.reads)
         open.cancel()
 
         computers.onlineHosts = null
@@ -1769,7 +1769,38 @@ class PilotLightTests {
         runCurrent()
         open.cancel()
         advanceTimeBy(180_000)
-        assertEquals("the screen closed, and its looks with it", read + 4, computers.reads)
+        assertEquals("the screen closed, and its looks with it", read + 7, computers.reads)
+    }
+
+    /**
+     * While the screen is open and Pilot Light is on, it looks each minute, none sooner with
+     * every row watched, so a refund or a lapse the computer learns of shows. A look that fails
+     * leaves it on, and once a look finds it off the looks stop.
+     */
+    @Test
+    fun testAnOpenScreenLooksEachMinuteWhileCoveredAndStopsOnceOff() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true))
+        val store = store(computers)
+        store.look(emptyList())
+        assertTrue(store.isActive)
+        val open = launch { store.lookAgainWhileOpen(MutableStateFlow(null)) { emptyList() } }
+        val read = computers.reads
+        advanceTimeBy(59_000)
+        assertEquals("not before a minute", read, computers.reads)
+        advanceTimeBy(1_001)
+        assertEquals("looked at a minute on", read + 1, computers.reads)
+        computers.unreachable += "a.ts.net"
+        advanceTimeBy(60_000)
+        assertEquals("the look at two minutes failed", setOf("a.ts.net"), store.away.value)
+        assertTrue("a look that fails leaves it on", store.isActive)
+        computers.unreachable -= "a.ts.net"
+        computers.statuses["a.ts.net"] = PilotLightStatus(refused = true)
+        advanceTimeBy(60_000)
+        assertEquals(read + 2, computers.reads)
+        assertFalse("refused, so the plans show", store.isActive)
+        advanceTimeBy(180_000)
+        assertEquals("off now, so the looks end", read + 2, computers.reads)
+        open.cancel()
     }
 
     /** A change that lands while a look is under way is read once it ends, as that look chose its computers when it began. */

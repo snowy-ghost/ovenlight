@@ -4003,8 +4003,8 @@ final class PilotLightSleepAlertTests: XCTestCase {
     }
 
     /// While the Pilot Light screen is open, a computer whose sleep alert is on but not watched
-    /// yet is looked at again, soon and then each `lookEvery`, until it is: it checks in within
-    /// seconds of taking a purchase. The looks end with the screen.
+    /// yet is looked at again soon, since it checks in within seconds of taking a purchase, and
+    /// then each `lookEvery`. The looks end with the screen.
     @MainActor
     func testAnUnwatchedComputerIsLookedAtAgainWhileTheScreenIsOpen() async throws {
         let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
@@ -4017,7 +4017,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertFalse(PilotLightStore.awaitsWatch(store.computers, covered: false, online: online), "no row without Pilot Light")
         _ = ComputersProtocol.take()
 
-        let looking = Task { await store.lookWhileUnwatched(apps: [], first: .milliseconds(100), every: .milliseconds(200)) }
+        let looking = Task { await store.lookWhileCovered(apps: [], first: .milliseconds(100), every: .milliseconds(200)) }
         var reads = 0
         try await until {
             reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
@@ -4025,17 +4025,53 @@ final class PilotLightSleepAlertTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(reads, 2, "looked at again, and again")
         ComputersProtocol.set(host, .alerting(watched: true))
+        reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 2 && !PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: online)
+        }
+        XCTAssertFalse(PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: online), "watched now")
+        XCTAssertGreaterThanOrEqual(reads, 2, "and still each `lookEvery` while Pilot Light is on")
+        looking.cancel()
         await looking.value
-        XCTAssertFalse(PilotLightStore.awaitsWatch(store.computers, covered: store.isActive, online: online), "watched now, so the looks end")
 
         ComputersProtocol.set(host, .alerting(watched: false))
         await store.look(apps: [])
         _ = ComputersProtocol.take()
-        let closed = Task { await store.lookWhileUnwatched(apps: [], first: .milliseconds(300)) }
+        let closed = Task { await store.lookWhileCovered(apps: [], first: .milliseconds(300)) }
         closed.cancel()
         await closed.value
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(ComputersProtocol.take().filter(\.get).count, 0, "the screen went, and its looks with it")
+    }
+
+    /// While the Pilot Light screen is open and Pilot Light is on, it looks each `lookEvery`,
+    /// none sooner with every row watched, so a refund or a lapse the computer learns of shows.
+    /// A look that fails leaves it on, and once a look finds it off the looks stop.
+    @MainActor
+    func testAnOpenScreenLooksEachMinuteWhileCoveredAndStopsOnceOff() async throws {
+        let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        ComputersProtocol.set(host, .covered(proof: nil))
+        await store.look(apps: [])
+        XCTAssertTrue(store.isActive)
+        _ = ComputersProtocol.take()
+
+        let looking = Task { await store.lookWhileCovered(apps: [], first: .seconds(60), every: .milliseconds(200)) }
+        var reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 2
+        }
+        XCTAssertGreaterThanOrEqual(reads, 2, "looked at each `lookEvery`, with no sooner first look")
+        ComputersProtocol.set(host, .fails)
+        let events = ComputersProtocol.progress().events
+        try await until { ComputersProtocol.progress().events >= events + 8 }
+        XCTAssertGreaterThanOrEqual(ComputersProtocol.progress().events, events + 8, "looks that failed")
+        XCTAssertTrue(store.isActive, "a look that fails leaves it on")
+        ComputersProtocol.set(host, .notCovered)
+        await looking.value
+        XCTAssertFalse(store.isActive, "off now, so the plans show, and the looks end")
     }
 }
 
