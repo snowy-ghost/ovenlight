@@ -2661,12 +2661,19 @@ final class LaunchCoverTests: XCTestCase {
     }
 
     /// The tip waits for the fade of the screen over the page to end (`LaunchCover.faded`), not
-    /// for the page to show, and a fade the page went back under can't end the next one's.
+    /// for the page to show, and a fade the page went back under can't end the next one's. The
+    /// screen comes back in what the page painted as it showed, from its first update: a first
+    /// open, which started plain, comes back in the colors its reveal remembered.
     @MainActor
     func testTheTipComesInAfterThePagesFade() {
         let app = WebApp(name: "Tip", startURL: URL(string: "https://tip.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
         let cover = LaunchCover(app: app, pageShows: false)
+        XCTAssertNil(cover.colors[.dark], "a first open starts plain")
+        // The reveal's reading, remembered before the page shows.
+        StatusBarTint.remember(header: .black, background: UIColor(red: 0x14 / 255, green: 0x21 / 255, blue: 0x3d / 255, alpha: 1), for: app, in: .dark)
         let first = cover.lift()
+        XCTAssertEqual(cover.colors[.dark]?.page.rgb, [0x14, 0x21, 0x3d], "back under it, the screen is in the plain colors for an update")
         XCTAssertTrue(cover.revealed)
         XCTAssertFalse(cover.faded, "the page shows, its screen still fading")
         cover.cover()

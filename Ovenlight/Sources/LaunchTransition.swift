@@ -96,8 +96,9 @@ enum StatusBarTint {
 }
 
 /// The screen over an app's page: lifted as the page shows (`revealed`), its fade over
-/// (`faded`), and the colors it starts in, in each appearance, read as it goes up and kept until
-/// it has gone, so what the page paints as it shows doesn't repaint it as it fades.
+/// (`faded`), and the colors it starts in, in each appearance. They are read as it goes up and
+/// as it lifts, and kept until it has gone, so what the page paints as it shows doesn't repaint
+/// it as it fades, and it comes back in what the page painted last.
 @MainActor
 final class LaunchCover: ObservableObject {
     @Published private(set) var revealed: Bool
@@ -122,10 +123,12 @@ final class LaunchCover: ObservableObject {
         readColors()
     }
 
-    /// Lifts it, and returns the fade to pass to `fadeEnded`.
+    /// Lifts it, and returns the fade to pass to `fadeEnded`. The page's reading as it showed is
+    /// remembered by now: the screen comes back in it, the moment the page goes under.
     func lift() -> Int {
         fades += 1
         revealed = true
+        readColors()
         return fades
     }
 
