@@ -588,8 +588,12 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * `media` matches, read through a canvas so any CSS color comes back as `#rrggbb` or
          * `rgba()` without touching the page's DOM, else what the page paints at the top center.
          * What it paints at a point is read through every layer there, topmost first, and then
-         * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end: the
-         * first mostly opaque background color, or "not one color" for replaced content (a canvas,
+         * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end. A layer
+         * counts at the top only when its box, clipped to the viewport, spans at least 80 percent
+         * of the viewport's width, and in the middle only when it covers at least half of the
+         * viewport's area, what sits inside an SVG measured as that SVG. One too small to be a
+         * background is passed over whole. Of the layers that count, it is the first mostly opaque
+         * background color, or "not one color" for replaced content (a canvas,
          * video, image, SVG or frame) or a background image, a gradient among them. A layer drawn
          * under half opaque, its opacity times its parents', is passed over, and one with
          * `pointer-events: none` is past seeing. For the
@@ -650,13 +654,28 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     }
     return d;
   };
-  // Every layer at a point, topmost first, then html and body, whose backgrounds reach the canvas
-  // wherever their boxes end, less any drawn under half opaque. Layers with pointer-events: none are past seeing.
-  const stack = y => {
+  // An element's box clipped to the viewport, as [width, height]. What sits inside an SVG is
+  // measured as the outermost SVG. The viewport is innerWidth by innerHeight, which a page without
+  // a doctype keeps too, where the root's client box is the page's own.
+  const vw = innerWidth, vh = innerHeight;
+  const box = e => {
+    let r = e;
+    for (let s = e.closest("svg"); s; s = s.parentElement?.closest("svg")) r = s;
+    const b = r.getBoundingClientRect();
+    return [Math.max(0, Math.min(b.right, vw) - Math.max(b.left, 0)), Math.max(0, Math.min(b.bottom, vh) - Math.max(b.top, 0))];
+  };
+  // Every layer at a point big enough to be a background there (counts), topmost first, then
+  // html and body, whose backgrounds reach the canvas wherever their boxes end, less any drawn
+  // under half opaque. Layers with pointer-events: none are past seeing.
+  const stack = (y, counts) => {
     const root = document.documentElement, body = document.body;
-    return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).concat(root, body ?? [])
+    return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).filter(counts).concat(root, body ?? [])
       .filter(e => !(under(e).opacity < 0.5));
   };
+  // At the top, a layer at least 80 percent of the viewport wide, as a centered app column is on
+  // the widest phones. In the middle, one covering at least half of it.
+  const wide = e => box(e)[0] >= 0.8 * vw;
+  const big = e => { const [w, h] = box(e); return w * h * 2 >= vw * vh; };
   // The text that sits on the canvas itself, which says whether the canvas is what shows there:
   // each color with the length of its text, trimmed, over the first 300 nodes of visible text
   // (open shadow roots included, at least half opaque as drawn, past text that takes no room)
@@ -693,12 +712,12 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     return opaque(c) ? c : null;
   };
   let passed = false, band = null;
-  for (const e of stack(0)) {
+  for (const e of stack(0, wide)) {
     const p = layer(e);
     if (p === "unknown") { passed = true; band = stop(e) ?? fill(getComputedStyle(e)); } else band = p;
     if (band) break;
   }
-  const background = stack(innerHeight / 2).map(layer).find(p => p) ?? null;
+  const background = stack(innerHeight / 2, big).map(layer).find(p => p) ?? null;
   // Where nothing painted was found, the canvas is claimed, and only then is the text checked.
   const claimed = (!header && !band && !passed) || !background;
   const known = c => c === "unknown" ? null : c;

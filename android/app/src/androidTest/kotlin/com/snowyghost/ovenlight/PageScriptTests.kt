@@ -716,6 +716,35 @@ class PageScriptTests {
         assertEquals("an unstyled white page with dark text is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
         assertEquals(PageLook.LIGHT_CANVAS, remembered())
+        // In the middle, a layer covering under half the viewport is too small to be a background,
+        // and is passed over whole, whatever it paints.
+        val centered = "position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%)"
+        val logo = "<svg xmlns='http://www.w3.org/2000/svg' width='96' height='96'><rect width='96' height='96' fill='%230b1020'/></svg>"
+        for ((kind, page) in listOf(
+            "a small blue button on a white page" to "<body style=\"margin: 0; background: #ffffff\"><p>Plan the week</p>" +
+                "<button style=\"$centered; width: 160px; height: 48px; border: 0; background: #1d4ed8; color: #ffffff\">Start</button>",
+            "a dark card under half the screen on a bare page" to "<body style=\"margin: 0\"><p>Plan the week</p>" +
+                "<div style=\"position: fixed; left: 10vw; right: 10vw; top: 35vh; height: 30vh; background: #1f2937; color: #ffffff\">This week</div>",
+            "a small logo image on a white page" to "<body style=\"margin: 0; background: #ffffff\"><p>Plan the week</p>" +
+                "<img style=\"$centered; width: 96px; height: 96px\" src=\"data:image/svg+xml,$logo\">",
+            "a small inline SVG on a white page" to "<body style=\"margin: 0; background: #ffffff\"><p>Plan the week</p>" +
+                "<svg style=\"$centered\" width=\"96\" height=\"96\"><rect width=\"96\" height=\"96\" fill=\"#0b1020\"/></svg>",
+        )) {
+            read("<body style=\"background: #1c1f26\"><p>hi")
+            val look = read(page)
+            assertEquals("$kind: ${eval("JSON.stringify(document.elementsFromPoint(innerWidth / 2, innerHeight / 2).map(e => e.tagName))")}", "#ffffff", look.background?.let(StatusBarTint::opaqueHex))
+            assertEquals("$kind remembers white", "#ffffff", remembered())
+        }
+        val over = read("<body style=\"margin: 0\"><p>Plan the week</p><div style=\"position: fixed; inset: 10vh 5vw; background: #1f2937\"></div>")
+        assertEquals("a dark card over half the screen is the background", "#1f2937", over.background?.let(StatusBarTint::opaqueHex))
+        assertEquals("and remembered", "#1f2937", remembered())
+        // Without a doctype the root's client box is the page's own, so the viewport is innerWidth by innerHeight.
+        open("<meta charset=\"utf-8\"><title>page</title><body style=\"margin: 0\"><div style=\"height: 300vh\">Plan the week</div>" +
+            "<div style=\"position: fixed; inset: 0; background: #1f2937\"></div>", laidOut = true)
+        val measures = eval("JSON.stringify([document.compatMode, innerWidth, innerHeight, document.documentElement.clientWidth, document.documentElement.clientHeight])")
+        assertEquals("a fixed full-screen layer on a tall page without a doctype, $measures", "#1f2937",
+            PageLook.decoded(eval(PageLook.script)).also { tint.remember(it, app, dark = true) }.background?.let(StatusBarTint::opaqueHex))
+        assertEquals("and remembered", "#1f2937", remembered())
     }
 
     /**
@@ -777,7 +806,7 @@ class PageScriptTests {
             coverBand(Cover.Placeholder, themeColor(tint.background(app, dark = true)), tint.color(app, dark = true), plain = Color.Black),
         )
         // The band shown and the one the next open's cover starts in, each the same.
-        fun bands(look: PageLook) = listOf(look.header?.let(::themeColor) ?: Color.Black, coverBand(Cover.Placeholder, themeColor(tint.background(app, dark = true)), tint.color(app, dark = true), plain = Color.Black))
+        fun bands(look: PageLook) = listOf(look.header?.let(StatusBarTint::opaqueHex)?.let(::themeColor) ?: Color.Black, coverBand(Cover.Placeholder, themeColor(tint.background(app, dark = true)), tint.color(app, dark = true), plain = Color.Black))
         val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='%230b1020'/></svg>"
         val image = read("<body style=\"margin: 0\"><img style=\"display: block; width: 100vw; height: 200px\" src=\"data:image/svg+xml,$svg\"><p>hi")
         assertEquals("an image at the top of a page with no colors", listOf(Color.Black, Color.Black), bands(image))
@@ -787,6 +816,15 @@ class PageScriptTests {
         )
         assertEquals("a 1 px rule under a see-through header is no layer", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(ruled))
         assertEquals("pale secondary text among the rest", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(read(palePage)))
+        // At the top, a layer under 80 percent of the viewport's width is passed over whole: no
+        // color, no first stop, and nothing passed that isn't one color.
+        val logo = read("<body style=\"margin: 0\"><img style=\"display: block; margin: 0 auto; width: 120px; height: 40px\" src=\"data:image/svg+xml,$svg\"><p>hi")
+        assertEquals("a narrow logo at the top of a page that paints nothing is on the canvas", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(logo))
+        val header = "<body style=\"margin: 0\"><header style=\"height: 64px; background: #0b1020; display: flex; justify-content: center\">"
+        val pill = read("$header<span style=\"background: #e5e7eb; border-radius: 999px; padding: 4px 12px\">Today</span></header><p>hi")
+        assertEquals("a narrow pill over a painted dark header", listOf(themeColor("#0b1020"), themeColor("#0b1020")), bands(pill))
+        val column = read("<body style=\"margin: 0; background: #ffffff\"><header style=\"width: 85vw; height: 56px; margin: 0 auto; background: #102030\"></header><p>hi")
+        assertEquals("a centered header 85 percent of the width, as an app column is", listOf(themeColor("#102030"), themeColor("#102030")), bands(column))
     }
 
     /** Mostly dark text with no body color, a gray-400 caption and a gray-300 separator. */
