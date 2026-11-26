@@ -36,8 +36,8 @@ class AppRegistry(
         fun discard(app: UUID)
 
         /**
-         * Forgets what was kept about a removed app outside its data store, such as its status bar
-         * tint, and disables its home screen shortcut.
+         * Forgets what was kept about a removed app outside its data store, such as its push
+         * registration, and disables its home screen shortcut.
          */
         suspend fun forget(app: WebApp) {}
 

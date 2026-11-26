@@ -46,6 +46,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -56,6 +57,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -291,33 +293,160 @@ class AppChromeTests {
     }
 
     /**
-     * The handle's mark contrasts with what is behind it over a cover as over the page. On Android
-     * no cover reaches the band: Can't reach, Couldn't connect, Can't open, the node's screens and
-     * the placeholder all sit below it, as in AppHostView, so the band keeps the header's color
-     * and the mark, chosen against that color, keeps 3:1 or more. A dark-header app in the light
-     * scheme shows the light mark over both; a light-header app in the dark scheme, the dark mark.
-     * (No JVM harness runs AppHostView, so this lays out its band, cover and chrome the same way.)
+     * An open app as AppHostView lays it out (no JVM harness runs AppHostView itself): the band in
+     * the page's [header] and the page in white, under AppHostView's own cover layer, here Can't
+     * Reach, and the chrome, whose mark and tip go by what is painted.
+     */
+    @Composable
+    private fun OpenApp(covered: Boolean, header: Color, controller: ChromeController, seen: (CoverColors) -> Unit = {}) {
+        val plain = LocalOvenColors.current.pageBackground
+        val colors = coverColors(covered, header, Color.White, plain).also(seen)
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(colors.background)) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(colors.band).height(chromeBand))
+            CoverLayer(if (covered) Cover.CantReach(ConnectionCopy.cantReachDetail(recipes)) else Cover.None, plain) { cover ->
+                if (cover is Cover.CantReach) LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), cover.detail, retry = {}, close = {})
+            }
+            AppChrome(recipes, icon = null, isLoaded = !covered, actions = actions(), controller = controller, header = colors.top, tipWaits = colors.cover > 0f, touchExploration = false)
+        }
+    }
+
+    /**
+     * The band, and the status bar's icons and the buttons that read on what is painted, take the
+     * page's colors only once the page shows. Before that every cover is up, the node's card among
+     * them, and all are the covers' background; a node's card over the page covers them again.
+     */
+    @Test
+    fun testTheBandTakesThePagesColorsOnlyOnceThePageShows() {
+        val plain = Color.Black
+        val header = Color(0xFF1B3A2B)
+        val background = Color(0xFFF2E6C8)
+        val own = WebApp(name = "Coach", startURL = URI("https://coach.tailabc123.ts.net/"))
+        fun of(loaded: Boolean, gate: AppLoadGate = AppLoadGate.Ready, node: NodeState = NodeState.Ready, error: String? = null) =
+            Cover.of(error, loaded, copyShown = false, gate, node, own, ownerEnabled = true) { "asleep" }
+        var cover by mutableStateOf(of(loaded = false, AppLoadGate.Waiting))
+        lateinit var colors: CoverColors
+        composeRule.setContent { colors = coverColors(cover.covers, header, background, plain) }
+        fun assertColors(what: String, top: Color, bottom: Color) {
+            composeRule.waitForIdle()
+            assertEquals("$what: under the status bar", top, colors.top)
+            assertEquals("$what: at the bottom", bottom, colors.bottom)
+        }
+        for ((what, before) in listOf(
+            "the placeholder" to Cover.Placeholder,
+            "You're offline" to of(loaded = false, AppLoadGate.Offline),
+            "Can't reach" to of(loaded = false, AppLoadGate.Unreachable),
+            "the node's card" to of(loaded = false, node = NodeState.AwaitingApproval),
+            "a load error" to of(loaded = false, error = "x"),
+        )) {
+            cover = before
+            assertColors("$what before the page shows ($before)", plain, plain)
+        }
+        cover = of(loaded = true)
+        assertEquals(Cover.None, cover)
+        assertColors("the page shown", header, background)
+        cover = of(loaded = true, node = NodeState.AwaitingApproval)
+        assertTrue("the node's card over the page: $cover", cover is Cover.Node)
+        assertColors("the node's card over the page", plain, plain)
+    }
+
+    /**
+     * Until the page shows, the cover covers the band too. As it leaves in its one fade, the band
+     * beneath is already the page's header and holds it on every frame, while what the status
+     * bar's icons and the handle sit on goes from the cover's color to the band's. Between two
+     * shown pages the band fades from one header to the next.
+     */
+    @Test
+    fun testTheCoverLeavesOverTheBandInOneFade() {
+        val plain = Color.Black
+        val first = Color(0xFF1B3A2B)
+        val page = Color(0xFFF2E6C8)
+        var covered by mutableStateOf(true)
+        var header by mutableStateOf(first)
+        // Every frame's colors, with the header they were given.
+        val frames = mutableListOf<Pair<Color, CoverColors>>()
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent { frames += header to coverColors(covered, header, Color.White, plain) }
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(1f, frames.last().second.cover)
+        assertEquals("under the cover", plain, frames.last().second.top)
+        assertEquals(plain, frames.last().second.bottom)
+        // The page shows: its look and the end of the cover come together.
+        header = page
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS + 64L)
+        val fade = frames.dropWhile { it.first != page }
+        assertTrue("${fade.size} frames", fade.size * 16 >= COVER_FADE_MILLIS)
+        var last = plain
+        for ((index, frame) in fade.withIndex()) {
+            val colors = frame.second
+            assertEquals("frame $index: the band holds the page's header", page, colors.band)
+            // What is painted only moves toward the page's colors, up from black to its light header.
+            assertTrue("frame $index: ${colors.top} after $last", colors.top.luminance() >= last.luminance())
+            last = colors.top
+        }
+        assertEquals(0f, fade.last().second.cover)
+        assertEquals(page, fade.last().second.top)
+        assertEquals("three-button navigation's on the page", Color.White, fade.last().second.bottom)
+        // A cover over the shown page arrives at once, as its plain backing does, and the icons with it.
+        covered = true
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("a cover arriving", 1f, frames.last().second.cover)
+        assertEquals(plain, frames.last().second.top)
+        assertEquals(plain, frames.last().second.bottom)
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS + 64L)
+        // Another page, shown: the band fades to its header.
+        header = first
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS / 2L)
+        val band = frames.last().second.band
+        assertTrue("mid-fade: $band", band != page && band != first)
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS.toLong())
+        assertEquals(first, frames.last().second.band)
+        assertEquals(first, frames.last().second.top)
+    }
+
+    /**
+     * Android only: a cover leaves the whole screen in one fade, so mid-fade the top left, in the
+     * band, and the bottom right, on the page, are the same blend of the cover and a white page,
+     * not one still under the cover and the other already the page's.
+     */
+    @Test
+    fun testTheCoverFadesAsOneAcrossTheScreen() {
+        var covered by mutableStateOf(true)
+        val controller = controller()
+        look.value = Look.Dark
+        composeRule.setContent { Looked(look.value) { OpenApp(covered, Color.White, controller) } }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS / 2L)
+        val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val corners = listOf(pixels.getPixel(2, 2), pixels.getPixel(pixels.width - 3, pixels.height - 3))
+        fun hex(argb: Int) = "#%06x".format(argb and 0xFFFFFF)
+        val red = corners.map { it shr 16 and 0xFF }
+        assertTrue("mid-fade, neither the cover nor the page: ${corners.map(::hex)}", red.all { it in 16..239 })
+        assertTrue("one fade: the top left ${hex(corners[0])}, the bottom right ${hex(corners[1])}", kotlin.math.abs(red[0] - red[1]) <= 4)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    /**
+     * The handle's mark, and the status bar's icons, which take what the mark sits on, contrast
+     * with what is painted behind them: the cover's own color while a cover is up, the header's
+     * once the page shows. A dark-header app in the light scheme shows the dark mark over the
+     * cover and the light one over its page; a light-header app in the dark scheme, the reverse.
      */
     @Test
     fun testTheHandlesMarkContrastsWithACover() {
         var covered by mutableStateOf(true)
         var header by mutableStateOf(Color(0xFF1B3A2B))
         val controller = controller()
-        composeRule.setContent {
-            Looked(look.value) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) {
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(header).height(chromeBand))
-                    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().padding(top = chromeBand)) {
-                        if (covered) {
-                            LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), ConnectionCopy.cantReachDetail(recipes), retry = {}, close = {})
-                        } else {
-                            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Color.White))
-                        }
-                    }
-                    AppChrome(recipes, icon = null, isLoaded = !covered, actions = actions(), controller = controller, header = header, tipWaits = covered, touchExploration = false)
-                }
-            }
-        }
+        var top = Color.Unspecified
+        composeRule.setContent { Looked(look.value) { OpenApp(covered, header, controller) { top = it.top } } }
         fun luminance(argb: Int): Double {
             fun linear(c: Int) = (c / 255.0).let { if (it <= 0.03928) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
             return 0.2126 * linear(argb shr 16 and 0xFF) + 0.7152 * linear(argb shr 8 and 0xFF) + 0.0722 * linear(argb and 0xFF)
@@ -337,8 +466,12 @@ class AppChromeTests {
                 covered = cover
                 val (mark, behind) = markAndBehind()
                 val where = "$scheme, ${if (cover) "over a cover" else "over the page"}"
-                assertTrue("$where: the ${if (lightMark) "light" else "dark"} mark", if (lightMark) mark > behind else mark < behind)
+                // The scheme's own over the cover, the header's over the page.
+                val light = if (cover) scheme == Look.Dark else lightMark
+                assertTrue("$where: the ${if (light) "light" else "dark"} mark", if (light) mark > behind else mark < behind)
                 assertTrue("$where: ${contrast(mark, behind)}:1", contrast(mark, behind) >= 3.0)
+                // SystemBarIcons: dark icons on a light top.
+                assertEquals("$where: the status bar's icons", !light, top.isLight())
             }
         }
     }
@@ -529,9 +662,48 @@ class AppChromeTests {
         assertTrue("still due once TalkBack is off", controller.tipDue)
     }
 
-    /** Android only: over a screen that says why the page can't show, the tip waits, and shows once that's gone. */
+    /** The header colors Android 1.0.0 remembered for each app's next launch go at start, and nothing else does. */
     @Test
-    fun testTheTipWaitsOverAScreenThatSaysWhy() {
+    fun testTheRetiredHeaderColorsGoAtLaunch() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = PreferencesStore(context)
+        store.putString("statusBarTint.0F0E0D0C-0B0A-0908-0706-050403020100.light", "#fbf4ea")
+        store.putString("statusBarTint.0F0E0D0C-0B0A-0908-0706-050403020100.dark", "#1a1c1e")
+        store.putBoolean(ChromeController.TIP_CLOSED_KEY, true)
+        store.dropRetired()
+        val left = context.getSharedPreferences("settings", Context.MODE_PRIVATE).all.keys
+        assertEquals(setOf(ChromeController.TIP_CLOSED_KEY), left)
+    }
+
+    /**
+     * The tip comes in once the cover's fade has ended, never over the cover as it fades, and
+     * fades in itself.
+     */
+    @Test
+    fun testTheTipComesInAfterThePagesFade() {
+        var covered by mutableStateOf(true)
+        val tip = "Your apps are up here"
+        val controller = ChromeController(MemoryStore())
+        composeRule.setContent { Looked(look.value) { OpenApp(covered, Color(0xFF1B3A2B), controller) } }
+        composeRule.onNodeWithText(tip).assertDoesNotExist()
+        composeRule.mainClock.autoAdvance = false
+        covered = false
+        Snapshot.sendApplyNotifications()
+        val shown = composeRule.mainClock.currentTime
+        while (composeRule.onAllNodesWithText(tip).fetchSemanticsNodes().isEmpty()) {
+            composeRule.mainClock.advanceTimeByFrame()
+            assertTrue("no tip after ${composeRule.mainClock.currentTime - shown} ms", composeRule.mainClock.currentTime - shown < 1_000)
+        }
+        val after = composeRule.mainClock.currentTime - shown
+        // The fade starts on the frame after the page shows, and the tip on the frame after it ends.
+        assertTrue("the tip came in $after ms after the page showed", after >= COVER_FADE_MILLIS && after <= COVER_FADE_MILLIS + 64)
+        composeRule.mainClock.autoAdvance = true
+        composeRule.onNodeWithText(tip).assertIsDisplayed()
+    }
+
+    /** Over a cover, the tip waits, and shows once that's gone. */
+    @Test
+    fun testTheTipWaitsOverACover() {
         val controller = ChromeController(MemoryStore())
         tipWaits = true
         loaded = true

@@ -505,45 +505,10 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
 }
 
 /**
- * The color each app paints behind the status bar, remembered per appearance from its last
- * load, so the next launch starts with the right header color. Before the first load the
- * manifest's theme color stands in, in light mode only, since pages often darken it.
- */
-class StatusBarTint(private val store: KeyValueStore) {
-    fun color(app: WebApp, dark: Boolean): Color? = store.getString(key(app, dark))?.let(::themeColor) ?: if (dark) null else themeColor(app.themeColorHex)
-
-    /** Saves the header color [PageLook] read from the page, when it is a color that is mostly opaque. */
-    fun remember(css: String?, app: WebApp, dark: Boolean) {
-        val hex = css?.let(::opaqueHex) ?: return
-        store.putString(key(app, dark), hex)
-    }
-
-    fun forget(app: WebApp) {
-        for (dark in listOf(false, true)) store.remove(key(app, dark))
-    }
-
-    companion object {
-        private fun key(app: WebApp, dark: Boolean) = "statusBarTint.${app.id.toString().uppercase()}.${if (dark) "dark" else "light"}"
-
-        private val rgb = Regex("""^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$""")
-
-        /** `#rrggbb` for a CSS color as Chromium writes one (`#rrggbb`, `rgb()` or `rgba()`) with alpha over 0.5, else null. */
-        fun opaqueHex(css: String): String? {
-            val text = css.trim().lowercase()
-            if (Regex("^#[0-9a-f]{6}$").matches(text)) return text
-            val match = rgb.matchEntire(text) ?: return null
-            val alpha = match.groupValues[4].takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 1.0
-            if (alpha <= 0.5) return null
-            val channels = (1..3).map { match.groupValues[it].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null }
-            return "#" + channels.joinToString("") { "%02x".format(it) }
-        }
-    }
-}
-
-/**
  * What Ovenlight reads of a page, in one script: whether its viewport asks for
  * `viewport-fit=cover` (iOS's WebCoordinator.coverScript), its header color and its background.
- * CSS colors, as Chromium writes them.
+ * CSS colors, as Chromium writes them. A page that paints no background of its own has the one
+ * its canvas is painted in, which is what shows at its top.
  */
 data class PageLook(val cover: Boolean = true, val header: String? = null, val background: String? = null) {
     companion object {
@@ -554,7 +519,10 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * without touching the page's DOM. The background is the computed one of `html`, or of
          * `body`, which paints the page when `html` has none. Either, past sRGB's range (Chromium
          * keeps `color(display-p3 …)` or `oklch()` as written), is drawn on the canvas, which is
-         * sRGB, and its nearest sRGB color read back.
+         * sRGB, and its nearest sRGB color read back. With neither, Chromium paints the page's
+         * canvas: dark when the root's color scheme is (its `color-scheme`, else the first valid
+         * `color-scheme` meta, with dark used when it is the only one listed or the one preferred),
+         * else the web view's own background ([decoded]).
          *
          * The page shares this script's world and can replace anything it calls, so what comes back
          * is checked with operators alone: a color over 128 characters, or anything but a string,
@@ -578,12 +546,16 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   }
   const background = [document.documentElement, document.body].map(e => e && srgb(getComputedStyle(e).backgroundColor))
     .find(c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c)) ?? null;
+  const own = getComputedStyle(document.documentElement).colorScheme;
+  const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
+  const schemes = (own && own !== "normal" ? own : meta ?? "").split(/\s+/);
+  const dark = schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(srgb(header) ?? background), background: color(background), down: down === true,
+    header: color(srgb(header) ?? background), background: color(background), darkCanvas: dark === true, down: down === true,
     blank: location.href === "about:blank" };
 })()"""
 
@@ -607,25 +579,46 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             return (fields?.get(name) as? JsonPrimitive)?.booleanOrNull == true
         }
 
-        /** The script's answer, a JSON object; anything else is a page that didn't ask to cover the screen. */
+        private val hex = Regex("^#[0-9a-f]{6}$")
+        private val rgb = Regex("""^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$""")
+
+        /**
+         * What Ovenlight paints for a [header] or [background] the script read: the CSS color as
+         * Chromium writes it (`#rrggbb`, `rgb()` or `rgba()`), when its alpha is over 0.5. Anything
+         * else is none, and what is behind it shows instead.
+         */
+        fun color(css: String?): Color? {
+            val text = css?.trim()?.lowercase() ?: return null
+            if (hex.matches(text)) return themeColor(text)
+            val match = rgb.matchEntire(text) ?: return null
+            val alpha = match.groupValues[4].takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 1.0
+            if (alpha <= 0.5) return null
+            val channels = (1..3).map { match.groupValues[it].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null }
+            return Color(channels[0], channels[1], channels[2])
+        }
+
+        /**
+         * The canvas under a page with no background: Chromium's under a dark color scheme, else
+         * the web view's own background, which Ovenlight leaves at WebView's white.
+         */
+        const val DARK_CANVAS = "#121212"
+        const val LIGHT_CANVAS = "#ffffff"
+
+        /**
+         * The script's answer, a JSON object; anything else is a page that didn't ask to cover the
+         * screen. A page with no background, and so no header but its theme color, has its canvas.
+         */
         fun decoded(result: String?): PageLook {
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return PageLook(cover = false)
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header"), text("background"))
+            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else LIGHT_CANVAS
+            return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header") ?: canvas, text("background") ?: canvas)
         }
     }
 }
 
 /** Whether dark marks read better than light ones on this color: lighter than where black and white contrast with it equally. */
 fun Color.isLight(): Boolean = luminance() > 0.179f
-
-/** The app's remembered header color in the current appearance, for the band at the top until its first page loads. */
-@Composable
-fun rememberStatusBarTint(app: WebApp): Color? {
-    val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).color(app, dark) }
-}
 
 /**
  * Back in an open app goes back in the page while it can. Otherwise the app closes, shrinking
@@ -737,15 +730,15 @@ fun AppChrome(
     header: Color,
     /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
     label: CopyLabel? = null,
-    /** A screen under the handle says why the page can't show: the tip, which would cover its heading, waits. */
+    /** A cover is under the handle: the tip, which would sit on it, waits for the page. */
     tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
     /** How far down a pull from the handle or All apps has the open app. */
     pull: AppPull = rememberAppPull(),
 ) {
     // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
-    // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
-    // show. The pill brought back another way takes it away, and it stays due.
+    // with TalkBack, which never needs the handle, nor over a cover, so it comes in once the
+    // cover's fade has ended. The pill brought back another way takes it away, and it stays due.
     val tipShows = controller.tipDue && !controller.tipAway && isLoaded && !controller.isShown && !touchExploration && !tipWaits
     // Gone at once for the frame a snapshot takes, mid-animation or not. Back, it shows as it
     // was without animating in: AnimatedVisibility doesn't animate what is visible from the start.
@@ -1096,13 +1089,14 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
 
 /**
  * The chrome over one open app, from the model: the pill and its menu, the page watched for the
- * pill to follow, the header color remembered as each load reads it, Send feedback, Report a
+ * pill to follow, the page's look read again as the appearance changes, Send feedback, Report a
  * problem and Leave. [app] is as the registry lists it now, so a rename shows. [nodeAction]: what the
- * node's own screen over the page asks, if it is over it. [explained]: a screen says why the page can't show.
+ * node's own screen over the page asks, if it is over it. [covered]: a cover, or what is left of
+ * one as it fades, is under the handle.
  */
 @Composable
 fun AppChromeHost(
-    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, explained: Boolean, pull: AppPull = rememberAppPull(),
+    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, covered: Boolean, pull: AppPull = rememberAppPull(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1170,19 +1164,11 @@ fun AppChromeHost(
     }
     LaunchedEffect(calls.failing) { if (!calls.failing) aboutCalls = false }
     CopyAnnouncements(announcer)
-    // The header for the next launch, saved under the appearance it was read in: from each load
-    // while the app is open, never from the look already there, which an app reopened after a
-    // switch read in the other.
-    val tint = remember { StatusBarTint(PreferencesStore(context)) }
-    LaunchedEffect(page, dark) { page.look.drop(1).collect { tint.remember(it.header, app, dark) } }
     // Read again in the other appearance, and on opening an app that's loaded, which may have
-    // switched while it was closed. Saved here too, since a look equal to the last one doesn't
-    // reach the collector.
+    // switched while it was closed.
     LaunchedEffect(page, dark) {
         if (!page.hasLoadedOnce.value) return@LaunchedEffect
-        val read = PageLook.decoded(page.view.evaluate(PageLook.script))
-        page.look.value = read
-        tint.remember(read.header, app, dark)
+        page.look.value = PageLook.decoded(page.view.evaluate(PageLook.script))
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }
@@ -1236,7 +1222,7 @@ fun AppChromeHost(
             CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
             liveAgain,
         ),
-        tipWaits = explained,
+        tipWaits = covered,
         pull = pull,
     )
     val made = copyMade
