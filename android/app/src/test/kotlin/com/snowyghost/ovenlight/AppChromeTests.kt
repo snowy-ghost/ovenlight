@@ -472,6 +472,8 @@ class AppChromeTests {
         // Where it uses dark (`dark`, or `light dark` on a dark phone) it draws its own #121212,
         // which the script reports as darkCanvas, and that doesn't.
         assertTrue("content on the canvas, painted in what is remembered", PageLook.readyToShow(answer(painted = true, background = null), dark, lightCanvas = dark))
+        val lightDarkOnALightPhone = """{"cover":false,"painted":true,"background":null,"darkCanvas":false}"""
+        assertTrue("a `light dark` page on a light phone, dark by script, on the remembered dark", PageLook.readyToShow(lightDarkOnALightPhone, dark, lightCanvas = dark))
         val onDarkScheme = """{"cover":false,"painted":true,"background":null,"darkCanvas":true}"""
         assertFalse("content on a dark color scheme's canvas", PageLook.readyToShow(onDarkScheme, dark, lightCanvas = dark))
         assertTrue("a first open waits for content alone", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), remembered = null))
