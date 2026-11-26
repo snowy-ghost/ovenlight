@@ -175,8 +175,11 @@ class CopyServer(val responder: CopyResponder, private val refused: () -> Unit =
         fun ownAddress(address: KeepWarm.Address, host: String) =
             address.scheme == "https" && Discovery.normalizedHost(address.host) == host && address.port in setOf(-1, 443)
 
-        /** An empty page, which sends nothing: the one a page gives way to (AppPage.clearPage). */
-        fun emptyPage() = CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), ByteArray(0))
+        /**
+         * An empty page, which sends nothing: the one a page gives way to (AppPage.clearPage). It
+         * takes the phone's appearance, so its canvas is never white in dark mode.
+         */
+        fun emptyPage() = CopyReply(200, listOf("Content-Type" to "text/html", "Cache-Control" to "no-store"), """<meta name="color-scheme" content="light dark">""".toByteArray())
 
         /** [reply] as WebView takes it. */
         fun response(reply: CopyReply): WebResourceResponse {
