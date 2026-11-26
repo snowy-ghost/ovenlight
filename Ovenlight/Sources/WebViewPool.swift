@@ -2003,6 +2003,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return a >= 128 ? [r, g, b] : null;
         };
         const paints = style => style.backgroundImage !== "none" || opaque(style.backgroundColor);
+        // Mostly see-through as drawn, its ancestors' opacity with its own, as `opaque` passes a color.
+        const faint = element => {
+            let opacity = 1;
+            for (let up = element; up; up = up.parentElement) opacity *= parseFloat(getComputedStyle(up).opacity);
+            return opacity < 0.5;
+        };
         // A linear gradient's first color: after its direction or color space, a color function.
         const firstStop = image => {
             const stop = /^linear-gradient\\((?:(?:to [a-z ]+|-?[\\d.]+(?:deg|rad|grad|turn))?\\s*(?:in [a-z0-9- ]+)?,)?\\s*((?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\\([^()]*\\))/.exec(image.slice(0, 300));
@@ -2013,8 +2019,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
             let passed = false;
             for (const element of stack) {
-                // Mostly see-through, as `opaque` passes a color.
-                if (!element || parseFloat(getComputedStyle(element).opacity) < 0.5) continue;
+                if (!element || faint(element)) continue;
                 // A layer over its whole box, not a rule or a badge.
                 const box = element.getBoundingClientRect();
                 for (const pseudo of ["::before", "::after"]) {
