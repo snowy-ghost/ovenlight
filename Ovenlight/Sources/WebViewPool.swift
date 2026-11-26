@@ -345,8 +345,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Counts the times the page on screen stopped counting as loaded, so an answer about an
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
-    /// Counts the waits for a page to draw: the wait for a document that took an earlier one's
-    /// place, as a page that replaces itself as it loads, supersedes the earlier one's.
+    /// Counts the waits for a page to draw, and the navigations that void one: a page that
+    /// leaves for another before it has drawn, as one that replaces itself as it loads, waits
+    /// as a first load does, for the next document's own wait (see `didStartProvisionalNavigation`).
     private var drawing = 0
     /// The page lays itself out to the bottom and side edges (`viewport-fit=cover`), read as
     /// each page finishes loading and before the first one shows, so it never moves. One that
@@ -590,9 +591,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         drawAgain()
     }
 
-    /// A page that loaded out of its window waits to draw again once it is in one (see `drew`).
+    /// A page that loaded out of its window waits to draw again once it is in one (see `drew`),
+    /// as does one whose navigation to another ended without one. Not while one is under way,
+    /// whose document draws next.
     private func drawAgain() {
-        if hasLoadedOnce, !drawn, !stopped, let webView { awaitDrawing(in: webView) }
+        if hasLoadedOnce, !drawn, !stopped, underWay.isEmpty, let webView { awaitDrawing(in: webView) }
     }
 
     /// Reopening an app that couldn't reach its computer, or couldn't load, tries again.
@@ -1882,8 +1885,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             self?.drew(drawing, after: unloads, painted: painted, asked: asked)
         }
         Task { [weak self] in
-            // Counted from the load, but not before it is marked loaded (`readCover`).
-            repeat { try? await Task.sleep(for: .seconds(Self.unanswered)) } while self?.hasLoadedOnce == false && self?.unloads == unloads
+            // Counted from the load, but not before it is marked loaded (`readCover`), nor while
+            // a navigation is under way.
+            repeat { try? await Task.sleep(for: .seconds(Self.unanswered)) }
+            while self?.hasLoadedOnce == false && self?.unloads == unloads || self?.underWay.isEmpty == false
             self?.drew(drawing, after: unloads, painted: nil, asked: asked)
         }
     }
@@ -2045,18 +2050,24 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         if let navigation { underWay.append(navigation) }
+        // The page waiting to draw is leaving: its wait is no answer (`drawing`).
+        if !drawn { drawing += 1 }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if isClearing(navigation) { return endClearing(false) }
         guard isCurrent(navigation) else { return }
         handle(error)
+        // Ended without a page (cancelled, or a download) and without an error: the page it
+        // started from is still there to draw.
+        if loadError == nil { drawAgain() }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if isClearing(navigation) { return endClearing(false) }
         guard isCurrent(navigation) else { return }
         handle(error)
+        if loadError == nil { drawAgain() }
     }
 
     /// The page is gone (iOS reclaims the process under memory pressure), so the placeholder

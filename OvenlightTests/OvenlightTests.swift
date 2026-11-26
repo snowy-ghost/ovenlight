@@ -2503,23 +2503,40 @@ final class LaunchCoverTests: XCTestCase {
     }
 
     /// A page that another takes the place of as it loads (`location.replace`, a meta refresh)
-    /// stays under the cover until the one that replaced it has drawn: the first one's wait,
-    /// cut short, is no answer.
+    /// stays under the cover until the one that replaced it has drawn, however long that one
+    /// takes to come, and leaves nothing to remember. A navigation that ends without a page
+    /// leaves the page it started from to draw, as it was.
     func testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() async throws {
         try await warmUp()
-        let app = WebApp(name: "Hop", startURL: URL(string: "https://hop.tail7draw.example.net/")!)
-        try await inWindow(app) { webView, coordinator in
-            // Nothing in it, so its wait is still on as the next one takes its place.
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body></body>")
+        // Each empty, and on to the next page 300 ms past its load, inside its wait.
+        let stub = { (next: String) in "<body><script>onload = () => setTimeout(() => location.replace('\(next)'), 300)</script></body>" }
+        let server = try await PageServer([
+            "/": .init(body: stub("/next")),
+            "/next": .init(delay: 2.5, body: "<body style='background:#14213d'><p>Next</p></body>"),
+            "/stay": .init(body: stub("/none")),
+            "/none": .init(body: "", noContent: true),
+        ])
+        defer { server.stop() }
+        let app = WebApp(name: "Hop", startURL: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/")))
+        defer { StatusBarTint.forget(app) }
+        try await inWindow(app, style: .dark) { webView, coordinator in
+            webView.load(URLRequest(url: app.startURL))
             let loaded = try await soon { coordinator.hasLoadedOnce }
             XCTAssertTrue(loaded, "the page didn't load")
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "next")), responseHTML: """
-                <body><script>setTimeout(() => document.body.append("Next"), 400)</script></body>
-                """)
-            try await Task.sleep(for: .milliseconds(250))
-            XCTAssertFalse(coordinator.pageShows, "the cover lifted onto the next document before it drew")
-            let shown = try await soon(within: 3) { coordinator.pageShows }
-            XCTAssertTrue(shown, "the next document never showed")
+            let shown = try await soon(within: 6) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the next page never showed")
+            XCTAssertEqual(webView.url?.path, "/next", "the cover lifted onto the page it replaced")
+            XCTAssertEqual(Self.hex(coordinator.paintedBackground), "#14213d", "the cover lifted before the next page drew")
+            XCTAssertEqual(StatusBarTint.background(for: app, in: .dark)?.rgb, [0x14, 0x21, 0x3d], "the page it replaced was remembered")
+        }
+        let stays = WebApp(name: "Stay", startURL: app.startURL.appending(path: "stay"))
+        try await inWindow(stays, style: .dark) { webView, coordinator in
+            webView.load(URLRequest(url: stays.startURL))
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            let shown = try await soon(within: 4) { coordinator.pageShows }
+            XCTAssertTrue(shown, "a page whose next one never came stayed under the cover")
+            XCTAssertEqual(webView.url?.path, "/stay")
         }
     }
 
