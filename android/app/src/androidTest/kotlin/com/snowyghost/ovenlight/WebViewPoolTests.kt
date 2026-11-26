@@ -2225,7 +2225,7 @@ class WebViewPoolTests {
         // The pill's one-time tip would keep the chrome out, with no handle to tap.
         PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
         composeRule.setContent {
-            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, explained = false) }
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, covered = false) }
         }
         // The chrome is tucked away: the handle, tapped, brings the pill and its label out.
         composeRule.onNodeWithContentDescription("Show app menu", substring = true).performClick()
