@@ -47,8 +47,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal const val REVEAL_CAP_MILLIS = 500L
 
-/** How long after a page shows, or loads again, its look is read once more, and remembered. */
+/**
+ * How long after a page shows, or loads again, its look is watched, read every
+ * [LOOK_WATCH_MILLIS] so the band follows a page that turns dark by script just after it shows,
+ * and the last reading remembered.
+ */
 internal const val LOOK_SETTLES_MILLIS = 1_000L
+private const val LOOK_WATCH_MILLIS = 100L
 
 /**
  * Returns once a page that has just loaded is [ready] (asked again until it is), and then a frame
@@ -1433,7 +1438,7 @@ class AppPage(
      * Marks the page drawn once it has content on screen ([awaitDrawn]): it has painted text or an
      * image, which a blank document hasn't, and on a later open the background it showed last time
      * ([remembered]), and a frame holding it is drawn. Its look is read again
-     * as it shows, and settles a second later ([settleLater]). One that has gone meanwhile doesn't
+     * as it shows, and watched until it settles a second later ([settle]). One that has gone meanwhile doesn't
      * count. [atLoad]: the look script's answer at the load, the first one asked.
      */
     private fun showOnceDrawn(atLoad: String?) {
@@ -1458,8 +1463,8 @@ class AppPage(
     }
 
     /**
-     * Reads the look once more a second after a load that came once the page had shown, for a
-     * page that sets its colors by script soon after, and remembers that one ([settledLook]).
+     * Watches the look for a second after a load that came once the page had shown, for a
+     * page that sets its colors by script soon after, and remembers the last reading ([settledLook]).
      */
     private fun settleLater() {
         val unloads = unloads
@@ -1468,8 +1473,11 @@ class AppPage(
     }
 
     private suspend fun settle(unloads: Int) {
-        delay(LOOK_SETTLES_MILLIS)
-        if (readLookAgain(unloads)) settled.value = look.value
+        repeat((LOOK_SETTLES_MILLIS / LOOK_WATCH_MILLIS).toInt()) {
+            delay(LOOK_WATCH_MILLIS)
+            if (!readLookAgain(unloads)) return
+        }
+        settled.value = look.value
     }
 
     /** The page's look, read again unless it has gone. False once it has. */
