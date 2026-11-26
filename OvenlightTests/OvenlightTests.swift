@@ -2406,6 +2406,41 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// Content the wait for it sees as soon as it's there: text in an open shadow root, a form
+    /// with only its controls, a frame, and a document that isn't HTML, such as a PDF. None of
+    /// them waits out the time to draw.
+    func testContentInShadowRootsFormsFramesAndPDFsShowsAtOnce() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Parts", startURL: URL(string: "https://parts.tail7draw.example.net/")!)
+        let pdf = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400)).pdfData { context in
+            context.beginPage()
+            ("Parts" as NSString).draw(at: CGPoint(x: 40, y: 40), withAttributes: [.font: UIFont.systemFont(ofSize: 24)])
+        }
+        let pages: [(String, (WKWebView) -> Void)] = [
+            ("a shadow root", { $0.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body><parts-app></parts-app><script>
+                document.querySelector("parts-app").attachShadow({ mode: "open" }).innerHTML = "<p>Parts</p>"</script></body>
+                """) }),
+            ("a form", { $0.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body><input placeholder=Name></body>") }),
+            ("a frame", { $0.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body><iframe srcdoc='<p>Parts</p>'></iframe></body>") }),
+            ("a PDF", { $0.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "parts.pdf")),
+                                                response: URLResponse(url: app.startURL.appending(path: "parts.pdf"), mimeType: "application/pdf",
+                                                                      expectedContentLength: pdf.count, textEncodingName: nil),
+                                                responseData: pdf) }),
+        ]
+        for (kind, load) in pages {
+            try await inWindow(app) { webView, coordinator in
+                load(webView)
+                let loaded = try await soon { coordinator.hasLoadedOnce }
+                XCTAssertTrue(loaded, "\(kind) didn't load")
+                let loadedAt = ContinuousClock.now
+                let shown = try await soon(within: 3) { coordinator.pageShows }
+                XCTAssertTrue(shown, "\(kind) never showed")
+                XCTAssertLessThan(ContinuousClock.now - loadedAt, .milliseconds(300), "\(kind) waited out the time to draw")
+            }
+        }
+    }
+
     /// A page that loads out of its window, as one opened by a share does before its sheet
     /// closes, stays under the cover until it is in one and has drawn there.
     func testAPageLoadedOutOfItsWindowShowsOnceItHasDrawnInOne() async throws {

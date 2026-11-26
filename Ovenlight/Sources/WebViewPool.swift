@@ -1993,10 +1993,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Waits up to `wait` milliseconds for the page to have content, and to paint `background`
     /// in the middle of the screen where it was given one, then two frames, and answers what it
-    /// paints (`paintedScript`). Content is text, or an image, canvas, video or SVG with a size,
-    /// any of it visible: a blank document has none. A background matches within a few steps of
-    /// each channel, and a page that paints no one color there matches. In Ovenlight's own
-    /// script world, as `coverScript`.
+    /// paints (`paintedScript`). Content is text, or an image, canvas, video, SVG, frame, embed or
+    /// form control with a size, any of it visible, in open shadow roots too: a blank document
+    /// has none. A document that isn't HTML, such as a PDF, has no wait for content. A background
+    /// matches within a few steps of each channel, and a page that paints no one color there
+    /// matches. In Ovenlight's own script world, as `coverScript`.
     static let drawingScript = paintingScript + """
         const until = Date.now() + wait;
         const frame = () => new Promise(next => {
@@ -2004,19 +2005,22 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             setTimeout(next, Math.max(0, until - Date.now()));
         });
         const visible = { opacityProperty: true, visibilityProperty: true };
-        const hasContent = () => {
-            if (!document.body) return false;
-            const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-            for (let text; (text = texts.nextNode());) {
-                if (text.data.trim() && text.parentElement?.checkVisibility(visible)) return true;
-            }
-            return [...document.body.querySelectorAll("img, canvas, video, svg")].some(media => {
-                const box = media.getBoundingClientRect();
-                return box.width > 0 && box.height > 0 && media.checkVisibility(visible);
-            });
+        const sized = element => {
+            const box = element.getBoundingClientRect();
+            return box.width > 0 && box.height > 0 && element.checkVisibility(visible);
         };
+        const hasContent = root => {
+            const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+            for (let node; (node = nodes.nextNode());) {
+                if (node.nodeType === Node.TEXT_NODE ? node.data.trim() && (node.parentElement ?? node.parentNode.host)?.checkVisibility(visible)
+                    : node.matches("img, canvas, video, svg, iframe, embed, object, input, textarea, select, button") ? sized(node)
+                    : node.shadowRoot && hasContent(node.shadowRoot)) return true;
+            }
+            return false;
+        };
+        const html = ["text/html", "application/xhtml+xml"].includes(document.contentType);
         const near = color => !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
-        while (!hasContent() && Date.now() < until) await frame();
+        while (html && !(document.body && hasContent(document.body)) && Date.now() < until) await frame();
         while (background && !near(painted(innerHeight / 2)) && Date.now() < until) await frame();
         if (Date.now() < until) {
             await frame();
