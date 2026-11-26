@@ -738,12 +738,20 @@ fun rememberStatusBarTint(app: WebApp): Color? {
     return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).color(app, dark) }
 }
 
-/** The app's remembered page background in the current appearance, as `#rrggbb`, which a later open starts in. */
+/**
+ * The app's remembered page background in the current appearance, as `#rrggbb`, which a later
+ * open starts in. Read again while the page is [covered], as when it goes back under its cover
+ * after showing and being remembered, and kept as it shows, so a leaving cover never changes color.
+ */
 @Composable
-fun rememberPageBackground(app: WebApp): String? {
+fun rememberPageBackground(app: WebApp, covered: Boolean): String? {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).background(app, dark) }
+    val tint = remember { StatusBarTint(PreferencesStore(context)) }
+    val kept = remember(app.id, dark) { mutableStateOf(tint.background(app, dark)) }
+    // Written only when it differs, so the composition this changes it in is the only one more.
+    if (covered) tint.background(app, dark).let { if (it != kept.value) kept.value = it }
+    return kept.value
 }
 
 /**

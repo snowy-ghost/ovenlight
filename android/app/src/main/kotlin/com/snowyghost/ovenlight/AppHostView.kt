@@ -194,7 +194,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val tint = rememberStatusBarTint(app)
     // A later open starts in the page's own background as it last showed in this appearance, and
     // the web view paints it too wherever the page has painted nothing yet.
-    val opening = rememberPageBackground(app)
+    val opening = rememberPageBackground(app, covered = !drawn)
     LaunchedEffect(page, opening) { page.remembered = opening }
 
     val plain = LocalOvenColors.current.pageBackground

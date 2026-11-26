@@ -500,6 +500,30 @@ class AppChromeTests {
     }
 
     /**
+     * A page that goes back under its cover, as it crosses to its copy or its renderer ends,
+     * comes back in what it showed in and remembered meanwhile, and a cover leaving keeps its
+     * color though that is remembered as it leaves.
+     */
+    @Test
+    fun testACoverComingBackIsInWhatIsRememberedNow() {
+        val tint = StatusBarTint(PreferencesStore(ApplicationProvider.getApplicationContext()))
+        var covered by mutableStateOf(true)
+        val seen = mutableListOf<String?>()
+        composeRule.setContent { seen += rememberPageBackground(recipes, covered) }
+        composeRule.waitForIdle()
+        assertNull("a first open", seen.last())
+        // The page shows, and what it shows in is remembered as it does.
+        for (dark in listOf(false, true)) tint.rememberBackground("#111827", recipes, dark)
+        covered = false
+        composeRule.waitForIdle()
+        assertNull("kept as the cover leaves", seen.last())
+        covered = true
+        composeRule.waitForIdle()
+        assertEquals("back under the cover", "#111827", seen.last())
+        tint.forget(recipes)
+    }
+
+    /**
      * Ovenlight's own screens, the node's card and every error, stay on the plain background even
      * for an app whose own is remembered: they are Ovenlight speaking, not the app opening.
      */
