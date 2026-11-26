@@ -175,7 +175,7 @@ struct AppChrome: View {
     }
 
     /// The band's or the side's color: the page's once the page shows, and before that the system
-    /// background, the blank web view's own, whatever WebKit reports for a view with no page yet.
+    /// background, whatever WebKit reports for a view with no page yet, as under the node's card.
     static func bandColor(page: UIColor?, pageShows: Bool) -> Color {
         Color(uiColor: (pageShows ? page : nil) ?? .systemBackground)
     }

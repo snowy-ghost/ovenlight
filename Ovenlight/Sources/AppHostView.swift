@@ -116,6 +116,10 @@ private struct AppPage: View {
                         coordinator.appeared()
                         if nodeAction == nil { webView.becomeFirstResponder() }
                     })
+                        // Until the page shows, the node's card sits on the system background,
+                        // not on whatever the web view draws before then, such as a white blank
+                        // document in dark mode. An overlay, so WebKit still sees its view.
+                        .overlay { if !coordinator.pageShows { Color(.systemBackground) } }
                         .ignoresSafeArea(edges: coordinator.fitsCover
                                          ? Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? [])
                                          : .bottom)
@@ -487,7 +491,8 @@ struct NodeActionOverlay: View {
     }
 
     /// Whether what covers the page is opaque: the launch placeholder or Can't Reach before it
-    /// shows, or a load error. The node's screen is a card on the page, which shows around it.
+    /// shows, or a load error. The node's screen is a card: on the page once it shows, which shows
+    /// around it, and on the system background before.
     static func opaque(nodeAction: Action?, pageShows: Bool, loadError: String?) -> Bool {
         loadError != nil || (nodeAction == nil && !pageShows)
     }

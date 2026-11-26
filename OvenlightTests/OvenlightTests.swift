@@ -2283,7 +2283,7 @@ final class BandTests: XCTestCase {
     }
 
     /// The band and the side are the page's colors once the page shows, and the system background
-    /// before, which is what the blank page under the node's card shows.
+    /// before, which is what the node's card sits on then.
     func testTheBandTakesThePagesColorsOnlyOnceThePageShows() {
         XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: false), Color(uiColor: .systemBackground), "no page yet")
         XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: true), Color(uiColor: .black), "the page's color")
