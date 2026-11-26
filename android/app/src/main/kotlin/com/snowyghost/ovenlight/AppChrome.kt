@@ -578,19 +578,19 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * The viewport is the last viewport meta's. The header is what WebKit gives iOS as the
          * page's theme color, else what the page paints at its top: the first `theme-color` whose
          * `media` matches, read through a canvas so any CSS color comes back as `#rrggbb` or
-         * `rgba()` without touching the page's DOM, else the background of the topmost element at
-         * the top center, or of the nearest element around it that has one, where `html` with none
-         * passes on `body`'s, as the canvas above a body's margin shows it. There a linear
-         * gradient is its first stop when that is mostly opaque, and past anything else that isn't
-         * one color (another image, or a canvas, video, image, SVG or frame) the walk goes on for
-         * the color declared behind it. With none, past such a thing, on a page that declares no
-         * color scheme, the header is unknown: the band takes the plain background and nothing is
-         * remembered for it, since the canvas there is only WebView's default. The background is the
-         * computed one of `html`, or of `body`, which paints the page when `html` has none, else
-         * the top's color, as a page dark only on a full-height element inside is. An element
-         * that paints something other than a color there (a background image, a gradient among
-         * them, or a canvas, video, image, SVG or frame) makes it unknown: nothing is
-         * remembered for it, and the chrome shows the plain background ([unknown]). Any color
+         * `rgba()` without touching the page's DOM, else what the page paints at the top center.
+         * What it paints at a point is read through every layer there, topmost first, and then
+         * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end: the
+         * first mostly opaque background color, or "not one color" for replaced content (a canvas,
+         * video, image, SVG or frame), a background image, a gradient among them, or a positioned
+         * `::before` or `::after` that paints. A layer with `pointer-events: none` is past seeing.
+         * For the header, a linear gradient is its first stop when that is mostly opaque, and past
+         * anything else that isn't one color the read goes on for the color declared behind it.
+         * With none, past such a thing, on a page that declares no color scheme, the header is
+         * unknown: the band takes the plain background and nothing is remembered for it, since the
+         * canvas there is only WebView's default. The background is what the page paints in the
+         * middle of the screen, and "not one color" there makes it unknown: nothing is remembered
+         * for it, and the chrome shows the plain background ([unknown]). Any color
          * past sRGB's range (Chromium keeps `color(display-p3 …)` or `oklch()` as written) is
          * drawn on the canvas, which is sRGB, and its nearest sRGB color read back. With none,
          * the canvas shows: dark when the root's color scheme is (its `color-scheme`, else the
@@ -617,33 +617,39 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     ctx.fillStyle = "#010203"; ctx.fillStyle = meta.content.trim();
     if (ctx.fillStyle !== "#010203" || /^#010203$/i.test(meta.content.trim())) { header = ctx.fillStyle; break; }
   }
-  const shows = c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c);
-  // What an element paints: a color, "unknown" for an image, a gradient or a media element, or null.
-  const paints = e => {
+  const opaque = c => typeof c === "string" && (c[0] === "#" || !/^rgba\(/.test(c) || +/([\d.]+)\)$/.exec(c)?.[1] > 0.5);
+  const fill = style => (c => opaque(c) ? c : null)(srgb(style.backgroundColor));
+  // What one layer paints: a mostly opaque color, "unknown" for anything that isn't one color
+  // (replaced content, a background image, or a positioned ::before or ::after that paints), or null.
+  const layer = e => {
+    for (const p of ["::before", "::after"]) {
+      const s = getComputedStyle(e, p);
+      if (/^(absolute|fixed)$/.test(s.position) && !/^(none|normal)$/.test(s.content) && (s.backgroundImage !== "none" || fill(s))) return "unknown";
+    }
     const style = getComputedStyle(e);
-    if (/^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none") return "unknown";
-    const c = srgb(style.backgroundColor);
-    return shows(c) ? c : null;
+    return /^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none" ? "unknown" : fill(style);
   };
-  // Where the walk reaches html with nothing, the canvas there is body's, which html passes on when it paints none.
-  const canvasAt = e => e === document.documentElement ? paints(e) ?? (document.body && paints(document.body)) : paints(e);
-  let top = null;
-  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) top = canvasAt(e);
+  // Every layer at a point, topmost first, then html and body, whose backgrounds reach the canvas
+  // wherever their boxes end. Layers with pointer-events: none are past seeing.
+  const stack = y => {
+    const root = document.documentElement, body = document.body;
+    return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).concat(root, body ?? []);
+  };
   // The band: a linear gradient counts as its first stop, when mostly opaque; past anything else
   // that isn't one color, the color declared behind it.
-  const opaque = c => typeof c === "string" && (c[0] === "#" || !/^rgba\(/.test(c) || +/([\d.]+)\)$/.exec(c)?.[1] > 0.5);
   const stop = e => {
     const g = getComputedStyle(e).backgroundImage;
     const m = typeof g === "string" && g.length <= 1024 ? /^linear-gradient\((?:[^,(]*,\s*)?([a-z-]+\([^()]*\))/i.exec(g) : null;
     const c = m && srgb(m[1]);
     return opaque(c) ? c : null;
   };
-  let passed = false;
-  const bandAt = e => { const p = paints(e); if (p !== "unknown") return p; passed = true; return stop(e) ?? (c => shows(c) ? c : null)(srgb(getComputedStyle(e).backgroundColor)); };
-  let band = null;
-  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !band && n < 64; e = e.parentElement, n++)
-    band = e === document.documentElement ? bandAt(e) ?? (document.body && bandAt(document.body)) : bandAt(e);
-  const background = [document.documentElement, document.body].map(e => e && paints(e)).find(c => c) ?? top;
+  let passed = false, band = null;
+  for (const e of stack(0)) {
+    const p = layer(e);
+    if (p === "unknown") { passed = true; band = stop(e) ?? fill(getComputedStyle(e)); } else band = p;
+    if (band) break;
+  }
+  const background = stack(innerHeight / 2).map(layer).find(p => p) ?? null;
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));

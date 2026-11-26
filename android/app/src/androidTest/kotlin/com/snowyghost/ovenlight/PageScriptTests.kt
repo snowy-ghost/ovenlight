@@ -612,7 +612,9 @@ class PageScriptTests {
      * What a page paints behind it is one of three answers: a color, which is remembered; nothing
      * up to the root, which is the canvas; or something that is not a color (a gradient, or a
      * canvas over the top, under a dark color scheme too), which is unknown, so nothing is
-     * remembered and what was is removed, and a later open starts plain.
+     * remembered and what was is removed, and a later open starts plain. Each is read through the
+     * whole stack at the point: a layer under the content, a canvas under an overlay, and a
+     * `body::before` all count.
      */
     @Test
     fun testALaterOpenStartsPlainWhereThePageIsNotOneColor() {
@@ -643,6 +645,22 @@ class PageScriptTests {
             assertTrue("$kind is unknown", read(page).unknown.background)
             assertNull("$kind removes what was remembered", remembered())
         }
+        // What paints at a point is the whole stack there, not only the top element's own.
+        val layer = read("<div style=\"position: fixed; inset: 0; z-index: -1; background: #0b1020\"></div><p>hi")
+        assertEquals("a layer under the content is its color", "#0b1020", layer.background?.let(StatusBarTint::opaqueHex))
+        assertEquals("the band's too", "#0b1020", layer.header?.let(StatusBarTint::opaqueHex))
+        assertEquals("and is remembered", "#0b1020", remembered())
+        val overlaid = read(
+            "<body style=\"margin: 0\"><canvas id=c style=\"position: fixed; inset: 0; width: 100vw; height: 100vh\"></canvas>" +
+                "<div style=\"position: fixed; inset: 0; display: grid; place-items: center\"><p>Play</p></div>" +
+                "<script>const g = c.getContext('2d'); g.fillStyle = '#0b1020'; g.fillRect(0, 0, c.width, c.height)</script>",
+        )
+        assertTrue("a canvas under a centered overlay is unknown", overlaid.unknown.background)
+        assertNull("and removes what was remembered", remembered())
+        read("<body style=\"background: #1c1f26\"><p>hi")
+        val before = read("<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><p>hi")
+        assertTrue("a body::before background is unknown", before.unknown.background)
+        assertNull("and removes what was remembered", remembered())
         val nothing = read("<p>hi")
         assertEquals("nothing painted is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
