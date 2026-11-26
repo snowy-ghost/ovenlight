@@ -99,7 +99,7 @@
 # sealed at the connector's round; with the connector stopped and the phone's own copy deleted, a
 # look fetches the copy from the mailbox, which opens read-only at the app's address; with the
 # connector gone without a word, the relay's sleep alert shows on the computers channel, and once it
-# checks in again the all-clear replaces it in the shade, quietly; once Pilot Light lapses, the phone deletes its registration and registers without its address. Then a fresh
+# checks in again the all-clear replaces it in the shade, quietly; once the computer no longer holds a purchase, the phone deletes its registration and registers without its address. Then a fresh
 # guest opens an invite with the connector stopped and gets its starter copy, and the live app
 # starts in a fresh store once the claim lands; a message no key opens shows nothing; removed with Ovenlight in
 # the background and the network off, the guest's wake reaches the fake at normal priority with
@@ -1375,13 +1375,24 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     shot refund-off
     say "Pilot Light opened again offers the plans, $((SECONDS - start)) s after it opened, $((SECONDS - refunded)) s after the refund"
 
-    say "refund: Ovenlight back to the front, and the phone's registration"
+    say "refund: back to Settings after that read"
+    a shell input keyevent KEYCODE_BACK; sleep 1
+    await_text 10 "Require screen lock" || fail "no Settings: $(screen_text | tr '\n' '|')"
+    shot refund-settings-after
+    if screen_text | grep -A1 -xF "Pilot Light" | grep -xF "On" >/dev/null; then
+      say "Settings still lists Pilot Light: On after the reopened screen's read"
+    else
+      say "Settings lists Pilot Light without On after the reopened screen's read"
+    fi
+
+    # After a refusal the connector goes on answering push for 24 h 15 min (connector/pilot.go), so
+    # the phone keeps its registration, as it does after a lapse.
+    say "refund: Ovenlight back to the front, and the phone keeps its registration"
     return_to_front
     if within 120 logged "$since_refund" "notifications: Firebase's registration deleted"; then
-      say "the phone deleted its Firebase registration, as a lapse does"
-    else
-      say "the phone kept its Firebase registration 2 minutes after coming back to the front"
+      fail "the phone deleted its Firebase registration after the refund, while the connector still answers push"
     fi
+    say "the phone kept its Firebase registration 2 minutes after coming back to the front"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
   fi
@@ -1461,7 +1472,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   a shell cmd statusbar collapse; sleep 1
   stop_connector
 
-  say "pilotlight: Pilot Light lapses, no reply says push, and the phone deletes its registration and registers without its address"
+  say "pilotlight: the computer no longer holds a purchase, no reply says push, and the phone deletes its registration and registers without its address"
   cp $D/st/pilot-light.json $D/pilot-light.saved
   python3 -c 'import json, sys; s = json.load(open(sys.argv[1])); s.pop("proof"); json.dump(s, open(sys.argv[1], "w"))' $D/st/pilot-light.json
   start_connector
