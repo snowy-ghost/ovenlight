@@ -61,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -192,7 +193,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     val tint = rememberStatusBarTint(app)
     // A later open starts in the page's own background as it last showed in this appearance, and
-    // the page shows once it paints that background again.
+    // the web view paints it too wherever the page has painted nothing yet.
     val opening = rememberPageBackground(app)
     LaunchedEffect(page, opening) { page.remembered = opening }
 
@@ -225,7 +226,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // keyboard reaches the page without a tap first, unless a cover is over it.
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
                 // Above the soft keyboard, so the field being typed into stays in view on every Android.
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)),
+                // Clipped to its own bounds: a web view with no frame yet fills whatever clip it is
+                // drawn in with its background, which unclipped, as the app grows from the launcher,
+                // is the whole screen behind the growing app.
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)).clipToBounds(),
                 update = { it.coveredBy(showing) },
             )
         }

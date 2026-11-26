@@ -627,10 +627,10 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * is the [remembered] one within a few levels a channel, when the app has one, so a page
          * that turns dark by script shows already dark.
          */
-        fun readyToShow(result: String?, remembered: String?): Boolean {
+        fun readyToShow(result: String?, remembered: String?, lightCanvas: String = LIGHT_CANVAS): Boolean {
             if (!hasPainted(result)) return false
             val want = remembered?.let(StatusBarTint::opaqueHex) ?: return true
-            val painted = read(result)?.background?.let(StatusBarTint::opaqueHex) ?: return false
+            val painted = read(result, lightCanvas)?.background?.let(StatusBarTint::opaqueHex) ?: return false
             return (0..2).all { channel ->
                 val at = 1 + channel * 2
                 kotlin.math.abs(want.substring(at, at + 2).toInt(16) - painted.substring(at, at + 2).toInt(16)) <= BACKGROUND_TOLERANCE
@@ -662,9 +662,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
 
         /**
          * The canvas under a page that paints nothing: Chromium's under a dark color scheme, else
-         * the web view's own, white. Ovenlight never sets the web view's background: on a first
-         * open, setting it as the app grows from the launcher showed a full screen of that color
-         * behind the growing app for a few frames.
+         * the web view's own background ([AppPage.canvas]), white unless the app's is remembered.
          */
         const val DARK_CANVAS = "#121212"
         const val LIGHT_CANVAS = "#ffffff"
@@ -672,15 +670,15 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
         /**
          * The script's answer, a JSON object; anything else is a page that didn't ask to cover the
          * screen. A page that paints nothing at its top, and has no theme color, has its canvas
-         * there ([LIGHT_CANVAS] unless its color scheme is dark).
+         * there: [lightCanvas] unless its color scheme is dark.
          */
-        fun decoded(result: String?): PageLook = read(result) ?: PageLook(cover = false)
+        fun decoded(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook = read(result, lightCanvas) ?: PageLook(cover = false)
 
         /** The script's answer, or null for anything but a JSON object, such as a view that went first. */
-        fun read(result: String?): PageLook? {
+        fun read(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook? {
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else LIGHT_CANVAS
+            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else lightCanvas
             return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header") ?: canvas, text("background") ?: canvas)
         }
     }
@@ -1263,7 +1261,7 @@ fun AppChromeHost(
     // reach the collector.
     LaunchedEffect(page, dark) {
         if (!page.hasLoadedOnce.value) return@LaunchedEffect
-        val read = PageLook.decoded(page.view.evaluate(PageLook.script))
+        val read = PageLook.decoded(page.view.evaluate(PageLook.script), page.canvas)
         page.look.value = read
         save(read)
     }

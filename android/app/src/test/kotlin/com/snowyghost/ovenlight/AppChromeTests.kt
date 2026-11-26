@@ -462,10 +462,10 @@ class AppChromeTests {
         // It waits for the page to paint that background, so one dark by script shows already dark.
         val dark = "#111827"
         fun answer(painted: Boolean, background: String?) = """{"cover":false,"painted":$painted,"background":${background?.let { "\"$it\"" }}}"""
-        assertFalse("a blank document", PageLook.readyToShow(answer(painted = false, background = null), dark))
-        assertFalse("content, still white", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), dark))
-        assertFalse("content on the white canvas", PageLook.readyToShow(answer(painted = true, background = null), dark))
-        assertTrue("its own dark", PageLook.readyToShow(answer(painted = true, background = "rgb(20, 26, 42)"), dark))
+        assertFalse("a blank document", PageLook.readyToShow(answer(painted = false, background = null), dark, lightCanvas = dark))
+        assertFalse("content, still white", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), dark, lightCanvas = dark))
+        assertTrue("its own dark", PageLook.readyToShow(answer(painted = true, background = "rgb(20, 26, 42)"), dark, lightCanvas = dark))
+        assertTrue("content on the canvas, painted in what is remembered", PageLook.readyToShow(answer(painted = true, background = null), dark, lightCanvas = dark))
         assertTrue("a first open waits for content alone", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), remembered = null))
         val white = themeColor(tint.background(recipes, dark = true))!!
         var opening by mutableStateOf<Color?>(white)
