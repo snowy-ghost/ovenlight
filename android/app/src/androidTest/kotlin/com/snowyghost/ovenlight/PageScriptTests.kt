@@ -28,6 +28,7 @@ import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -715,6 +716,10 @@ class PageScriptTests {
             assertFalse(schemed.unknown.header)
             assertEquals("remembered", themeColor(PageLook.DARK_CANVAS), tint.color(app, dark = true))
         }
+        val keyword = read("<body style=\"$full; background: linear-gradient(transparent, red) #1c1f26\"><p>hi")
+        assertEquals("a keyword first stop is no direction: ${eval("getComputedStyle(document.body).backgroundImage")}", "#1c1f26", hex(keyword))
+        val named = read("<body style=\"$full; background: linear-gradient(red, blue)\"><p>hi")
+        assertNotEquals("a named first stop never gives the second", "#0000ff", hex(named))
         // A replaced element at the top over a page white in the middle: on a later open the band
         // under the cover is the plain one the page shows there, not the remembered white.
         val banner = read("<body style=\"margin: 0\"><canvas style=\"display: block; width: 100vw; height: 120px\"></canvas><div style=\"background: #ffffff; height: 100vh\"></div>")

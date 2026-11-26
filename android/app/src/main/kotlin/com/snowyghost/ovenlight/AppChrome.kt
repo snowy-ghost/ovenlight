@@ -585,7 +585,8 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * first mostly opaque background color, or "not one color" for replaced content (a canvas,
          * video, image, SVG or frame), a background image, a gradient among them, or a positioned
          * `::before` or `::after` that paints. A layer with `pointer-events: none` is past seeing.
-         * For the header, a linear gradient is its first stop when that is mostly opaque, and past
+         * For the header, a linear gradient is its first stop when that is mostly opaque (only a
+         * direction, an angle or a color space comes before it), and past
          * anything else that isn't one color the read goes on for the color declared behind it.
          * With none, past such a thing, on a page that declares no color scheme, the header is
          * unknown: the band takes the plain background and nothing is remembered for it, since the
@@ -640,7 +641,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   // that isn't one color, the color declared behind it.
   const stop = e => {
     const g = getComputedStyle(e).backgroundImage;
-    const m = typeof g === "string" && g.length <= 1024 ? /^linear-gradient\((?:[^,(]*,\s*)?([a-z-]+\([^()]*\))/i.exec(g) : null;
+    const m = typeof g === "string" && g.length <= 1024 ? /^linear-gradient\((?:(?:to\s[a-z\s]+|-?[\d.]+[a-z]+)?(?:\s*in\s[a-z\s-]+)?,\s*)?([a-z-]+\([^()]*\))/i.exec(g) : null;
     const c = m && srgb(m[1]);
     return opaque(c) ? c : null;
   };
