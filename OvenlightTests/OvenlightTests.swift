@@ -2795,6 +2795,7 @@ final class LaunchCoverTests: XCTestCase {
                 <body style='margin:0'><header style='background:#102030;height:56px;text-align:center'>
                 <span style='display:inline-block;background:#e07a5f;padding:8px 16px'>Pill</span></header><p>P</p></body>
                 """, [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
+            ("a header 85 percent wide over a white body", "<body style='margin:0;background:#fff'><header style='width:85%;margin:0 auto;height:56px;background:#102030;color:#fff'>H</header><p>W</p></body>", [0x10, 0x20, 0x30], [0x10, 0x20, 0x30]),
             ("a narrow logo over a top that paints nothing", "<body style='margin:0'>\(image.replacingOccurrences(of: "width:100%;height:200px", with: "margin:0 auto;width:120px;height:40px"))<p>L</p></body>", [255, 255, 255], [255, 255, 255]),
         ]
         func rgb(_ color: UIColor?) -> [Int]? {
