@@ -3935,23 +3935,32 @@ class WebViewPoolTests {
     /**
      * A later open of a page with content from the start, no background and no color scheme,
      * dark only by its script after load, shows on the remembered color, never white: where the
-     * page paints nothing the web view shows its own color, which is the remembered one.
+     * page paints nothing the web view shows its own color, which is the remembered one. So does
+     * one that declares `light dark` on a light phone, since the scheme it uses there is light.
      */
     @Test
     fun testALaterOpenOfAPageThatPaintsNothingYetShowsOnItsRememberedColor() {
         val app = recipes()
         val dark = "#14213d"
-        val html = "<!doctype html><title>Late</title><body style='margin: 0'><p>Late</p><script>setTimeout(() => document.body.style.background = '$dark', 3000)</script>"
+        fun html(head: String) = "<!doctype html>$head<title>Late</title><body style='margin: 0'><p>Late</p><script>setTimeout(() => document.body.style.background = '$dark', 3000)</script>"
+        val pages = mapOf("/" to "", "/both" to "<meta name=color-scheme content='light dark'>")
         val page = open(app, then = { remembered = dark }) { request ->
-            if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream()) else null
+            pages[request.url.path]?.let { WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html(it).byteInputStream()) }
         }
         composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
         waitFor("the page shows") { onMain { page.hasDrawn.value } }
-        val unpainted = "getComputedStyle(document.body).backgroundColor"
-        assertEquals("shown before its script paints it", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
-        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-        assertEquals("still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
-        assertEquals("the canvas in the remembered color", dark, "#%06x".format(shot.getPixel(shot.width / 2, shot.height * 3 / 4) and 0xffffff))
+        assertFalse("a light phone", evaluate(page.view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+        for (path in pages.keys) {
+            if (path != "/") {
+                onMain { page.view.loadUrl("${app.startURL}${path.removePrefix("/")}") }
+                waitFor("$path loads") { evaluate(page.view, "location.pathname + ' ' + document.readyState") == "$path complete" }
+            }
+            val unpainted = "getComputedStyle(document.body).backgroundColor"
+            assertEquals("$path shown before its script paints it", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
+            val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+            assertEquals("$path still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
+            assertEquals("$path on the remembered color", dark, "#%06x".format(shot.getPixel(shot.width / 2, shot.height * 3 / 4) and 0xffffff))
+        }
     }
 
     /**
