@@ -294,8 +294,8 @@ class AppChromeTests {
 
     /**
      * An open app as AppHostView lays it out (no JVM harness runs AppHostView itself): the band in
-     * the page's [header] and the page in white, under a cover that fades over all of it, band
-     * included, and the chrome, whose mark and tip go by what is painted.
+     * the page's [header] and the page in white, under AppHostView's own cover layer, here Can't
+     * Reach, and the chrome, whose mark and tip go by what is painted.
      */
     @Composable
     private fun OpenApp(covered: Boolean, header: Color, controller: ChromeController, seen: (CoverColors) -> Unit = {}) {
@@ -303,14 +303,8 @@ class AppChromeTests {
         val colors = coverColors(covered, header, Color.White, plain).also(seen)
         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(colors.background)) {
             androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(colors.band).height(chromeBand))
-            androidx.compose.animation.AnimatedVisibility(
-                covered,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(COVER_FADE_MILLIS)),
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(COVER_FADE_MILLIS)),
-            ) {
-                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(plain).padding(top = chromeBand)) {
-                    LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), ConnectionCopy.cantReachDetail(recipes), retry = {}, close = {})
-                }
+            CoverLayer(if (covered) Cover.CantReach(ConnectionCopy.cantReachDetail(recipes)) else Cover.None, plain) { cover ->
+                if (cover is Cover.CantReach) LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), cover.detail, retry = {}, close = {})
             }
             AppChrome(recipes, icon = null, isLoaded = !covered, actions = actions(), controller = controller, header = colors.top, tipWaits = colors.cover > 0f, touchExploration = false)
         }
@@ -403,6 +397,31 @@ class AppChromeTests {
         composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS.toLong())
         assertEquals(first, frames.last().second.band)
         assertEquals(first, frames.last().second.top)
+    }
+
+    /**
+     * Android only: a cover leaves the whole screen in one fade, so mid-fade the top left, in the
+     * band, and the bottom right, on the page, are the same blend of the cover and a white page,
+     * not one still under the cover and the other already the page's.
+     */
+    @Test
+    fun testTheCoverFadesAsOneAcrossTheScreen() {
+        var covered by mutableStateOf(true)
+        val controller = controller()
+        look.value = Look.Dark
+        composeRule.setContent { Looked(look.value) { OpenApp(covered, Color.White, controller) } }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS / 2L)
+        val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        val corners = listOf(pixels.getPixel(2, 2), pixels.getPixel(pixels.width - 3, pixels.height - 3))
+        fun hex(argb: Int) = "#%06x".format(argb and 0xFFFFFF)
+        val red = corners.map { it shr 16 and 0xFF }
+        assertTrue("mid-fade, neither the cover nor the page: ${corners.map(::hex)}", red.all { it in 16..239 })
+        assertTrue("one fade: the top left ${hex(corners[0])}, the bottom right ${hex(corners[1])}", kotlin.math.abs(red[0] - red[1]) <= 4)
+        composeRule.mainClock.autoAdvance = true
     }
 
     /**

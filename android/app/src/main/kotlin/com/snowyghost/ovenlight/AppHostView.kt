@@ -217,47 +217,32 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 update = { it.coveredBy(showing) },
             )
         }
-        // Its background keeps an empty web view's white from showing as one cover fades into another.
-        if (covered) Box(Modifier.fillMaxSize().background(plain).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
-        // No size transform: Cover.None measures nothing, so one would clip a cover leaving to a box
-        // shrinking away, and one arriving to a box growing in. A fixed full size only centers that box.
-        AnimatedContent(
-            targetState = showing,
-            transitionSpec = { fadeIn(tween(COVER_FADE_MILLIS)) togetherWith fadeOut(tween(COVER_FADE_MILLIS)) using null },
-            label = "app cover",
-        ) { cover ->
-            if (cover == Cover.None) return@AnimatedContent
-            // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                // Its words below the band, as the page's are.
-                Box(Modifier.fillMaxSize().background(plain).windowInsetsPadding(chromeTop).padding(top = chromeBand)) {
-                    when (cover) {
-                        Cover.None -> Unit
-                        Cover.Placeholder -> LaunchPlaceholder(app, icon)
-                        // A refused app has no way in that Try again could find.
-                        is Cover.CantReach -> LoadErrorView(
-                            R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
-                        )
-                        Cover.CouldNotConnect -> LoadErrorView(
-                            R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
-                        )
-                        Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
-                        is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
-                        is Cover.Node -> {
-                            // Ovenlight's own screen over the page: what the page raised goes, and it raises nothing more.
-                            CoversPage()
-                            DisposableEffect(Unit) {
-                                page.edges.takenAway()
-                                onDispose {}
-                            }
-                            NodeActionCard(
-                                app, cover.action, deviceName = model.nodes.deviceName, busy = SignInButton.of(signInStage, phoneOffline = false).busy,
-                                connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
-                                retry = retryNode,
-                                close = close,
-                            )
-                        }
+        CoverLayer(showing, plain) { cover ->
+            when (cover) {
+                Cover.None -> Unit
+                Cover.Placeholder -> LaunchPlaceholder(app, icon)
+                // A refused app has no way in that Try again could find.
+                is Cover.CantReach -> LoadErrorView(
+                    R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                )
+                Cover.CouldNotConnect -> LoadErrorView(
+                    R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
+                )
+                Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
+                is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
+                is Cover.Node -> {
+                    // Ovenlight's own screen over the page: what the page raised goes, and it raises nothing more.
+                    CoversPage()
+                    DisposableEffect(Unit) {
+                        page.edges.takenAway()
+                        onDispose {}
                     }
+                    NodeActionCard(
+                        app, cover.action, deviceName = model.nodes.deviceName, busy = SignInButton.of(signInStage, phoneOffline = false).busy,
+                        connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
+                        retry = retryNode,
+                        close = close,
+                    )
                 }
             }
         }
@@ -276,6 +261,31 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     }
     CapturePrompt(page.capture, page.edges, app.name)
     DownloadSheet(model, page)
+}
+
+/**
+ * What covers an open app's page: [showing]'s own screen ([content]) on [plain], over everything,
+ * band included, with its words below the band. Each comes and goes in one fade
+ * ([COVER_FADE_MILLIS]), and one replaces another in the same fade.
+ */
+@Composable
+internal fun CoverLayer(showing: Cover, plain: Color, content: @Composable (Cover) -> Unit) {
+    // Its background keeps an empty web view's white from showing as one cover fades into another.
+    if (showing.covers) Box(Modifier.fillMaxSize().background(plain).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+    // No size transform: Cover.None measures nothing, so one would clip a cover leaving to a box
+    // shrinking away, and one arriving to a box growing in. A fixed full size only centers that box.
+    AnimatedContent(
+        targetState = showing,
+        transitionSpec = { fadeIn(tween(COVER_FADE_MILLIS)) togetherWith fadeOut(tween(COVER_FADE_MILLIS)) using null },
+        label = "app cover",
+    ) { cover ->
+        if (cover == Cover.None) return@AnimatedContent
+        // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            // Its words below the band, as the page's are.
+            Box(Modifier.fillMaxSize().background(plain).windowInsetsPadding(chromeTop).padding(top = chromeBand)) { content(cover) }
+        }
+    }
 }
 
 /** The page under [showing]: under any cover, out of TalkBack's reach and taking no keys, as it takes no touches. */
