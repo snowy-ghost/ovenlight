@@ -159,7 +159,8 @@ fun AppHostView(model: AppModel, app: WebApp, origin: TransformOrigin = Transfor
 @Composable
 private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: TransformOrigin, fromLauncher: MutableState<Boolean>, onClose: () -> Unit) {
     val activity = LocalContext.current
-    val loaded by page.hasLoadedOnce.collectAsState()
+    // Drawn, not just loaded: what the web view holds before its first frame never shows.
+    val drawn by page.hasDrawn.collectAsState()
     val error by page.loadError.collectAsState()
     val gate by page.gate.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
@@ -192,11 +193,11 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val plain = LocalOvenColors.current.pageBackground
     val color = { css: String? -> css?.let(StatusBarTint::opaqueHex)?.let(::themeColor) }
     // The band under the status bar and the handle: the page's header, or until it loads the one from its last load.
-    val header = if (loaded) color(look.header) else tint
+    val header = if (drawn) color(look.header) else tint
     // The owner's through the manager, which waits on a landed sign-in rather than restart ([NodeManager.restart]).
     val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { if (node === model.nodes.owner) model.nodes.restart() else node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
-    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
+    val showing = Cover.of(error, drawn, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
         ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
     val pull = rememberAppPull()

@@ -584,8 +584,14 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
     header: color(srgb(header) ?? background), background: color(background), down: down === true,
-    blank: location.href === "about:blank" };
+    blank: location.href === "about:blank", painted: performance.getEntriesByName("first-contentful-paint").length > 0 };
 })()"""
+
+        /** Whether the page has painted content: its first contentful paint, as [script] reads it too. */
+        const val painted = """performance.getEntriesByName("first-contentful-paint").length > 0"""
+
+        /** Whether the page the script read had painted content ([painted]). */
+        fun hasPainted(result: String?): Boolean = flag(result, "painted")
 
         /**
          * Whether the script read the view's first, empty document: WebView finishes a first
@@ -1090,7 +1096,7 @@ private suspend fun snapshot(view: View): Bitmap? {
 }
 
 /** The page's script result, a JSON value as text, or null when the view goes first. */
-private suspend fun WebView.evaluate(script: String): String? = suspendCancellableCoroutine { done ->
+internal suspend fun WebView.evaluate(script: String): String? = suspendCancellableCoroutine { done ->
     evaluateJavascript(script) { if (done.isActive) done.resume(it) }
 }
 

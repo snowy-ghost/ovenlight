@@ -10,10 +10,45 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppLoadGateTests {
     private fun run(events: List<Event>, from: AppLoadGate = AppLoadGate.Waiting): AppLoadGate =
         events.fold(from) { gate, event -> gate.next(event) }
+
+    /**
+     * A loaded page shows only once WebView says a frame holding it is ready to draw, and once it
+     * has painted content or had half a second past its load to. A frame that never comes holds
+     * the cover a second at most.
+     */
+    @Test
+    fun testThePageShowsOnlyOnceItHasDrawn() = runTest {
+        // When awaitDrawn returned, in ms past the load, for a frame and a first paint at those times (null: never).
+        suspend fun TestScope.shownAt(frameAt: Long?, paintAt: Long?): Long {
+            val start = currentTime
+            var shown = -1L
+            val frame = CompletableDeferred<Unit>()
+            launch { awaitDrawn(frame = { if (frameAt == null) awaitCancellation() else frame.await() }, painted = { paintAt != null && currentTime - start >= paintAt }); shown = currentTime - start }
+            if (frameAt != null) { advanceTimeBy(frameAt); runCurrent(); frame.complete(Unit) }
+            advanceTimeBy(2_000)
+            runCurrent()
+            return shown
+        }
+        assertEquals("painted at load: the frame", 40L, shownAt(frameAt = 40, paintAt = 0))
+        assertEquals("a slow frame holds a painted page", 300L, shownAt(frameAt = 300, paintAt = 0))
+        assertEquals("painted after the frame", 200L, shownAt(frameAt = 40, paintAt = 200))
+        assertEquals("never painted: half a second", PAINT_WAIT_MILLIS, shownAt(frameAt = 40, paintAt = null))
+        assertEquals("no frame: a second", FRAME_WAIT_MILLIS, shownAt(frameAt = null, paintAt = 0))
+    }
 
     @Test
     fun testLoadsOnlyAfterTheNodeIsReadyAndTheHostAnswers() {

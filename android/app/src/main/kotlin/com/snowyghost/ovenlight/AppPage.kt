@@ -30,6 +30,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +40,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** How long past its load a page has to paint content before it shows anyway ([awaitDrawn]). */
+internal const val PAINT_WAIT_MILLIS = 500L
+
+/** How long a drawn frame is waited for: WebView keeps the callback while the view is off screen, and a lost one mustn't hold the cover up. */
+internal const val FRAME_WAIT_MILLIS = 1_000L
+
+/**
+ * Returns once a page that has just loaded has drawn: [frame] has returned, which WebView does once
+ * a frame holding the DOM as it was is ready to draw (postVisualStateCallback), and the page has
+ * painted content ([painted], asked again until it has) or had [PAINT_WAIT_MILLIS] to. Loading
+ * alone says nothing of paint: a page can finish before its first frame, or build its screen by
+ * script after.
+ */
+internal suspend fun awaitDrawn(frame: suspend () -> Unit, painted: suspend () -> Boolean) = coroutineScope {
+    val paint = async { withTimeoutOrNull(PAINT_WAIT_MILLIS) { while (!painted()) delay(PAINT_POLL_MILLIS) } }
+    withTimeoutOrNull(FRAME_WAIT_MILLIS) { frame() }
+    paint.await()
+}
+
+private const val PAINT_POLL_MILLIS = 50L
 
 /**
  * One app's web view and everything about loading it (iOS's WebCoordinator): its profile, its
@@ -89,6 +111,10 @@ class AppPage(
     val gate: StateFlow<AppLoadGate> = mutableGate
     private val loaded = MutableStateFlow(false)
     val hasLoadedOnce: StateFlow<Boolean> = loaded
+    private val drawn = MutableStateFlow(false)
+    /** The page has loaded and drawn ([awaitDrawn]): what lifts the covers. */
+    val hasDrawn: StateFlow<Boolean> = drawn
+    private var drawing: Job? = null
     private val error = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = error
 
@@ -1373,8 +1399,32 @@ class AppPage(
     /** The page on screen no longer counts as loaded, nor does what its calls found. */
     private fun unload() {
         loaded.value = false
+        drawn.value = false
+        drawing?.cancel()
         unloads += 1
         endCalls()
+    }
+
+    /**
+     * Marks the page drawn once its next frame holds what has loaded, and it has painted content
+     * ([awaitDrawn]). One that has gone meanwhile doesn't count.
+     */
+    private fun showOnceDrawn(paintedAtLoad: Boolean) {
+        val unloads = unloads
+        drawing?.cancel()
+        drawing = scope.launch {
+            awaitDrawn(
+                frame = {
+                    suspendCancellableCoroutine { done ->
+                        view.postVisualStateCallback(unloads.toLong(), object : WebView.VisualStateCallback() {
+                            override fun onComplete(requestId: Long) { if (done.isActive) done.resume(Unit) }
+                        })
+                    }
+                },
+                painted = { paintedAtLoad || view.evaluate(PageLook.painted) == "true" },
+            )
+            if (!destroyed && this@AppPage.unloads == unloads) drawn.value = true
+        }
     }
 
     // Leaving
@@ -1538,6 +1588,7 @@ class AppPage(
                 }
                 look.value = PageLook.decoded(it)
                 loaded.value = true
+                if (!drawn.value) showOnceDrawn(paintedAtLoad = PageLook.hasPainted(it))
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
                 failedLoads = 0
