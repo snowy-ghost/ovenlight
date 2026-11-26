@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.safeDrawing
@@ -1104,12 +1105,12 @@ private fun RichTip(close: () -> Unit) {
                 color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,
             )
             Text(
-                stringResource(R.string.chrome_tip_body), Modifier.paddingFromBaseline(top = 24.dp).padding(bottom = 16.dp),
+                stringResource(R.string.chrome_tip_body), Modifier.paddingFromBaseline(top = 24.dp),
                 color = colors.contentColor, style = MaterialTheme.typography.bodyMedium,
             )
-            Box(Modifier.heightIn(min = 36.dp).padding(bottom = 8.dp)) {
-                TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) }
-            }
+            // At the end, as a dialog's action, its label in line with the text's edge: the offset
+            // takes up the button's own 12 dp inset, and its 48 dp target sets the card's foot.
+            TextButton(onClick = close, Modifier.align(Alignment.End).offset(x = 12.dp)) { Text(stringResource(R.string.chrome_tip_action)) }
         }
     }
 }
