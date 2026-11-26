@@ -2314,6 +2314,18 @@ final class StatusBarTintTests: XCTestCase {
         }
     }
 
+    /// Beside a remembered background, the band is the remembered header, or plain where the top
+    /// answered plain, never the manifest's theme color.
+    func testAPlainTopStartsPlainBesideAThemeColor() throws {
+        let app = WebApp(name: "Theme", startURL: URL(string: "https://theme.tailabc123.ts.net/")!, themeColorHex: "#e05a00")
+        defer { StatusBarTint.forget(app) }
+        StatusBarTint.remember(header: nil, background: .white, for: app, in: .light)
+        let band = try XCTUnwrap(StatusBarTint.launchColors(for: app, in: .light)?.band)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        XCTAssertTrue(UIColor(band).getRed(&r, green: &g, blue: &b, alpha: &a))
+        XCTAssertEqual([r, g, b], [1, 1, 1], "the band starts plain, white in light mode")
+    }
+
     /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
     func testAWideGamutHeaderIsRemembered() {
         let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)

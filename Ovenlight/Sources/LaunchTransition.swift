@@ -26,13 +26,12 @@ extension View {
 }
 
 /// The colors each app paints, remembered per appearance from its last load: the header behind
-/// the status bar, and the page's background. A later launch starts in them. Before the first
-/// load the manifest's theme color stands in for the header, in light mode only, since pages
-/// often darken it.
+/// the status bar, and the page's background. A later launch starts in them. A first launch
+/// starts plain, so the manifest's theme color never stands in.
 enum StatusBarTint {
+    /// The header from the page's last load in `scheme`.
     static func color(for app: WebApp, in scheme: ColorScheme) -> Color? {
-        if let hex = UserDefaults.standard.string(forKey: key(app, scheme)) { return Color(hex: hex) }
-        return scheme == .light ? Color(hex: app.themeColorHex) : nil
+        UserDefaults.standard.string(forKey: key(app, scheme)).flatMap { Color(hex: $0) }
     }
 
     /// Remembers the header and the background a page painted as it showed in `scheme`. One
@@ -50,7 +49,8 @@ enum StatusBarTint {
     }
 
     /// What the placeholder over the page is in: the page's background and header from its last
-    /// load in `scheme`, or nothing before a load has been seen. Can't Reach and Can't Open, and
+    /// load in `scheme`, the band plain where no header is remembered, or nothing before a load
+    /// has been seen. Can't Reach and Can't Open, and
     /// the card the node's screen sits on, stay on the system background.
     static func launchColors(for app: WebApp, in scheme: ColorScheme) -> (page: Painted, band: Color)? {
         guard let page = background(for: app, in: scheme) else { return nil }
