@@ -2062,7 +2062,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             };
             let count = 0, visited = 0;
             const walk = root => {
-                const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+                // What is in a script, style, noscript or SVG isn't visited.
+                const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+                    node => node.matches?.("script, style, noscript, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
                 for (let node; count < 300 && visited++ < 5000 && (node = nodes.nextNode());) {
                     if (node.nodeType !== Node.TEXT_NODE) {
                         if (node.shadowRoot) walk(node.shadowRoot);
@@ -2070,7 +2072,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     }
                     const element = up(node);
                     const length = node.data.trim().length;
-                    if (!length || !element || element.closest("script, style, noscript, svg")) continue;
+                    if (!length || !element) continue;
                     if (!element.getClientRects().length) continue;
                     const style = getComputedStyle(element);
                     if (style.visibility !== "visible" || faint(element)) continue;
