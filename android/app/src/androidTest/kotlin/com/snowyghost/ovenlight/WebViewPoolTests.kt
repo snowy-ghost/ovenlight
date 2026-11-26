@@ -3998,6 +3998,8 @@ class WebViewPoolTests {
                 }
             }
             try {
+                // The view's own color shows before the page loads too.
+                waitFor("${head.ifEmpty { "no scheme" }} loads") { evaluate(view, "document.title + ' ' + document.readyState") == "Bare complete" }
                 if (head == "") assertFalse("a light phone", evaluate(view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
                 var seen = "no screenshot"
                 try {
