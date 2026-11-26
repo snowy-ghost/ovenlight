@@ -2113,8 +2113,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// paints (`paintedScript`). Content is text, or an image, canvas, video, SVG, frame, embed or
     /// form control with a size, any of it visible, in open shadow roots too: a blank document
     /// has none. A document that isn't HTML, such as a PDF, has no wait for content. A background
-    /// matches within a few steps of each channel, and a page that paints no one color there
-    /// matches. In Ovenlight's own script world, as `coverScript`.
+    /// matches within a few steps of each channel. A middle that paints nothing shows the canvas,
+    /// which is white on a page that declares no color scheme and matches on one that declares
+    /// one. A middle that isn't one color matches. In Ovenlight's own script world, as
+    /// `coverScript`.
     static let drawingScript = paintingScript + """
         const until = Date.now() + wait;
         const frame = () => new Promise(next => {
@@ -2136,7 +2138,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return false;
         };
         const html = ["text/html", "application/xhtml+xml"].includes(document.contentType);
-        const near = color => !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
+        const near = color => {
+            if (color === null && !declared()) color = [255, 255, 255];
+            return !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
+        };
         while (html && !(document.body && hasContent(document.body)) && Date.now() < until) await frame();
         // The text on the canvas is read for the answer only.
         while (background && !near(painted(innerHeight / 2, false, false)) && Date.now() < until) await frame();

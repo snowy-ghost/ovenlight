@@ -2584,36 +2584,41 @@ final class LaunchCoverTests: XCTestCase {
 
     /// A first open starts on the system background and shows the page once it has drawn. The
     /// background it paints is remembered, its later reading kept, and a later open in the same
-    /// appearance starts in it and waits for the page to paint it again.
+    /// appearance starts in it and waits for the page to paint it again: from a white body, or
+    /// from the canvas where nothing is painted.
     func testALaterOpenStartsInTheAppsOwnColors() async throws {
         try await warmUp()
         let app = WebApp(name: "Late", startURL: URL(string: "https://late.tail7draw.example.net/")!)
         defer { StatusBarTint.forget(app) }
-        // White as it loads, dark by its script a quarter second on.
-        let page = "<body style='margin:0;background:#fff'><p>Late</p><script>setTimeout(() => document.body.style.background = '#14213d', 250)</script></body>"
         func hex(_ color: UIColor?) -> String? {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
             guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
             return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
         }
-        XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "a first open starts plain")
-        try await inWindow(app, style: .dark) { webView, coordinator in
-            // The first time white until it has shown, then dark, before the reading a second on.
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='margin:0;background:#fff'><p>Late</p></body>")
-            let shown = try await soon { coordinator.pageShows }
-            XCTAssertTrue(shown)
-            XCTAssertEqual(hex(coordinator.paintedBackground), "#ffffff", "the first open shows the page as it drew")
-            _ = try await webView.evaluateJavaScript("document.body.style.background = '#14213d'")
-            let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
-            XCTAssertTrue(kept, "the later reading is the one remembered")
-        }
-        XCTAssertNotNil(StatusBarTint.launchColors(for: app, in: .dark), "a later open starts in the page's colors")
-        XCTAssertNil(StatusBarTint.launchColors(for: app, in: .light), "in the appearance it was seen in")
-        try await inWindow(app, style: .dark) { webView, coordinator in
-            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
-            let shown = try await soon { coordinator.pageShows }
-            XCTAssertTrue(shown)
-            XCTAssertEqual(hex(coordinator.paintedBackground), "#14213d", "the later open waits for the page to paint it")
+        // The middle as the first open shows: the body's white, or nothing painted.
+        for (kind, body, first) in [("a white body", "margin:0;background:#fff", "#ffffff" as String?), ("the canvas", "margin:0", nil)] {
+            StatusBarTint.forget(app)
+            // White as it loads, dark by its script a quarter second on.
+            let page = "<body style='\(body)'><p>Late</p><script>setTimeout(() => document.body.style.background = '#14213d', 250)</script></body>"
+            XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "\(kind): a first open starts plain")
+            try await inWindow(app, style: .dark) { webView, coordinator in
+                // The first time white until it has shown, then dark, before the reading a second on.
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body style='\(body)'><p>Late</p></body>")
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown)
+                XCTAssertEqual(hex(coordinator.paintedBackground), first, "\(kind): the first open shows the page as it drew")
+                _ = try await webView.evaluateJavaScript("document.body.style.background = '#14213d'")
+                let kept = try await soon(within: 3) { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
+                XCTAssertTrue(kept, "\(kind): the later reading is the one remembered")
+            }
+            XCTAssertNotNil(StatusBarTint.launchColors(for: app, in: .dark), "\(kind): a later open starts in the page's colors")
+            XCTAssertNil(StatusBarTint.launchColors(for: app, in: .light), "\(kind): in the appearance it was seen in")
+            try await inWindow(app, style: .dark) { webView, coordinator in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown)
+                XCTAssertEqual(hex(coordinator.paintedBackground), "#14213d", "\(kind): the later open waits for the page to paint it")
+            }
         }
     }
 
