@@ -262,7 +262,6 @@ class ChromeRulesTests {
         for (result in listOf("""{"cover":false,"down":false}""", """{"cover":false}""", "null", null)) assertFalse(PageLook.appIsDown(result))
     }
 
-    /** "Connecting…" reads on any color an app opens in, a mid-tone either side of the split between light and dark too. */
     /**
      * A claimed canvas is checked against the text on it, with the canvas the answer fills in: the
      * web view's white, or Chromium's dark one. Text under a contrast of 3 with it makes the claim
