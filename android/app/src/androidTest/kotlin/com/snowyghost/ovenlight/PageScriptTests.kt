@@ -615,8 +615,9 @@ class PageScriptTests {
      * up to the root, which is the canvas; or something that is not a color (a gradient, or a
      * canvas over the top, under a dark color scheme too), which is unknown, so nothing is
      * remembered and what was is removed, and a later open starts plain. Each is read through the
-     * whole stack at the point: a layer under the content, a canvas under an overlay, and a
-     * `body::before` all count.
+     * whole stack at the point: a layer under the content and a canvas under an overlay count. The
+     * canvas is checked against the text on it: light text there says something the walk can't
+     * see, such as a `body::before` or a layer past seeing, paints behind it.
      */
     @Test
     fun testALaterOpenStartsPlainWhereThePageIsNotOneColor() {
@@ -663,22 +664,29 @@ class PageScriptTests {
         assertTrue("a canvas under a centered overlay is unknown", overlaid.unknown.background)
         assertNull("and removes what was remembered", remembered())
         read("<body style=\"background: #1c1f26\"><p>hi")
-        val before = read("<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><p>hi")
-        assertTrue("a body::before background is unknown", before.unknown.background)
-        assertNull("and removes what was remembered", remembered())
+        val before = read("$beforePage<p>hi")
+        assertTrue("light text over a body::before is not the canvas", before.unknown.background)
+        assertNull("so nothing is remembered", remembered())
+        assertTrue("and the top is plain", before.unknown.header)
+        assertNull(before.header)
+        read("<body style=\"background: #1c1f26\"><p>hi")
+        val unseen = read("<div style=\"position: fixed; inset: 0; z-index: -1; pointer-events: none; background: #0b1020\"></div><body style=\"color: #f5f5f5\"><p>hi")
+        assertTrue("nor is light text over a layer past seeing", unseen.unknown.background)
+        assertNull("nothing remembered", remembered())
+        val navbar = read("<body style=\"margin: 0\"><nav style=\"background: #0b1020; color: #ffffff; height: 60px\">Menu</nav><p>hi")
+        assertEquals("white text on a painted navbar is no text on the canvas", PageLook.LIGHT_CANVAS, navbar.background)
+        assertEquals(PageLook.LIGHT_CANVAS, remembered())
         val faint = read("<body style=\"background: #1c1f26\"><div style=\"position: fixed; inset: 0; opacity: 0.3; background: #ff0000\"></div><p>hi")
         assertEquals("a layer under half opaque is passed over", "#1c1f26", faint.background?.let(StatusBarTint::opaqueHex))
         assertEquals("for the band too", "#1c1f26", faint.header?.let(StatusBarTint::opaqueHex))
-        val rule = read("<style>body::after { content: ''; position: absolute; left: 0; right: 0; top: 50vh; height: 1px; background: #ff0000 }</style><body style=\"background: #1c1f26\"><p>hi")
-        assertEquals("a 1 px rule doesn't cover its element", "#1c1f26", rule.background?.let(StatusBarTint::opaqueHex))
-        val badge = read("<style>body::before { content: '3'; position: fixed; top: 0; left: 50vw; width: 20px; height: 20px; background: #ff0000 }</style><body style=\"background: #1c1f26\"><p>hi")
-        assertEquals("nor does a badge", "#1c1f26", badge.background?.let(StatusBarTint::opaqueHex))
+        val inFaint = read("<body style=\"background: #1c1f26\"><div style=\"opacity: 0.2\"><div style=\"position: fixed; inset: 0; background: #ff0000\"></div></div><p>hi")
+        assertEquals("as is a full-color layer inside a parent at 0.2", "#1c1f26", inFaint.background?.let(StatusBarTint::opaqueHex))
         assertEquals("#1c1f26", remembered())
         val wash = read("<div style=\"position: fixed; inset: 0; opacity: 0.2; background: #000000\"></div><p>hi")
         assertEquals("a faint wash over a page that paints nothing", PageLook.LIGHT_CANVAS, wash.background)
         assertEquals(PageLook.LIGHT_CANVAS, remembered())
         val nothing = read("<p>hi")
-        assertEquals("nothing painted is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
+        assertEquals("an unstyled white page with dark text is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
         assertEquals(PageLook.LIGHT_CANVAS, remembered())
     }
@@ -751,7 +759,11 @@ class PageScriptTests {
                 "<body style=\"margin: 0\"><header style=\"position: relative; height: 60px\"></header><p>hi",
         )
         assertEquals("a 1 px rule under a see-through header is no layer", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(ruled))
+        assertEquals("light text over a body::before, with no color scheme", listOf(Color.Black, Color.Black), bands(read("$beforePage<p>hi")))
     }
+
+    /** A dark `body::before` over the whole screen behind light text, on a page three screens long. */
+    private val beforePage = "<style>body::before { content: ''; position: fixed; inset: 0; background: #0b1020 }</style><body style=\"min-height: 300vh; color: #f5f5f5\">"
 
     @Test
     fun testAnAboutBlankFrameCantRelayPastTheCaps() {

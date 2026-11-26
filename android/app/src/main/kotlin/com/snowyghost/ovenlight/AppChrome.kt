@@ -141,6 +141,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -553,13 +554,18 @@ class StatusBarTint(private val store: KeyValueStore) {
 
         /** `#rrggbb` for a CSS color as Chromium writes one (`#rrggbb`, `rgb()` or `rgba()`) with alpha over 0.5, else null. */
         fun opaqueHex(css: String): String? {
+            val (channels, alpha) = rgba(css) ?: return null
+            if (alpha <= 0.5) return null
+            return "#" + channels.joinToString("") { "%02x".format(it) }
+        }
+
+        /** The channels, 0 to 255, and the alpha of a CSS color as Chromium writes one (`#rrggbb`, `rgb()` or `rgba()`), else null. */
+        fun rgba(css: String): Pair<List<Int>, Double>? {
             val text = css.trim().lowercase()
-            if (Regex("^#[0-9a-f]{6}$").matches(text)) return text
+            if (Regex("^#[0-9a-f]{6}$").matches(text)) return (0..2).map { text.substring(1 + it * 2, 3 + it * 2).toInt(16) } to 1.0
             val match = rgb.matchEntire(text) ?: return null
             val alpha = match.groupValues[4].takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 1.0
-            if (alpha <= 0.5) return null
-            val channels = (1..3).map { match.groupValues[it].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null }
-            return "#" + channels.joinToString("") { "%02x".format(it) }
+            return (1..3).map { match.groupValues[it].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null } to alpha
         }
     }
 }
@@ -583,9 +589,9 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * What it paints at a point is read through every layer there, topmost first, and then
          * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end: the
          * first mostly opaque background color, or "not one color" for replaced content (a canvas,
-         * video, image, SVG or frame), a background image, a gradient among them, or a positioned
-         * `::before` or `::after` that paints and covers its element's box. A layer under half
-         * opaque is passed over, and one with `pointer-events: none` is past seeing. For the
+         * video, image, SVG or frame) or a background image, a gradient among them. A layer drawn
+         * under half opaque, its opacity times its parents', is passed over, and one with
+         * `pointer-events: none` is past seeing. For the
          * header, a linear gradient is its first stop when that is mostly opaque (only a
          * direction, an angle or a color space comes before it), and past
          * anything else that isn't one color the read goes on for the color declared behind it.
@@ -598,7 +604,9 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * drawn on the canvas, which is sRGB, and its nearest sRGB color read back. With none,
          * the canvas shows: dark when the root's color scheme is (its `color-scheme`, else the
          * first valid `color-scheme` meta, with dark used when it is the only one listed or the
-         * one preferred).
+         * one preferred). That claim is checked against the text that sits on the canvas itself,
+         * which the walk only then looks for ([read]): what paints behind a dark app can be
+         * something the walk can't see, such as a pseudo-element, and its light text says so.
          *
          * The page shares this script's world and can replace anything it calls, so what comes back
          * is checked with operators alone: a color over 128 characters, or anything but a string,
@@ -623,24 +631,48 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const opaque = c => typeof c === "string" && (c[0] === "#" || !/^rgba\(/.test(c) || +/([\d.]+)\)$/.exec(c)?.[1] > 0.5);
   const fill = style => (c => opaque(c) ? c : null)(srgb(style.backgroundColor));
   // What one layer paints: a mostly opaque color, "unknown" for anything that isn't one color
-  // (replaced content, a background image, or a positioned ::before or ::after that paints over
-  // the element's whole box, a size it doesn't give counting as whole), or null.
+  // (replaced content or a background image), or null.
   const layer = e => {
-    const box = e.getBoundingClientRect();
-    for (const p of ["::before", "::after"]) {
-      const s = getComputedStyle(e, p);
-      const whole = !(parseFloat(s.width) < box.width - 1) && !(parseFloat(s.height) < box.height - 1);
-      if (/^(absolute|fixed)$/.test(s.position) && !/^(none|normal)$/.test(s.content) && (s.backgroundImage !== "none" || fill(s)) && whole) return "unknown";
-    }
     const style = getComputedStyle(e);
     return /^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none" ? "unknown" : fill(style);
   };
+  // An element as drawn, worked out once each: its opacity times its parents', and whether it or
+  // one of them paints a background (a mostly opaque color or any image).
+  const drawn = new Map();
+  const under = e => {
+    if (!e || e.nodeType !== 1) return { opacity: 1, paints: false };
+    let d = drawn.get(e);
+    if (!d) {
+      const s = getComputedStyle(e), up = under(e.parentElement);
+      d = { opacity: up.opacity * +s.opacity, paints: up.paints || s.backgroundImage !== "none" || fill(s) !== null };
+      drawn.set(e, d);
+    }
+    return d;
+  };
   // Every layer at a point, topmost first, then html and body, whose backgrounds reach the canvas
-  // wherever their boxes end, less any under half opaque. Layers with pointer-events: none are past seeing.
+  // wherever their boxes end, less any drawn under half opaque. Layers with pointer-events: none are past seeing.
   const stack = y => {
     const root = document.documentElement, body = document.body;
     return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).concat(root, body ?? [])
-      .filter(e => !(+getComputedStyle(e).opacity < 0.5));
+      .filter(e => !(under(e).opacity < 0.5));
+  };
+  // The colors of text that sits on the canvas itself, which say whether the canvas is what shows
+  // there: visible text, the first 300 non-blank nodes in document order, that nothing under it
+  // paints behind, at least half opaque as drawn, left out in script, style, noscript, template
+  // and svg, and where it takes no room.
+  const onCanvas = () => {
+    const colors = [], walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+    for (let n, count = 0; count < 300 && (n = walk.nextNode());) {
+      if (!/\S/.test(n.data)) continue;
+      count += 1;
+      const e = n.parentElement;
+      if (!e || e.closest("script, style, noscript, template, svg") || e.getClientRects().length === 0) continue;
+      const s = getComputedStyle(e), d = under(e);
+      if (s.visibility !== "visible" || d.paints || d.opacity < 0.5) continue;
+      const c = srgb(s.webkitTextFillColor || s.color);
+      if (typeof c === "string" && c.length <= 128 && !colors.includes(c) && colors.length < 32) colors.push(c);
+    }
+    return colors;
   };
   // The band: a linear gradient counts as its first stop, when mostly opaque; past anything else
   // that isn't one color, the color declared behind it.
@@ -657,12 +689,14 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     if (band) break;
   }
   const background = stack(innerHeight / 2).map(layer).find(p => p) ?? null;
+  // Where nothing painted was found, the canvas is claimed, and only then is the text checked.
+  const claimed = (!header && !band && !passed) || !background;
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
   const schemes = (own && own !== "normal" ? own : meta ?? "").split(/\s+/);
   const dark = schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
-  const declared = (own && own !== "normal") || meta !== undefined;
+  const declared = !!((own && own !== "normal") || meta !== undefined);
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
@@ -675,6 +709,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
     header: color(srgb(header) ?? band), background: color(known(background)), darkCanvas: dark === true, down: down === true,
     headerUnknown: !header && !band && passed && !declared, backgroundUnknown: background === "unknown",
+    declared: declared === true, canvasText: claimed ? onCanvas() : [],
     blank: location.href === "about:blank",
     painted: document.contentType !== "text/html" || performance.getEntriesByName("first-contentful-paint").length > 0 || contentful(),
     waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
@@ -746,13 +781,26 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          */
         fun decoded(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook = read(result, lightCanvas) ?: PageLook(cover = false)
 
-        /** The script's answer, or null for anything but a JSON object, such as a view that went first. */
+        /**
+         * The script's answer, or null for anything but a JSON object, such as a view that went
+         * first. Where the page claimed its canvas, the canvas filled in is the one its text on
+         * the canvas is checked against, in the same call: text there under a contrast of 3 with
+         * it makes the claim false, and that answer "not one color" ([Unknown]).
+         */
         fun read(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook? {
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else lightCanvas
             fun bool(name: String) = (fields[name] as? JsonPrimitive)?.booleanOrNull == true
-            val unknown = Unknown(header = bool("headerUnknown"), background = bool("backgroundUnknown"))
+            // Where the page claimed the canvas, text on it that wouldn't read there says something
+            // the walk can't see paints behind it: a claim that fails is not one color, and at the
+            // top, one passed, so the band is plain unless the page declares a color scheme.
+            val texts = (fields["canvasText"] as? JsonArray)?.take(32)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }.orEmpty()
+            val unread = texts.any { !readsOn(it, canvas) }
+            val unknown = Unknown(
+                header = bool("headerUnknown") || (unread && text("header") == null && !bool("declared")),
+                background = bool("backgroundUnknown") || (unread && text("background") == null),
+            )
             return PageLook(
                 (fields["cover"] as? JsonPrimitive)?.booleanOrNull == true,
                 text("header") ?: canvas.takeUnless { unknown.header },
@@ -761,6 +809,20 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             )
         }
     }
+}
+
+/**
+ * Whether text in [css] reads on [canvas] (`#rrggbb`): drawn over it, a contrast ratio of 3 or
+ * more. A color under half opaque, or one that isn't a color as Chromium writes one, says nothing.
+ */
+internal fun readsOn(css: String, canvas: String): Boolean {
+    val (text, alpha) = StatusBarTint.rgba(css)?.takeIf { css.length <= 128 } ?: return true
+    val (under, _) = StatusBarTint.rgba(canvas) ?: return true
+    if (alpha < 0.5) return true
+    val a = alpha.coerceAtMost(1.0)
+    val drawn = Color(red = ((text[0] * a + under[0] * (1 - a)) / 255).toFloat(), green = ((text[1] * a + under[1] * (1 - a)) / 255).toFloat(), blue = ((text[2] * a + under[2] * (1 - a)) / 255).toFloat())
+    val lum = listOf(drawn.luminance(), Color(under[0], under[1], under[2]).luminance())
+    return (lum.max() + 0.05f) / (lum.min() + 0.05f) >= 3f
 }
 
 /** Whether dark marks read better than light ones on this color: lighter than where black and white contrast with it equally. */

@@ -253,6 +253,33 @@ class ChromeRulesTests {
     }
 
     /** "Connecting…" reads on any color an app opens in, a mid-tone either side of the split between light and dark too. */
+    /**
+     * A claimed canvas is checked against the text on it, with the canvas the answer fills in: the
+     * web view's, white or the remembered one, or Chromium's dark one. Text under a contrast of 3
+     * with it makes the claim "not one color", and at the top plain unless a color scheme is
+     * declared, when the band is the canvas. A color under half opaque says nothing.
+     */
+    @Test
+    fun testACanvasClaimHoldsOnlyWhereItsTextReads() {
+        val light = """{"cover":false,"canvasText":["rgb(245, 245, 245)"]}"""
+        assertEquals("light text on white", PageLook(cover = false, unknown = PageLook.Unknown(header = true, background = true)), PageLook.decoded(light))
+        assertEquals("on the remembered dark canvas", PageLook(cover = false, header = "#1c1f26", background = "#1c1f26"), PageLook.decoded(light, lightCanvas = "#1c1f26"))
+        assertEquals("on Chromium's dark canvas", PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded(light.replace("{", """{"darkCanvas":true,""")))
+        assertEquals(
+            "with a color scheme declared, the band is the canvas",
+            PageLook(cover = false, header = "#ffffff", unknown = PageLook.Unknown(background = true)), PageLook.decoded(light.replace("{", """{"declared":true,""")),
+        )
+        assertEquals(
+            "a painted middle stays painted",
+            PageLook(cover = false, header = null, background = "rgb(1, 2, 3)", unknown = PageLook.Unknown(header = true)),
+            PageLook.decoded(light.replace("{", """{"background":"rgb(1, 2, 3)",""")),
+        )
+        assertEquals("dark text on white", PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"canvasText":["rgb(0, 0, 0)","#333333"]}"""))
+        assertEquals("faint light text", PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"canvasText":["rgba(255, 255, 255, 0.4)"]}"""))
+        assertEquals("a gray at 3 to 1 reads", true, readsOn("#949494", "#ffffff"))
+        assertEquals("one just under doesn't", false, readsOn("#959595", "#ffffff"))
+    }
+
     @Test
     fun testTheLaunchWordsReadOnAnyRememberedColor() {
         fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
