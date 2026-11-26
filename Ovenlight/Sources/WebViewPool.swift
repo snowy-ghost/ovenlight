@@ -2121,8 +2121,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// form control with a size, any of it visible, in open shadow roots too: a blank document
     /// has none. A document that isn't HTML, such as a PDF, has no wait for content. A background
     /// matches within a few steps of each channel. A middle that paints nothing shows the canvas,
-    /// which is white on a page that declares no color scheme and matches on one that declares
-    /// one. A middle that isn't one color matches. In Ovenlight's own script world, as
+    /// which matches where it is dark and reads as white elsewhere. It is dark where the page's
+    /// color scheme (the root's, else its meta's) includes dark and leaves out light or the phone
+    /// is dark. A middle that isn't one color matches. In Ovenlight's own script world, as
     /// `coverScript`.
     static let drawingScript = paintingScript + """
         const until = Date.now() + wait;
@@ -2145,8 +2146,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return false;
         };
         const html = ["text/html", "application/xhtml+xml"].includes(document.contentType);
+        const darkCanvas = () => {
+            const root = getComputedStyle(document.documentElement).colorScheme;
+            const scheme = (root !== "normal" ? root : document.querySelector("meta[name=color-scheme i]")?.content ?? "").split(/\\s+/);
+            return scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+        };
         const near = color => {
-            if (color === null && !declared()) color = [255, 255, 255];
+            if (color === null) {
+                if (darkCanvas()) return true;
+                color = [255, 255, 255];
+            }
             return !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
         };
         while (html && !(document.body && hasContent(document.body)) && Date.now() < until) await frame();
