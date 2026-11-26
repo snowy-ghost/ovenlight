@@ -114,22 +114,29 @@ struct AppChrome: View {
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) {
-            if !isShown && !voiceOver {
-                ChromeHandle(header: header, band: band, tag: label) { reveal() }
-                    .transition(.opacity)
-                    .modifier(PullsDown(back: actions.home))
-            }
-        }
-        .overlay(alignment: .top) {
-            // Inline under the handle, not a popover: a popover would take the tap meant for
-            // the handle. Its arrow points up at the handle.
-            if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded, covered: isCovered,
-                            tucked: !isShown, voiceOver: voiceOver) {
-                TipView(tip, arrowEdge: .top)
-                    .frame(maxWidth: 360)
-                    .padding(.horizontal, 16)
-                    .padding(.top, Self.tipTop(band: band))
-                    .transition(.opacity)
+            ZStack(alignment: .top) {
+                if !isShown && !voiceOver {
+                    ChromeHandle(header: header, band: band, tag: label) { reveal() }
+                        .transition(.opacity)
+                        .modifier(PullsDown(back: actions.home))
+                        // Over the tip, whose top reaches into the strip the handle takes
+                        // touches in: a tap there is still the handle's.
+                        .zIndex(1)
+                }
+                // Inline under the handle, not a popover: a popover would take the tap meant for
+                // the handle. Centered as the handle is, its arrow points up at the handle's middle.
+                if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded, covered: isCovered,
+                                tucked: !isShown, voiceOver: voiceOver) {
+                    TipView(tip, arrowEdge: .top)
+                        // Raised off any page, light or dark, its arrow included.
+                        .tipBackground(Color(uiColor: .tertiarySystemBackground))
+                        .compositingGroup()
+                        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                        .frame(maxWidth: 360)
+                        .padding(.horizontal, 16)
+                        .padding(.top, Self.tipTop(band: band, tagged: label != nil))
+                        .transition(.opacity)
+                }
             }
         }
         // The cover's pull starts only on the chrome (`PullsDown`). Where it fades instead, the
@@ -156,9 +163,22 @@ struct AppChrome: View {
         due && !away && teaches && loaded && !covered && tucked && !voiceOver
     }
 
-    /// Where the tip starts below the top safe area: under the strip the handle reaches into
-    /// the page, so it never takes the handle's touches.
-    static func tipTop(band: CGFloat) -> CGFloat { band + handleReach }
+    /// How far the tip's arrow points below the bottom of what the handle shows.
+    static let tipGap: CGFloat = 4
+
+    /// Where the tip's arrow points, below the top safe area: `tipGap` under what the handle
+    /// shows (`ChromeHandle`). That's its mark, 5 tall, 3 above the foot of the island's or
+    /// notch's area or centered in the band, or its 20 tall tag, hanging below that area or
+    /// filling the band's foot.
+    static func tipTop(band: CGFloat, tagged: Bool) -> CGFloat {
+        let shown: CGFloat = switch (band == 0, tagged) {
+        case (true, false): -3
+        case (true, true): handleHeight
+        case (false, false): band - handleHeight / 2 + 2.5
+        case (false, true): band
+        }
+        return shown + tipGap
+    }
 
     /// What the status bar and the handle's mark sit on: the band, or the opaque screen over the
     /// page (Can't Open, Can't Reach, the connecting screen), which covers the band too.
