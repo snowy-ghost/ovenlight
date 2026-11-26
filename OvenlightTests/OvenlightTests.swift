@@ -2661,6 +2661,14 @@ final class LaunchCoverTests: XCTestCase {
             let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
             XCTAssertTrue(kept, "a page that paints nothing starts in the canvas's color")
         }
+        StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: """
+                <body style='margin:0'><div style='position:fixed;inset:0;background:#3f37c9;opacity:0.2'></div><p>Wash</p></body>
+                """)
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "a faint wash over a page that paints nothing starts in the canvas's color")
+        }
     }
 
     /// With no theme color, the band takes the first color in what is stacked at the top center:

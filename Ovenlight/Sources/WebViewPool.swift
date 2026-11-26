@@ -1978,7 +1978,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed, or a
     /// positioned `::before` or `::after` that paints, whose reach can't be read); or null where
     /// nothing does, so the canvas shows. What lets taps through (`pointer-events: none`) isn't
-    /// in the stack. A canvas turns any CSS color into sRGB. `painted` is the script's own.
+    /// in the stack, and what is mostly see-through (`opacity`) is passed over. A canvas turns
+    /// any CSS color into sRGB. `painted` is the script's own.
     ///
     /// The top, under the band, has no `"unknown"`: a linear gradient there counts as its first
     /// color, if mostly opaque, and anything else that isn't one color is passed for the color
@@ -2008,7 +2009,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
             let passed = false;
             for (const element of stack) {
-                if (!element) continue;
+                // Mostly see-through, as `opaque` passes a color.
+                if (!element || parseFloat(getComputedStyle(element).opacity) < 0.5) continue;
                 for (const pseudo of ["::before", "::after"]) {
                     const style = getComputedStyle(element, pseudo);
                     if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)) {
