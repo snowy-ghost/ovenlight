@@ -54,7 +54,10 @@ enum StatusBarTint {
     /// the card the node's screen sits on, stay on the system background.
     static func launchColors(for app: WebApp, in scheme: ColorScheme) -> (page: Painted, band: Color)? {
         guard let page = background(for: app, in: scheme) else { return nil }
-        return (page, color(for: app, in: scheme) ?? page.color)
+        // No header beside a background is a top that answered "plain": the system background,
+        // in `scheme`, since the placeholder is in the page's tone.
+        let plain = UIColor.systemBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light))
+        return (page, color(for: app, in: scheme) ?? Color(uiColor: plain))
     }
 
     static func forget(_ app: WebApp) {

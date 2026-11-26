@@ -2677,6 +2677,7 @@ final class LaunchCoverTests: XCTestCase {
             <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script>
             """
         let tailwind = "linear-gradient(to bottom in oklab, oklch(0.208 0.042 265.755) 0%, rgb(0, 0, 0) 100%)"
+        let image = "<img style='display:block;width:100%;height:200px' src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%23e07a5f'/></svg>\">"
         // What the band shows, and what the next launch's band starts in: nil for nothing remembered.
         let cases: [(String, String, [Int], [Int]?)] = [
             ("an rgb gradient", "<body style='margin:0;min-height:100vh;background-image:linear-gradient(#0b1020,#1a2440)'><p>G</p></body>",
@@ -2691,6 +2692,7 @@ final class LaunchCoverTests: XCTestCase {
             ("a canvas over nothing", "<body style='margin:0'>\(canvas)</body>", [0, 0, 0], nil),
             ("a canvas over nothing, dark by CSS", "<style>:root { color-scheme: dark }</style><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
             ("a canvas over nothing, dark by meta", "<meta name=color-scheme content=dark><body style='margin:0'>\(canvas)</body>", [0, 0, 0], [0, 0, 0]),
+            ("an image over a white page", "<body style='margin:0'>\(image)<p>I</p></body>", [0, 0, 0], [0, 0, 0]),
         ]
         func rgb(_ color: UIColor?) -> [Int]? {
             var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
@@ -2701,7 +2703,8 @@ final class LaunchCoverTests: XCTestCase {
             guard let a, let b else { return a == nil && b == nil }
             return zip(a, b).allSatisfy { abs($0 - $1) <= 2 }
         }
-        func band() -> [Int]? { StatusBarTint.color(for: app, in: .dark).flatMap { rgb(UIColor($0)) } }
+        // The header remembered, or the placeholder's band where only a background is.
+        func band() -> [Int]? { (StatusBarTint.color(for: app, in: .dark) ?? StatusBarTint.launchColors(for: app, in: .dark)?.band).flatMap { rgb(UIColor($0)) } }
         for (kind, page, shows, kept) in cases {
             StatusBarTint.remember(header: .red, background: .red, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, coordinator in
