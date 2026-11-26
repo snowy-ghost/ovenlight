@@ -282,6 +282,13 @@ class AppPage(
     /** The navigation under way failed, so its finished page doesn't count as loaded. */
     private var navigationFailed = false
 
+    /**
+     * The page has asked for a page of its own in the main frame, as `location.replace` or a link
+     * does, and nothing has committed, failed or finished since. While it is, the page doesn't
+     * show ([showOnceDrawn]): what is on screen is on its way out.
+     */
+    private var navigating = false
+
     /** An app-down page or a lost load's error page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
 
@@ -411,7 +418,11 @@ class AppPage(
         )
         view.webViewClient = Client()
         view.webChromeClient = edges.chrome
-        view.setDownloadListener(downloads)
+        // A navigation that turns out to be a download ends there, with no page.
+        view.setDownloadListener { url, agent, disposition, type, length ->
+            navigating = false
+            downloads.onDownloadStart(url, agent, disposition, type, length)
+        }
         bridge = PageBridge(view, app.startURL, capture, downloads, scope)
         view.onPause()
     }
@@ -1460,8 +1471,12 @@ class AppPage(
      *
      * What the next open starts in is remembered from two readings alone: the one as the page
      * shows, and the one a second later, each under the appearance it was asked in. Never from a
-     * later page, a later load, or a reading in another appearance, whose colors aren't the ones
-     * this page opens in.
+     * later page, a later load, a page on its way out, or a reading in another appearance, whose
+     * colors aren't the ones this page opens in.
+     *
+     * While a navigation of the page's own is under way ([navigating]) it doesn't show, its cap
+     * and the backstop included: the next document's commit ends this wait and its load starts
+     * its own, and one that ends with no page leaves this one to go on for the document still there.
      */
     private fun showOnceDrawn(atLoad: String?) {
         val documents = documents
@@ -1473,7 +1488,7 @@ class AppPage(
             do {
                 awaitAttached()
                 awaitDrawn(
-                    ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
+                    ready = { !navigating && PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
                     frame = {
                         suspendCancellableCoroutine { done ->
                             view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
@@ -1482,7 +1497,7 @@ class AppPage(
                         }
                     },
                 )
-            } while (!view.isAttachedToWindow)
+            } while (!view.isAttachedToWindow || navigating)
             if (!readLookAgain(documents, remember = true)) return@launch
             drawn.value = true
             if (settle(documents)) readLookAgain(documents, remember = true)
@@ -1533,7 +1548,7 @@ class AppPage(
         if (PageLook.isBlank(again)) return true
         val read = PageLook.read(again, canvas) ?: return true
         look.value = read
-        if (remember && isNight() == dark) tint.remember(read, app, dark)
+        if (remember && isNight() == dark && !navigating) tint.remember(read, app, dark)
         return true
     }
 
@@ -1619,11 +1634,13 @@ class AppPage(
             }
             // The computer answered.
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
+            if (request.isForMainFrame && !overridden) navigating = true
             return overridden
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            navigating = false
             // Only the tapped page skips the cache ([load]): any other goes as ever, the tap still
             // pinned or not, Back and history.back() included, which shouldOverrideUrlLoading never sees.
             if (url?.let(::withoutFragment) != pinnedTap?.page) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -1649,6 +1666,8 @@ class AppPage(
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            // Committed or dropped, as a 204 is, the navigation has ended.
+            navigating = false
             edges.pageFinished(url)
             bridge.documentFinished()
             if (backFromFailedShare()) return
@@ -1734,6 +1753,7 @@ class AppPage(
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             navigationFailed = true
+            navigating = false
             if (clearing != null) {
                 endClearing(false)
                 // As the copy opens, a load of the live page's own fails live as ever.

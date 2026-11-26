@@ -3712,8 +3712,9 @@ class WebViewPoolTests {
 
     /**
      * A start page that replaces itself as it loads shows only once the page it replaced itself
-     * with has loaded and drawn: what the first one's wait read counts for nothing once the next
-     * document is on screen, though that one has painted already.
+     * with has loaded and drawn: while the next one is on its way, the first one's cap and the
+     * backstop don't show it, what its wait read counts for nothing once the next document is on
+     * screen, though that one has painted already, and nothing of the first is remembered.
      */
     @Test
     fun testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() {
@@ -3721,15 +3722,20 @@ class WebViewPoolTests {
         val image = CountDownLatch(1)
         // Chromium reports no first paint for a document that started hidden, so it starts on screen.
         val inWindow = CountDownLatch(1)
+        val asked = CountDownLatch(1)
         fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
         val page = open(app) { request ->
             when (request.url.path) {
                 "/" -> {
                     inWindow.await(5, TimeUnit.SECONDS)
-                    // Nothing in it, so its wait is still on as the next one takes its place.
-                    page("<!doctype html><title>First</title><script>addEventListener('load', () => setTimeout(() => location.replace('/next'), 200))</script>")
+                    // Nothing in it, and it goes on within its cap, so its wait is still on.
+                    page("<!doctype html><title>First</title><script>addEventListener('load', () => setTimeout(() => location.replace('/next'), 300))</script>")
                 }
-                "/next" -> page("<!doctype html><title>Next</title><h1>Next</h1><img src='/slow.png'>")
+                "/next" -> {
+                    asked.countDown()
+                    Thread.sleep(2_500)
+                    page("<!doctype html><title>Next</title><body style='background: #0b1020'><h1>Next</h1><img src='/slow.png'>")
+                }
                 "/slow.png" -> {
                     image.await(10, TimeUnit.SECONDS)
                     WebResourceResponse("image/png", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
@@ -3741,11 +3747,18 @@ class WebViewPoolTests {
         composeRule.waitForIdle()
         onMain { pool.onScreen = app.id }
         inWindow.countDown()
+        assertTrue("the next page was never asked for", asked.await(10, TimeUnit.SECONDS))
+        while (evaluate(page.view, "document.title") != "Next") {
+            assertFalse("shown as the next page was on its way", onMain { page.hasDrawn.value })
+            Thread.sleep(50)
+        }
         waitFor("the next page painted") { evaluate(page.view, "document.title + performance.getEntriesByName('first-contentful-paint').length") == "Next1" }
         Thread.sleep(REVEAL_BACKSTOP_MILLIS)
         assertFalse("shown before the page on screen loaded", onMain { page.hasDrawn.value })
         image.countDown()
         waitFor("the next page shows") { onMain { page.hasDrawn.value } }
+        val tint = StatusBarTint(PreferencesStore(context))
+        waitFor("the next page's color is remembered") { listOf(false, true).mapNotNull { tint.background(app, it) } == listOf("#0b1020") }
     }
 
     /** The app's page as it first shows in a dark background, and its later page in white, on screen. */
