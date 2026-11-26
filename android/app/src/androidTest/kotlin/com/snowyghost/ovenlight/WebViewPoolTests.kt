@@ -3738,4 +3738,39 @@ class WebViewPoolTests {
         image.countDown()
         waitFor("the next page shows") { onMain { page.hasDrawn.value } }
     }
+
+    /** The app's page as it first shows in a dark background, and its later page in white, on screen. */
+    private fun darkThenWhite(): Pair<WebApp, AppPage> {
+        val app = recipes()
+        fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/" -> page("<!doctype html><title>Start</title><body style='background: #111827'><h1>Start</h1>")
+                "/later" -> page("<!doctype html><title>Later</title><body style='background: #ffffff'><h1>Later</h1>")
+                else -> null
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the start page shows") { onMain { page.hasDrawn.value } }
+        return app to page
+    }
+
+    /** What is remembered for [app], in either appearance. */
+    private fun remembered(app: WebApp) = StatusBarTint(PreferencesStore(context)).let { tint -> listOf(false, true).mapNotNull { tint.background(app, it) } }
+
+    /**
+     * The next open starts in the colors the page first showed in: what is remembered comes from
+     * the reading as it shows and the one a second later, never from a later page.
+     */
+    @Test
+    fun testOnlyThePagesFirstShowingIsRemembered() {
+        val (app, page) = darkThenWhite()
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals(listOf("#111827"), remembered(app))
+        onMain { page.view.loadUrl("${app.startURL}later") }
+        waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals("the later page's white", "#ffffff", onMain { page.look.value.background?.let(StatusBarTint::opaqueHex) })
+        assertEquals("still the first page's", listOf("#111827"), remembered(app))
+    }
 }

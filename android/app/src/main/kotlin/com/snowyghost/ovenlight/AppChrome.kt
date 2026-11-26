@@ -138,7 +138,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -1281,20 +1280,12 @@ fun AppChromeHost(
     }
     LaunchedEffect(calls.failing) { if (!calls.failing) aboutCalls = false }
     CopyAnnouncements(announcer)
-    // The header and background for the next launch, saved under the appearance they were read
-    // in: from each look that settled while the app is open, never from the one already there,
-    // which an app reopened after a switch read in the other.
-    val tint = remember { StatusBarTint(PreferencesStore(context)) }
-    val save = { look: PageLook -> tint.remember(look, app, dark) }
-    LaunchedEffect(page, dark) { page.settledLook.drop(1).filterNotNull().collect(save) }
     // Read again in the other appearance, and on opening an app that's loaded, which may have
-    // switched while it was closed. Saved here too, since a look equal to the last one doesn't
-    // reach the collector.
+    // switched while it was closed: for the band alone, since only the page's first showing is
+    // remembered ([AppPage.showOnceDrawn]).
     LaunchedEffect(page, dark) {
         if (!page.hasLoadedOnce.value) return@LaunchedEffect
-        val read = PageLook.decoded(page.view.evaluate(PageLook.script), page.canvas)
-        page.look.value = read
-        save(read)
+        page.look.value = PageLook.decoded(page.view.evaluate(PageLook.script), page.canvas)
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }

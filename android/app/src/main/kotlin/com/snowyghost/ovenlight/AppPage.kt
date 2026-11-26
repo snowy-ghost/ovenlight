@@ -3,6 +3,7 @@ package com.snowyghost.ovenlight
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.ViewGroup
@@ -132,9 +133,8 @@ class AppPage(
     /** The page has loaded and drawn ([awaitDrawn]): what lifts the covers. */
     val hasDrawn: StateFlow<Boolean> = drawn
     private var drawing: Job? = null
-    private val settled = MutableStateFlow<PageLook?>(null)
-    /** The look as it was a second after the page showed, or loaded again: what the next open starts in. */
-    val settledLook: StateFlow<PageLook?> = settled
+    /** Where the look the page first showed in is remembered, which the next open starts in. */
+    private val tint = StatusBarTint(PreferencesStore(context))
     private val error = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = error
 
@@ -1456,6 +1456,11 @@ class AppPage(
      * ([remembered]), and a frame holding it is drawn. Its look is read again
      * as it shows, and watched until it settles a second later ([settle]). One that has gone meanwhile doesn't
      * count. [atLoad]: the look script's answer at the load, the first one asked.
+     *
+     * What the next open starts in is remembered from two readings alone: the one as the page
+     * shows, and the one a second later, each under the appearance it was asked in. Never from a
+     * later page, a later load, or a reading in another appearance, whose colors aren't the ones
+     * this page opens in.
      */
     private fun showOnceDrawn(atLoad: String?) {
         val documents = documents
@@ -1472,38 +1477,47 @@ class AppPage(
                     }
                 },
             )
-            if (!readLookAgain(documents)) return@launch
+            if (!readLookAgain(documents, remember = true)) return@launch
             drawn.value = true
-            settle(documents)
+            if (settle(documents)) readLookAgain(documents, remember = true)
         }
     }
 
-    /**
-     * Watches the look for a second after a load that came once the page had shown, for a
-     * page that sets its colors by script soon after, and remembers the last reading ([settledLook]).
-     */
+    /** Watches the look for a second after a load that came once the page had shown, for a page that sets its colors by script soon after. */
     private fun settleLater() {
         val documents = documents
         drawing?.cancel()
         drawing = scope.launch { settle(documents) }
     }
 
-    private suspend fun settle(documents: Int) {
+    /** Reads the look about every frame for a second, so the band follows a page that changes its colors as it shows. False once the page has gone. */
+    private suspend fun settle(documents: Int): Boolean {
         val until = SystemClock.elapsedRealtime() + LOOK_SETTLES_MILLIS
         while (SystemClock.elapsedRealtime() < until) {
             delay(LOOK_WATCH_MILLIS)
-            if (!readLookAgain(documents)) return
+            if (!readLookAgain(documents)) return false
         }
-        settled.value = look.value
-    }
-
-    /** The page's look, read again unless it has gone. False once it has. */
-    private suspend fun readLookAgain(documents: Int): Boolean {
-        val again = view.evaluate(PageLook.script)
-        if (destroyed || this.documents != documents) return false
-        if (!PageLook.isBlank(again)) PageLook.read(again, canvas)?.let { look.value = it }
         return true
     }
+
+    /**
+     * The page's look, read again unless it has gone, and with [remember], saved for the next
+     * open under the appearance it was asked in, unless that changed before the answer came or
+     * the app has gone ([destroyed]), when nothing is. False once the page has gone.
+     */
+    private suspend fun readLookAgain(documents: Int, remember: Boolean = false): Boolean {
+        val dark = isNight()
+        val again = view.evaluate(PageLook.script)
+        if (destroyed || this.documents != documents) return false
+        if (PageLook.isBlank(again)) return true
+        val read = PageLook.read(again, canvas) ?: return true
+        look.value = read
+        if (remember && isNight() == dark) tint.remember(read, app, dark)
+        return true
+    }
+
+    /** Whether the page's context is in dark mode: the activity's on screen, else the application's. */
+    private fun isNight() = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     // Leaving
 
