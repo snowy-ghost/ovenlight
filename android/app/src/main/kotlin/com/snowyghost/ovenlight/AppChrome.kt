@@ -146,6 +146,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 
 /** What the chrome can do for the open app. Null leaves an item out of the menu. */
 data class AppChromeActions(
@@ -656,23 +657,24 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).concat(root, body ?? [])
       .filter(e => !(under(e).opacity < 0.5));
   };
-  // The colors of text that sits on the canvas itself, which say whether the canvas is what shows
-  // there: visible text, the first 300 non-blank nodes in document order, that nothing under it
-  // paints behind, at least half opaque as drawn, left out in script, style, noscript, template
-  // and svg, and where it takes no room.
+  // The text that sits on the canvas itself, which says whether the canvas is what shows there:
+  // each color with the length of its text, trimmed, over the first 300 non-blank text nodes in
+  // document order that are visible, that nothing under them paints behind and that are at least
+  // half opaque as drawn, past script, style, noscript, template and svg and text that takes no room.
   const onCanvas = () => {
-    const colors = [], walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+    const lengths = new Map(), walk = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
     for (let n, count = 0; count < 300 && (n = walk.nextNode());) {
-      if (!/\S/.test(n.data)) continue;
+      const length = n.data.trim().length;
+      if (length === 0) continue;
       count += 1;
       const e = n.parentElement;
       if (!e || e.closest("script, style, noscript, template, svg") || e.getClientRects().length === 0) continue;
       const s = getComputedStyle(e), d = under(e);
       if (s.visibility !== "visible" || d.paints || d.opacity < 0.5) continue;
       const c = srgb(s.webkitTextFillColor || s.color);
-      if (typeof c === "string" && c.length <= 128 && !colors.includes(c) && colors.length < 32) colors.push(c);
+      if (typeof c === "string" && c.length <= 128 && (lengths.has(c) || lengths.size < 32)) lengths.set(c, (lengths.get(c) ?? 0) + length);
     }
-    return colors;
+    return [...lengths];
   };
   // The band: a linear gradient counts as its first stop, when mostly opaque; past anything else
   // that isn't one color, the color declared behind it.
@@ -791,19 +793,25 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
         /**
          * The script's answer, or null for anything but a JSON object, such as a view that went
          * first. Where the page claimed its canvas, the canvas filled in is the one its text on
-         * the canvas is checked against, in the same call: text there under a contrast of 3 with
-         * it makes the claim false, and that answer "not one color" ([Unknown]).
+         * the canvas is checked against, in the same call: when at least half of that text, by
+         * length, has a contrast under 3 with it, the claim is false, and that answer "not one
+         * color" ([Unknown]). With no such text, the claim stands.
          */
         fun read(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook? {
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else lightCanvas
             fun bool(name: String) = (fields[name] as? JsonPrimitive)?.booleanOrNull == true
-            // Where the page claimed the canvas, text on it that wouldn't read there says something
-            // the walk can't see paints behind it: a claim that fails is not one color, and at the
-            // top, one passed, so the band is plain unless the page declares a color scheme.
-            val texts = (fields["canvasText"] as? JsonArray)?.take(32)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }.orEmpty()
-            val unread = texts.any { !readsOn(it, canvas) }
+            // Where the page claimed the canvas, text on it that mostly wouldn't read there says
+            // something the walk can't see paints behind it: a claim that fails is not one color,
+            // and at the top, one passed, so the band is plain unless the page declares a color scheme.
+            val texts = (fields["canvasText"] as? JsonArray)?.take(32)?.mapNotNull { pair ->
+                val (color, length) = (pair as? JsonArray)?.takeIf { it.size == 2 }?.map { it as? JsonPrimitive } ?: return@mapNotNull null
+                val reads = color?.takeIf { it.isString }?.contentOrNull?.let { readsOn(it, canvas) } ?: return@mapNotNull null
+                reads to (length?.takeUnless { it.isString }?.longOrNull?.takeIf { it > 0 }?.coerceAtMost(1L shl 40) ?: return@mapNotNull null)
+            }.orEmpty()
+            val total = texts.sumOf { it.second }
+            val unread = total > 0 && texts.sumOf { (reads, length) -> if (reads) 0L else length } * 2 >= total
             val unknown = Unknown(
                 header = bool("headerUnknown") || (unread && text("header") == null && !bool("declared")),
                 background = bool("backgroundUnknown") || (unread && text("background") == null),
@@ -820,12 +828,13 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
 
 /**
  * Whether text in [css] reads on [canvas] (`#rrggbb`): drawn over it, a contrast ratio of 3 or
- * more. A color under half opaque, or one that isn't a color as Chromium writes one, says nothing.
+ * more. A color under half opaque, or one that isn't a color as Chromium writes one, says
+ * nothing (null).
  */
-internal fun readsOn(css: String, canvas: String): Boolean {
-    val (text, alpha) = StatusBarTint.rgba(css)?.takeIf { css.length <= 128 } ?: return true
-    val (under, _) = StatusBarTint.rgba(canvas) ?: return true
-    if (alpha < 0.5) return true
+internal fun readsOn(css: String, canvas: String): Boolean? {
+    val (text, alpha) = StatusBarTint.rgba(css)?.takeIf { css.length <= 128 } ?: return null
+    val (under, _) = StatusBarTint.rgba(canvas) ?: return null
+    if (alpha < 0.5) return null
     val a = alpha.coerceAtMost(1.0)
     val drawn = Color(red = ((text[0] * a + under[0] * (1 - a)) / 255).toFloat(), green = ((text[1] * a + under[1] * (1 - a)) / 255).toFloat(), blue = ((text[2] * a + under[2] * (1 - a)) / 255).toFloat())
     val lum = listOf(drawn.luminance(), Color(under[0], under[1], under[2]).luminance())

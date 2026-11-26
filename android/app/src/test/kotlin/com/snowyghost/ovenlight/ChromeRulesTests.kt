@@ -261,7 +261,7 @@ class ChromeRulesTests {
      */
     @Test
     fun testACanvasClaimHoldsOnlyWhereItsTextReads() {
-        val light = """{"cover":false,"canvasText":["rgb(245, 245, 245)"]}"""
+        val light = """{"cover":false,"canvasText":[["rgb(245, 245, 245)",2]]}"""
         assertEquals("light text on white", PageLook(cover = false, unknown = PageLook.Unknown(header = true, background = true)), PageLook.decoded(light))
         assertEquals("on the remembered dark canvas", PageLook(cover = false, header = "#1c1f26", background = "#1c1f26"), PageLook.decoded(light, lightCanvas = "#1c1f26"))
         assertEquals("on Chromium's dark canvas", PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded(light.replace("{", """{"darkCanvas":true,""")))
@@ -274,8 +274,17 @@ class ChromeRulesTests {
             PageLook(cover = false, header = null, background = "rgb(1, 2, 3)", unknown = PageLook.Unknown(header = true)),
             PageLook.decoded(light.replace("{", """{"background":"rgb(1, 2, 3)",""")),
         )
-        assertEquals("dark text on white", PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"canvasText":["rgb(0, 0, 0)","#333333"]}"""))
-        assertEquals("faint light text", PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"canvasText":["rgba(255, 255, 255, 0.4)"]}"""))
+        val white = PageLook(cover = false, header = "#ffffff", background = "#ffffff")
+        fun canvasText(vararg colors: Pair<String, Int>) = PageLook.decoded("""{"cover":false,"canvasText":[${colors.joinToString(",") { (c, n) -> "[\"$c\",$n]" }}]}""")
+        assertEquals("dark text on white", white, canvasText("rgb(0, 0, 0)" to 10, "#333333" to 5))
+        assertEquals("pale captions among mostly dark text", white, canvasText("rgb(17, 24, 39)" to 54, "rgb(156, 163, 175)" to 16, "rgb(209, 213, 219)" to 1))
+        assertEquals("less than half clashing", white, canvasText("rgb(0, 0, 0)" to 8, "rgb(255, 255, 255)" to 7))
+        assertEquals("exactly half tips to not one color", PageLook(cover = false, unknown = PageLook.Unknown(header = true, background = true)), canvasText("rgb(0, 0, 0)" to 7, "rgb(255, 255, 255)" to 7))
+        assertEquals("faint light text says nothing", white, canvasText("rgba(255, 255, 255, 0.4)" to 5))
+        assertEquals(
+            "nor does an entry that isn't a color and a length", white,
+            PageLook.decoded("""{"cover":false,"canvasText":[["rgb(255, 255, 255)","7"],["rgb(255, 255, 255)"],"rgb(255, 255, 255)",["rgb(255, 255, 255)",0]]}"""),
+        )
         assertEquals("a gray at 3 to 1 reads", true, readsOn("#949494", "#ffffff"))
         assertEquals("one just under doesn't", false, readsOn("#959595", "#ffffff"))
     }

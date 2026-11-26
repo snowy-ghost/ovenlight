@@ -685,6 +685,20 @@ class PageScriptTests {
         val wash = read("<div style=\"position: fixed; inset: 0; opacity: 0.2; background: #000000\"></div><p>hi")
         assertEquals("a faint wash over a page that paints nothing", PageLook.LIGHT_CANVAS, wash.background)
         assertEquals(PageLook.LIGHT_CANVAS, remembered())
+        // Read by length, mostly dark text keeps the claim past a pale caption and separator, and
+        // past white text on an image beside it.
+        read("<body style=\"background: #1c1f26\"><p>hi")
+        val pale = read("<body style=\"margin: 0\"><h1>Inbox</h1><p>Three new messages from the team about the plan.</p><p style=\"color: #9ca3af\">Updated just now</p><p style=\"color: #d1d5db\">/</p>")
+        assertEquals("pale secondary text among the rest", PageLook.LIGHT_CANVAS, pale.background)
+        assertEquals(PageLook.LIGHT_CANVAS, remembered())
+        val hero = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='%23e07a5f'/></svg>"
+        read("<body style=\"background: #1c1f26\"><p>hi")
+        val overHero = read(
+            "<body style=\"margin: 0\"><div style=\"position: relative\"><img style=\"display: block; width: 100%; height: 200px\" src=\"data:image/svg+xml,$hero\">" +
+                "<p style=\"position: absolute; top: 0; margin: 16px; color: #ffffff\">Welcome</p></div><p>Everything you need to plan the week, in one place.</p>",
+        )
+        assertEquals("white text over a hero image", PageLook.LIGHT_CANVAS, overHero.background)
+        assertEquals(PageLook.LIGHT_CANVAS, remembered())
         val nothing = read("<p>hi")
         assertEquals("an unstyled white page with dark text is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
