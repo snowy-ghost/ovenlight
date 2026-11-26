@@ -100,6 +100,9 @@ enum StatusBarTint {
 struct LaunchPlaceholder: View {
     let app: WebApp
     let icon: UIImage?
+    /// In the colors the app painted last time, where the secondary text color may not read:
+    /// the words are in the primary one, which the appearance chosen for that color keeps legible.
+    var inAppsColors = false
 
     @State private var showsSpinner = false
 
@@ -111,7 +114,7 @@ struct LaunchPlaceholder: View {
                 ProgressView()
                 Text(ConnectionCopy.connecting)
                     .font(.subheadline)
-                    .foregroundStyle(Color.secondaryText)
+                    .foregroundStyle(inAppsColors ? Color.primary : Color.secondaryText)
             }
             .padding(.top, 28)
             .opacity(showsSpinner ? 1 : 0)

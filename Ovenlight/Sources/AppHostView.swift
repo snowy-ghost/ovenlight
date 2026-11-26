@@ -190,7 +190,7 @@ private struct AppPage: View {
                         .zIndex(1)
                 } else {
                     // Up at once, so nothing under it shows as it changes.
-                    LaunchPlaceholder(app: app, icon: icon)
+                    LaunchPlaceholder(app: app, icon: icon, inAppsColors: launchColors != nil)
                         .environment(\.colorScheme, launchColors.map { $0.page.isLight ? .light : .dark } ?? colorScheme)
                         .coveringBand(bandBelowSafeArea, page: launchColors?.page.color, band: launchColors?.band,
                                       under: Edge.Set([.bottom, .horizontal]).subtracting(statusBarEdge.map(Edge.Set.init) ?? []))
