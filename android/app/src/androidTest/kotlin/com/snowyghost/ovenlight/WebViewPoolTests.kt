@@ -3814,4 +3814,28 @@ class WebViewPoolTests {
         composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
         waitFor("the page shows in its window") { onMain { page.hasDrawn.value } }
     }
+
+    /**
+     * A warm reopen, the page taken out of its window and put back, shows it straight away: it
+     * never goes back under the cover.
+     */
+    @Test
+    fun testAWarmReopenNeverCoversThePage() {
+        val app = recipes()
+        val page = open(app) { live() }
+        var inWindow by mutableStateOf(true)
+        composeRule.setContent { if (inWindow) AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the page shows") { onMain { page.hasDrawn.value } }
+        val covered = AtomicBoolean(false)
+        val watch = onMain { OvenlightApp.model.scope.launch { page.hasDrawn.collect { if (!it) covered.set(true) } } }
+        composeRule.runOnIdle { inWindow = false }
+        composeRule.waitForIdle()
+        assertFalse("out of its window", onMain { page.view.isAttachedToWindow })
+        Thread.sleep(300)
+        composeRule.runOnIdle { inWindow = true }
+        composeRule.waitForIdle()
+        Thread.sleep(REVEAL_BACKSTOP_MILLIS + 500)
+        onMain { watch.cancel() }
+        assertFalse("the reopened page went back under the cover", covered.get())
+    }
 }
