@@ -5921,6 +5921,32 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
     }
 
+    /// Live again comes only where the copy's label could have shown: a copy left before its
+    /// page shows adds none, and one left after it shows adds one.
+    func testLiveAgainComesOnlyAfterACopyThatShowed() async throws {
+        defer { StubProtocol.answers = [:] }
+        for shown in [false, true] {
+            let (copy, webView, node) = try await downAppsCopy()
+            if shown {
+                for _ in 0..<50 where !copy.pageShows { try await Task.sleep(for: .milliseconds(100)) }
+                XCTAssertTrue(copy.pageShows, "the copy's page didn't show")
+            } else {
+                // As when the computer answers before the copy's page has loaded.
+                copy.hasLoadedOnce = false
+            }
+            let back = copy.backLive
+            StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+            node.pretend(readyWith: StubProtocol.session())
+            copy.pageAppeared()
+            for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertNil(copy.copyMade, "the copy didn't go live")
+            try await simulateLive("/", "<p>Live</p>", in: webView)
+            for _ in 0..<20 where copy.returnTo != nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertNil(copy.returnTo, "the live page didn't count")
+            XCTAssertEqual(copy.backLive, back + (shown ? 1 : 0), shown ? "no Live again after a copy that showed" : "Live again after a copy that never showed")
+        }
+    }
+
     /// An end the person can't see, in the app switcher, leaves Try Again's look over a copy
     /// to go on back in front, as it does with no end.
     func testTryAgainsLookGoesOnPastAnUnseenEnd() async throws {

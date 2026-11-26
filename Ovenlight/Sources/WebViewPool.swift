@@ -364,8 +364,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var lookingForLive = false
     /// Changes the copy on screen has turned down, so its label can say so.
     @Published private(set) var refusedWrites = 0
-    /// Times the live app came back, a live page loading after a copy or its calls reaching
-    /// its computer again after they couldn't (see `wentLive`).
+    /// Times the live app came back, a live page loading after a copy whose page showed or its
+    /// calls reaching its computer again after they couldn't (see `wentLive`).
     private(set) var backLive = 0
     /// Whether the live page's own calls reach its computer, for its chrome to say when they
     /// don't (see `called`). Only what the chrome shows of it redraws the page.
@@ -474,6 +474,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Where the live app picks up after a copy (see `leaveCopy`), which `load` keeps loading
     /// until a live page has, and the page the copy opened on. Not private, for tests.
     private(set) var returnTo: URL?
+    /// Whether the live page `returnTo` loads says Live again: only after a copy whose label
+    /// could have shown, its page on screen as it left (see `leaveCopy`).
+    private var liveAgainDue = false
     private var copyLanding: URL?
     /// Whether the copy showing looks for the computer by itself (see `showCopy`). It
     /// doesn't when the computer answers and the app on it is what's down.
@@ -1210,6 +1213,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// loaded, the placeholder covers the page. False, the copy still open, when a
     /// navigation of the page's own took the empty page's place.
     private func leaveCopy() async -> Bool {
+        liveAgainDue = pageShows
         hasLoadedOnce = false
         unloads += 1
         guard await clearPage(at: webView?.backForwardList.currentItem?.url), copyMade != nil, !stopped else {
@@ -1844,7 +1848,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         appDownLoads = 0
         if copyMade == nil {
             firstPage = nil
-            if returnTo != nil { wentLive() }
+            if returnTo != nil, liveAgainDue { wentLive() }
             returnTo = nil
             if let page = fragmentAfterLoad {
                 fragmentAfterLoad = nil
