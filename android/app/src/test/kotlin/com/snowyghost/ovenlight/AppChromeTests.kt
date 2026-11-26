@@ -465,7 +465,13 @@ class AppChromeTests {
         assertFalse("a blank document", PageLook.readyToShow(answer(painted = false, background = null), dark, lightCanvas = dark))
         assertFalse("content, still white", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), dark, lightCanvas = dark))
         assertTrue("its own dark", PageLook.readyToShow(answer(painted = true, background = "rgb(20, 26, 42)"), dark, lightCanvas = dark))
+        // Content with nothing painted behind it and no color scheme, as a page dark only by its
+        // script after load is: the canvas shows, and on Android that is the web view's own color,
+        // the remembered one, so it matches (testALaterOpenOfAPageThatPaintsNothingYetShowsOnItsRememberedColor).
+        // Under a dark color scheme the canvas is WebView's own dark, which doesn't.
         assertTrue("content on the canvas, painted in what is remembered", PageLook.readyToShow(answer(painted = true, background = null), dark, lightCanvas = dark))
+        val onDarkScheme = """{"cover":false,"painted":true,"background":null,"darkCanvas":true}"""
+        assertFalse("content on a dark color scheme's canvas", PageLook.readyToShow(onDarkScheme, dark, lightCanvas = dark))
         assertTrue("a first open waits for content alone", PageLook.readyToShow(answer(painted = true, background = "rgb(255, 255, 255)"), remembered = null))
         val waited = """{"cover":false,"painted":false,"background":"rgb(255, 255, 255)","waited":true}"""
         assertTrue("half a second past its load, by its own clock, as it is", PageLook.readyToShow(waited, dark, lightCanvas = dark))

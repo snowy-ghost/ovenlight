@@ -3933,6 +3933,28 @@ class WebViewPoolTests {
     }
 
     /**
+     * A later open of a page with content from the start, no background and no color scheme,
+     * dark only by its script after load, shows on the remembered color, never white: where the
+     * page paints nothing the web view shows its own color, which is the remembered one.
+     */
+    @Test
+    fun testALaterOpenOfAPageThatPaintsNothingYetShowsOnItsRememberedColor() {
+        val app = recipes()
+        val dark = "#14213d"
+        val html = "<!doctype html><title>Late</title><body style='margin: 0'><p>Late</p><script>setTimeout(() => document.body.style.background = '$dark', 3000)</script>"
+        val page = open(app, then = { remembered = dark }) { request ->
+            if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream()) else null
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the page shows") { onMain { page.hasDrawn.value } }
+        val unpainted = "getComputedStyle(document.body).backgroundColor"
+        assertEquals("shown before its script paints it", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
+        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        assertEquals("still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, unpainted))
+        assertEquals("the canvas in the remembered color", dark, "#%06x".format(shot.getPixel(shot.width / 2, shot.height * 3 / 4) and 0xffffff))
+    }
+
+    /**
      * Nothing is remembered for an app once it has gone, as it is removed or left, though its
      * page was still watching its look: no reading writes its colors back after they're forgotten.
      */
