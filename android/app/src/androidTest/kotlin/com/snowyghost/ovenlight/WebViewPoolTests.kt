@@ -3790,4 +3790,19 @@ class WebViewPoolTests {
         Thread.sleep(LOOK_SETTLES_MILLIS + 500)
         assertEquals(emptyList<String>(), remembered(app))
     }
+
+    /**
+     * A page that loads out of its window, as a share's does before its app opens, shows only
+     * once it has drawn in it: until then a reopen would find nothing drawn under no cover.
+     */
+    @Test
+    fun testAPageLoadedOutOfItsWindowShowsOnceDrawnInIt() {
+        val app = recipes()
+        val page = open(app) { live() }
+        waitFor("the page loaded") { onMain { page.hasLoadedOnce.value } }
+        Thread.sleep(REVEAL_BACKSTOP_MILLIS + 500)
+        assertFalse("shown out of its window", onMain { page.hasDrawn.value })
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the page shows in its window") { onMain { page.hasDrawn.value } }
+    }
 }

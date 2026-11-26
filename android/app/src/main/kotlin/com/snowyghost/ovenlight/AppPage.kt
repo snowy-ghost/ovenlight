@@ -6,6 +6,7 @@ import android.content.MutableContextWrapper
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.HttpAuthHandler
@@ -1467,19 +1468,39 @@ class AppPage(
         drawing?.cancel()
         drawing = scope.launch {
             var answer = atLoad
-            awaitDrawn(
-                ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
-                frame = {
-                    suspendCancellableCoroutine { done ->
-                        view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
-                            override fun onComplete(requestId: Long) { if (done.isActive) done.resume(Unit) }
-                        })
-                    }
-                },
-            )
+            // Only a frame drawn in a window counts: out of one, as a share or a page made before
+            // its app opens loads, WebView draws nothing, and the wait starts again as it joins one.
+            do {
+                awaitAttached()
+                awaitDrawn(
+                    ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
+                    frame = {
+                        suspendCancellableCoroutine { done ->
+                            view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) { if (done.isActive) done.resume(Unit) }
+                            })
+                        }
+                    },
+                )
+            } while (!view.isAttachedToWindow)
             if (!readLookAgain(documents, remember = true)) return@launch
             drawn.value = true
             if (settle(documents)) readLookAgain(documents, remember = true)
+        }
+    }
+
+    private suspend fun awaitAttached() {
+        if (view.isAttachedToWindow) return
+        suspendCancellableCoroutine { done ->
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    view.removeOnAttachStateChangeListener(this)
+                    if (done.isActive) done.resume(Unit)
+                }
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            }
+            view.addOnAttachStateChangeListener(listener)
+            done.invokeOnCancellation { view.removeOnAttachStateChangeListener(listener) }
         }
     }
 
