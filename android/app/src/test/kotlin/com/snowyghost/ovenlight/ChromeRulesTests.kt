@@ -1,6 +1,8 @@
 package com.snowyghost.ovenlight
 
 import android.view.MotionEvent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import java.net.URI
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -246,5 +248,14 @@ class ChromeRulesTests {
         // Android only: a plain-text 502 shown as the page is an app that isn't running.
         assertTrue(PageLook.appIsDown("""{"cover":false,"header":null,"background":null,"down":true}"""))
         for (result in listOf("""{"cover":false,"down":false}""", """{"cover":false}""", "null", null)) assertFalse(PageLook.appIsDown(result))
+    }
+
+    /** "Connecting…" reads on any color an app opens in, a mid-tone either side of the split between light and dark too. */
+    @Test
+    fun testTheLaunchWordsReadOnAnyRememberedColor() {
+        fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
+        for (level in 0..255) for (tint in listOf(Color(level, level, level), Color(level, 255 - level, level / 2))) {
+            assertTrue("${primaryOn(tint)} on $tint: ${contrast(primaryOn(tint), tint)}", contrast(primaryOn(tint), tint) >= 4.5f)
+        }
     }
 }

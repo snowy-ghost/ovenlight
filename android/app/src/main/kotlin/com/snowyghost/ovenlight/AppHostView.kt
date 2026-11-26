@@ -485,20 +485,22 @@ internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?, background: Color = L
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
             Text(
                 ConnectionCopy.connecting, Modifier.padding(top = 8.dp),
-                style = MaterialTheme.typography.bodyMedium, color = mutedOn(background),
+                style = MaterialTheme.typography.bodyMedium, color = wordsOn(background),
             )
         }
     }
 }
 
 /**
- * Words that read on [background] as the theme's muted words do on its own: the theme's where
- * the two are alike in lightness, else the background darkened or lightened most of the way.
+ * The placeholder's words: the theme's muted ones on its own background, and on an app's
+ * remembered one, which can be any tone, [primaryOn] it.
  */
 @Composable
-internal fun mutedOn(background: Color): Color =
-    if (background.isLight() == LocalOvenColors.current.pageBackground.isLight()) MaterialTheme.colorScheme.onSurfaceVariant
-    else lerp(background, if (background.isLight()) Color.Black else Color.White, 0.7f)
+internal fun wordsOn(background: Color): Color =
+    if (background == LocalOvenColors.current.pageBackground) MaterialTheme.colorScheme.onSurfaceVariant else primaryOn(background)
+
+/** Black on a light [background], white on a dark one: at least 4.5:1 on any, mid-tones too, where muted words fade into it. */
+internal fun primaryOn(background: Color): Color = if (background.isLight()) Color.Black else Color.White
 
 /**
  * Can't Reach, or a page that couldn't load, on the page's background as the placeholder before

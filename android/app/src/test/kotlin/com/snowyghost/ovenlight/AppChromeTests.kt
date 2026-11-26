@@ -478,7 +478,7 @@ class AppChromeTests {
             Looked(look.value) {
                 val plain = LocalOvenColors.current.pageBackground
                 val surface = coverSurface(Cover.Placeholder, opening, plain)
-                seen += Triple(coverColors(true, null, null, plain, surface), plain, mutedOn(surface))
+                seen += Triple(coverColors(true, null, null, plain, surface), plain, wordsOn(surface))
                 CoverLayer(Cover.Placeholder, plain, opening) { LaunchPlaceholder(recipes, null, coverSurface(it, opening, plain)) }
             }
         }
