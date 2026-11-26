@@ -14,7 +14,7 @@ struct AppHostView: View {
     let onLeave: () -> Void
 
     /// The screen over the page fading once the page shows.
-    static let reveal = Animation.easeOut(duration: 0.25)
+    static let reveal = Animation.easeInOut(duration: 0.3)
 
     @ObservedObject private var pool = WebViewPool.shared
     // Any change to the nodes can change the app's route, which the pool checks.
