@@ -329,7 +329,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 endCalls()
                 if drawn { drawn = false }
                 if paintedColor != nil { paintedColor = nil }
-                if paintedBackground != nil { paintedBackground = nil }
+                paintedBackground = nil
             } else {
                 crossing = false
             }
@@ -386,8 +386,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// background where what is there isn't one color and nothing under it is, on a page that
     /// declares no color scheme, whose canvas would be white under a dark screen.
     @Published private(set) var paintedColor: UIColor?
-    /// What the page paints in the middle of the screen, read with `paintedColor`.
-    @Published private(set) var paintedBackground: UIColor?
+    /// What the page paints in the middle of the screen, read with `paintedColor`. Not
+    /// published: nothing on screen draws it.
+    private(set) var paintedBackground: UIColor?
     /// What the page shows at its top: its theme color, or what it paints there.
     var headerColor: UIColor? { themeColor ?? paintedColor ?? underPageColor }
 
@@ -1920,13 +1921,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Takes what the page paints (`paintedScript`). A reading asked for in `asked` is remembered
     /// for the next launch in that appearance, unless the page's appearance changed before it
     /// answered, as iOS changes it for its snapshots as the app goes to the background.
-    private func took(_ painted: Any?, asked: ColorScheme? = nil) {
+    private func took(_ painted: Any?, asked: ColorScheme?) {
         guard !stopped else { return }
         let colors = ((painted as? [Any]) ?? []).enumerated().map { checked($0.element, top: $0.offset == 0) }
         let top = colors.first.flatMap { $0 as? String == "plain" ? UIColor.systemBackground.resolvedColor(with: webView?.traitCollection ?? .current) : Self.color($0) }
         let middle = colors.dropFirst().first.flatMap(Self.color)
         if top != paintedColor { paintedColor = top }
-        if middle != paintedBackground { paintedBackground = middle }
+        paintedBackground = middle
         guard let asked, asked == Self.scheme(of: webView), colors.count == 2 else { return }
         StatusBarTint.remember(header: themeColor ?? startColor(colors[0]), background: startColor(colors[1]), for: app, in: asked)
     }
