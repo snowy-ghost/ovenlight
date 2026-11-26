@@ -522,6 +522,16 @@ class StatusBarTint(private val store: KeyValueStore) {
         store.putString(backgroundKey(app, dark), hex)
     }
 
+    /**
+     * Saves what a page that showed looked like: its header and background, and, for either it
+     * paints as something other than a color, nothing, with what was saved before removed, so
+     * the next open starts on the plain background as a first open does.
+     */
+    fun remember(look: PageLook, app: WebApp, dark: Boolean) {
+        if (look.unknown.header) store.remove(key(app, dark)) else remember(look.header, app, dark)
+        if (look.unknown.background) store.remove(backgroundKey(app, dark)) else rememberBackground(look.background, app, dark)
+    }
+
     /** Saves the header color [PageLook] read from the page, when it is a color that is mostly opaque. */
     fun remember(css: String?, app: WebApp, dark: Boolean) {
         val hex = css?.let(::opaqueHex) ?: return
@@ -560,7 +570,10 @@ class StatusBarTint(private val store: KeyValueStore) {
  * CSS colors, as Chromium writes them. A page that paints neither has the one its canvas is
  * painted in ([decoded]).
  */
-data class PageLook(val cover: Boolean = true, val header: String? = null, val background: String? = null) {
+data class PageLook(val cover: Boolean = true, val header: String? = null, val background: String? = null, val unknown: Unknown = Unknown()) {
+    /** Which of the page's colors it paints as something other than a color, so they can't be known. */
+    data class Unknown(val header: Boolean = false, val background: Boolean = false)
+
     companion object {
         /**
          * The viewport is the last viewport meta's. The header is what WebKit gives iOS as the
@@ -569,7 +582,10 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * `rgba()` without touching the page's DOM, else the background of the topmost element at
          * the top center, or of the nearest element around it that has one. The background is the
          * computed one of `html`, or of `body`, which paints the page when `html` has none, else
-         * that same top color, as a page dark only on a full-height element inside is. Any color
+         * that same top color, as a page dark only on a full-height element inside is. An element
+         * that paints something other than a color there (a background image, a gradient among
+         * them, or a canvas, video, image, SVG or frame) makes that color unknown: nothing is
+         * remembered for it, and the chrome shows the plain background ([unknown]). Any color
          * past sRGB's range (Chromium keeps `color(display-p3 …)` or `oklch()` as written) is
          * drawn on the canvas, which is sRGB, and its nearest sRGB color read back. With none,
          * the canvas shows: dark when the root's color scheme is (its `color-scheme`, else the
@@ -597,12 +613,17 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     if (ctx.fillStyle !== "#010203" || /^#010203$/i.test(meta.content.trim())) { header = ctx.fillStyle; break; }
   }
   const shows = c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c);
+  // What an element paints: a color, "unknown" for an image, a gradient or a media element, or null.
+  const paints = e => {
+    const style = getComputedStyle(e);
+    if (/^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none") return "unknown";
+    const c = srgb(style.backgroundColor);
+    return shows(c) ? c : null;
+  };
   let top = null;
-  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) {
-    const c = srgb(getComputedStyle(e).backgroundColor);
-    if (shows(c)) top = c;
-  }
-  const background = [document.documentElement, document.body].map(e => e && srgb(getComputedStyle(e).backgroundColor)).find(shows) ?? top;
+  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) top = paints(e);
+  const background = [document.documentElement, document.body].map(e => e && paints(e)).find(c => c) ?? top;
+  const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
   const schemes = (own && own !== "normal" ? own : meta ?? "").split(/\s+/);
@@ -612,7 +633,8 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(srgb(header) ?? top), background: color(background), darkCanvas: dark === true, down: down === true,
+    header: color(srgb(header) ?? known(top)), background: color(known(background)), darkCanvas: dark === true, down: down === true,
+    headerUnknown: !header && top === "unknown", backgroundUnknown: background === "unknown",
     blank: location.href === "about:blank", painted: performance.getEntriesByName("first-contentful-paint").length > 0,
     waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
 })()"""
@@ -633,7 +655,9 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             if (flag(result, "waited")) return true
             if (!hasPainted(result)) return false
             val want = remembered?.let(StatusBarTint::opaqueHex) ?: return true
-            val painted = read(result, lightCanvas)?.background?.let(StatusBarTint::opaqueHex) ?: return false
+            val look = read(result, lightCanvas) ?: return false
+            if (look.unknown.background) return true
+            val painted = look.background?.let(StatusBarTint::opaqueHex) ?: return false
             return (0..2).all { channel ->
                 val at = 1 + channel * 2
                 kotlin.math.abs(want.substring(at, at + 2).toInt(16) - painted.substring(at, at + 2).toInt(16)) <= BACKGROUND_TOLERANCE
@@ -682,7 +706,14 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else lightCanvas
-            return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header") ?: canvas, text("background") ?: canvas)
+            fun bool(name: String) = (fields[name] as? JsonPrimitive)?.booleanOrNull == true
+            val unknown = Unknown(header = bool("headerUnknown"), background = bool("backgroundUnknown"))
+            return PageLook(
+                (fields["cover"] as? JsonPrimitive)?.booleanOrNull == true,
+                text("header") ?: canvas.takeUnless { unknown.header },
+                text("background") ?: canvas.takeUnless { unknown.background },
+                unknown,
+            )
         }
     }
 }
@@ -1254,10 +1285,7 @@ fun AppChromeHost(
     // in: from each look that settled while the app is open, never from the one already there,
     // which an app reopened after a switch read in the other.
     val tint = remember { StatusBarTint(PreferencesStore(context)) }
-    val save = { look: PageLook ->
-        tint.remember(look.header, app, dark)
-        tint.rememberBackground(look.background, app, dark)
-    }
+    val save = { look: PageLook -> tint.remember(look, app, dark) }
     LaunchedEffect(page, dark) { page.settledLook.drop(1).filterNotNull().collect(save) }
     // Read again in the other appearance, and on opening an app that's loaded, which may have
     // switched while it was closed. Saved here too, since a look equal to the last one doesn't
