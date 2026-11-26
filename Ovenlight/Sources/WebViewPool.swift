@@ -346,8 +346,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
     /// Counts the waits for a page to draw, and the navigations that void one: a page that
-    /// leaves for another before it has drawn, as one that replaces itself as it loads, waits
-    /// as a first load does, for the next document's own wait (see `didStartProvisionalNavigation`).
+    /// leaves for another before it has drawn, as one that replaces itself as it loads, stays
+    /// covered for the next document's own wait, up to `leavingWait` (see
+    /// `didStartProvisionalNavigation`).
     private var drawing = 0
     /// The page lays itself out to the bottom and side edges (`viewport-fit=cover`), read as
     /// each page finishes loading and before the first one shows, so it never moves. One that
@@ -380,16 +381,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     @Published private(set) var themeColor: UIColor?
     @Published private(set) var underPageColor: UIColor?
     private var colorWatchers: [NSKeyValueObservation] = []
-    /// What the page paints at its top, read once it has drawn and again a second later
-    /// (`paintedScript`, `readColors`): a page that puts its look up by script reports a white background to
-    /// WebKit under a dark screen. Nil until then, or where nothing is painted there. The system
+    /// What the page paints at its top (`paintedScript`), read as it draws and a second later,
+    /// and again as WebKit's color under it changes, the appearance switches or a later page
+    /// loads (`readColors`, `readColorsAgain`): a page that puts its look up by script reports a
+    /// white background to WebKit under a dark screen. Nil until then, or where nothing is
+    /// painted there. The system
     /// background where what is there isn't one color and nothing under it is, on a page that
     /// declares no color scheme, whose canvas would be white under a dark screen.
     @Published private(set) var paintedColor: UIColor?
     /// What the page paints in the middle of the screen, read with `paintedColor`. Not
     /// published: nothing on screen draws it.
     private(set) var paintedBackground: UIColor?
-    /// What the page shows at its top: its theme color, or what it paints there.
+    /// What the page shows at its top: its theme color, what it paints there, or the color
+    /// WebKit paints around it.
     var headerColor: UIColor? { themeColor ?? paintedColor ?? underPageColor }
 
     /// Publishes only a real change: the gate's waits go round every second, and an equal
@@ -1900,9 +1904,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// The page that loaded after `unloads`, in the last wait to start (`drawing`), has drawn,
-    /// painting `painted` (`paintedScript`) as it was asked in `asked`, or its wait ran out. The band and the side take its colors as it
-    /// shows, and again a second later. Those two readings are what its next launch starts in:
-    /// later ones, of the pages it goes on to or as its colors change, are not.
+    /// painting `painted` (`paintedScript`) as it was asked in `asked`, or nil where no answer
+    /// came (`unanswered`). The band and the side take its colors as it shows, and again a second
+    /// later. Those two readings are what its next launch starts in: later ones, of the pages it
+    /// goes on to or as its colors change, are not.
     private func drew(_ drawing: Int, after unloads: Int, painted: Any?, asked: ColorScheme) {
         // Out of its window WebKit hasn't drawn it, whatever the script says.
         guard self.drawing == drawing, self.unloads == unloads, !drawn, webView?.window != nil else { return }
@@ -2013,8 +2018,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// end, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what isn't one
     /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed); or,
     /// where nothing does, so the canvas shows, `{ text, plain }`: the text on the canvas by color,
-    /// each with its length (`onCanvas`), which `took` checks the claim against, and whether the page declares
-    /// no color scheme. What lets taps through (`pointer-events: none`) isn't in the stack, and
+    /// each with its length (`onCanvas`), which `took` checks the claim against, and whether the
+    /// page declares no color scheme, or null when asked without the text (the drawing wait's
+    /// `checked` false). What lets taps through (`pointer-events: none`) isn't in the stack, and
     /// what is mostly see-through as drawn (`faint`) is passed over. A canvas turns any CSS color
     /// into sRGB. `painted` is the script's own.
     ///
@@ -2022,7 +2028,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// color, if mostly opaque, and anything else that isn't one color is passed for the color
     /// behind it. Where none is found after passing some, on a page that declares no color
     /// scheme, it answers `"plain"`: the band takes the launch screen's color, not a canvas that
-    /// is white under a dark screen.
+    /// is white under a dark screen. On one that declares one, null: the canvas.
     static let paintedScript = paintingScript + "return [painted(1, true), painted(innerHeight / 2)];"
 
     static let paintingScript = """

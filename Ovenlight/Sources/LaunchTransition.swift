@@ -50,8 +50,8 @@ enum StatusBarTint {
 
     /// What the placeholder over the page is in: the page's background and header from its last
     /// load in `scheme`, the band plain where no header is remembered, or nothing before a load
-    /// has been seen. Can't Reach and Can't Open, and
-    /// the card the node's screen sits on, stay on the system background.
+    /// has been seen. Can't Reach and Can't Open, and the card the node's screen sits on, stay on
+    /// the system background.
     static func launchColors(for app: WebApp, in scheme: ColorScheme) -> (page: Painted, band: Color)? {
         guard let page = background(for: app, in: scheme) else { return nil }
         // No header beside a background is a top that answered "plain": the system background,
@@ -101,7 +101,7 @@ enum StatusBarTint {
 /// The screen over an app's page: lifted as the page shows (`revealed`), its fade over
 /// (`faded`), and the colors it starts in, in each appearance. They are read as it goes up and
 /// as it lifts, and kept until it has gone, so what the page paints as it shows doesn't repaint
-/// it as it fades, and it comes back in what the page painted last.
+/// it as it fades, and it comes back in what was remembered last.
 @MainActor
 final class LaunchCover: ObservableObject {
     @Published private(set) var revealed: Bool
@@ -126,8 +126,9 @@ final class LaunchCover: ObservableObject {
         readColors()
     }
 
-    /// Lifts it, and returns the fade to pass to `fadeEnded`. The page's reading as it showed is
-    /// remembered by now: the screen comes back in it, the moment the page goes under.
+    /// Lifts it, and returns the fade to pass to `fadeEnded`. It fades in what is remembered by
+    /// now: the page's reading as it showed, or, where the page showed with no answer
+    /// (`unanswered`), what the last load left, as the reading comes in after.
     func lift() -> Int {
         fades += 1
         revealed = true
