@@ -510,7 +510,8 @@ class OpenPageTests {
     /**
      * Android only: on a page with no background of its own, the band is the color its canvas is
      * painted in, the page's top row: WebView's white with no color scheme, in either mode, and
-     * Chromium's dark canvas under a dark one, the root's or the meta's.
+     * Chromium's dark canvas under a dark one, the root's or the meta's. A page that takes either
+     * scheme has the dark canvas only in dark mode.
      */
     @Test
     @SdkSuppress(minSdkVersion = 30)
@@ -528,6 +529,7 @@ class OpenPageTests {
                 Triple(false, "", 0xffffffff.toInt()),
                 Triple(true, "", 0xffffffff.toInt()),
                 Triple(true, "<meta name=color-scheme content='light dark'>", 0xff121212.toInt()),
+                Triple(false, "<meta name=color-scheme content='light dark'>", 0xffffffff.toInt()),
                 Triple(false, "<style>:root{color-scheme:dark}</style>", 0xff121212.toInt()),
             )) {
                 night(on)
