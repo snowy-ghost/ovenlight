@@ -684,22 +684,16 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   bar runs down a side, it is 56 points: the top 20 iOS keeps for the status bar there
   (`AppChrome.statusBarTaps`), 16 more so a pull on the handle starts clear of the
   system's own pull from the edge (`AppChrome.handleClearance`), and the handle's 20.
-  The band is painted in the page's header color: its `theme-color`, else its
-  background. Until the page shows, the band and what shows beside the page are the
-  system background (`AppChrome.bandColor`), and so is what covers the page: the launch
-  placeholder, the node's screens, Can't Reach or Can't Open. That cover leaves in one
-  0.25 s fade (`AppHostView.pageFade`, and `COVER_FADE_MILLIS` on Android) over the
-  page's colors. On Android, a page with no `theme-color` and no background on `html` or
-  `body` gives the band its canvas's color: WebView's white, or `#121212` when the page's
-  color scheme is dark. The status bar's text takes the tone that reads on what is under
-  it: iOS 26 and later choose it, and before that `StatusBarTone` sets it from the band.
-  A page with `viewport-fit=cover` runs to the bottom and side edges, except a side the
-  status bar runs down (the iPhone Duo's, `statusBarEdge`), which stays in the band's
+  The band is painted in the page's header color: its
+  `theme-color`, else its background, and before the first load the one remembered from
+  the last (`StatusBarTint`). The status bar's text takes the tone that reads on what is
+  under it: iOS 26 and later choose it, and before that `StatusBarTone` sets it from the
+  band. A page with `viewport-fit=cover` runs to the bottom and side edges, except a side
+  the status bar runs down (the iPhone Duo's, `statusBarEdge`), which stays in the band's
   color. A page without `viewport-fit=cover` stays inside the side safe areas. The one
   piece of native chrome is a small capsule at the top with the way home and the app's
   menu. It starts tucked up under the status bar, leaving its handle in the band (the
-  first time, a one-time tip about the handle comes in once the page has faded in, and
-  comes back on each open until it is closed).
+  first time, it shows with a one-time tip about the handle until the tip is closed).
   Before the app has loaded, its sign-in, approval and error screens each have Back to
   Apps. Tapping the band or pulling down at the top of the page brings it back. Pulling
   down on the band or on All Apps goes back to the launcher (`PullsDown`): on iOS 26 the

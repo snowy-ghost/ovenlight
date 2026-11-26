@@ -2225,7 +2225,7 @@ class WebViewPoolTests {
         // The pill's one-time tip would keep the chrome out, with no handle to tap.
         PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
         composeRule.setContent {
-            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, covered = false) }
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, explained = false) }
         }
         // The chrome is tucked away: the handle, tapped, brings the pill and its label out.
         composeRule.onNodeWithContentDescription("Show app menu", substring = true).performClick()
@@ -3434,7 +3434,7 @@ class WebViewPoolTests {
     /**
      * As the copy opens, the placeholder is up before the empty page that takes the live page's
      * place can show: the page stops counting as loaded as the empty page starts. The empty
-     * page's blank look never becomes the band's color.
+     * page's blank look never becomes the band's color, nor the app's remembered tint.
      */
     @Test
     fun testTheCoverIsUpBeforeTheEmptyPageStartsAsTheCopyOpens() {

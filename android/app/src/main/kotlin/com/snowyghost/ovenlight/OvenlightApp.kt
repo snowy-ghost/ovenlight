@@ -571,9 +571,8 @@ class AppModel(context: Context) {
             router.appsChanged(registry.apps)
         }
         scope.launch {
-            // Leftovers from apps removed while their web view was still closing, and settings retired since an earlier release.
+            // Leftovers from apps removed while their web view was still closing.
             delay(5.seconds)
-            preferences.dropRetired()
             registry.sweepUnusedDataStores()
             if (registry.readInFull && nodes.memberships.readInFull) {
                 push.sweep(registry.apps, nodes.memberships.memberships)

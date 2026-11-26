@@ -12,7 +12,6 @@ struct OvenlightApp: App {
 
     init() {
         SavedJSON.keepOutOfBackups()
-        Self.dropRetiredPreferences()
         let registry = AppRegistry()
         _registry = StateObject(wrappedValue: registry)
         // Not in the test host, where the tests' saved data would lock it at launch, and the
@@ -58,14 +57,6 @@ struct OvenlightApp: App {
                                                    queue: .main) { _ in
             MainActor.assumeIsolated { KeepWarmSession.setAway(false) }
             ShareHandoff().sweep()
-        }
-    }
-
-    /// Drops what 1.0.2 kept that nothing reads now: each app's header color, per appearance
-    /// (`statusBarTint.<app id>.<light|dark>`).
-    static func dropRetiredPreferences(in defaults: UserDefaults = .standard) {
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("statusBarTint.") {
-            defaults.removeObject(forKey: key)
         }
     }
 

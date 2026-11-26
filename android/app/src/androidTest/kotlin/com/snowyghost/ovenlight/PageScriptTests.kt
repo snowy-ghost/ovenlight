@@ -583,16 +583,18 @@ class PageScriptTests {
         assertEquals("[]", eval("JSON.stringify(window.seen)"))
     }
 
-    /** Android only: a wide-gamut header color, past sRGB's range, still reads as a color the band can take ([PageLook.color]). */
+    /** A wide-gamut header color, past sRGB's range, is still remembered for the next launch. */
     @Test
-    fun testAWideGamutHeaderIsRead() {
+    fun testAWideGamutHeaderIsRemembered() {
         open(
             "<!doctype html><html style=\"background: oklch(0.7 0.2 30 / 0)\"><meta charset=\"utf-8\">" +
                 "<meta name=\"theme-color\" content=\"color(display-p3 1 0.2 0)\"><title>page</title><body style=\"background: oklch(0.7 0.2 30)\">",
         )
         val look = PageLook.decoded(eval(PageLook.script))
-        assertNotNull("header ${look.header}", PageLook.color(look.header))
-        assertNotNull("the body's background past a transparent html's: ${look.background}", PageLook.color(look.background))
+        val tint = StatusBarTint(MemoryStore())
+        tint.remember(look.header, app, dark = true)
+        assertNotNull("header ${look.header}", tint.color(app, dark = true))
+        assertNotNull("the body's background past a transparent html's: ${look.background}", look.background?.let(StatusBarTint::opaqueHex))
     }
 
     @Test

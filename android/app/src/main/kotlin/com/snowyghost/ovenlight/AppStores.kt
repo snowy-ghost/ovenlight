@@ -37,6 +37,7 @@ class WebProfiles(
     override fun discard(app: UUID) = discard.invoke(app)
 
     override suspend fun forget(app: WebApp) {
+        StatusBarTint(PreferencesStore(context)).forget(app)
         HomeShortcuts.disable(context, app)
         forgetPush(app)
     }

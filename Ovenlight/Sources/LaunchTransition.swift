@@ -25,7 +25,34 @@ extension View {
     }
 }
 
-/// What an app shows over its page until the page first finishes loading: its icon in the
+/// The color each app paints behind the status bar, remembered per appearance from its
+/// last load, so the next launch starts with the right header color. Before the first load
+/// the manifest's theme color stands in, in light mode only, since pages often darken it.
+enum StatusBarTint {
+    static func color(for app: WebApp, in scheme: ColorScheme) -> Color? {
+        if let hex = UserDefaults.standard.string(forKey: key(app, scheme)) { return Color(hex: hex) }
+        return scheme == .light ? Color(hex: app.themeColorHex) : nil
+    }
+
+    static func remember(_ color: UIColor?, for app: WebApp, in scheme: ColorScheme) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a), a > 0.5 else { return }
+        // A wide-gamut color reads past 0...1 in sRGB: its nearest sRGB color stands in.
+        func byte(_ component: CGFloat) -> Int { Int((min(max(component, 0), 1) * 255).rounded()) }
+        let hex = String(format: "#%02x%02x%02x", byte(r), byte(g), byte(b))
+        UserDefaults.standard.set(hex, forKey: key(app, scheme))
+    }
+
+    static func forget(_ app: WebApp) {
+        for scheme in [ColorScheme.light, .dark] { UserDefaults.standard.removeObject(forKey: key(app, scheme)) }
+    }
+
+    private static func key(_ app: WebApp, _ scheme: ColorScheme) -> String {
+        "statusBarTint.\(app.id.uuidString).\(scheme == .dark ? "dark" : "light")"
+    }
+}
+
+/// What an app shows below its band until its first page finishes loading: its icon in the
 /// middle, the way a Home Screen web app opens.
 struct LaunchPlaceholder: View {
     let app: WebApp
@@ -48,6 +75,7 @@ struct LaunchPlaceholder: View {
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(.systemBackground))
         // Fast loads never show a spinner; slow ones get one after a beat.
         .task {
             try? await Task.sleep(for: .milliseconds(700))

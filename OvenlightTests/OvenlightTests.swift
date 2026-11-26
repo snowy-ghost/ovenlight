@@ -2242,8 +2242,9 @@ final class ChromeTipTests: XCTestCase {
         }
     }
 
-    /// Over Can't Reach, Can't Open or the connecting screen, which covers the band, the handle's
-    /// mark contrasts with that screen rather than the app's header, in light and dark.
+    /// Over Can't Reach, Can't Open or the connecting screen, whose background runs up under the
+    /// status bar, the handle's mark contrasts with that screen rather than the app's header, in
+    /// light and dark. Where the band has height of its own, the mark stays on the band.
     @MainActor
     func testTheHandlesMarkContrastsWithACover() throws {
         var light = EnvironmentValues()
@@ -2251,13 +2252,14 @@ final class ChromeTipTests: XCTestCase {
         var dark = EnvironmentValues()
         dark.colorScheme = .dark
         let darkHeader = try XCTUnwrap(Color(hex: "#1C3D5A")), lightHeader = try XCTUnwrap(Color(hex: "#FFD60A"))
-        func mark(_ header: Color, covered: Bool, in environment: EnvironmentValues) -> Color {
-            AppChrome.mark(on: AppChrome.underBar(band: header, opaqueCover: covered), in: environment)
+        func mark(_ header: Color, covered: Bool, band: CGFloat = 0, in environment: EnvironmentValues) -> Color {
+            AppChrome.mark(on: AppChrome.underBar(band: header, belowSafeArea: band, opaqueCover: covered), in: environment)
         }
         XCTAssertEqual(mark(darkHeader, covered: true, in: light), .black, "a dark header's app, over a cover in light mode")
         XCTAssertEqual(mark(darkHeader, covered: false, in: light), .white, "over its page")
         XCTAssertEqual(mark(lightHeader, covered: true, in: dark), .white, "a light header's app, over a cover in dark mode")
         XCTAssertEqual(mark(lightHeader, covered: false, in: dark), .black, "over its page")
+        XCTAssertEqual(mark(darkHeader, covered: true, band: 56, in: light), .white, "the Duo's band holds the handle over a cover")
     }
 
     func testTheTipSaysWhatTheHandleDoes() {
@@ -2266,44 +2268,7 @@ final class ChromeTipTests: XCTestCase {
     }
 }
 
-/// The band above the page and the side a status bar runs down.
-final class BandTests: XCTestCase {
-    /// Until the page shows, the placeholder or Can't Reach is over it, opaque; a load error's
-    /// screen is, before and after a page showed. The node's screen is a card with the band and
-    /// the side around it.
-    func testOnlyThePlaceholderAndTheErrorScreensAreOpaque() {
-        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: nil), "the placeholder or Can't Reach")
-        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: false, loadError: "Timed out"), "Can't Open before a page showed")
-        XCTAssertTrue(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: "Timed out"), "Can't Open over a page")
-        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: nil, pageShows: true, loadError: nil), "the page itself")
-        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .signIn, pageShows: false, loadError: nil), "the node's screen before a page")
-        XCTAssertFalse(NodeActionOverlay.opaque(nodeAction: .ownerApproval, pageShows: true, loadError: nil), "the node's screen over a page")
-        XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: true), Color(.systemBackground), "the status bar sits on the cover")
-        XCTAssertEqual(AppChrome.underBar(band: .black, opaqueCover: false), .black, "and on the band otherwise")
-    }
-
-    /// The band and the side are the page's colors once the page shows, and the system background
-    /// before, which is what the node's card sits on then.
-    func testTheBandTakesThePagesColorsOnlyOnceThePageShows() {
-        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: false), Color(uiColor: .systemBackground), "no page yet")
-        XCTAssertEqual(AppChrome.bandColor(page: .black, pageShows: true), Color(uiColor: .black), "the page's color")
-        XCTAssertEqual(AppChrome.bandColor(page: nil, pageShows: true), Color(uiColor: .systemBackground), "a page that reports none")
-    }
-
-    /// The header colors 1.0.2 remembered for each app's next launch go at launch, and nothing else does.
-    func testTheRetiredHeaderColorsGoAtLaunch() throws {
-        let name = "BandTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        defaults.set("#ffffff", forKey: "statusBarTint.6B1D7C2E-4A11-4C0B-9E55-1F0A2B3C4D01.light")
-        defaults.set("#111111", forKey: "statusBarTint.6B1D7C2E-4A11-4C0B-9E55-1F0A2B3C4D01.dark")
-        defaults.set(true, forKey: "ownerEnabled")
-        OvenlightApp.dropRetiredPreferences(in: defaults)
-        XCTAssertNil(defaults.object(forKey: "statusBarTint.6B1D7C2E-4A11-4C0B-9E55-1F0A2B3C4D01.light"))
-        XCTAssertNil(defaults.object(forKey: "statusBarTint.6B1D7C2E-4A11-4C0B-9E55-1F0A2B3C4D01.dark"))
-        XCTAssertTrue(defaults.bool(forKey: "ownerEnabled"))
-    }
-
+final class StatusBarTintTests: XCTestCase {
     /// The band above a page with no theme color takes the page's background, in light and
     /// dark: WebKit reports a transparent view's under-page color as its own default.
     @MainActor
@@ -2337,6 +2302,14 @@ final class BandTests: XCTestCase {
             XCTAssertEqual(hex(), "#faf5ee", "\(style == .dark ? "dark" : "light")")
             XCTAssertEqual(coordinator.headerColor, coordinator.underPageColor, "the band's color with no theme color")
         }
+    }
+
+    /// A wide-gamut header color, past sRGB's range, is still remembered for the next launch.
+    func testAWideGamutHeaderIsRemembered() {
+        let app = WebApp(name: "Coach", startURL: URL(string: "https://coach.tailabc123.ts.net/")!)
+        defer { StatusBarTint.forget(app) }
+        StatusBarTint.remember(UIColor(displayP3Red: 1, green: 0.2, blue: 0, alpha: 1), for: app, in: .dark)
+        XCTAssertNotNil(StatusBarTint.color(for: app, in: .dark))
     }
 }
 

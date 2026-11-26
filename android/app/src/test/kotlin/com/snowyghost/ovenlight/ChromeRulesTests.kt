@@ -1,13 +1,15 @@
 package com.snowyghost.ovenlight
 
 import android.view.MotionEvent
+import java.net.URI
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** When the chrome follows the page (AppChrome.swift's WebViewObserver), and what it reads of the page's colors. */
+/** When the chrome follows the page (AppChrome.swift's WebViewObserver), and which header color an app remembers. */
 class ChromeRulesTests {
     private val events = mutableListOf<String>()
 
@@ -184,17 +186,46 @@ class ChromeRulesTests {
         assertEquals("a cancelled touch is no tap", listOf("tap"), events)
     }
 
+    private val app = WebApp(name = "Recipes", startURL = URI("https://recipes.tail1.ts.net/"), themeColorHex = "#336699", id = UUID.fromString("0f0e0d0c-0b0a-0908-0706-050403020100"))
+
+    @Test
+    fun testBeforeAnyLoadTheManifestColorStandsInInLightModeOnly() {
+        val tint = StatusBarTint(MemoryStore())
+        assertEquals(themeColor("#336699"), tint.color(app, dark = false))
+        assertNull(tint.color(app, dark = true))
+        assertNull(tint.color(app.copy(themeColorHex = null), dark = false))
+    }
+
+    @Test
+    fun testRemembersEachAppearanceOnItsOwnWhenMostlyOpaque() {
+        val store = MemoryStore()
+        val tint = StatusBarTint(store)
+        tint.remember("rgb(251, 244, 234)", app, dark = false)
+        tint.remember("#1a1c1e", app, dark = true)
+        assertEquals(themeColor("#fbf4ea"), tint.color(app, dark = false))
+        assertEquals(themeColor("#1a1c1e"), tint.color(app, dark = true))
+        assertEquals("under iOS's key", "#fbf4ea", store.getString("statusBarTint.0F0E0D0C-0B0A-0908-0706-050403020100.light"))
+        // Half transparent or less, or not a color, leaves what was saved.
+        tint.remember("rgba(0, 0, 0, 0.5)", app, dark = false)
+        tint.remember("oklch(0.5 0.1 200)", app, dark = false)
+        tint.remember(null, app, dark = false)
+        assertEquals(themeColor("#fbf4ea"), tint.color(app, dark = false))
+        tint.remember("rgba(10, 20, 30, 0.8)", app, dark = false)
+        assertEquals(themeColor("#0a141e"), tint.color(app, dark = false))
+
+        tint.forget(app)
+        assertEquals("forgotten, the manifest's color again", themeColor("#336699"), tint.color(app, dark = false))
+        assertNull(tint.color(app, dark = true))
+    }
+
     @Test
     fun testReadsTheColorsChromiumWrites() {
-        assertEquals(themeColor("#fbf4ea"), PageLook.color("rgb(251, 244, 234)"))
-        assertEquals(themeColor("#fbf4ea"), PageLook.color("#FBF4EA"))
-        assertEquals(themeColor("#0a141e"), PageLook.color("rgba(10, 20, 30, 0.51)"))
-        // Half transparent or less, or not as Chromium writes a color, is none.
-        assertNull(PageLook.color("rgba(0, 0, 0, 0.5)"))
-        assertNull(PageLook.color("transparent"))
-        assertNull(PageLook.color("oklch(0.5 0.1 200)"))
-        assertNull(PageLook.color("#fff"))
-        assertNull(PageLook.color(null))
+        assertEquals("#fbf4ea", StatusBarTint.opaqueHex("rgb(251, 244, 234)"))
+        assertEquals("#fbf4ea", StatusBarTint.opaqueHex("#FBF4EA"))
+        assertEquals("#0a141e", StatusBarTint.opaqueHex("rgba(10, 20, 30, 0.51)"))
+        assertNull(StatusBarTint.opaqueHex("rgba(0, 0, 0, 0)"))
+        assertNull(StatusBarTint.opaqueHex("transparent"))
+        assertNull(StatusBarTint.opaqueHex("#fff"))
     }
 
     @Test
@@ -203,25 +234,11 @@ class ChromeRulesTests {
             PageLook(cover = true, header = "#336699", background = "rgb(1, 2, 3)"),
             PageLook.decoded("""{"cover":true,"header":"#336699","background":"rgb(1, 2, 3)"}"""),
         )
-        assertEquals(PageLook(cover = false, "#ffffff", "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
+        assertEquals(PageLook(cover = false), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
         // No answer, or not the script's, is a page that didn't ask to cover the screen.
         for (result in listOf("null", "42", "\"rgb(1, 2, 3)\"", null)) assertEquals(PageLook(cover = false), PageLook.decoded(result))
         // Android only: a plain-text 502 shown as the page is an app that isn't running.
         assertTrue(PageLook.appIsDown("""{"cover":false,"header":null,"background":null,"down":true}"""))
         for (result in listOf("""{"cover":false,"down":false}""", """{"cover":false}""", "null", null)) assertFalse(PageLook.appIsDown(result))
-    }
-
-    /**
-     * Android only: a page with no background of its own has its canvas, WebView's white, or
-     * Chromium's dark canvas once the page's color scheme is dark, under its theme color too.
-     */
-    @Test
-    fun testAPageWithNoBackgroundHasItsCanvas() {
-        assertEquals(PageLook(cover = false, "#ffffff", "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":false}"""))
-        assertEquals(PageLook(cover = false, "#121212", "#121212"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":true}"""))
-        assertEquals(PageLook(cover = false, "#336699", "#121212"), PageLook.decoded("""{"cover":false,"header":"#336699","background":null,"darkCanvas":true}"""))
-        // A background of its own is the page's, and anything but true is no dark canvas.
-        assertEquals(PageLook(cover = false, "rgb(1, 2, 3)", "rgb(1, 2, 3)"), PageLook.decoded("""{"cover":false,"header":"rgb(1, 2, 3)","background":"rgb(1, 2, 3)","darkCanvas":true}"""))
-        assertEquals(PageLook(cover = false, "#ffffff", "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":"yes"}"""))
     }
 }
