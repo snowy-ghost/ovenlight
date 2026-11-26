@@ -481,7 +481,7 @@ class OpenPageTests {
     /**
      * The status bar icons read on the band: light ones on a dark header in light mode, and
      * through a switch to dark mode and back on a page with no header color of its own, which
-     * leaves the band the phone's background. From Android 11, the first whose
+     * leaves the band the page's canvas, dark in dark mode. From Android 11, the first whose
      * `cmd uimode night` switches the mode.
      */
     @Test
@@ -501,6 +501,51 @@ class OpenPageTests {
                 shell("cmd uimode night ${if (night) "yes" else "no"}")
                 waitFor("night mode $night") { onMain { window.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES } == night }
                 waitFor("dark icons with night mode $night") { darkIcons() == !night }
+            }
+        } finally {
+            shell("cmd uimode night no")
+        }
+    }
+
+    /**
+     * Android only: on a page with no background of its own, the band is the color its canvas is
+     * painted in, the page's top row: WebView's white with no color scheme, in either mode, and
+     * Chromium's dark canvas under a dark one, the root's or the meta's.
+     */
+    @Test
+    @SdkSuppress(minSdkVersion = 30)
+    fun testTheBandIsThePagesCanvas() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val bare = "<!doctype html><meta name=viewport content='width=device-width, initial-scale=1'><title>canvas</title><p style='margin-top:240px'>A page"
+        val load = { head: String -> onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), bare.replace("<title>", "$head<title>"), "text/html", "utf-8", null) } }
+        fun night(on: Boolean) {
+            shell("cmd uimode night ${if (on) "yes" else "no"}")
+            waitFor("night mode $on") { onMain { window.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES } == on }
+        }
+        try {
+            for ((on, head, canvas) in listOf(
+                Triple(false, "", 0xffffffff.toInt()),
+                Triple(true, "", 0xffffffff.toInt()),
+                Triple(true, "<meta name=color-scheme content='light dark'>", 0xff121212.toInt()),
+                Triple(false, "<style>:root{color-scheme:dark}</style>", 0xff121212.toInt()),
+            )) {
+                night(on)
+                load(head)
+                val top = viewTop()
+                // At the left edge, clear of the handle's mark.
+                var last = "no screenshot"
+                try {
+                    waitFor("the band the page's canvas, night mode $on, ${head.ifEmpty { "no CSS" }}") {
+                        val shot = instrumentation.uiAutomation.takeScreenshot() ?: return@waitFor false
+                        val band = shot.getPixel(4, top - 2)
+                        val row = shot.getPixel(4, top + 1)
+                        last = "band ${Integer.toHexString(band)}, page ${Integer.toHexString(row)}"
+                        band == row && row == canvas
+                    }
+                } catch (e: AssertionError) {
+                    throw AssertionError("${e.message}: $last")
+                }
             }
         } finally {
             shell("cmd uimode night no")

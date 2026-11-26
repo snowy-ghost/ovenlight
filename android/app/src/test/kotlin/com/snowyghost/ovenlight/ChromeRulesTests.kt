@@ -203,11 +203,25 @@ class ChromeRulesTests {
             PageLook(cover = true, header = "#336699", background = "rgb(1, 2, 3)"),
             PageLook.decoded("""{"cover":true,"header":"#336699","background":"rgb(1, 2, 3)"}"""),
         )
-        assertEquals(PageLook(cover = false), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
+        assertEquals(PageLook(cover = false, "#ffffff", "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
         // No answer, or not the script's, is a page that didn't ask to cover the screen.
         for (result in listOf("null", "42", "\"rgb(1, 2, 3)\"", null)) assertEquals(PageLook(cover = false), PageLook.decoded(result))
         // Android only: a plain-text 502 shown as the page is an app that isn't running.
         assertTrue(PageLook.appIsDown("""{"cover":false,"header":null,"background":null,"down":true}"""))
         for (result in listOf("""{"cover":false,"down":false}""", """{"cover":false}""", "null", null)) assertFalse(PageLook.appIsDown(result))
+    }
+
+    /**
+     * Android only: a page with no background of its own has its canvas, WebView's white, or
+     * Chromium's dark canvas once the page's color scheme is dark, under its theme color too.
+     */
+    @Test
+    fun testAPageWithNoBackgroundHasItsCanvas() {
+        assertEquals(PageLook(cover = false, "#ffffff", "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":false}"""))
+        assertEquals(PageLook(cover = false, "#121212", "#121212"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":true}"""))
+        assertEquals(PageLook(cover = false, "#336699", "#121212"), PageLook.decoded("""{"cover":false,"header":"#336699","background":null,"darkCanvas":true}"""))
+        // A background of its own is the page's, and anything but true is no dark canvas.
+        assertEquals(PageLook(cover = false, "rgb(1, 2, 3)", "rgb(1, 2, 3)"), PageLook.decoded("""{"cover":false,"header":"rgb(1, 2, 3)","background":"rgb(1, 2, 3)","darkCanvas":true}"""))
+        assertEquals(PageLook(cover = false, "#ffffff", "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":"yes"}"""))
     }
 }
