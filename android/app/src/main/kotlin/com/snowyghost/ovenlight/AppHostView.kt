@@ -377,12 +377,15 @@ internal data class CoverColors(
 
 /**
  * The [CoverColors] for a page whose header and background read as [header] and [background],
- * each [plain] when the page gives none. Under a cover the band takes a new header at once, so the
- * cover leaves over the colors the page shows; between two shown pages it fades.
+ * each [plain] when the page gives none. A cover arrives at once, as its plain backing does, and
+ * leaves in its fade. Under a cover the band takes a new header at once, so the cover leaves over
+ * the colors the page shows; between two shown pages it fades.
  */
 @Composable
 internal fun coverColors(covered: Boolean, header: Color?, background: Color?, plain: Color): CoverColors {
-    val cover by animateFloatAsState(if (covered) 1f else 0f, tween(COVER_FADE_MILLIS), label = "cover")
+    val leaving by animateFloatAsState(if (covered) 1f else 0f, if (covered) snap() else tween(COVER_FADE_MILLIS), label = "cover")
+    // As the band's snap below, the arrival's lands a frame later: a cover is 1 in this very frame.
+    val cover = if (covered) 1f else leaving
     val target = header ?: plain
     val fading by animateColorAsState(target, if (cover > 0f) snap() else tween(COVER_FADE_MILLIS), label = "band")
     // The snap lands a frame later: under a cover the band is the header in this very frame.

@@ -388,6 +388,16 @@ class AppChromeTests {
         assertEquals(0f, fade.last().second.cover)
         assertEquals(page, fade.last().second.top)
         assertEquals("three-button navigation's on the page", Color.White, fade.last().second.bottom)
+        // A cover over the shown page arrives at once, as its plain backing does, and the icons with it.
+        covered = true
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals("a cover arriving", 1f, frames.last().second.cover)
+        assertEquals(plain, frames.last().second.top)
+        assertEquals(plain, frames.last().second.bottom)
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS + 64L)
         // Another page, shown: the band fades to its header.
         header = first
         Snapshot.sendApplyNotifications()
