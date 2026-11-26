@@ -611,7 +611,8 @@ class PageScriptTests {
     /**
      * What a page paints behind it is one of three answers: a color, which is remembered; nothing
      * up to the root, which is the canvas; or something that is not a color (a gradient, or a
-     * canvas over the top), which is unknown, so nothing is remembered and what was is removed.
+     * canvas over the top, under a dark color scheme too), which is unknown, so nothing is
+     * remembered and what was is removed, and a later open starts plain.
      */
     @Test
     fun testALaterOpenStartsPlainWhereThePageIsNotOneColor() {
@@ -626,17 +627,23 @@ class PageScriptTests {
         assertEquals("is remembered", "#1c1f26", remembered())
         assertEquals("the band too, over the canvas above the body's margin", "#1c1f26",
             read("<body style=\"background: #1c1f26\"><p>hi").header?.let(StatusBarTint::opaqueHex))
-        val gradient = read("<body style=\"margin: 0; min-height: 100vh; background: linear-gradient(#0b1020, #1c2440)\"><p>hi")
+        val gradientPage = "<body style=\"margin: 0; min-height: 100vh; background: linear-gradient(#0b1020, #1c2440)\"><p>hi"
+        val canvasPage = "<body style=\"margin: 0\"><canvas id=c style=\"display: block; width: 100vw; height: 100vh\"></canvas>" +
+            "<script>const g = c.getContext('2d'); g.fillStyle = '#0b1020'; g.fillRect(0, 0, c.width, c.height)</script>"
+        val gradient = read(gradientPage)
         assertEquals("a gradient is unknown", PageLook.Unknown(header = true, background = true), gradient.unknown)
         assertNull("and removes what was remembered", remembered())
         assertNull("the header too", tint.color(app, dark = true))
         read("<body style=\"background: #1c1f26\"><p>hi")
-        val canvas = read(
-            "<body style=\"margin: 0\"><canvas id=c style=\"display: block; width: 100vw; height: 100vh\"></canvas>" +
-                "<script>const g = c.getContext('2d'); g.fillStyle = '#0b1020'; g.fillRect(0, 0, c.width, c.height)</script>",
-        )
+        val canvas = read(canvasPage)
         assertTrue("a canvas over the top is unknown: ${canvas.unknown}", canvas.unknown.background)
         assertNull("and removes what was remembered", remembered())
+        val dark = "<meta name=color-scheme content=dark>"
+        for ((kind, page) in listOf("a dark gradient" to dark + gradientPage, "a dark canvas" to dark + canvasPage)) {
+            read("<body style=\"background: #1c1f26\"><p>hi")
+            assertTrue("$kind is unknown", read(page).unknown.background)
+            assertNull("$kind removes what was remembered", remembered())
+        }
         val nothing = read("<p>hi")
         assertEquals("nothing painted is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
