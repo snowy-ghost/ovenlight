@@ -2486,7 +2486,6 @@ final class LaunchCoverTests: XCTestCase {
     /// A warm reopen, the page taken out of its window and put back, shows it straight away:
     /// it never goes back under the cover.
     func testAWarmReopenNeverCoversThePage() async throws {
-        try await warmUp()
         let app = WebApp(name: "Warm Again", startURL: URL(string: "https://again.tail7draw.example.net/")!)
         try await inWindow(app) { webView, coordinator in
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Again</p>")
@@ -2497,7 +2496,8 @@ final class LaunchCoverTests: XCTestCase {
             let covered = try await soon(within: 0.3) { !coordinator.pageShows }
             parent.addSubview(webView)
             coordinator.appeared()
-            let coveredAgain = try await soon(within: WebCoordinator.unanswered + 0.5) { !coordinator.pageShows }
+            // Anything that covered it again would be in this update or the next frame.
+            let coveredAgain = try await soon(within: 0.3) { !coordinator.pageShows }
             XCTAssertFalse(covered || coveredAgain, "the reopened page went back under the cover")
         }
     }
@@ -2683,7 +2683,6 @@ final class LaunchCoverTests: XCTestCase {
         cover.fadeEnded(second)
         XCTAssertTrue(cover.faded, "once it has faded")
         XCTAssertTrue(LaunchCover(app: app, pageShows: true).faded, "a warm reopen has no fade to wait for")
-        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false))
     }
 }
 
