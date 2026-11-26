@@ -6,6 +6,8 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -270,7 +272,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
 }
 
 /** How long a cover takes to leave, and the band to change between two pages. */
-internal const val COVER_FADE_MILLIS = 250
+internal const val COVER_FADE_MILLIS = 300
+
+/** The one curve a cover leaves on, with everything under it: eased in and out, so its first frame barely moves. */
+internal fun <T> coverFade(): FiniteAnimationSpec<T> = tween(COVER_FADE_MILLIS, easing = EaseInOut)
 
 /**
  * What covers an open app's page: [showing]'s own screen ([content]) on [plain], over everything,
@@ -286,7 +291,7 @@ internal fun CoverLayer(showing: Cover, plain: Color, content: @Composable (Cove
     // shrinking away, and one arriving to a box growing in. A fixed full size only centers that box.
     AnimatedContent(
         targetState = showing,
-        transitionSpec = { fadeIn(tween(COVER_FADE_MILLIS)) togetherWith fadeOut(tween(COVER_FADE_MILLIS)) using null },
+        transitionSpec = { fadeIn(coverFade()) togetherWith fadeOut(coverFade()) using null },
         label = "app cover",
     ) { cover ->
         if (cover == Cover.None) return@AnimatedContent
@@ -393,11 +398,11 @@ internal data class CoverColors(
  */
 @Composable
 internal fun coverColors(covered: Boolean, header: Color?, background: Color?, plain: Color): CoverColors {
-    val leaving by animateFloatAsState(if (covered) 1f else 0f, if (covered) snap() else tween(COVER_FADE_MILLIS), label = "cover")
+    val leaving by animateFloatAsState(if (covered) 1f else 0f, if (covered) snap() else coverFade(), label = "cover")
     // As the band's snap below, the arrival's lands a frame later: a cover is 1 in this very frame.
     val cover = if (covered) 1f else leaving
     val target = header ?: plain
-    val fading by animateColorAsState(target, if (cover > 0f) snap() else tween(COVER_FADE_MILLIS), label = "band")
+    val fading by animateColorAsState(target, if (cover > 0f) snap() else coverFade(), label = "band")
     // The snap lands a frame later: under a cover the band is the header in this very frame.
     val band = if (cover > 0f) target else fading
     val page = background ?: plain
