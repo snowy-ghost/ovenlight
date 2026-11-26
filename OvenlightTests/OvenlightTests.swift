@@ -2721,7 +2721,8 @@ final class LaunchCoverTests: XCTestCase {
             ("a small logo on a white page", centered + "<img width=64 height=64 src=\"\(logo)\"></body>", white),
             ("a small inline SVG on a white page", centered + "<svg width=64 height=64><circle cx=32 cy=32 r=32 fill='#e07a5f'/></svg></body>", white),
             ("a dark card under half the screen on a page that paints nothing", card("35vh 20vw"), white),
-            ("a dark card over half the screen", card("10vh 5vw"), [0x11, 0x18, 0x27])] {
+            ("a dark card over half the screen", card("10vh 5vw"), [0x11, 0x18, 0x27]),
+            ("a full-screen layer on a tall page with no doctype", "<body style='margin:0;min-height:300vh'><div style='position:fixed;inset:0;z-index:-1;background:#14213d'></div><p style='color:#fff'>Tall</p></body>", [0x14, 0x21, 0x3d])] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, _ in
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)

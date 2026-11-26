@@ -2099,7 +2099,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // percent of the width; in the middle, half the area. The root and the body always are.
         const large = (element, band) => {
             if (element === document.documentElement || element === document.body) return true;
-            const { clientWidth: width, clientHeight: height } = document.documentElement;
+            const width = innerWidth, height = innerHeight;
             const box = element.getBoundingClientRect();
             const across = Math.min(box.right, width) - Math.max(box.left, 0);
             if (band) return across >= 0.9 * width;
