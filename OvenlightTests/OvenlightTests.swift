@@ -2406,6 +2406,27 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// A page that another takes the place of as it loads (`location.replace`, a meta refresh)
+    /// stays under the cover until the one that replaced it has drawn: the first one's wait,
+    /// cut short, is no answer.
+    func testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Hop", startURL: URL(string: "https://hop.tail7draw.example.net/")!)
+        try await inWindow(app) { webView, coordinator in
+            // Nothing in it, so its wait is still on as the next one takes its place.
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<body></body>")
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL.appending(path: "next")), responseHTML: """
+                <body><script>setTimeout(() => document.body.append("Next"), 400)</script></body>
+                """)
+            try await Task.sleep(for: .milliseconds(250))
+            XCTAssertFalse(coordinator.pageShows, "the cover lifted onto the next document before it drew")
+            let shown = try await soon(within: 3) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the next document never showed")
+        }
+    }
+
     /// Until the page shows, the placeholder is over the band, the side and the page, and the
     /// status bar reads on it. The band and the side take the page's colors under it, so the
     /// placeholder's fade is the only change on screen.

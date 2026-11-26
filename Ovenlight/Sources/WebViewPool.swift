@@ -345,6 +345,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Counts the times the page on screen stopped counting as loaded, so an answer about an
     /// earlier page can't mark this one loaded (see `didFinish`).
     private var unloads = 0
+    /// Counts the waits for a page to draw: the wait for a document that took an earlier one's
+    /// place, as a page that replaces itself as it loads, supersedes the earlier one's.
+    private var drawing = 0
     /// The page lays itself out to the bottom and side edges (`viewport-fit=cover`), read as
     /// each page finishes loading and before the first one shows, so it never moves. One that
     /// doesn't stays inside the side safe areas.
@@ -1857,28 +1860,32 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func awaitDrawing(in webView: WKWebView) {
         // A page that follows a page on screen shows as it is: only its colors are new.
         if drawn { return readColorsAgain() }
-        let unloads = unloads, asked = Self.scheme(of: webView)
+        self.drawing += 1
+        let unloads = unloads, drawing = drawing, asked = Self.scheme(of: webView)
         // The background this app's page painted the last time it showed in this appearance,
         // which the placeholder over it is in.
         let background: Any = StatusBarTint.background(for: app, in: asked)?.rgb ?? NSNull()
         Task { [weak self, weak webView] in
-            let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000, "background": background],
-                                                                  contentWorld: .defaultClient)
+            // A script the next document cut short is no answer: that document's own wait shows
+            // the page, or the backstop below does.
+            guard let painted = try? await webView?.callAsyncJavaScript(Self.drawingScript, arguments: ["wait": Self.drawingWait * 1000, "background": background],
+                                                                        contentWorld: .defaultClient)
+            else { return }
             await NextFrame.wait()
-            self?.drew(after: unloads, painted: painted, asked: asked)
+            self?.drew(drawing, after: unloads, painted: painted, asked: asked)
         }
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.unanswered))
-            self?.drew(after: unloads, painted: nil, asked: asked)
+            self?.drew(drawing, after: unloads, painted: nil, asked: asked)
         }
     }
 
-    /// The page that loaded after `unloads` has drawn, painting `painted` (`paintedScript`) as
-    /// it was asked in `asked`, or its wait ran out. The band and the side take its colors as it
+    /// The page that loaded after `unloads`, in the last wait to start (`drawing`), has drawn,
+    /// painting `painted` (`paintedScript`) as it was asked in `asked`, or its wait ran out. The band and the side take its colors as it
     /// shows, and again a second later. Those two readings are what its next launch starts in:
     /// later ones, of the pages it goes on to or as its colors change, are not.
-    private func drew(after unloads: Int, painted: Any?, asked: ColorScheme) {
-        guard self.unloads == unloads, !drawn else { return }
+    private func drew(_ drawing: Int, after unloads: Int, painted: Any?, asked: ColorScheme) {
+        guard self.drawing == drawing, self.unloads == unloads, !drawn else { return }
         if let webView, webView.underPageBackgroundColor != underPageColor { underPageColor = webView.underPageBackgroundColor }
         if painted != nil { took(painted, asked: asked) }
         drawn = true
