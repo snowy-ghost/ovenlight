@@ -196,8 +196,20 @@ class ChromeRulesTests {
         assertEquals(themeColor("#336699"), tint.color(app, dark = false))
         assertNull(tint.color(app, dark = true))
         assertNull(tint.color(app.copy(themeColorHex = null), dark = false))
+    }
+
+    /**
+     * Beside a remembered background, the band is the remembered header, or plain where the top
+     * answered plain, never the manifest's theme color.
+     */
+    @Test
+    fun testAPlainTopStartsPlainBesideAThemeColor() {
+        val tint = StatusBarTint(MemoryStore())
         tint.rememberBackground("#ffffff", app, dark = false)
-        assertNull("not once a page has shown with no band of its own", tint.color(app, dark = false))
+        assertNull("no header once a page has shown with no band of its own", tint.color(app, dark = false))
+        // Apart from the remembered white, so neither stands in for the other.
+        val plain = Color(0xfff2f2f2)
+        assertEquals("the band starts plain", plain, coverBand(Cover.Placeholder, Color.White, tint.color(app, dark = false), plain))
     }
 
     @Test
