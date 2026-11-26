@@ -2468,6 +2468,38 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// A page that paints its middle in something other than one color (a gradient on its body,
+    /// a canvas over it) leaves no color for a later open to start in, and takes away the one an
+    /// earlier load left: that open starts plain, as a first one does. A page that paints nothing
+    /// there leaves the canvas's color, white for a page with no dark look of its own.
+    func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
+        try await warmUp()
+        let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
+        defer { StatusBarTint.forget(app) }
+        let gradient = "<body style='margin:0;min-height:100vh;background-image:linear-gradient(#0b1020,#1a2440)'><p style='color:#fff'>Glow</p></body>"
+        let canvas = """
+            <body style='margin:0'><canvas width=390 height=844 style='display:block;width:100vw;height:100vh'></canvas>
+            <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
+            """
+        let dark = "<meta name=color-scheme content=dark>"
+        for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas)] {
+            StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
+            try await inWindow(app, style: .dark) { webView, coordinator in
+                webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
+                let shown = try await soon { coordinator.pageShows }
+                XCTAssertTrue(shown, "\(kind) never showed")
+                let gone = try await soon(within: 2) { StatusBarTint.background(for: app, in: .dark) == nil }
+                XCTAssertTrue(gone, "\(kind) left a color to start in")
+                XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "\(kind): a later open starts plain")
+            }
+        }
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Plain</p>")
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [255, 255, 255] }
+            XCTAssertTrue(kept, "a page that paints nothing starts in the canvas's color")
+        }
+    }
+
     private static func hex(_ color: UIColor?) -> String? {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard let color, color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }

@@ -1899,8 +1899,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let top = colors.first.flatMap(Self.color), middle = colors.dropFirst().first.flatMap(Self.color)
         if top != paintedColor { paintedColor = top }
         if middle != paintedBackground { paintedBackground = middle }
-        guard let asked, asked == Self.scheme(of: webView) else { return }
-        StatusBarTint.remember(header: headerColor, background: paintedBackground ?? underPageColor, for: app, in: asked)
+        guard let asked, asked == Self.scheme(of: webView), colors.count == 2 else { return }
+        StatusBarTint.remember(header: themeColor ?? startColor(colors[0]), background: startColor(colors[1]), for: app, in: asked)
+    }
+
+    /// What a later open starts in for what the page paints at a point (`paintingScript`): its
+    /// color, or where nothing is painted the canvas's, which WebKit reports as the color under
+    /// the page. None where what is painted there isn't one color.
+    private func startColor(_ painted: Any) -> UIColor? {
+        painted is String ? nil : Self.color(painted) ?? underPageColor
     }
 
     /// Reads the page's colors now and again `paintedAgain` later, for a page whose look comes
@@ -1939,16 +1946,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                        blue: CGFloat(rgb[2].doubleValue) / 255, alpha: 1)
     }
 
-    /// The colors the page paints at its top center and in the middle of the screen, each
-    /// `[r, g, b]` in sRGB, or null: the background of the topmost thing there, or of the first
-    /// under it that is mostly opaque, walking up to the body, whose background the whole page
-    /// takes. A canvas turns any CSS color into sRGB. `painted` is the script's own.
+    /// What the page paints at its top center and in the middle of the screen. Each is one of
+    /// three: the background color of the topmost thing there, or of the first under it that is
+    /// mostly opaque, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what
+    /// isn't one color (a background image or gradient, or a canvas, video, image, SVG, frame or
+    /// embed on top); or null where nothing does up to the root, so the canvas shows. A canvas
+    /// turns any CSS color into sRGB. `painted` is the script's own.
     static let paintedScript = paintingScript + "return [painted(1), painted(innerHeight / 2)];"
 
     static let paintingScript = """
         const probe = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
-        const opaque = element => {
-            const fill = getComputedStyle(element).backgroundColor;
+        const opaque = fill => {
             probe.clearRect(0, 0, 1, 1);
             probe.fillStyle = "transparent";
             probe.fillStyle = fill;
@@ -1957,11 +1965,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return a >= 128 ? [r, g, b] : null;
         };
         const painted = y => {
-            for (let element = document.elementFromPoint(innerWidth / 2, y); element; element = element.parentElement) {
-                const color = opaque(element);
+            const top = document.elementFromPoint(innerWidth / 2, y);
+            if (top?.closest("canvas, video, img, svg, iframe, embed, object")) return "unknown";
+            for (let element = top ?? document.body; element; element = element.parentElement) {
+                const style = getComputedStyle(element);
+                if (style.backgroundImage !== "none") return "unknown";
+                const color = opaque(style.backgroundColor);
                 if (color) return color;
             }
-            return document.body ? opaque(document.body) : null;
+            return null;
         };
 
         """
@@ -1970,8 +1982,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// in the middle of the screen where it was given one, then two frames, and answers what it
     /// paints (`paintedScript`). Content is text, or an image, canvas, video or SVG with a size,
     /// any of it visible: a blank document has none. A background matches within a few steps of
-    /// each channel, and one the page paints nowhere matches. In Ovenlight's own script world,
-    /// as `coverScript`.
+    /// each channel, and a page that paints no one color there matches. In Ovenlight's own
+    /// script world, as `coverScript`.
     static let drawingScript = paintingScript + """
         const until = Date.now() + wait;
         const frame = () => new Promise(next => {
@@ -1990,7 +2002,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return box.width > 0 && box.height > 0 && media.checkVisibility(visible);
             });
         };
-        const near = color => !color || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
+        const near = color => !Array.isArray(color) || color.every((channel, i) => Math.abs(channel - background[i]) <= 15);
         while (!hasContent() && Date.now() < until) await frame();
         while (background && !near(painted(innerHeight / 2)) && Date.now() < until) await frame();
         if (Date.now() < until) {

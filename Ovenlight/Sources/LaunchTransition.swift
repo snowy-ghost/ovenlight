@@ -35,10 +35,13 @@ enum StatusBarTint {
         return scheme == .light ? Color(hex: app.themeColorHex) : nil
     }
 
-    /// Remembers the header and the background a page painted as it showed in `scheme`.
+    /// Remembers the header and the background a page painted as it showed in `scheme`. One
+    /// that is nil, painted but not in one color, removes what was remembered: the next launch
+    /// there starts plain, as a first one does.
     static func remember(header: UIColor?, background: UIColor?, for app: WebApp, in scheme: ColorScheme) {
-        if let hex = hex(header) { UserDefaults.standard.set(hex, forKey: key(app, scheme)) }
-        if let hex = hex(background) { UserDefaults.standard.set(hex, forKey: backgroundKey(app, scheme)) }
+        for (color, key) in [(header, key(app, scheme)), (background, backgroundKey(app, scheme))] {
+            if let hex = hex(color) { UserDefaults.standard.set(hex, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
     }
 
     /// The page's background from its last load in `scheme`.
