@@ -3763,21 +3763,27 @@ class WebViewPoolTests {
 
     /** Android only: a blank page whose navigation gets a 204 shows itself once the navigation ends. */
     @Test
-    fun testAPageWhoseNavigationGetsNoPageShowsItself() = assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
-        WebResourceResponse("text/html", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+    fun testAPageWhoseNavigationGetsNoPageShowsItself() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
+            WebResourceResponse("text/html", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+        }
     }
 
     /** Android only: a blank page whose navigation turns out to be a download shows itself. */
     @Test
-    fun testAPageWhoseNavigationIsADownloadShowsItself() = assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
-        WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Content-Disposition" to "attachment; filename=\"a.bin\"", "Cache-Control" to "no-store"), "a".byteInputStream())
+    fun testAPageWhoseNavigationIsADownloadShowsItself() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
+            WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Content-Disposition" to "attachment; filename=\"a.bin\"", "Cache-Control" to "no-store"), "a".byteInputStream())
+        }
     }
 
     /** Android only: a blank page that stops the navigation it started shows itself. */
     @Test
-    fun testAPageThatStopsItsNavigationShowsItself() = assertShowsOnceItsNavigationEnds("location.replace('/nowhere'); setTimeout(() => stop(), 200)") {
-        Thread.sleep(5_000)
-        WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<title>Late</title><h1>Late</h1>".byteInputStream())
+    fun testAPageThatStopsItsNavigationShowsItself() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere'); setTimeout(() => stop(), 200)") {
+            Thread.sleep(5_000)
+            WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<title>Late</title><h1>Late</h1>".byteInputStream())
+        }
     }
 
     /**
@@ -3802,11 +3808,38 @@ class WebViewPoolTests {
     }
 
     /**
+     * A navigation answered just past the bound still ends as it would have without one: the
+     * start page shows at the bound, and the page that then comes is the page's load, its look
+     * read, the viewport that covers the screen among it.
+     */
+    @Test
+    fun testAPageAnsweredPastTheBoundIsStillThePagesLoad() {
+        val answered = CountDownLatch(1)
+        try {
+            val page = assertShowsOnceItsNavigationEnds(
+                "location.replace('/nowhere')", coveredFor = 5_000L,
+                within = AppLoadGate.reachTimeout.inWholeMilliseconds + REVEAL_BACKSTOP_MILLIS + 2_000L,
+            ) {
+                answered.await(30, TimeUnit.SECONDS)
+                WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    "<!doctype html><meta name=viewport content='width=device-width, viewport-fit=cover'><title>Late</title><h1>Late</h1>".byteInputStream())
+            }
+            assertFalse("the start page doesn't cover the screen", onMain { page.look.value.cover })
+            answered.countDown()
+            waitFor("the late page") { evaluate(page.view, "document.title") == "Late" }
+            waitFor("its viewport read") { onMain { page.look.value.cover } }
+            assertTrue("and it shows", onMain { page.hasDrawn.value })
+        } finally {
+            answered.countDown()
+        }
+    }
+
+    /**
      * A blank start page that, 300 ms after its load, starts a navigation [go] that [answer]
      * ends with no page: the cover stays up while it is under way, at least [coveredFor] from its
      * start, then lifts onto the start page [within] that.
      */
-    private fun assertShowsOnceItsNavigationEnds(go: String, coveredFor: Long = 0, within: Long = REVEAL_BACKSTOP_MILLIS * 4, answer: () -> WebResourceResponse) {
+    private fun assertShowsOnceItsNavigationEnds(go: String, coveredFor: Long = 0, within: Long = REVEAL_BACKSTOP_MILLIS * 4, answer: () -> WebResourceResponse): AppPage {
         val app = recipes()
         val inWindow = CountDownLatch(1)
         val asked = CountDownLatch(1)
@@ -3836,6 +3869,7 @@ class WebViewPoolTests {
         }
         waitFor("the start page shows", within - (SystemClock.elapsedRealtime() - went)) { onMain { page.hasDrawn.value } }
         assertEquals("the start page", "Stub", evaluate(page.view, "document.title"))
+        return page
     }
 
     /** The app's page as it first shows in a dark background, and its later page in white, on screen. */
