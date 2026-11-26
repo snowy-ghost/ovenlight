@@ -131,8 +131,9 @@ object NodeActionOverlay {
 /**
  * One open app, full screen: a band at the top in the page's header color, behind the status bar
  * and the chrome's handle, and below it the web view. Until its first page loads, the overlay its
- * connection needs, Can't Reach, or its launch placeholder covers all of it, band included, and
- * fades away over the page's colors ([COVER_FADE_MILLIS]). A page that asks for
+ * connection needs, Can't Reach, or its launch placeholder covers all of it, band included, as the
+ * node's screen and a load error do over a page that has loaded, and each fades away over the
+ * page's colors ([COVER_FADE_MILLIS]). A page that asks for
  * `viewport-fit=cover` runs to the bottom and side edges; one that doesn't sits inside the cutout,
  * and runs under the gesture handle as on iOS, or above three-button navigation on its
  * background color. Back goes back in the page while nothing covers it, then closes the app,
