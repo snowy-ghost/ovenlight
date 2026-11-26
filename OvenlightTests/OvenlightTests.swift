@@ -2600,9 +2600,11 @@ final class LaunchCoverTests: XCTestCase {
     }
 
     /// A page that paints its middle in something other than one color (a gradient on its body,
-    /// a canvas over it) leaves no color for a later open to start in, and takes away the one an
-    /// earlier load left: that open starts plain, as a first one does. A page that paints nothing
-    /// there leaves the canvas's color, white for a page with no dark look of its own.
+    /// a canvas over it or under what is on top, a gradient on a layer under its content, a
+    /// positioned `::before`) leaves no color for a later open to start in, and takes away the
+    /// one an earlier load left: that open starts plain, as a first one does. A layer under the
+    /// content in one color leaves that color. A page that paints nothing there leaves the
+    /// canvas's color, white for a page with no dark look of its own.
     func testALaterOpenStartsPlainWhereThePageIsNotOneColor() async throws {
         try await warmUp()
         let app = WebApp(name: "Glow", startURL: URL(string: "https://glow.tail7draw.example.net/")!)
@@ -2613,7 +2615,18 @@ final class LaunchCoverTests: XCTestCase {
             <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
             """
         let dark = "<meta name=color-scheme content=dark>"
-        for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas)] {
+        let layer = { (paint: String) in
+            "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-10;background:\(paint)'></div><p style='color:#fff'>Layer</p></body>"
+        }
+        let overlay = """
+            <body style='margin:0'><canvas width=390 height=844 style='display:block;width:100vw;height:100vh'></canvas>
+            <div style='position:fixed;inset:0;display:grid;place-items:center'><p style='color:#fff'>Overlay</p></div>
+            <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
+            """
+        let before = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body><p style='color:#fff'>Before</p></body>"
+        for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas),
+                             ("a gradient layer", layer("linear-gradient(#0b1020,#1a2440)")), ("a canvas under an overlay", overlay),
+                             ("a positioned ::before", before)] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, coordinator in
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)
@@ -2623,6 +2636,11 @@ final class LaunchCoverTests: XCTestCase {
                 XCTAssertTrue(gone, "\(kind) left a color to start in")
                 XCTAssertNil(StatusBarTint.launchColors(for: app, in: .dark), "\(kind): a later open starts plain")
             }
+        }
+        try await inWindow(app, style: .dark) { webView, _ in
+            webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: layer("#14213d"))
+            let kept = try await soon { StatusBarTint.background(for: app, in: .dark)?.rgb == [0x14, 0x21, 0x3d] }
+            XCTAssertTrue(kept, "a layer under the content in one color")
         }
         try await inWindow(app, style: .dark) { webView, _ in
             webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: "<p>Plain</p>")

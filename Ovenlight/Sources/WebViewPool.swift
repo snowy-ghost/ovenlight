@@ -1970,11 +1970,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// What the page paints at its top center and in the middle of the screen. Each is one of
-    /// three: the background color of the topmost thing there, or of the first under it that is
-    /// mostly opaque, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what
-    /// isn't one color (a background image or gradient, or a canvas, video, image, SVG, frame or
-    /// embed on top); or null where nothing does up to the root, so the canvas shows. A canvas
-    /// turns any CSS color into sRGB. `painted` is the script's own.
+    /// three: the first mostly opaque background color in what is stacked at the point, topmost
+    /// first, then the root and the body, whose backgrounds reach the canvas wherever their boxes
+    /// end, as `[r, g, b]` in sRGB; `"unknown"` where something on the way paints what isn't one
+    /// color (a background image or gradient, a canvas, video, image, SVG, frame or embed, or a
+    /// positioned `::before` or `::after` that paints, whose reach can't be read); or null where
+    /// nothing does, so the canvas shows. What lets taps through (`pointer-events: none`) isn't
+    /// in the stack. A canvas turns any CSS color into sRGB. `painted` is the script's own.
     static let paintedScript = paintingScript + "return [painted(1), painted(innerHeight / 2)];"
 
     static let paintingScript = """
@@ -1987,12 +1989,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data;
             return a >= 128 ? [r, g, b] : null;
         };
+        const paints = style => style.backgroundImage !== "none" || opaque(style.backgroundColor);
         const painted = y => {
-            const top = document.elementFromPoint(innerWidth / 2, y);
-            if (top?.closest("canvas, video, img, svg, iframe, embed, object")) return "unknown";
-            for (let element = top ?? document.body; element; element = element.parentElement) {
+            const stack = new Set([...document.elementsFromPoint(innerWidth / 2, y), document.documentElement, document.body]);
+            for (const element of stack) {
+                if (!element) continue;
+                for (const pseudo of ["::before", "::after"]) {
+                    const style = getComputedStyle(element, pseudo);
+                    if (["absolute", "fixed"].includes(style.position) && !["none", "normal"].includes(style.content) && paints(style)) return "unknown";
+                }
                 const style = getComputedStyle(element);
-                if (style.backgroundImage !== "none") return "unknown";
+                if (element.closest("canvas, video, img, svg, iframe, embed, object") || style.backgroundImage !== "none") return "unknown";
                 const color = opaque(style.backgroundColor);
                 if (color) return color;
             }
