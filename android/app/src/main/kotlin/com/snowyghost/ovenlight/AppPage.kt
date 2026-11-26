@@ -136,6 +136,17 @@ class AppPage(
     val look = MutableStateFlow(PageLook())
 
     /**
+     * What the web view paints where its page paints nothing, as `#rrggbb`: the app's remembered
+     * background, so a later open shows no other color before the page has drawn, else white.
+     * Never the system's, which would hide an unstyled page's dark text.
+     */
+    var canvas: String = PageLook.LIGHT_CANVAS
+        set(value) {
+            field = value
+            view.setBackgroundColor(android.graphics.Color.parseColor(value))
+        }
+
+    /**
      * Send feedback while it's open. It outlasts the lock, which takes the screen apart, and goes
      * once it's sent or closed, when the app closes, or with the page.
      */
@@ -1438,7 +1449,7 @@ class AppPage(
     private suspend fun readLookAgain(unloads: Int): Boolean {
         val again = view.evaluate(PageLook.script)
         if (destroyed || this.unloads != unloads) return false
-        if (!PageLook.isBlank(again)) PageLook.read(again)?.let { look.value = it }
+        if (!PageLook.isBlank(again)) PageLook.read(again, canvas)?.let { look.value = it }
         return true
     }
 
@@ -1601,7 +1612,7 @@ class AppPage(
                     navigationFailed = true
                     return@evaluateJavascript appIsDown()
                 }
-                look.value = PageLook.decoded(it)
+                look.value = PageLook.decoded(it, canvas)
                 loaded.value = true
                 if (!drawn.value) showOnceDrawn(paintedAtLoad = PageLook.hasPainted(it))
                 // Only a page that counts starts the tries over: an app-down one keeps its count.

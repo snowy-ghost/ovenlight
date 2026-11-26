@@ -74,6 +74,7 @@ import java.net.URI
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -435,6 +436,89 @@ class AppChromeTests {
         assertTrue("mid-fade, neither the cover nor the page: ${corners.map(::hex)}", red.all { it in 16..239 })
         assertTrue("one fade: the top left ${hex(corners[0])}, the bottom right ${hex(corners[1])}", kotlin.math.abs(red[0] - red[1]) <= 4)
         composeRule.mainClock.autoAdvance = true
+    }
+
+    /**
+     * A later open starts in the app's own colors: the background its page last showed is
+     * remembered per appearance, under its own key beside the header's, and the launch
+     * placeholder is painted in it across the whole screen from the first frame, with what the
+     * bars' icons sit on and its words toned to read on it. Here a white app on a dark phone. A
+     * first open, with nothing remembered, starts on the plain background.
+     */
+    @Test
+    fun testALaterOpenStartsInTheAppsOwnColors() {
+        val store = MemoryStore()
+        val tint = StatusBarTint(store)
+        assertNull("before a first showing", tint.background(recipes, dark = true))
+        tint.remember("#fdfdfd", recipes, dark = true)
+        tint.rememberBackground("rgb(253, 253, 253)", recipes, dark = true)
+        tint.rememberBackground("rgba(0, 0, 0, 0.3)", recipes, dark = true)
+        assertEquals("a mostly clear color leaves what was saved", "#fdfdfd", tint.background(recipes, dark = true))
+        assertNull("each appearance on its own", tint.background(recipes, dark = false))
+        val id = recipes.id.toString().uppercase()
+        assertEquals("under its own key", "#fdfdfd", store.getString("pageBackground.$id.dark"))
+        assertEquals("the header's kept beside it", "#fdfdfd", store.getString("statusBarTint.$id.dark"))
+        val white = themeColor(tint.background(recipes, dark = true))!!
+        var opening by mutableStateOf<Color?>(white)
+        val seen = mutableListOf<Triple<CoverColors, Color, Color>>()
+        look.value = Look.Dark
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            Looked(look.value) {
+                val plain = LocalOvenColors.current.pageBackground
+                val surface = coverSurface(Cover.Placeholder, opening, plain)
+                seen += Triple(coverColors(true, null, null, plain, surface), plain, mutedOn(surface))
+                CoverLayer(Cover.Placeholder, plain, opening) { LaunchPlaceholder(recipes, null, coverSurface(it, opening, plain)) }
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+        fun painted() = composeRule.onRoot().captureToImage().asAndroidBitmap().let { listOf(it.getPixel(2, 2), it.getPixel(it.width / 2, 2), it.getPixel(it.width - 3, it.height - 3)) }
+        assertEquals("the whole screen in the app's white", List(3) { white.toArgb() }, painted())
+        val (colors, plain, words) = seen.last()
+        assertEquals("the status bar's icons sit on it", white, colors.top)
+        assertEquals("three-button navigation's too", white, colors.bottom)
+        assertTrue("a dark phone", plain.luminance() < 0.2f)
+        assertTrue("words $words dark enough to read on white", words.luminance() < 0.2f)
+        // Nothing remembered: a first open.
+        opening = null
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(List(3) { plain.toArgb() }, painted())
+        assertEquals(plain, seen.last().first.top)
+        composeRule.mainClock.autoAdvance = true
+    }
+
+    /**
+     * Ovenlight's own screens, the node's card and every error, stay on the plain background even
+     * for an app whose own is remembered: they are Ovenlight speaking, not the app opening.
+     */
+    @Test
+    fun testTheNodesCardAndErrorsStayOnTheSystemBackground() {
+        val opening = Color(0xFFF2E6C8)
+        val plain = Color.Black
+        val own = listOf(
+            Cover.Node(NodeActionOverlay.Action.SignIn), Cover.Node(NodeActionOverlay.Action.OwnerApproval), Cover.Node(NodeActionOverlay.Action.Failed("x")),
+            Cover.CantReach("x"), Cover.CouldNotConnect, Cover.Offline, Cover.Error("x"),
+        )
+        for (cover in own) assertEquals("$cover", plain, coverSurface(cover, opening, plain))
+        assertEquals(opening, coverSurface(Cover.Placeholder, opening, plain))
+        // As painted: Can't Reach, for an app that opened in its own color.
+        look.value = Look.Dark
+        val detail = ConnectionCopy.cantReachDetail(recipes)
+        var system = Color.Unspecified
+        composeRule.setContent {
+            Looked(look.value) {
+                system = LocalOvenColors.current.pageBackground
+                CoverLayer(Cover.CantReach(detail), system, opening) { cover ->
+                    if (cover is Cover.CantReach) LoadErrorView(R.drawable.ic_computer, ConnectionCopy.cantReach(recipes.name), cover.detail, retry = {}, close = {})
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
+        for ((x, y) in listOf(2 to 2, pixels.width / 2 to 2, pixels.width - 3 to pixels.height - 3)) {
+            assertEquals("at $x, $y", system.toArgb(), pixels.getPixel(x, y))
+        }
     }
 
     /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */

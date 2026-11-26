@@ -505,12 +505,21 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
 }
 
 /**
- * The color each app paints behind the status bar, remembered per appearance from its last
- * load, so the next launch starts with the right header color. Before the first load the
- * manifest's theme color stands in, in light mode only, since pages often darken it.
+ * The colors each app paints behind the status bar and behind its page, remembered per
+ * appearance from its last showing, so the next launch starts in them. Before the first load the
+ * manifest's theme color stands in for the header, in light mode only, since pages often darken it.
  */
 class StatusBarTint(private val store: KeyValueStore) {
     fun color(app: WebApp, dark: Boolean): Color? = store.getString(key(app, dark))?.let(::themeColor) ?: if (dark) null else themeColor(app.themeColorHex)
+
+    /** The page's background as `#rrggbb`, which a later open starts in, or null before one has shown. */
+    fun background(app: WebApp, dark: Boolean): String? = store.getString(backgroundKey(app, dark))
+
+    /** Saves the background [PageLook] read from the page, when it is a color that is mostly opaque. */
+    fun rememberBackground(css: String?, app: WebApp, dark: Boolean) {
+        val hex = css?.let(::opaqueHex) ?: return
+        store.putString(backgroundKey(app, dark), hex)
+    }
 
     /** Saves the header color [PageLook] read from the page, when it is a color that is mostly opaque. */
     fun remember(css: String?, app: WebApp, dark: Boolean) {
@@ -519,11 +528,15 @@ class StatusBarTint(private val store: KeyValueStore) {
     }
 
     fun forget(app: WebApp) {
-        for (dark in listOf(false, true)) store.remove(key(app, dark))
+        for (dark in listOf(false, true)) {
+            store.remove(key(app, dark))
+            store.remove(backgroundKey(app, dark))
+        }
     }
 
     companion object {
         private fun key(app: WebApp, dark: Boolean) = "statusBarTint.${app.id.toString().uppercase()}.${if (dark) "dark" else "light"}"
+        private fun backgroundKey(app: WebApp, dark: Boolean) = "pageBackground.${app.id.toString().uppercase()}.${if (dark) "dark" else "light"}"
 
         private val rgb = Regex("""^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$""")
 
@@ -630,22 +643,23 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
 
         /**
          * The canvas under a page that paints nothing: Chromium's under a dark color scheme, else
-         * the web view's own background, which Ovenlight leaves at WebView's white.
+         * the web view's own background ([AppPage.canvas]), white unless the app's is remembered.
          */
         const val DARK_CANVAS = "#121212"
         const val LIGHT_CANVAS = "#ffffff"
 
         /**
          * The script's answer, a JSON object; anything else is a page that didn't ask to cover the
-         * screen. A page that paints nothing at its top, and has no theme color, has its canvas there.
+         * screen. A page that paints nothing at its top, and has no theme color, has its canvas
+         * there: [lightCanvas] unless its color scheme is dark.
          */
-        fun decoded(result: String?): PageLook = read(result) ?: PageLook(cover = false)
+        fun decoded(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook = read(result, lightCanvas) ?: PageLook(cover = false)
 
         /** The script's answer, or null for anything but a JSON object, such as a view that went first. */
-        fun read(result: String?): PageLook? {
+        fun read(result: String?, lightCanvas: String = LIGHT_CANVAS): PageLook? {
             val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else LIGHT_CANVAS
+            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else lightCanvas
             return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header") ?: canvas, text("background") ?: canvas)
         }
     }
@@ -660,6 +674,14 @@ fun rememberStatusBarTint(app: WebApp): Color? {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
     return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).color(app, dark) }
+}
+
+/** The app's remembered page background in the current appearance, as `#rrggbb`, which a later open starts in. */
+@Composable
+fun rememberPageBackground(app: WebApp): String? {
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).background(app, dark) }
 }
 
 /**
@@ -1206,19 +1228,23 @@ fun AppChromeHost(
     }
     LaunchedEffect(calls.failing) { if (!calls.failing) aboutCalls = false }
     CopyAnnouncements(announcer)
-    // The header for the next launch, saved under the appearance it was read in: from each load
-    // while the app is open, never from the look already there, which an app reopened after a
-    // switch read in the other.
+    // The header and background for the next launch, saved under the appearance they were read
+    // in: from each read while the app is open, never from the look already there, which an app
+    // reopened after a switch read in the other.
     val tint = remember { StatusBarTint(PreferencesStore(context)) }
-    LaunchedEffect(page, dark) { page.look.drop(1).collect { tint.remember(it.header, app, dark) } }
+    val save = { look: PageLook ->
+        tint.remember(look.header, app, dark)
+        tint.rememberBackground(look.background, app, dark)
+    }
+    LaunchedEffect(page, dark) { page.look.drop(1).collect(save) }
     // Read again in the other appearance, and on opening an app that's loaded, which may have
     // switched while it was closed. Saved here too, since a look equal to the last one doesn't
     // reach the collector.
     LaunchedEffect(page, dark) {
         if (!page.hasLoadedOnce.value) return@LaunchedEffect
-        val read = PageLook.decoded(page.view.evaluate(PageLook.script))
+        val read = PageLook.decoded(page.view.evaluate(PageLook.script), page.canvas)
         page.look.value = read
-        tint.remember(read.header, app, dark)
+        save(read)
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }
