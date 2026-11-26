@@ -95,6 +95,49 @@ enum StatusBarTint {
     }
 }
 
+/// The screen over an app's page: lifted as the page shows (`revealed`), its fade over
+/// (`faded`), and the colors it starts in, in each appearance, read as it goes up and kept until
+/// it has gone, so what the page paints as it shows doesn't repaint it as it fades.
+@MainActor
+final class LaunchCover: ObservableObject {
+    @Published private(set) var revealed: Bool
+    @Published private(set) var faded: Bool
+    private(set) var colors: [ColorScheme: (page: StatusBarTint.Painted, band: Color)] = [:]
+    private let app: WebApp
+    /// Counts the lifts, so the fade of one the page went back under can't end a later one's.
+    private var fades = 0
+
+    /// A warm reopen, its page already showing, starts lifted.
+    init(app: WebApp, pageShows: Bool) {
+        self.app = app
+        revealed = pageShows
+        faded = pageShows
+        readColors()
+    }
+
+    /// Back up at once, as the page goes under it.
+    func cover() {
+        revealed = false
+        faded = false
+        readColors()
+    }
+
+    /// Lifts it, and returns the fade to pass to `fadeEnded`.
+    func lift() -> Int {
+        fades += 1
+        revealed = true
+        return fades
+    }
+
+    func fadeEnded(_ fade: Int) {
+        if fade == fades, revealed { faded = true }
+    }
+
+    private func readColors() {
+        for scheme in [ColorScheme.light, .dark] { colors[scheme] = StatusBarTint.launchColors(for: app, in: scheme) }
+    }
+}
+
 /// What an app shows over its page until the page first shows: its icon in the middle, the
 /// way a Home Screen web app opens.
 struct LaunchPlaceholder: View {

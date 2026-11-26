@@ -74,14 +74,8 @@ private struct AppPage: View {
     @ObservedObject private var network = NetworkPath.shared
     @ObservedObject private var push = PushRegistration.shared
     @State private var safeArea = EdgeInsets()
-    /// The screen over the page has gone or is fading, since the page shows (`reveal`).
-    @State private var revealed: Bool
-    /// And its fade has ended, for the handle's tip.
-    @State private var faded: Bool
-    /// The colors the placeholder starts in, in each appearance: read as it goes up and kept
-    /// until it has gone, so what the page paints as it shows doesn't repaint it as it fades.
-    @State private var startColors: [ColorScheme: LaunchColors]
-    typealias LaunchColors = (page: StatusBarTint.Painted, band: Color)
+    /// The screen over the page, which leaves as the page shows (`reveal`).
+    @StateObject private var cover: LaunchCover
 
     init(app: WebApp, onClose: @escaping () -> Void, onLeave: @escaping () -> Void, webView: WKWebView, coordinator: WebCoordinator) {
         self.app = app
@@ -89,16 +83,8 @@ private struct AppPage: View {
         self.onLeave = onLeave
         self.webView = webView
         self.coordinator = coordinator
-        // A warm reopen goes straight to the live page.
-        _revealed = State(initialValue: coordinator.pageShows)
-        _faded = State(initialValue: coordinator.pageShows)
-        _startColors = State(initialValue: Self.startColors(for: app))
-    }
-
-    private static func startColors(for app: WebApp) -> [ColorScheme: LaunchColors] {
-        var colors: [ColorScheme: LaunchColors] = [:]
-        for scheme in [ColorScheme.light, .dark] { colors[scheme] = StatusBarTint.launchColors(for: app, in: scheme) }
-        return colors
+        // Made once, as the view first appears. A warm reopen goes straight to the live page.
+        _cover = StateObject(wrappedValue: LaunchCover(app: app, pageShows: coordinator.pageShows))
     }
 
     var body: some View {
@@ -112,13 +98,13 @@ private struct AppPage: View {
         let bandBelowSafeArea = AppChrome.bandBelowSafeArea(safeArea, isCopy: coordinator.copyMade != nil, voiceOver: voiceOver)
         // The screen over the page goes as the page shows, and is back the moment it doesn't, in
         // the same update as the band and the overlay under it.
-        let shown = revealed && coordinator.pageShows
+        let shown = cover.revealed && coordinator.pageShows
         // The placeholder, Can't Reach or Can't Open: drawn below, and what the status bar reads on.
         let opaqueCover = NodeActionOverlay.opaque(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError)
         // The placeholder starts in the colors the page painted the last time it showed.
-        let launchColors: LaunchColors? = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError,
+        let launchColors = NodeActionOverlay.placeholder(nodeAction: nodeAction?.action, pageShows: shown, loadError: coordinator.loadError,
                                                          gateFailed: gateFailure != nil)
-            ? startColors[colorScheme] : nil
+            ? cover.colors[colorScheme] : nil
         let underBar = launchColors?.band ?? AppChrome.underBar(band: band, opaqueCover: opaqueCover)
         ZStack {
             // Neither the side nor the band animates on its own: the screen over them fades.
@@ -202,7 +188,7 @@ private struct AppPage: View {
                 app: app,
                 icon: icon,
                 webView: webView,
-                isLoaded: faded,
+                cover: cover,
                 isCovered: coordinator.loadError != nil || nodeAction != nil,
                 header: underBar,
                 actions: AppChromeActions(
@@ -301,17 +287,12 @@ private struct AppPage: View {
         // The page's colors are in place under the screen over it before that screen fades, and
         // the tip waits for the fade's end. Back under it, the screen is up at once.
         .onChange(of: coordinator.pageShows) { _, shows in
-            guard shows else {
-                revealed = false
-                faded = false
-                startColors = Self.startColors(for: app)
-                return
-            }
+            guard shows else { return cover.cover() }
+            var fade = 0
             withAnimation(AppHostView.reveal) {
-                revealed = true
+                fade = cover.lift()
             } completion: {
-                guard revealed else { return }
-                withAnimation(.easeOut(duration: 0.25)) { faded = true }
+                withAnimation(.easeOut(duration: 0.25)) { cover.fadeEnded(fade) }
             }
         }
         .onChange(of: colorScheme) { coordinator.readColorsAgain() }

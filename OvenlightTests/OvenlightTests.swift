@@ -2665,13 +2665,23 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
-    /// The tip waits for the page's fade to end (`AppPage.faded`), and never shows before the page.
+    /// The tip waits for the fade of the screen over the page to end (`LaunchCover.faded`), not
+    /// for the page to show, and a fade the page went back under can't end the next one's.
     @MainActor
     func testTheTipComesInAfterThePagesFade() {
-        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false),
-                       "while the screen over the page fades")
-        XCTAssertTrue(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: true, covered: false, tucked: true, voiceOver: false),
-                      "once it has faded")
+        let app = WebApp(name: "Tip", startURL: URL(string: "https://tip.tail7draw.example.net/")!)
+        let cover = LaunchCover(app: app, pageShows: false)
+        let first = cover.lift()
+        XCTAssertTrue(cover.revealed)
+        XCTAssertFalse(cover.faded, "the page shows, its screen still fading")
+        cover.cover()
+        let second = cover.lift()
+        cover.fadeEnded(first)
+        XCTAssertFalse(cover.faded, "the fade from before the page went back under ended the next one's")
+        cover.fadeEnded(second)
+        XCTAssertTrue(cover.faded, "once it has faded")
+        XCTAssertTrue(LaunchCover(app: app, pageShows: true).faded, "a warm reopen has no fade to wait for")
+        XCTAssertFalse(AppChrome.showsTip(due: true, away: false, teaches: true, loaded: false, covered: false, tucked: true, voiceOver: false))
     }
 }
 

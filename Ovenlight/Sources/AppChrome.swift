@@ -71,9 +71,9 @@ struct AppChrome: View {
     let app: WebApp
     let icon: UIImage?
     let webView: WKWebView
-    /// The page shows, and the screen over it has finished fading: the tip comes in over the
-    /// page it points at, not over the screen leaving it.
-    let isLoaded: Bool
+    /// The screen over the page: the tip comes in once it has finished fading (`faded`), over
+    /// the page it points at, not over the screen leaving it.
+    @ObservedObject var cover: LaunchCover
     /// Can't Open or the node's screen is over the loaded page.
     let isCovered: Bool
     /// The color under the handle, which takes the tone that reads on it.
@@ -123,7 +123,7 @@ struct AppChrome: View {
         .overlay(alignment: .top) {
             // Inline under the handle, not a popover: a popover would take the tap meant for
             // the handle. Its arrow points up at the handle.
-            if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded, covered: isCovered,
+            if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: cover.faded, covered: isCovered,
                             tucked: !isShown, voiceOver: voiceOver) {
                 TipView(tip, arrowEdge: .top)
                     .frame(maxWidth: 360)
