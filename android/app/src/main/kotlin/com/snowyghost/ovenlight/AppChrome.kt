@@ -737,15 +737,15 @@ fun AppChrome(
     header: Color,
     /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
     label: CopyLabel? = null,
-    /** A screen under the handle says why the page can't show: the tip, which would cover its heading, waits. */
+    /** A cover is under the handle: the tip, which would sit on it, waits for the page. */
     tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
     /** How far down a pull from the handle or All apps has the open app. */
     pull: AppPull = rememberAppPull(),
 ) {
     // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
-    // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
-    // show. The pill brought back another way takes it away, and it stays due.
+    // with TalkBack, which never needs the handle, nor over a cover, so it comes in once the
+    // cover's fade has ended. The pill brought back another way takes it away, and it stays due.
     val tipShows = controller.tipDue && !controller.tipAway && isLoaded && !controller.isShown && !touchExploration && !tipWaits
     // Gone at once for the frame a snapshot takes, mid-animation or not. Back, it shows as it
     // was without animating in: AnimatedVisibility doesn't animate what is visible from the start.
@@ -1098,11 +1098,12 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
  * The chrome over one open app, from the model: the pill and its menu, the page watched for the
  * pill to follow, the header color remembered as each load reads it, Send feedback, Report a
  * problem and Leave. [app] is as the registry lists it now, so a rename shows. [nodeAction]: what the
- * node's own screen over the page asks, if it is over it. [explained]: a screen says why the page can't show.
+ * node's own screen over the page asks, if it is over it. [covered]: a cover, or what is left of
+ * one as it fades, is under the handle.
  */
 @Composable
 fun AppChromeHost(
-    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, explained: Boolean, pull: AppPull = rememberAppPull(),
+    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, covered: Boolean, pull: AppPull = rememberAppPull(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1236,7 +1237,7 @@ fun AppChromeHost(
             CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
             liveAgain,
         ),
-        tipWaits = explained,
+        tipWaits = covered,
         pull = pull,
     )
     val made = copyMade
