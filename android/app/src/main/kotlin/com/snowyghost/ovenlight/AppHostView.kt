@@ -219,9 +219,11 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
         }
         // Its background keeps an empty web view's white from showing as one cover fades into another.
         if (covered) Box(Modifier.fillMaxSize().background(plain).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
+        // No size transform: Cover.None measures nothing, so one would clip a cover leaving to a box
+        // shrinking away, and one arriving to a box growing in. A fixed full size only centers that box.
         AnimatedContent(
             targetState = showing,
-            transitionSpec = { fadeIn(tween(COVER_FADE_MILLIS)) togetherWith fadeOut(tween(COVER_FADE_MILLIS)) },
+            transitionSpec = { fadeIn(tween(COVER_FADE_MILLIS)) togetherWith fadeOut(tween(COVER_FADE_MILLIS)) using null },
             label = "app cover",
         ) { cover ->
             if (cover == Cover.None) return@AnimatedContent
