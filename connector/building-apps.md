@@ -392,10 +392,10 @@ the top center, just below the status bar, with the way home and the app's menu 
 and Send Feedback among them). It tucks up under the status bar the moment your page
 appears, leaving a small handle above your page. Pulling down at the top of the page or
 tapping the handle brings it back, and scrolling down or tapping the page tucks it away
-again. Pulling down on the handle itself goes home. The pill stays out while its
-one-time tip shows, and always while VoiceOver or TalkBack is on. While Ovenlight shows
-a copy of the app ([below](#when-the-computer-is-away)), the pill also says when the
-copy was made, and the handle becomes a small tag that says so. So:
+again. Pulling down on the handle itself goes home. The first time, a one-time tip under
+the handle explains it. The pill stays out while VoiceOver or TalkBack is on. While
+Ovenlight shows a copy of the app ([below](#when-the-computer-is-away)), the pill also
+says when the copy was made, and the handle becomes a small tag that says so. So:
 
 - Let the page itself scroll, not a full-height inner container
   (`height: 100vh; overflow: auto`): Ovenlight watches the page's scrolling, so inside
