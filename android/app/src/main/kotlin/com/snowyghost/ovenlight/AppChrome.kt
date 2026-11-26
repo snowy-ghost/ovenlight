@@ -543,18 +543,24 @@ class StatusBarTint(private val store: KeyValueStore) {
 /**
  * What Ovenlight reads of a page, in one script: whether its viewport asks for
  * `viewport-fit=cover` (iOS's WebCoordinator.coverScript), its header color and its background.
- * CSS colors, as Chromium writes them.
+ * CSS colors, as Chromium writes them. A page that paints neither has the one its canvas is
+ * painted in ([decoded]).
  */
 data class PageLook(val cover: Boolean = true, val header: String? = null, val background: String? = null) {
     companion object {
         /**
          * The viewport is the last viewport meta's. The header is what WebKit gives iOS as the
-         * page's theme color, else its background: the first `theme-color` whose `media`
-         * matches, read through a canvas so any CSS color comes back as `#rrggbb` or `rgba()`
-         * without touching the page's DOM. The background is the computed one of `html`, or of
-         * `body`, which paints the page when `html` has none. Either, past sRGB's range (Chromium
-         * keeps `color(display-p3 …)` or `oklch()` as written), is drawn on the canvas, which is
-         * sRGB, and its nearest sRGB color read back.
+         * page's theme color, else what the page paints at its top: the first `theme-color` whose
+         * `media` matches, read through a canvas so any CSS color comes back as `#rrggbb` or
+         * `rgba()` without touching the page's DOM, else the background of the topmost element at
+         * the top center, or of the nearest element around it that has one. The background is the
+         * computed one of `html`, or of `body`, which paints the page when `html` has none, else
+         * that same top color, as a page dark only on a full-height element inside is. Any color
+         * past sRGB's range (Chromium keeps `color(display-p3 …)` or `oklch()` as written) is
+         * drawn on the canvas, which is sRGB, and its nearest sRGB color read back. With none,
+         * the canvas shows: dark when the root's color scheme is (its `color-scheme`, else the
+         * first valid `color-scheme` meta, with dark used when it is the only one listed or the
+         * one preferred).
          *
          * The page shares this script's world and can replace anything it calls, so what comes back
          * is checked with operators alone: a color over 128 characters, or anything but a string,
@@ -576,14 +582,23 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     ctx.fillStyle = "#010203"; ctx.fillStyle = meta.content.trim();
     if (ctx.fillStyle !== "#010203" || /^#010203$/i.test(meta.content.trim())) { header = ctx.fillStyle; break; }
   }
-  const background = [document.documentElement, document.body].map(e => e && srgb(getComputedStyle(e).backgroundColor))
-    .find(c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c)) ?? null;
+  const shows = c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c);
+  let top = null;
+  for (let e = document.elementFromPoint(innerWidth / 2, 0), n = 0; e && !top && n < 64; e = e.parentElement, n++) {
+    const c = srgb(getComputedStyle(e).backgroundColor);
+    if (shows(c)) top = c;
+  }
+  const background = [document.documentElement, document.body].map(e => e && srgb(getComputedStyle(e).backgroundColor)).find(shows) ?? top;
+  const own = getComputedStyle(document.documentElement).colorScheme;
+  const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
+  const schemes = (own && own !== "normal" ? own : meta ?? "").split(/\s+/);
+  const dark = schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(srgb(header) ?? background), background: color(background), down: down === true,
+    header: color(srgb(header) ?? top), background: color(background), darkCanvas: dark === true, down: down === true,
     blank: location.href === "about:blank", painted: performance.getEntriesByName("first-contentful-paint").length > 0 };
 })()"""
 
@@ -613,11 +628,25 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             return (fields?.get(name) as? JsonPrimitive)?.booleanOrNull == true
         }
 
-        /** The script's answer, a JSON object; anything else is a page that didn't ask to cover the screen. */
-        fun decoded(result: String?): PageLook {
-            val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return PageLook(cover = false)
+        /**
+         * The canvas under a page that paints nothing: Chromium's under a dark color scheme, else
+         * the web view's own background, which Ovenlight leaves at WebView's white.
+         */
+        const val DARK_CANVAS = "#121212"
+        const val LIGHT_CANVAS = "#ffffff"
+
+        /**
+         * The script's answer, a JSON object; anything else is a page that didn't ask to cover the
+         * screen. A page that paints nothing at its top, and has no theme color, has its canvas there.
+         */
+        fun decoded(result: String?): PageLook = read(result) ?: PageLook(cover = false)
+
+        /** The script's answer, or null for anything but a JSON object, such as a view that went first. */
+        fun read(result: String?): PageLook? {
+            val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header"), text("background"))
+            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else LIGHT_CANVAS
+            return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header") ?: canvas, text("background") ?: canvas)
         }
     }
 }

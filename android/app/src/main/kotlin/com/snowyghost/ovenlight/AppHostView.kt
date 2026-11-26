@@ -203,7 +203,10 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     val pull = rememberAppPull()
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
     val colors = coverColors(showing.covers, header, color(look.background), plain)
-    SystemBarIcons(colors.top, behindButtons = colors.bottom)
+    // The bars' icons switch once each way: to the cover's from the zoom's first frame, to the
+    // page's as the cover starts to leave, and back to the launcher's as the app starts to close.
+    val openNow by model.router.openApp.collectAsState()
+    SystemBarIcons(if (showing.covers) plain else colors.band, behindButtons = if (showing.covers) plain else colors.background, closing = openNow?.id != app.id)
     Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(colors.background).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
         Box(Modifier.fillMaxWidth().background(colors.band).windowInsetsPadding(chromeTop).height(chromeBand))
@@ -401,15 +404,18 @@ internal fun coverColors(covered: Boolean, header: Color?, background: Color?, p
     return CoverColors(cover, band, page, top = lerp(band, plain, cover), bottom = lerp(page, plain, cover))
 }
 
-/** The status bar's icons over [band], and the navigation bar's over [behindButtons]: the colors behind them. */
+/**
+ * The status bar's icons over [band], and the navigation bar's over [behindButtons]: the colors
+ * behind them. [closing]: the launcher's, as the app shrinks back into it.
+ */
 @Composable
-private fun SystemBarIcons(band: Color, behindButtons: Color) {
+private fun SystemBarIcons(band: Color, behindButtons: Color, closing: Boolean) {
     val view = LocalView.current
     val dark = isSystemInDarkTheme()
     // enableEdgeToEdge sets the icons again on a configuration change, so they're set after it.
     val configuration = LocalConfiguration.current
-    val light = band.isLight()
-    val buttonsLight = behindButtons.isLight()
+    val light = if (closing) !dark else band.isLight()
+    val buttonsLight = if (closing) !dark else behindButtons.isLight()
     DisposableEffect(light, buttonsLight, dark, configuration) {
         val bars = view.context.componentActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
         bars?.isAppearanceLightStatusBars = light

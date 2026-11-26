@@ -46,6 +46,8 @@ internal const val PAINT_WAIT_MILLIS = 500L
 
 /** How long a drawn frame is waited for: WebView keeps the callback while the view is off screen, and a lost one mustn't hold the cover up. */
 internal const val FRAME_WAIT_MILLIS = 1_000L
+/** How long after a page shows its look is read once more. */
+internal const val LOOK_SETTLES_MILLIS = 1_000L
 
 /**
  * Returns once a page that has just loaded has drawn: [frame] has returned, which WebView does once
@@ -1407,7 +1409,7 @@ class AppPage(
 
     /**
      * Marks the page drawn once its next frame holds what has loaded, and it has painted content
-     * ([awaitDrawn]). One that has gone meanwhile doesn't count.
+     * ([awaitDrawn]), with its look read again. One that has gone meanwhile doesn't count.
      */
     private fun showOnceDrawn(paintedAtLoad: Boolean) {
         val unloads = unloads
@@ -1423,8 +1425,21 @@ class AppPage(
                 },
                 painted = { paintedAtLoad || view.evaluate(PageLook.painted) == "true" },
             )
-            if (!destroyed && this@AppPage.unloads == unloads) drawn.value = true
+            // Read again as it shows, since a page may have painted its colors since it loaded,
+            // and once more after, for one that turns dark by script soon after.
+            if (!readLookAgain(unloads)) return@launch
+            drawn.value = true
+            delay(LOOK_SETTLES_MILLIS)
+            readLookAgain(unloads)
         }
+    }
+
+    /** The page's look, read again unless it has gone. False once it has. */
+    private suspend fun readLookAgain(unloads: Int): Boolean {
+        val again = view.evaluate(PageLook.script)
+        if (destroyed || this.unloads != unloads) return false
+        if (!PageLook.isBlank(again)) PageLook.read(again)?.let { look.value = it }
+        return true
     }
 
     // Leaving

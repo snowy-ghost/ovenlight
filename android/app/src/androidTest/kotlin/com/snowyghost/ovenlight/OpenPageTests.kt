@@ -508,6 +508,54 @@ class OpenPageTests {
     }
 
     /**
+     * Android only: the band is what the page paints at its top, though `html` and `body` have no
+     * background, as a page dark only on a full-height element inside is. A page that paints
+     * nothing there has its canvas: WebView's white, or Chromium's dark one under a dark color scheme.
+     */
+    @Test
+    fun testTheBandIsWhatThePagePaintsAtTheTop() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val bare = "<!doctype html><meta name=viewport content='width=device-width, initial-scale=1'><title>top</title><body style='margin:0'><p style='margin:240px 0 0'>A page"
+        val rootDiv = "<!doctype html><meta name=viewport content='width=device-width, initial-scale=1'><title>top</title><body style='margin:0'><div style='min-height:100vh;background:#1c1f26;color:#eee'><p style='margin:0;padding-top:240px'>A page</div>"
+        val load = { html: String -> onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), html, "text/html", "utf-8", null) } }
+        fun night(on: Boolean) {
+            shell("cmd uimode night ${if (on) "yes" else "no"}")
+            waitFor("night mode $on") { onMain { window.context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES } == on }
+        }
+        try {
+            for ((on, html, color) in listOf(
+                Triple(false, bare, 0xffffffff.toInt()),
+                Triple(true, bare, 0xffffffff.toInt()),
+                Triple(true, bare.replace("<title>", "<meta name=color-scheme content='light dark'><title>"), 0xff121212.toInt()),
+                Triple(false, bare.replace("<title>", "<meta name=color-scheme content='light dark'><title>"), 0xffffffff.toInt()),
+                Triple(false, bare.replace("<title>", "<style>:root{color-scheme:dark}</style><title>"), 0xff121212.toInt()),
+                Triple(true, rootDiv, 0xff1c1f26.toInt()),
+                Triple(false, rootDiv, 0xff1c1f26.toInt()),
+            )) {
+                night(on)
+                load(html)
+                val top = viewTop()
+                // At the left edge, clear of the handle's mark.
+                var last = "no screenshot"
+                try {
+                    waitFor("the band the page's top, night mode $on, ${html.substringBefore("<title>").substringAfter("initial-scale=1'>").ifEmpty { "no CSS" }}") {
+                        val shot = instrumentation.uiAutomation.takeScreenshot() ?: return@waitFor false
+                        val band = shot.getPixel(4, top - 2)
+                        val row = shot.getPixel(4, top + 1)
+                        last = "band ${Integer.toHexString(band)}, page ${Integer.toHexString(row)}"
+                        band == row && row == color
+                    }
+                } catch (e: AssertionError) {
+                    throw AssertionError("${e.message}: $last")
+                }
+            }
+        } finally {
+            shell("cmd uimode night no")
+        }
+    }
+
+    /**
      * Android only: three-button navigation's icons read on the page behind them, as the status
      * bar's do on the band: light ones on a dark page in light mode, dark ones on a white page in
      * dark mode.

@@ -234,7 +234,10 @@ class ChromeRulesTests {
             PageLook(cover = true, header = "#336699", background = "rgb(1, 2, 3)"),
             PageLook.decoded("""{"cover":true,"header":"#336699","background":"rgb(1, 2, 3)"}"""),
         )
-        assertEquals(PageLook(cover = false), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
+        // A page that paints nothing has its canvas: dark under a dark color scheme, else the web view's white.
+        assertEquals(PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
+        assertEquals(PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":true}"""))
+        assertEquals(PageLook(cover = false, header = "#121212", background = "rgb(1, 2, 3)"), PageLook.decoded("""{"cover":false,"background":"rgb(1, 2, 3)","darkCanvas":true}"""))
         // No answer, or not the script's, is a page that didn't ask to cover the screen.
         for (result in listOf("null", "42", "\"rgb(1, 2, 3)\"", null)) assertEquals(PageLook(cover = false), PageLook.decoded(result))
         // Android only: a plain-text 502 shown as the page is an app that isn't running.
