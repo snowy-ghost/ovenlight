@@ -654,9 +654,9 @@ class PilotLightStore(
      */
     suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) = coroutineScope {
         launch {
-            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() to isActive }.distinctUntilChanged().collectLatest { (unwatched, _) ->
+            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() to this@PilotLightStore.isActive }.distinctUntilChanged().collectLatest { (unwatched, _) ->
                 var wait = if (unwatched) WATCH_LOOK_FIRST else LOOK_EVERY
-                while (isActive) {
+                while (this@PilotLightStore.isActive) {
                     delay(wait)
                     look(apps())
                     wait = LOOK_EVERY
