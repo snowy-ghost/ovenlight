@@ -1839,8 +1839,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         awaitDrawing(in: webView)
     }
 
-    /// How long past its load a page may take to draw before it shows as it is.
+    /// How long past its load a page may take to draw before it shows as it is, counted in the
+    /// page's own process (`drawingScript`), which a busy one runs hundreds of milliseconds
+    /// after WebKit reports the load, with nothing drawn yet.
     static let drawingWait: TimeInterval = 0.5
+    /// How long past its load a page whose process hasn't answered at all shows as it is.
+    static let unanswered: TimeInterval = 2
     /// When what the page paints is read again, for a page whose look comes in after it drew.
     static let paintedAgain: Duration = .seconds(1)
 
@@ -1848,8 +1852,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// have gone by since, and then one of the screen's, since the script's answer and WebKit's
     /// frame reach Ovenlight apart. So the placeholder never fades onto WebKit's blank document,
     /// or onto a page whose script hasn't put its screen up yet. One that takes longer than
-    /// `drawingWait` past its load shows as it is, and so does one out of its window, where no
-    /// frame comes.
+    /// `drawingWait` shows as it is, and so does one out of its window, where no frame comes:
+    /// the script answers then all the same. One whose process doesn't answer shows after
+    /// `unanswered`.
     private func awaitDrawing(in webView: WKWebView) {
         // A page that follows a page on screen shows as it is: only its colors are new.
         if drawn { return readColorsAgain() }
@@ -1864,7 +1869,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             self?.drew(after: unloads, painted: painted)
         }
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.drawingWait))
+            try? await Task.sleep(for: .seconds(Self.unanswered))
             self?.drew(after: unloads, painted: nil)
         }
     }

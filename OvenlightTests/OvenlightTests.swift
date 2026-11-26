@@ -2362,7 +2362,8 @@ final class LaunchCoverTests: XCTestCase {
 
     /// A page shows once it has drawn content, not at its load: a document with nothing in it
     /// yet, its script's text included, stays under the cover until text comes. One that never
-    /// gets any shows as it is once `drawingWait` is over.
+    /// gets any shows as it is once `drawingWait` is over, counted in its own process: one whose
+    /// process is busy shows once it has answered.
     func testThePageShowsOnlyOnceItHasDrawn() async throws {
         try await warmUp()
         let board = WebApp(name: "Board", startURL: URL(string: "https://board.tail7draw.example.net/")!)
@@ -2387,6 +2388,21 @@ final class LaunchCoverTests: XCTestCase {
             let shown = try await soon(within: 2) { coordinator.pageShows }
             XCTAssertTrue(shown, "a page that never draws stayed under the cover")
             XCTAssertGreaterThan(ContinuousClock.now - loadedAt, .milliseconds(300), "a blank document showed before its time was up")
+        }
+        // Its process busy from 300 ms past its load until text comes, past the time to draw:
+        // the page stays under the cover while its process can't draw it.
+        let busy = WebApp(name: "Busy", startURL: URL(string: "https://busy.tail7draw.example.net/")!)
+        try await inWindow(busy) { webView, coordinator in
+            webView.loadSimulatedRequest(URLRequest(url: busy.startURL), responseHTML: """
+                <body><script>onload = () => setTimeout(() => {
+                    const end = Date.now() + 2000; while (Date.now() < end) {} document.body.append("Busy") }, 300)</script></body>
+                """)
+            let loaded = try await soon { coordinator.hasLoadedOnce }
+            XCTAssertTrue(loaded, "the page didn't load")
+            try await Task.sleep(for: .milliseconds(600))
+            XCTAssertFalse(coordinator.pageShows, "the page showed while its process was too busy to draw it")
+            let shown = try await soon(within: 4) { coordinator.pageShows }
+            XCTAssertTrue(shown, "the page never showed")
         }
     }
 
