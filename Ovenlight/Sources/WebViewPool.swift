@@ -2050,8 +2050,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         };
         // The text on the canvas, as [color, length] for each distinct color: in the first 300 text
         // nodes that show, open shadow roots' included, in at most 5000 nodes, those that nothing
-        // under them paints, by their trimmed length. Its fill where that isn't the text's color.
-        // Read once, for the answers that return together.
+        // under them paints, by their trimmed length, in the color it fills with (WebKit resolves
+        // currentcolor to the text's color). Read once, for the answers that return together.
         let read;
         const onCanvas = () => read ??= (() => {
             const bare = new Map(), colors = new Map();
@@ -2070,14 +2070,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     }
                     const element = up(node);
                     const length = node.data.trim().length;
-                    if (!length || !element || element.closest("script, style, noscript, template, svg")) continue;
+                    if (!length || !element || element.closest("script, style, noscript, svg")) continue;
                     if (!element.getClientRects().length) continue;
                     const style = getComputedStyle(element);
                     if (style.visibility !== "visible" || faint(element)) continue;
                     count++;
                     if (!unpainted(element)) continue;
-                    const fill = style.webkitTextFillColor;
-                    const color = opaque(fill && fill !== "currentcolor" ? fill : style.color);
+                    const color = opaque(style.webkitTextFillColor);
                     if (color) colors.set(color.join(), [color, (colors.get(color.join())?.[1] ?? 0) + length]);
                 }
             };

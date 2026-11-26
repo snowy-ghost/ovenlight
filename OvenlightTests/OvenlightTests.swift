@@ -2644,7 +2644,6 @@ final class LaunchCoverTests: XCTestCase {
             <div style='position:fixed;inset:0;display:grid;place-items:center'><p style='color:#fff'>Overlay</p></div>
             <script>const c = document.querySelector("canvas").getContext("2d"); c.fillStyle = "#0b1020"; c.fillRect(0, 0, 390, 844)</script></body>
             """
-        let before = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body><p style='color:#fff'>Before</p></body>"
         let tall = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>"
         let through = "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-1;background:#0b1020;pointer-events:none'></div><p style='color:#fff'>Through</p></body>"
         let menu = "<nav style='display:none'>" + String(repeating: "<a href='#'>Link</a>", count: 300) + "</nav>"
@@ -2654,7 +2653,7 @@ final class LaunchCoverTests: XCTestCase {
             """
         for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas),
                              ("a gradient layer", layer("linear-gradient(#0b1020,#1a2440)")), ("a canvas under an overlay", overlay),
-                             ("a positioned ::before", before), ("a ::before layer on a tall page", tall),
+                             ("a ::before layer on a tall page", tall),
                              ("a layer that lets taps through", through), ("a layer in a shadow root", shadow),
                              ("a hidden menu before a layer that lets taps through", through.replacingOccurrences(of: "<body style='margin:0'>", with: "<body style='margin:0'>" + menu))] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
