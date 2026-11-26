@@ -3716,13 +3716,19 @@ class WebViewPoolTests {
      * document is on screen, though that one has painted already.
      */
     @Test
-    fun testAPageThatReplacesItselfShowsOnlyOnceTheNextHasLoaded() {
+    fun testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() {
         val app = recipes()
         val image = CountDownLatch(1)
+        // Chromium reports no first paint for a document that started hidden, so it starts on screen.
+        val inWindow = CountDownLatch(1)
         fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
         val page = open(app) { request ->
             when (request.url.path) {
-                "/" -> page("<!doctype html><title>First</title><script>addEventListener('load', () => location.replace('/next'))</script>")
+                "/" -> {
+                    inWindow.await(5, TimeUnit.SECONDS)
+                    // Nothing in it, so its wait is still on as the next one takes its place.
+                    page("<!doctype html><title>First</title><script>addEventListener('load', () => setTimeout(() => location.replace('/next'), 200))</script>")
+                }
                 "/next" -> page("<!doctype html><title>Next</title><h1>Next</h1><img src='/slow.png'>")
                 "/slow.png" -> {
                     image.await(10, TimeUnit.SECONDS)
@@ -3732,6 +3738,9 @@ class WebViewPoolTests {
             }
         }
         composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        onMain { pool.onScreen = app.id }
+        inWindow.countDown()
         waitFor("the next page painted") { evaluate(page.view, "document.title + performance.getEntriesByName('first-contentful-paint').length") == "Next1" }
         Thread.sleep(REVEAL_BACKSTOP_MILLIS)
         assertFalse("shown before the page on screen loaded", onMain { page.hasDrawn.value })
@@ -3763,7 +3772,7 @@ class WebViewPoolTests {
      * the reading as it shows and the one a second later, never from a later page.
      */
     @Test
-    fun testOnlyThePagesFirstShowingIsRemembered() {
+    fun testOnlyTheRevealsReadingsAreRemembered() {
         val (app, page) = darkThenWhite()
         Thread.sleep(LOOK_SETTLES_MILLIS + 500)
         assertEquals(listOf("#111827"), remembered(app))
@@ -3796,7 +3805,7 @@ class WebViewPoolTests {
      * once it has drawn in it: until then a reopen would find nothing drawn under no cover.
      */
     @Test
-    fun testAPageLoadedOutOfItsWindowShowsOnceDrawnInIt() {
+    fun testAPageLoadedOutOfItsWindowShowsOnceItHasDrawnInOne() {
         val app = recipes()
         val page = open(app) { live() }
         waitFor("the page loaded") { onMain { page.hasLoadedOnce.value } }

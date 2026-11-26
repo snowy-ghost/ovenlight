@@ -614,7 +614,7 @@ class PageScriptTests {
      * canvas over the top), which is unknown, so nothing is remembered and what was is removed.
      */
     @Test
-    fun testABackgroundThatIsntAColorIsntRemembered() {
+    fun testALaterOpenStartsPlainWhereThePageIsNotOneColor() {
         val store = MemoryStore()
         val tint = StatusBarTint(store)
         fun remembered() = tint.background(app, dark = true)
