@@ -584,7 +584,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end: the
          * first mostly opaque background color, or "not one color" for replaced content (a canvas,
          * video, image, SVG or frame), a background image, a gradient among them, or a positioned
-         * `::before` or `::after` that paints. A layer with `pointer-events: none` is past seeing.
+         * `::before` or `::after` that paints. A layer under half opaque is passed over, and one with `pointer-events: none` is past seeing.
          * For the header, a linear gradient is its first stop when that is mostly opaque (only a
          * direction, an angle or a color space comes before it), and past
          * anything else that isn't one color the read goes on for the color declared behind it.
@@ -632,10 +632,11 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     return /^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none" ? "unknown" : fill(style);
   };
   // Every layer at a point, topmost first, then html and body, whose backgrounds reach the canvas
-  // wherever their boxes end. Layers with pointer-events: none are past seeing.
+  // wherever their boxes end, less any under half opaque. Layers with pointer-events: none are past seeing.
   const stack = y => {
     const root = document.documentElement, body = document.body;
-    return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).concat(root, body ?? []);
+    return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).concat(root, body ?? [])
+      .filter(e => !(+getComputedStyle(e).opacity < 0.5));
   };
   // The band: a linear gradient counts as its first stop, when mostly opaque; past anything else
   // that isn't one color, the color declared behind it.
