@@ -744,7 +744,7 @@ class AppChromeTests {
 
     /**
      * The tip comes in once the cover's fade has ended, never over the cover as it fades, and
-     * fades in itself.
+     * fades in itself. A fade the page went back under ends nothing: the tip waits out the next.
      */
     @Test
     fun testTheTipComesInAfterThePagesFade() {
@@ -754,6 +754,13 @@ class AppChromeTests {
         composeRule.setContent { Looked(look.value) { OpenApp(covered, Color(0xFF1B3A2B), controller) } }
         composeRule.onNodeWithText(tip).assertDoesNotExist()
         composeRule.mainClock.autoAdvance = false
+        covered = false
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeBy(COVER_FADE_MILLIS / 2L)
+        covered = true
+        Snapshot.sendApplyNotifications()
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithText(tip).assertDoesNotExist()
         covered = false
         Snapshot.sendApplyNotifications()
         val shown = composeRule.mainClock.currentTime
