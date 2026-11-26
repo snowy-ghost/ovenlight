@@ -674,6 +674,9 @@ class PageScriptTests {
         val badge = read("<style>body::before { content: '3'; position: fixed; top: 0; left: 50vw; width: 20px; height: 20px; background: #ff0000 }</style><body style=\"background: #1c1f26\"><p>hi")
         assertEquals("nor does a badge", "#1c1f26", badge.background?.let(StatusBarTint::opaqueHex))
         assertEquals("#1c1f26", remembered())
+        val wash = read("<div style=\"position: fixed; inset: 0; opacity: 0.2; background: #000000\"></div><p>hi")
+        assertEquals("a faint wash over a page that paints nothing", PageLook.LIGHT_CANVAS, wash.background)
+        assertEquals(PageLook.LIGHT_CANVAS, remembered())
         val nothing = read("<p>hi")
         assertEquals("nothing painted is the canvas", PageLook.LIGHT_CANVAS, nothing.background)
         assertEquals(PageLook.Unknown(), nothing.unknown)
@@ -738,6 +741,16 @@ class PageScriptTests {
             "the cover's band is the plain one", Color.Black,
             coverBand(Cover.Placeholder, themeColor(tint.background(app, dark = true)), tint.color(app, dark = true), plain = Color.Black),
         )
+        // The band shown and the one the next open's cover starts in, each the same.
+        fun bands(look: PageLook) = listOf(look.header?.let(::themeColor) ?: Color.Black, coverBand(Cover.Placeholder, themeColor(tint.background(app, dark = true)), tint.color(app, dark = true), plain = Color.Black))
+        val svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><rect width='200' height='200' fill='%230b1020'/></svg>"
+        val image = read("<body style=\"margin: 0\"><img style=\"display: block; width: 100vw; height: 200px\" src=\"data:image/svg+xml,$svg\"><p>hi")
+        assertEquals("an image at the top of a page with no colors", listOf(Color.Black, Color.Black), bands(image))
+        val ruled = read(
+            "<style>header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #888888 }</style>" +
+                "<body style=\"margin: 0\"><header style=\"position: relative; height: 60px\"></header><p>hi",
+        )
+        assertEquals("a 1 px rule under a see-through header is no layer", List(2) { themeColor(PageLook.LIGHT_CANVAS) }, bands(ruled))
     }
 
     @Test
