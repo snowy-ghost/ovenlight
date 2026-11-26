@@ -2619,9 +2619,10 @@ final class LaunchCoverTests: XCTestCase {
 
     /// A page that paints its middle in something other than one color (a gradient on its body,
     /// a canvas over it or under what is on top, a gradient on a layer under its content), or in
-    /// what the walk can't see (a positioned `::before`, a layer that lets taps through) under
-    /// text that barely shows on the canvas, leaves no color for a later open to start in, and
-    /// takes away the one an earlier load left: that open starts plain, as a first one does. A
+    /// what the walk can't see (a positioned `::before`, a layer that lets taps through or one in
+    /// a shadow root) under text that barely shows on the canvas, leaves no color for a later
+    /// open to start in, and takes away the one an earlier load left: that open starts plain, as
+    /// a first one does. A
     /// layer under the content in one color leaves that color. A page that paints nothing there
     /// leaves the canvas's color, white for a page with no dark look of its own, even with pale
     /// captions or white text over an image, so long as most of its text shows on the canvas.
@@ -2646,10 +2647,14 @@ final class LaunchCoverTests: XCTestCase {
         let before = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body><p style='color:#fff'>Before</p></body>"
         let tall = "<style>body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: #0b1020 }</style><body style='min-height:300vh'><p style='color:#fff'>Tall</p></body>"
         let through = "<body style='margin:0'><div style='position:fixed;inset:0;z-index:-1;background:#0b1020;pointer-events:none'></div><p style='color:#fff'>Through</p></body>"
+        let shadow = """
+            <body style='margin:0'><app-shell><template shadowrootmode=open>
+            <div style='position:fixed;inset:0;z-index:-1;background:#0b1020'></div><p style='color:#fff'>Shadow</p></template></app-shell></body>
+            """
         for (kind, page) in [("a gradient", gradient), ("a canvas", canvas), ("a dark gradient", dark + gradient), ("a dark canvas", dark + canvas),
                              ("a gradient layer", layer("linear-gradient(#0b1020,#1a2440)")), ("a canvas under an overlay", overlay),
                              ("a positioned ::before", before), ("a ::before layer on a tall page", tall),
-                             ("a layer that lets taps through", through)] {
+                             ("a layer that lets taps through", through), ("a layer in a shadow root", shadow)] {
             StatusBarTint.remember(header: .black, background: .black, for: app, in: .dark)
             try await inWindow(app, style: .dark) { webView, coordinator in
                 webView.loadSimulatedRequest(URLRequest(url: app.startURL), responseHTML: page)

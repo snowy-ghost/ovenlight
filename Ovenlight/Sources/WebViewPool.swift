@@ -2035,10 +2035,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return a >= 128 ? [r, g, b] : null;
         };
         const paints = style => style.backgroundImage !== "none" || opaque(style.backgroundColor);
+        // What a node is drawn in: its parent element, or the host of the shadow root it is in.
+        const up = node => node.parentElement ?? node.parentNode?.host;
         // Mostly see-through as drawn, its ancestors' opacity with its own, as `opaque` passes a color.
         const faint = element => {
             let opacity = 1;
-            for (let up = element; up; up = up.parentElement) opacity *= parseFloat(getComputedStyle(up).opacity);
+            for (let at = element; at; at = up(at)) opacity *= parseFloat(getComputedStyle(at).opacity);
             return opacity < 0.5;
         };
         // A linear gradient's first color: after its direction or color space, a color function.
@@ -2047,29 +2049,38 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             return stop && opaque(stop[1]);
         };
         // The text on the canvas, as [color, length] for each distinct color: in the first 300 text
-        // nodes that show, those that nothing under them paints, by their trimmed length. Its fill
-        // where that isn't the text's color. Read once, for the answers that return together.
+        // nodes that show, open shadow roots' included, those that nothing under them paints, by
+        // their trimmed length. Its fill where that isn't the text's color. Read once, for the
+        // answers that return together.
         let read;
         const onCanvas = () => read ??= (() => {
             const bare = new Map(), colors = new Map();
             const unpainted = element => {
                 if (!element) return true;
-                if (!bare.has(element)) bare.set(element, !paints(getComputedStyle(element)) && unpainted(element.parentElement));
+                if (!bare.has(element)) bare.set(element, !paints(getComputedStyle(element)) && unpainted(up(element)));
                 return bare.get(element);
             };
-            const nodes = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
-            for (let node, count = 0; count < 300 && (node = nodes.nextNode());) {
-                const element = node.parentElement;
-                const length = node.data.trim().length;
-                if (!length || !element || element.closest("script, style, noscript, template, svg")) continue;
-                count++;
-                if (!element.getClientRects().length) continue;
-                const style = getComputedStyle(element);
-                if (style.visibility !== "visible" || faint(element) || !unpainted(element)) continue;
-                const fill = style.webkitTextFillColor;
-                const color = opaque(fill && fill !== "currentcolor" ? fill : style.color);
-                if (color) colors.set(color.join(), [color, (colors.get(color.join())?.[1] ?? 0) + length]);
-            }
+            let count = 0;
+            const walk = root => {
+                const nodes = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+                for (let node; count < 300 && (node = nodes.nextNode());) {
+                    if (node.nodeType !== Node.TEXT_NODE) {
+                        if (node.shadowRoot) walk(node.shadowRoot);
+                        continue;
+                    }
+                    const element = up(node);
+                    const length = node.data.trim().length;
+                    if (!length || !element || element.closest("script, style, noscript, template, svg")) continue;
+                    count++;
+                    if (!element.getClientRects().length) continue;
+                    const style = getComputedStyle(element);
+                    if (style.visibility !== "visible" || faint(element) || !unpainted(element)) continue;
+                    const fill = style.webkitTextFillColor;
+                    const color = opaque(fill && fill !== "currentcolor" ? fill : style.color);
+                    if (color) colors.set(color.join(), [color, (colors.get(color.join())?.[1] ?? 0) + length]);
+                }
+            };
+            walk(document.documentElement);
             return [...colors.values()];
         })();
         const declared = () => getComputedStyle(document.documentElement).colorScheme !== "normal" || document.querySelector("meta[name=color-scheme i]");
