@@ -3709,4 +3709,33 @@ class WebViewPoolTests {
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
     }
+
+    /**
+     * A start page that replaces itself as it loads shows only once the page it replaced itself
+     * with has loaded and drawn: what the first one's wait read counts for nothing once the next
+     * document is on screen, though that one has painted already.
+     */
+    @Test
+    fun testAPageThatReplacesItselfShowsOnlyOnceTheNextHasLoaded() {
+        val app = recipes()
+        val image = CountDownLatch(1)
+        fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/" -> page("<!doctype html><title>First</title><script>addEventListener('load', () => location.replace('/next'))</script>")
+                "/next" -> page("<!doctype html><title>Next</title><h1>Next</h1><img src='/slow.png'>")
+                "/slow.png" -> {
+                    image.await(10, TimeUnit.SECONDS)
+                    WebResourceResponse("image/png", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+                }
+                else -> null
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the next page painted") { evaluate(page.view, "document.title + performance.getEntriesByName('first-contentful-paint').length") == "Next1" }
+        Thread.sleep(REVEAL_BACKSTOP_MILLIS)
+        assertFalse("shown before the page on screen loaded", onMain { page.hasDrawn.value })
+        image.countDown()
+        waitFor("the next page shows") { onMain { page.hasDrawn.value } }
+    }
 }

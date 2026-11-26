@@ -367,6 +367,13 @@ class AppPage(
     private var unloads = 0
 
     /**
+     * Counts each document that commits, and each unload, so a wait for a page to show, or a
+     * reading of its look, made for one document counts for nothing once another is on screen
+     * ([showOnceDrawn]), as with a page that replaces itself by script as it loads.
+     */
+    private var documents = 0
+
+    /**
      * Where the live page moves once it has loaded, when the page to load differs from the one
      * on screen only by its fragment (see [loadAnew]).
      */
@@ -1439,6 +1446,7 @@ class AppPage(
         drawn.value = false
         drawing?.cancel()
         unloads += 1
+        documents += 1
         endCalls()
     }
 
@@ -1450,7 +1458,7 @@ class AppPage(
      * count. [atLoad]: the look script's answer at the load, the first one asked.
      */
     private fun showOnceDrawn(atLoad: String?) {
-        val unloads = unloads
+        val documents = documents
         drawing?.cancel()
         drawing = scope.launch {
             var answer = atLoad
@@ -1458,15 +1466,15 @@ class AppPage(
                 ready = { PageLook.readyToShow(answer ?: view.evaluate(PageLook.script), remembered, canvas).also { answer = null } },
                 frame = {
                     suspendCancellableCoroutine { done ->
-                        view.postVisualStateCallback(unloads.toLong(), object : WebView.VisualStateCallback() {
+                        view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
                             override fun onComplete(requestId: Long) { if (done.isActive) done.resume(Unit) }
                         })
                     }
                 },
             )
-            if (!readLookAgain(unloads)) return@launch
+            if (!readLookAgain(documents)) return@launch
             drawn.value = true
-            settle(unloads)
+            settle(documents)
         }
     }
 
@@ -1475,24 +1483,24 @@ class AppPage(
      * page that sets its colors by script soon after, and remembers the last reading ([settledLook]).
      */
     private fun settleLater() {
-        val unloads = unloads
+        val documents = documents
         drawing?.cancel()
-        drawing = scope.launch { settle(unloads) }
+        drawing = scope.launch { settle(documents) }
     }
 
-    private suspend fun settle(unloads: Int) {
+    private suspend fun settle(documents: Int) {
         val until = SystemClock.elapsedRealtime() + LOOK_SETTLES_MILLIS
         while (SystemClock.elapsedRealtime() < until) {
             delay(LOOK_WATCH_MILLIS)
-            if (!readLookAgain(unloads)) return
+            if (!readLookAgain(documents)) return
         }
         settled.value = look.value
     }
 
     /** The page's look, read again unless it has gone. False once it has. */
-    private suspend fun readLookAgain(unloads: Int): Boolean {
+    private suspend fun readLookAgain(documents: Int): Boolean {
         val again = view.evaluate(PageLook.script)
-        if (destroyed || this.unloads != unloads) return false
+        if (destroyed || this.documents != documents) return false
         if (!PageLook.isBlank(again)) PageLook.read(again, canvas)?.let { look.value = it }
         return true
     }
@@ -1595,6 +1603,9 @@ class AppPage(
             } else {
                 clearingLate = false
             }
+            documents += 1
+            // A wait for the page before to show is over: this one's load starts its own.
+            if (!drawn.value) drawing?.cancel()
             bridge.documentStarted()
             edges.pageStarted(url)
             capture.documentChanged()
