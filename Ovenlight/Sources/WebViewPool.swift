@@ -1488,9 +1488,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// A live page back on screen whose computer no longer answers gives way to its copy,
     /// when there is one: the page could only fail to change anything. The page stays on
     /// screen meanwhile, so the node gets 30 seconds to connect, or the phone to come online.
-    /// The computer gets one probe when it missed a moment ago (`missedLately`), else 5 seconds
-    /// of probes, from a second in, as Ovenlight checks that the node outlived the time away
-    /// (see `NodeManager.didBecomeActive`). A page carrying a share gets the gate's 10 seconds
+    /// A computer its network lists offline (`isListedOffline`) or that missed a moment ago
+    /// (`missedLately`) gets one probe, and one nothing is known of gets 5 seconds of probes,
+    /// from a second in, as Ovenlight checks that the node outlived the time away (see
+    /// `NodeManager.didBecomeActive`). A page carrying a share gets the gate's 10 seconds
     /// whatever is known, since the copy would drop the share for good (`dropShare`). A page
     /// the person has touched since it came back, or is typing in, stays: they're using it.
     /// The check ends as the page leaves the screen, under the lock screen and the app
@@ -1514,7 +1515,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .probe:
                     let since = probingSince ?? .now
                     // Read before the probe, whose own miss would count.
-                    if probingSince == nil { knownAway = node.missedLately(app.host) }
+                    if probingSince == nil { knownAway = node.missedLately(app.host) || node.isListedOffline(app.host) }
                     probingSince = since
                     if await node.canReach(app) != .unreachable { return }
                     // A share on its way waits as long as the gate would for it.

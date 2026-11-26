@@ -6007,6 +6007,55 @@ final class KeepWarmSessionTests: XCTestCase {
         }
     }
 
+    /// A live page back on screen whose computer its network lists offline gets one probe, as
+    /// one that missed a moment ago does: the listing may be from before the computer came
+    /// back, so the page gives way only once the probe misses, and stays when it answers. One
+    /// carrying a share probes for the gate's 10 seconds all the same. A guest's, once its
+    /// network has reported its computers online.
+    func testALivePageWhoseComputerIsListedOfflineGetsOneProbe() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let offline = try XCTUnwrap(TailnetStatus.decode(Data(
+            #"{"BackendState":"Running","Self":{"Online":true},"Peer":{"p0":{"DNSName":"\#(appHost).","Online":false}}}"#.utf8)))
+        for (answering, sharing) in [(false, false), (true, false), (false, true)] {
+            let (app, node) = try await guestApp()
+            let membership = try XCTUnwrap(app.membershipID)
+            UserDefaults.standard.set(true, forKey: "onlineReported.\(membership)")
+            addTeardownBlock { UserDefaults.standard.removeObject(forKey: "onlineReported.\(membership)") }
+            if answering { computerBack(node) } else { computerAway(node) }
+            node.pretend(status: offline)
+            XCTAssertTrue(node.isListedOffline(appHost))
+            XCTAssertFalse(node.missedLately(appHost))
+            let (coordinator, webView, _) = page(of: app, through: node)
+            defer { coordinator.stop() }
+            webView.loadHTMLString("<p>Live</p>", baseURL: app.startURL)
+            for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+            coordinator.pretend(gate: .ready)
+            // Its load goes to the computer, which never answers, so the share stays on its way.
+            if sharing { coordinator.share(URLRequest(url: app.startURL.appending(path: "share"))) }
+            XCTAssertEqual(coordinator.pendingShare != nil, sharing)
+            let before = RefusedProtocol.refused
+            var probes: Int?
+            let watch = coordinator.$copyMade.sink { if $0 != nil, probes == nil { probes = RefusedProtocol.refused - before } }
+            defer { watch.cancel() }
+            let start = ContinuousClock.now
+            coordinator.appeared()
+            await (try XCTUnwrap(coordinator.liveCheck)).value
+            let took = ContinuousClock.now - start
+            if answering {
+                XCTAssertNil(coordinator.copyMade, "gave way to its copy though its computer answered")
+            } else if sharing {
+                XCTAssertNotNil(coordinator.copyMade, "the page carrying a share didn't give way")
+                XCTAssertGreaterThanOrEqual(took, .seconds(AppLoadGate.reachTimeout), "the page carrying a share probed for less than the gate's time")
+            } else {
+                XCTAssertNotNil(coordinator.copyMade, "the page didn't give way")
+                XCTAssertEqual(probes, 1, "a computer listed offline didn't get exactly one probe")
+            }
+        }
+    }
+
     /// A touch that comes as the copy gets ready, after the check found the page untouched,
     /// keeps the live page all the same, even one that comes while the page is still answering
     /// whether the person is typing in it.
