@@ -2515,8 +2515,8 @@ final class LaunchCoverTests: XCTestCase {
             "/next": .init(delay: 2.5, body: "<body style='background:#14213d'><p>Next</p></body>"),
             "/stay": .init(body: stub("/none")),
             "/none": .init(body: "", noContent: true),
-            "/wait": .init(body: stub("/never")),
-            "/never": .init(delay: 30, body: "<p>Never</p>"),
+            "/wait": .init(body: stub("/late")),
+            "/late": .init(delay: 2.5, body: "<meta name=viewport content='width=device-width, viewport-fit=cover'><p>Late</p>"),
         ])
         defer { server.stop() }
         let app = WebApp(name: "Hop", startURL: try XCTUnwrap(URL(string: "http://localhost:\(server.port)/")))
@@ -2540,7 +2540,8 @@ final class LaunchCoverTests: XCTestCase {
             XCTAssertTrue(shown, "a page whose next one never came stayed under the cover")
             XCTAssertEqual(webView.url?.path, "/stay")
         }
-        // One whose next page doesn't come within the time it is given shows as it is.
+        // One whose next page doesn't come within the time it is given shows as it is, and the next
+        // page counts when it does come.
         let saved = WebCoordinator.leavingWait
         WebCoordinator.leavingWait = .seconds(1)
         defer { WebCoordinator.leavingWait = saved }
@@ -2551,6 +2552,9 @@ final class LaunchCoverTests: XCTestCase {
             XCTAssertTrue(loaded, "the page didn't load")
             let shown = try await soon(within: 3) { coordinator.pageShows }
             XCTAssertTrue(shown, "a page whose next one didn't come stayed under the cover")
+            XCTAssertFalse(coordinator.fitsCover, "the cover lifted onto the next page, not the one still there")
+            let counted = try await soon(within: 3) { coordinator.fitsCover }
+            XCTAssertTrue(counted, "the next page's load didn't count")
         }
     }
 

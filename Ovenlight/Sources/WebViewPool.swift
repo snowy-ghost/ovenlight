@@ -498,11 +498,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     var lastTouch = Date.distantPast
     /// This opening's missing or old copy is counted already (see `CopyMisses`).
     private var missCounted = false
-    /// Navigations started and not yet ended, and those that were under way when Ovenlight
-    /// began a load of its own (see `isCurrent`). Held, not named, so an ended navigation's
-    /// identity can't pass to a new one.
+    /// Navigations started and not yet ended, those that were under way when Ovenlight
+    /// began a load of its own (see `isCurrent`), and those still going that the page stopped
+    /// waiting on (`leavingWait`), whose end counts as ever. Held, not named, so an ended
+    /// navigation's identity can't pass to a new one.
     private var underWay: [WKNavigation] = []
     private var superseded: [WKNavigation] = []
+    private var outwaited: [WKNavigation] = []
     /// Where the live page moves once it has loaded, when the page to return to differs from
     /// the copy's only by its fragment (see `load`).
     private var fragmentAfterLoad: URL?
@@ -1033,8 +1035,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if own {
             loadError = nil
             navigations = PageNavigations()
-            superseded = Array((superseded + underWay).suffix(20))
+            superseded = Array((superseded + underWay + outwaited).suffix(20))
             underWay = []
+            outwaited = []
             fragmentAfterLoad = nil
             givenUp = nil
         }
@@ -1079,6 +1082,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private func isCurrent(_ navigation: WKNavigation?) -> Bool {
         guard let navigation else { return true }
         underWay.removeAll { $0 === navigation }
+        outwaited.removeAll { $0 === navigation }
         guard let index = superseded.firstIndex(where: { $0 === navigation }) else { return true }
         superseded.remove(at: index)
         return false
@@ -2094,7 +2098,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard (try? await Task.sleep(for: Self.leavingWait)) != nil, let self,
                   self.drawing == drawing, self.unloads == unloads, hasLoadedOnce, !drawn else { return }
             Self.log.notice("\(self.app.host, privacy: .private(mask: .hash)): its next page didn't come")
-            superseded = Array((superseded + underWay).suffix(20))
+            outwaited = Array((outwaited + underWay).suffix(20))
             underWay = []
             drawAgain()
         }
