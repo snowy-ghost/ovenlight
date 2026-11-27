@@ -82,7 +82,7 @@ class SetUpComputerDeviceTests {
         shoot("launcher-finding-card") { LauncherView(LauncherState(ownerEnabled = true, ownerState = NodeState.Connecting, signedInBefore = true)) }
         val signedIn = LauncherState(ownerEnabled = true, ownerState = NodeState.Ready, ownerStatus = account, ownerLooked = true)
         shoot("launcher-signed-in-card") { LauncherView(signedIn) }
-        val plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))
+        val plans = listOf(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
         shoot("pilot-light-paid") { PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) }
         shoot("pilot-light-paid-rows", scrollTo = PilotLightCopy.FOOTNOTE) { PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) }
         shoot("pilot-light-subscriber", scrollTo = PilotLightCopy.HOW_IT_WORKS) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true), onBack = {}) }

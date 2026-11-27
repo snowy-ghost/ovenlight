@@ -445,7 +445,7 @@ class FitPassShots {
         shot("share-setup")
     }
 
-    private val plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))
+    private val plans = listOf(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
 
     @Test
     fun testPilotLight() {
@@ -500,7 +500,7 @@ class FitPassShots {
         shot("pilot-light-too-old")
     }
 
-    /** A subscriber's screen with a computer's Sleep alert row, then what its apps missed this week. */
+    /** A subscriber's screen with a computer's offline alert row, then the Missed this week sheet its row opens. */
     @Test
     fun testPilotLightSubscriberAlerts() {
         val counts = PilotLightStatus.AppCounts("recipes", missing = 2, waits = listOf(PilotLightStatus.AppCounts.Wait("Sam", 300)))
@@ -515,7 +515,8 @@ class FitPassShots {
             )
         }
         shot("pilot-light-subscriber-alerts")
-        composeRule.onNodeWithText(PilotLightCopy.MISSED).performScrollTo()
+        composeRule.onNodeWithText(PilotLightCopy.MISSED).performScrollTo().performClick()
+        Thread.sleep(1_000)
         shot("pilot-light-subscriber-missed")
     }
 }

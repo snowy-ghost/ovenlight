@@ -319,14 +319,14 @@ object PilotLightPlans {
     data class Offer(val basePlan: String, val id: String?, val token: String, val phases: List<Phase>)
 
     /**
-     * Yearly first, then monthly, then any other. A base plan with an offer this account can
+     * Monthly first, then yearly, then any other. A base plan with an offer this account can
      * have shows that offer, whose free phase is the trial; its last phase is what it renews at.
      */
     fun from(offers: List<Offer>): List<PilotLightPlan> = offers.groupBy { it.basePlan }.mapNotNull { (basePlan, all) ->
         val offer = all.firstOrNull { it.id != null && it.phases.any { phase -> phase.micros == 0L } } ?: all.firstOrNull { it.id == null } ?: return@mapNotNull null
         val renews = offer.phases.lastOrNull() ?: return@mapNotNull null
         PilotLightPlan(basePlan, renews.price, renews.period, offer.phases.firstOrNull { it.micros == 0L }?.period, offer.token)
-    }.sortedBy { listOf("yearly", "monthly").indexOf(it.basePlan).let { index -> if (index < 0) 2 else index } }
+    }.sortedBy { listOf("monthly", "yearly").indexOf(it.basePlan).let { index -> if (index < 0) 2 else index } }
 
     /** What Play's [offers] come to: with no plan this account can have, Pilot Light isn't sold here. */
     fun answer(offers: List<Offer>): PlayPlans =
@@ -399,7 +399,7 @@ sealed interface PlayPurchases {
  * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
  */
 interface Billing {
-    /** The plans for Pilot Light, yearly first. */
+    /** The plans for Pilot Light, monthly first. */
     suspend fun plans(): PlayPlans
 
     /** The subscriptions this Play account has, or why Play couldn't say. */
@@ -1419,17 +1419,46 @@ object PilotLightCopy {
         "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
         "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
         "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
-        OFFLINE_ALERT to "Get an alert when it stops answering, and another when it’s back.",
+        OFFLINE_ALERT to "Get an alert when a computer you leave on stops answering.",
     )
-    /** A subscriber's screen, in place of [pitch]: what the pitch no longer says. */
+    /** Under the pitch, before the free month. */
+    const val YOU_PAY = "You pay. The people you share with never do."
+
+    /** Under [YOU_PAY] while Play offers a free month, which [ends] today plus its period. */
+    fun freeMonth(ends: java.time.LocalDate) =
+        "Start today and your free month ends ${ends.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))}. " +
+            "Cancel at least a day before it ends and you won’t be charged."
+
+    /** The row on both pages, and the sheet it opens. */
     const val HOW_IT_WORKS = "How it works"
-    val howItWorks = listOf(
-        "A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
-        "Guests keep a copy too only if you choose that on your computer.",
+    const val HOW_NOTIFY = "How do my apps send notifications?"
+
+    /** How it works's questions and answers, in order. [freeMonth]: Play offers one, as [freeMonth] says. [AGENT_LINE] and its button follow [HOW_NOTIFY]'s answer. */
+    fun howItWorks(freeMonth: Boolean) = listOf(
+        "Who pays?" to "You do. The people you share with never pay.",
+        "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, invites wait for it, and there’s no server to deliver notifications or offline alerts.",
+        "When am I charged?" to "When your free month ends, or when you subscribe if you’ve had one before. After that, your plan renews each month or year until you cancel." +
+            if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "",
+        HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
+        "Do two computers cost twice?" to "No. $PHONES",
+        "What do invites show?" to "With Pilot Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
+        "Do guests keep a copy?" to "Only for apps where you turn that on, from your computer or with your agent.",
+        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts each copy for the phones it’s meant for, so no one in between can read it, us included. " +
+            "Each phone makes its own key and keeps it, and the copy an invite shows opens with a key in the invite’s link. " +
+            "A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot Light on. Notifications and offline alerts are encrypted the same way. " +
+            "The Privacy Policy lists everything else we keep.",
+        "Who counts what was missed?" to "Your computer, from the notifications your apps ask it to send and what each phone tells it the next time that phone connects. It keeps the counts for a week, and they never reach our servers.",
     )
-    const val FOOTNOTE = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."
-    /** Small print under [FOOTNOTE]. */
-    const val PHONES = "Each computer’s notifications reach up to 15 different phones in any 30 days."
+
+    /** The line the owner gives their agent, shown in full above [COPY_LINE], which copies it. */
+    const val AGENT_LINE = "Add Ovenlight notifications to my apps for the moments someone should hear about, like a chore assigned to them."
+
+    /** How it works's last line. */
+    const val OPEN_SOURCE = "Your subscription keeps Ovenlight open source."
+
+    /** The plans page's small print, then [PHONES]. */
+    const val FOOTNOTE = "Your apps’ copies, notifications and alerts are encrypted on your computer, so no one in between can read them, us included."
+    const val PHONES = "One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore subscription"
@@ -1448,10 +1477,10 @@ object PilotLightCopy {
 
     /** This phone's purchase and another store's both cover the owner (see [PilotLightStore.twoSubscriptions]). */
     const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
-    const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or the sleep alert."
+    const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
-    /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]). */
-    const val ON_HOLD = "Your subscription is paused or on hold in Google Play, so Pilot Light is off. Tap Manage subscription to resume it or fix the payment."
+    /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]): above Manage subscription, in place of the plans. */
+    const val ON_HOLD = "Your subscription is paused or on hold in Google Play, so Pilot Light is off."
     /** On hold or in a pause while another store's purchase on one of the owner's computers keeps Pilot Light on. */
     const val ON_HOLD_COVERED = "Your subscription is paused or on hold in Google Play. Another purchase already keeps Pilot Light on for your computers, so there’s nothing to fix. Tap Manage subscription to resume or cancel it."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
@@ -1460,9 +1489,6 @@ object PilotLightCopy {
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"
     const val CHANNEL = "Pilot Light"
-
-    /** What TalkBack reads for Copy a line, naming the apps the line is about. */
-    fun copyLineAbout(apps: List<String>) = "$COPY_LINE about ${listed(apps)}"
 
     fun plan(basePlan: String) = when (basePlan) {
         "yearly" -> "Yearly"
@@ -1505,26 +1531,32 @@ object PilotLightCopy {
     fun tooOld(apps: List<String>) =
         "${which(apps)} needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
 
-    /** A computer whose purchase the relay turned down: it ended, or the store couldn't confirm it. */
-    fun refused(apps: List<String>) = "${which(apps)} has a Pilot Light subscription that ended or couldn’t be confirmed."
+    /**
+     * A computer whose purchase the relay turned down, by its apps, or as "your computer" when it
+     * is the owner's [only] one. The plans page follows it with [STILL_SUBSCRIBED].
+     */
+    fun stopped(apps: List<String>, only: Boolean) =
+        "Pilot Light is off for ${if (only) "your computer" else which(apps).replaceFirstChar { it.lowercase() }}."
+
+    const val STILL_SUBSCRIBED = "If you’re still subscribed, open Ovenlight on the phone you subscribed with, or tap Restore subscription."
 
     /**
-     * The one warning a computer shows, for what the relay holds back now: its purchase refused,
-     * then copies paused for a rate limit until more than 5 minutes from [now], then notifications
-     * past its phone line, then the sleep alert past its own. The lines are LinePhones and
-     * SleepLinePhones in connector/internal/push/relay.go. [phoneOffset]: the phone's offset from
-     * UTC in minutes, which a pause's end is told in.
+     * The one warning a computer shows, for what the relay holds back now: its purchase refused
+     * ([stopped], with [only] as there), then copies paused for a rate limit until more than 5
+     * minutes from [now], then notifications past its phone line, then the offline alert past its
+     * own. The lines are LinePhones and SleepLinePhones in connector/internal/push/relay.go.
+     * [phoneOffset]: the phone's offset from UTC in minutes, which a pause's end is told in.
      */
-    fun warning(status: PilotLightStatus, apps: List<String>, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
+    fun warning(status: PilotLightStatus, apps: List<String>, only: Boolean, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
         val until = heldUntil(status, now)
         return when {
-            status.refused -> refused(apps)
+            status.refused -> stopped(apps, only)
             until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
             warnsOfPhoneLimit(status, now) ->
                 "Notifications from ${computer(status.computer, apps)} reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
                     "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
             status.sleepPhoneLimit > 0 ->
-                "The sleep alert for ${computer(status.computer, apps)} can’t reach ${status.sleepPhoneLimit} of your phones. " +
+                "The offline alert for ${computer(status.computer, apps)} can’t reach ${status.sleepPhoneLimit} of your phones. " +
                     "It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
             else -> null
         }
@@ -1549,11 +1581,41 @@ object PilotLightCopy {
         "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer couldn’t be reached, " +
             "and saw an old copy or none. With Pilot Light, they’d have seen the latest."
 
-    /** Above each app's [counts]. */
+    /** The row on both pages, and the sheet it opens, of each app's [counts]. */
     const val MISSED = "Missed this week"
 
-    /** Under [MISSED] when no app has any [counts]. */
+    /** The subscriber's [MISSED] row's line when no app has any [counts]. */
     const val NOTHING_MISSED = "Nothing missed."
+
+    /** The [MISSED] sheet's first line, above each app's [counts]. */
+    const val MISSED_OPENING = "Counted over the last 7 days: times someone opened one of your apps while their phone couldn’t reach your computer and had no copy of it from the last day, " +
+        "times someone you invited by name waited a minute or more to join, and notifications that weren’t delivered."
+
+    /** The [MISSED] sheet's last line, for the owner's computers, [many] when more than one. */
+    fun missedClosing(many: Boolean) =
+        if (many) "Your computers keep these counts, and they never reach our servers." else "Your computer keeps these counts, and they never reach our servers."
+
+    /**
+     * The [MISSED] row's line, the one fact of the week, by each app's name: the longest wait, then
+     * the most opens with no saved copy, then with an old one, then on the plans page the most
+     * notifications with no server, or for a [subscriber] the most past the phone line, opens by
+     * people kept no copy, and copies too large. Null when none applies.
+     */
+    fun missedFact(apps: List<Pair<String, PilotLightStatus.AppCounts>>, subscriber: Boolean): String? {
+        fun most(count: (PilotLightStatus.AppCounts) -> Int) = apps.filter { count(it.second) > 0 }.maxByOrNull { count(it.second) }?.let { it.first to count(it.second) }
+        fun opened(app: Pair<String, Int>?, how: String) = app?.let { (name, n) -> if (n == 1) "$name opened once $how." else "$name opened $n times $how." }
+        val wait = apps.flatMap { (name, counts) -> counts.waits.map { name to it } }.maxByOrNull { it.second.seconds }
+        return wait?.let { (app, wait) -> "${wait.name} waited ${waited(wait.seconds)} to join $app." }
+            ?: opened(most { it.missing }, "with no saved copy")
+            ?: opened(most { it.old }, "with an old copy")
+            ?: if (!subscriber) {
+                most { it.refused }?.let { (name, n) -> if (n == 1) "$name had 1 notification with no server to deliver it." else "$name had $n notifications with no server to deliver them." }
+            } else {
+                most { it.phoneLimit }?.let { (name, n) -> if (n == 1) "$name had 1 notification that wasn’t delivered." else "$name had $n notifications that weren’t delivered." }
+                    ?: opened(most { it.copiesOff }, "by people it keeps no copy for")
+                    ?: apps.firstOrNull { it.second.tooLarge }?.let { "${it.first}’s copies are too large to send through Pilot Light." }
+            }
+    }
 
     /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
     fun counts(counts: PilotLightStatus.AppCounts): List<String> {
@@ -1582,14 +1644,14 @@ object PilotLightCopy {
         }
     }
 
-    const val SLEEP_ALERT = "Sleep alert"
+    const val SLEEP_ALERT = "Offline alert"
     const val ALERT_ON = "On"
     const val ALERT_OFF = "Off"
     const val ALERT_NOT_WATCHED = "On, not watching yet"
     const val ALERT_CANT_BE_REACHED = "Can’t be reached"
     const val ALERT_OFF_FOR_A_LAPTOP = "Off for a laptop"
     const val ALERT_BLOCKED = "Off in Android’s settings"
-    const val SLEEP_ALERT_BLOCKED = "The sleep alert is off in Android’s settings."
+    const val SLEEP_ALERT_BLOCKED = "Offline alerts are off in Android’s settings."
     const val QUIET_HOURS = "Quiet hours"
     const val FROM = "From"
     const val TO = "To"
@@ -1643,12 +1705,4 @@ object PilotLightCopy {
         return "In the computer’s own time ($offset)"
     }
 
-    /** Above [COPY_LINE], for the apps offered the line, in the list's order. */
-    fun agentOffer(apps: List<String>) = "Want notifications from ${listed(apps)}? Your agent can add them."
-
-    /** The line the owner gives their agent for the offered apps. */
-    fun agentLine(apps: List<String>) = "Add Ovenlight notifications to ${listed(apps)} for the moments someone should hear about, like a chore assigned to them."
-
-    /** "Budget, Recipes, and Notes", in English like the rest of the copy. */
-    private fun listed(apps: List<String>): String = android.icu.text.ListFormatter.getInstance(Locale.US).format(apps)
 }
