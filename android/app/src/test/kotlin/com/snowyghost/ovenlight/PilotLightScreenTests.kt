@@ -585,10 +585,18 @@ class PilotLightScreenTests {
         }
     }
 
-    /** On through another store's purchase on one of the owner's computers: no offer, and no Manage, which would open Play's page. */
+    /**
+     * On through another store's purchase on one of the owner's computers: no offer, and no
+     * Manage, which would open Play's page. The line that another store manages it waits for
+     * Play's first answer about this account's purchases, since the computer's may be this phone's.
+     */
     @Test
     fun testAnotherStoresPurchaseIsOnWithNoManage() {
-        show(PilotLightScreenState(active = true, boughtHere = false, plans = listOf(yearly, monthly)))
+        var state by mutableStateOf(PilotLightScreenState(active = true, boughtHere = false, purchasesAnswered = false, plans = listOf(yearly, monthly)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        assertShows(PilotLightCopy.ON)
+        assertLacks(PilotLightCopy.MANAGED_ELSEWHERE)
+        state = state.copy(purchasesAnswered = true)
         inEveryLook {
             assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGED_ELSEWHERE)
             assertLacks(PilotLightCopy.MANAGE, PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, "Yearly")

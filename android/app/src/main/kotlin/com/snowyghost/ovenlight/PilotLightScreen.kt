@@ -106,6 +106,8 @@ data class PilotLightScreenState(
     /** The purchases refunds here ended this launch ([PilotLightStore.ended]): a computer refusing one raises no warning. */
     val ended: Set<String> = emptySet(),
     val pending: Boolean = false,
+    /** Play answered this launch's question about the account's purchases, or said it couldn't ([PilotLightStore.restoreAnswers]). */
+    val purchasesAnswered: Boolean = true,
     /** This account's subscription is on hold or in a pause: Manage subscription shows, and while nothing else covers, the line to resume it or fix its payment replaces the plans. */
     val onHold: Boolean = false,
     /** A read this opening started is out: a covering answer, once in, replaces the plans. */
@@ -174,6 +176,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
+    val restoreAnswers by store.restoreAnswers.collectAsState()
     LaunchedEffect(Unit) {
         model.pilotLightOpened()
         model.pilotLightOpen()
@@ -182,7 +185,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
-        willAutoRenew = purchase?.autoRenewing != false, hasOrder = purchase?.order != null, ended = store.ended, pending = pending, onHold = onHold, looking = looking,
+        willAutoRenew = purchase?.autoRenewing != false, hasOrder = purchase?.order != null, ended = store.ended, pending = pending, onHold = onHold, looking = looking, purchasesAnswered = restoreAnswers > 0,
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, owned = machines.map { it.adminHost }.toSet(), away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
@@ -351,8 +354,9 @@ private fun Subscribed(
             Text(PilotLightCopy.ON, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
             val lines = listOfNotNull(
                 PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
-                // Manage subscription opens Play's page, which only a Play purchase is on.
-                PilotLightCopy.MANAGED_ELSEWHERE.takeIf { !state.boughtHere },
+                // Manage subscription opens Play's page, which only a Play purchase is on. Not before
+                // Play first answers, since the purchase a computer holds may be this phone's.
+                PilotLightCopy.MANAGED_ELSEWHERE.takeIf { !state.boughtHere && state.purchasesAnswered },
             )
             for (line in lines) Small(line, Modifier.padding(top = 8.dp))
         }

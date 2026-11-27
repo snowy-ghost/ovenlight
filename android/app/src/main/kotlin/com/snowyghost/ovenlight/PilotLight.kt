@@ -647,7 +647,7 @@ class PilotLightStore(
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
     suspend fun opened(apps: List<WebApp>) {
         // A restore that finishes while the plans are out is this opening's answer.
-        val since = restoreAnswers
+        val since = mutableRestoreAnswers.value
         openedAt = now()
         lookingChanged()
         // The computers are read while Play is asked: neither waits for the other.
@@ -697,9 +697,9 @@ class PilotLightStore(
      * Play shares its answer (the screen's and the return to the front overlap), so [take] hears
      * each answer once; [since] is how many it had heard when the caller began.
      */
-    suspend fun restore(asking: Boolean, since: Int = restoreAnswers): BillingProblem? {
+    suspend fun restore(asking: Boolean, since: Int = mutableRestoreAnswers.value): BillingProblem? {
         return restoring.withLock {
-            if (restoreAnswers != since) {
+            if (mutableRestoreAnswers.value != since) {
                 if (asking && restoreProblem == null) testPurchase(asking)
                 return@withLock restoreProblem
             }
@@ -719,13 +719,19 @@ class PilotLightStore(
                     null
                 }
             }
-            restoreAnswers++
+            mutableRestoreAnswers.value++
             restoreProblem
         }
     }
 
     private val restoring = Mutex()
-    private var restoreAnswers = 0
+    private val mutableRestoreAnswers = MutableStateFlow(0)
+
+    /**
+     * How many answers Play gave this launch's questions about the account's purchases, one that
+     * couldn't say too: until the first, a purchase a computer holds may be this phone's.
+     */
+    val restoreAnswers: StateFlow<Int> = mutableRestoreAnswers
     /** How many purchase updates Play's listener has brought this launch. */
     private var updates = 0
     private var restoreProblem: BillingProblem? = null
