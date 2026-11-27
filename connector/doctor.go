@@ -1022,7 +1022,7 @@ func ownerChecks(v *pilotView, cfg *Config, p *paths, quote func(string) string)
 		}
 		checks = append(checks, Check{ID: "one-owner", App: o.Slug, Status: statusFail, Actor: actorPerson, URL: consoleMachines,
 			Message: fmt.Sprintf("its node is signed in as %s but another app's as %s, so no one owns this computer: "+
-				"the admin API turns both away, and notifications and the sleep alert reach neither account's phones", login, first),
+				"the admin API turns both away, and notifications and offline alerts reach neither account's phones", login, first),
 			Fix: fmt.Sprintf("In the Tailscale admin console signed in as %s, remove %s (Machines). %s: open it in a private browser window and sign in as %s. "+
 				"If you can't sign in as %s, %srun `%s`, delete %s (publishing again without deleting it keeps the login), "+
 				"%s, and sign in as %s if it asks. "+
@@ -1095,7 +1095,7 @@ func clockChecks(v *pilotView, apps []App) []Check {
 		return nil
 	}
 	if behind > 0 && v.Alerts {
-		msg += ", and a sleep alert can reach your phones with no sound or banner"
+		msg += ", and an offline alert can reach your phones with no sound or banner"
 	}
 	return []Check{{ID: "clock", Status: statusWarn, Actor: actorPerson, Message: msg,
 		Fix: "Set this computer's date and time to set themselves automatically"}}
