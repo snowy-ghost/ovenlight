@@ -609,7 +609,7 @@ a laptop does. The connector checks this hourly:
   to power off or reboot counts whatever those say.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
-Offline alert), or here:
+Offline Alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
