@@ -410,9 +410,10 @@ final class PilotLightStore: ObservableObject {
         // Asked of the store again only as the plan changes, or until it answers.
         let planID = latest?.transaction.productID
         if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
-        isLapsing = await Self.isLapsing()
         #if DEBUG
-        if pretendsLapsing { isLapsing = true }
+        isLapsing = await Self.isLapsing() || pretendsLapsing
+        #else
+        isLapsing = await Self.isLapsing()
         #endif
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
     }
@@ -1094,7 +1095,7 @@ struct PilotLightView: View {
     /// Whether How It Works speaks of a free month: one the store offers, or this iPhone's
     /// purchase is in and will renew after.
     private var freeMonth: Bool {
-        store.isActive ? store.freeUntil != nil && store.willAutoRenew : offeredFreeMonth != nil
+        store.isActive ? store.freeUntil != nil && store.willAutoRenew : offeredFreeMonth != nil && !store.purchaseAwaitingApproval
     }
 
     /// The store, with its plans and purchase controls, shows only while nothing covers the
@@ -1205,7 +1206,7 @@ struct PilotLightView: View {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
                 } else if failing {
-                    if !store.looking { Text(PilotLightCopy.lapsing) }
+                    Text(PilotLightCopy.lapsing)
                 } else if let line = planLine {
                     Text(line)
                 }
@@ -1282,7 +1283,7 @@ struct PilotLightView: View {
                     warnings
                     VStack(alignment: .leading, spacing: 6) {
                         Text(PilotLightCopy.youPay)
-                        if !covered, let offeredFreeMonth, let ends = PilotLightStore.freeMonthEnds(offeredFreeMonth) {
+                        if !covered, !store.purchaseAwaitingApproval, let offeredFreeMonth, let ends = PilotLightStore.freeMonthEnds(offeredFreeMonth) {
                             Text(PilotLightCopy.freeMonth(ends: ends))
                         }
                     }
@@ -1534,18 +1535,21 @@ struct PilotLightComputers: View {
     }
 
     /// The plans page's warnings, in the list's order: a computer too old for Pilot Light, and
-    /// each one's `warning`, a purchase it turned down as the whole stopped line.
+    /// each one's `warning`, with what to do about a turned-down purchase said once, after the
+    /// last computer that turned one down.
     static func warnings(_ computers: [String: PilotLightStore.Computer]) -> [(host: String, text: String, stopped: Bool)] {
         let only = ownsOne(computers)
-        return computers.keys.sorted().compactMap { host in
+        var warnings = computers.keys.sorted().compactMap { host -> (host: String, text: String, stopped: Bool)? in
             switch computers[host] {
             case .tooOld: return (host, PilotLightCopy.tooOld(apps: names(on: host)), false)
             case .status(let status):
                 guard let warning = warning(status, apps: names(on: host), only: only) else { return nil }
-                return (host, status.refused ? warning + " " + PilotLightCopy.stoppedRest : warning, status.refused)
+                return (host, warning, status.refused)
             case nil: return nil
             }
         }
+        if let last = warnings.lastIndex(where: \.stopped) { warnings[last].text += " " + PilotLightCopy.stoppedRest }
+        return warnings
     }
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
@@ -1696,10 +1700,10 @@ struct PilotLightMissedPage: View {
 
     var body: some View {
         let missed = PilotLightComputers.missed(store.computers) ?? []
-        let hosts = missed.map(\.host).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+        let sections = Self.sections(store.computers)
         let closing = Self.closing(store.computers)
         Form {
-            if hosts.isEmpty {
+            if sections.isEmpty {
                 Section {
                     Text(PilotLightCopy.nothingMissed)
                 } header: {
@@ -1709,24 +1713,24 @@ struct PilotLightMissedPage: View {
                 }
                 .ovenlightRows()
             }
-            ForEach(Array(hosts.enumerated()), id: \.element) { index, host in
+            ForEach(Array(sections.enumerated()), id: \.element.host) { index, section in
                 Section {
-                    ForEach(missed.filter { $0.host == host }) { row in
-                        PilotLightAppRow(name: PilotLightComputers.name(of: row.counts.slug, on: host, apps: apps), lines: row.lines)
+                    ForEach(missed.filter { $0.host == section.host }) { row in
+                        PilotLightAppRow(name: PilotLightComputers.name(of: row.counts.slug, on: section.host, apps: apps), lines: row.lines)
                     }
                 } header: {
                     FormHeader {
                         VStack(alignment: .leading, spacing: 16) {
                             if index == 0 { Self.opening }
-                            if hosts.count > 1 {
-                                Text(PilotLightCopy.computer(computerName(host), apps: PilotLightComputers.names(on: host), start: true))
+                            if let title = section.title {
+                                Text(title)
                                     .accessibilityAddTraits(.isHeader)
                             }
                         }
                     }
                     .textCase(nil)
                 } footer: {
-                    if index == hosts.count - 1 { FormFooter { Text(closing) } }
+                    if index == sections.count - 1 { FormFooter { Text(closing) } }
                 }
                 .ovenlightRows()
             }
@@ -1736,6 +1740,17 @@ struct PilotLightMissedPage: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
+    /// Each computer that missed something, in the list's order, named over its apps only once
+    /// two have.
+    static func sections(_ computers: [String: PilotLightStore.Computer]) -> [(host: String, title: String?)] {
+        let hosts = (PilotLightComputers.missed(computers) ?? []).map(\.host).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+        return hosts.map { host in
+            guard hosts.count > 1 else { return (host, nil) }
+            let name: String? = if case .status(let status) = computers[host] { status.computer } else { nil }
+            return (host, PilotLightCopy.computer(name, apps: PilotLightComputers.names(on: host), start: true))
+        }
+    }
+
     /// Who keeps the counts: the owner's computer, or their computers once they have more than one.
     static func closing(_ computers: [String: PilotLightStore.Computer]) -> String {
         PilotLightCopy.missedClosing(many: !PilotLightComputers.ownsOne(computers))
@@ -1743,10 +1758,6 @@ struct PilotLightMissedPage: View {
 
     /// The line saying what's counted, quiet as a footer, not in a header's weight.
     private static var opening: some View { Text(PilotLightCopy.missedOpening).font(.footnote) }
-
-    private func computerName(_ host: String) -> String? {
-        if case .status(let status) = store.computers[host] { status.computer } else { nil }
-    }
 }
 
 /// The card on the owner's launcher, once, the first time Pilot Light would have helped:
@@ -1839,7 +1850,7 @@ enum PilotLightCopy {
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
     static let refund = "Request a Refund"
-    static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off. Tap Manage Subscription to fix it."
+    static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it."
     /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
     /// reason to fix.
     static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool) -> String? {
