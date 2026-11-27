@@ -677,10 +677,10 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		} else {
 			log.Printf("[%s] %s (%s, %s) claimed invite %s", invCopy.App, guestCopy.Name, caller.DeviceName, caller.DeviceID, invCopy.ID)
 		}
-		// A wait counts toward Pilot Light's card wherever Pilot Light would have given the
-		// person a starter copy had it covered the invite: by the invite's app, whichever
-		// node took the claim, signed or not (the card shows to people without Pilot Light).
-		if ia, ok := cfg.Find(invCopy.App); ok && startsWarm(invCopy, ia) {
+		// A wait counts toward Pilot Light's card where a starter copy would have helped and
+		// the person had none: by the invite's app, whichever node took the claim. A signed
+		// invite's link sends its guest to a starter copy while they wait.
+		if ia, ok := cfg.Find(invCopy.App); ok && startsWarm(invCopy, ia) && !invCopy.Signed {
 			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
 		}
 		d.sweepCopies() // the invite's starter copy, once it's used up

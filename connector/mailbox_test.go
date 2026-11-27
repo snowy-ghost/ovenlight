@@ -9127,11 +9127,15 @@ func TestPilotCounts(t *testing.T) {
 	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"none": 1000}}`)
 	register(n, ownerID, `{"key": "`+phone.key+`", "to": `+phone.to()+`, "grant": "`+phone.grant+`", "alerts": true, "misses": {"old": 50}}`)
 
-	// A claim counts its wait from a minute up, at most 8 days.
+	// A claim counts its wait from a minute up, at most 8 days, on invites opened without
+	// Pilot Light, whose links carry no starter.
+	proof := d.pilot.st.Proof
+	d.pilot.forgetProof()
 	res, _ := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	res2, _ := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	d.pilot.setProof(proof)
 	link, _ := parseInviteLink(res.Link)
 	claimWaited(t, d, samDev, link.Key, 9*24*3600)
-	res2, _ := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
 	link2, _ := parseInviteLink(res2.Link)
 	claimWaited(t, d, kimDev, link2.Key, 30)
 	tablet := newDevice(t, "b2")
