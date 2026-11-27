@@ -1,6 +1,8 @@
 package com.snowyghost.ovenlight
 
 import android.view.MotionEvent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import java.net.URI
 import java.util.UUID
 import org.junit.Assert.assertEquals
@@ -189,11 +191,26 @@ class ChromeRulesTests {
     private val app = WebApp(name = "Recipes", startURL = URI("https://recipes.tail1.ts.net/"), themeColorHex = "#336699", id = UUID.fromString("0f0e0d0c-0b0a-0908-0706-050403020100"))
 
     @Test
-    fun testBeforeAnyLoadTheManifestColorStandsInInLightModeOnly() {
+    fun testBeforeAnyLoadTheBandIsPlainInBothAppearances() {
         val tint = StatusBarTint(MemoryStore())
-        assertEquals(themeColor("#336699"), tint.color(app, dark = false))
-        assertNull(tint.color(app, dark = true))
-        assertNull(tint.color(app.copy(themeColorHex = null), dark = false))
+        assertNull("no manifest color in light mode", tint.color(app, dark = false))
+        assertNull("nor in dark mode", tint.color(app, dark = true))
+        val plain = Color(0xfff2f2f2)
+        assertEquals("the band starts plain", plain, coverBand(Cover.Placeholder, null, tint.color(app, dark = false), plain))
+    }
+
+    /**
+     * Beside a remembered background, the band is the remembered header, or plain where the top
+     * answered plain, never the manifest's theme color.
+     */
+    @Test
+    fun testAPlainTopStartsPlainBesideAThemeColor() {
+        val tint = StatusBarTint(MemoryStore())
+        tint.rememberBackground("#ffffff", app, dark = false)
+        assertNull("no header once a page has shown with no band of its own", tint.color(app, dark = false))
+        // Apart from the remembered white, so neither stands in for the other.
+        val plain = Color(0xfff2f2f2)
+        assertEquals("the band starts plain", plain, coverBand(Cover.Placeholder, Color.White, tint.color(app, dark = false), plain))
     }
 
     @Test
@@ -214,7 +231,7 @@ class ChromeRulesTests {
         assertEquals(themeColor("#0a141e"), tint.color(app, dark = false))
 
         tint.forget(app)
-        assertEquals("forgotten, the manifest's color again", themeColor("#336699"), tint.color(app, dark = false))
+        assertNull("forgotten, plain again", tint.color(app, dark = false))
         assertNull(tint.color(app, dark = true))
     }
 
@@ -234,11 +251,57 @@ class ChromeRulesTests {
             PageLook(cover = true, header = "#336699", background = "rgb(1, 2, 3)"),
             PageLook.decoded("""{"cover":true,"header":"#336699","background":"rgb(1, 2, 3)"}"""),
         )
-        assertEquals(PageLook(cover = false), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
+        // A page that paints nothing has its canvas: dark under a dark color scheme, else the web view's white.
+        assertEquals(PageLook(cover = false, header = "#ffffff", background = "#ffffff"), PageLook.decoded("""{"cover":false,"header":null,"background":null}"""))
+        assertEquals(PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded("""{"cover":false,"header":null,"background":null,"darkCanvas":true}"""))
+        assertEquals(PageLook(cover = false, header = "#121212", background = "rgb(1, 2, 3)"), PageLook.decoded("""{"cover":false,"background":"rgb(1, 2, 3)","darkCanvas":true}"""))
         // No answer, or not the script's, is a page that didn't ask to cover the screen.
         for (result in listOf("null", "42", "\"rgb(1, 2, 3)\"", null)) assertEquals(PageLook(cover = false), PageLook.decoded(result))
         // Android only: a plain-text 502 shown as the page is an app that isn't running.
         assertTrue(PageLook.appIsDown("""{"cover":false,"header":null,"background":null,"down":true}"""))
         for (result in listOf("""{"cover":false,"down":false}""", """{"cover":false}""", "null", null)) assertFalse(PageLook.appIsDown(result))
+    }
+
+    /**
+     * A claimed canvas is checked against the text on it, with the canvas the answer fills in: the
+     * web view's white, or Chromium's dark one. Text under a contrast of 3 with it makes the claim
+     * "not one color", and at the top plain unless a color scheme is declared, when the band is
+     * the canvas. A color under half opaque says nothing.
+     */
+    @Test
+    fun testACanvasClaimHoldsOnlyWhereItsTextReads() {
+        val light = """{"cover":false,"canvasText":[["rgb(245, 245, 245)",2]]}"""
+        assertEquals("light text on white", PageLook(cover = false, unknown = PageLook.Unknown(header = true, background = true)), PageLook.decoded(light))
+        assertEquals("on Chromium's dark canvas", PageLook(cover = false, header = "#121212", background = "#121212"), PageLook.decoded(light.replace("{", """{"darkCanvas":true,""")))
+        assertEquals(
+            "with a color scheme declared, the band is the canvas",
+            PageLook(cover = false, header = "#ffffff", unknown = PageLook.Unknown(background = true)), PageLook.decoded(light.replace("{", """{"declared":true,""")),
+        )
+        assertEquals(
+            "a painted middle stays painted",
+            PageLook(cover = false, header = null, background = "rgb(1, 2, 3)", unknown = PageLook.Unknown(header = true)),
+            PageLook.decoded(light.replace("{", """{"background":"rgb(1, 2, 3)",""")),
+        )
+        val white = PageLook(cover = false, header = "#ffffff", background = "#ffffff")
+        fun canvasText(vararg colors: Pair<String, Int>) = PageLook.decoded("""{"cover":false,"canvasText":[${colors.joinToString(",") { (c, n) -> "[\"$c\",$n]" }}]}""")
+        assertEquals("dark text on white", white, canvasText("rgb(0, 0, 0)" to 10, "#333333" to 5))
+        assertEquals("pale captions among mostly dark text", white, canvasText("rgb(17, 24, 39)" to 54, "rgb(156, 163, 175)" to 16, "rgb(209, 213, 219)" to 1))
+        assertEquals("less than half clashing", white, canvasText("rgb(0, 0, 0)" to 8, "rgb(255, 255, 255)" to 7))
+        assertEquals("exactly half tips to not one color", PageLook(cover = false, unknown = PageLook.Unknown(header = true, background = true)), canvasText("rgb(0, 0, 0)" to 7, "rgb(255, 255, 255)" to 7))
+        assertEquals("faint light text says nothing", white, canvasText("rgba(255, 255, 255, 0.4)" to 5))
+        assertEquals(
+            "nor does an entry that isn't a color and a length", white,
+            PageLook.decoded("""{"cover":false,"canvasText":[["rgb(255, 255, 255)","7"],["rgb(255, 255, 255)"],"rgb(255, 255, 255)",["rgb(255, 255, 255)",0]]}"""),
+        )
+        assertEquals("a gray at 3 to 1 reads", true, readsOn("#949494", "#ffffff"))
+        assertEquals("one just under doesn't", false, readsOn("#959595", "#ffffff"))
+    }
+
+    @Test
+    fun testTheLaunchWordsReadOnAnyRememberedColor() {
+        fun contrast(a: Color, b: Color) = (maxOf(a.luminance(), b.luminance()) + 0.05f) / (minOf(a.luminance(), b.luminance()) + 0.05f)
+        for (level in 0..255) for (tint in listOf(Color(level, level, level), Color(level, 255 - level, level / 2))) {
+            assertTrue("${primaryOn(tint)} on $tint: ${contrast(primaryOn(tint), tint)}", contrast(primaryOn(tint), tint) >= 4.5f)
+        }
     }
 }

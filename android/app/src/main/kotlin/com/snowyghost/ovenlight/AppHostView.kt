@@ -6,7 +6,10 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,9 +61,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -128,8 +133,10 @@ object NodeActionOverlay {
 
 /**
  * One open app, full screen: a band at the top in the page's header color, behind the status bar
- * and the chrome's handle, and below it the web view and, until its first page loads, the overlay
- * its connection needs, Can't Reach, or its launch placeholder. A page that asks for
+ * and the chrome's handle, and below it the web view. Until its first page loads, the overlay its
+ * connection needs, Can't Reach, or its launch placeholder covers all of it, band included, as the
+ * node's screen and a load error do over a page that has loaded, and each fades away over the
+ * page's colors ([COVER_FADE_MILLIS]). A page that asks for
  * `viewport-fit=cover` runs to the bottom and side edges; one that doesn't sits inside the cutout,
  * and runs under the gesture handle as on iOS, or above three-button navigation on its
  * background color. Back goes back in the page while nothing covers it, then closes the app,
@@ -155,7 +162,8 @@ fun AppHostView(model: AppModel, app: WebApp, origin: TransformOrigin = Transfor
 @Composable
 private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: TransformOrigin, fromLauncher: MutableState<Boolean>, onClose: () -> Unit) {
     val activity = LocalContext.current
-    val loaded by page.hasLoadedOnce.collectAsState()
+    // Drawn, not just loaded: what the web view holds before its first frame never shows.
+    val drawn by page.hasDrawn.collectAsState()
     val error by page.loadError.collectAsState()
     val gate by page.gate.collectAsState()
     val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
@@ -183,29 +191,35 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
             page.detach()
         }
     }
-    val tint = rememberStatusBarTint(app)
+    val tint = rememberStatusBarTint(app, covered = !drawn)
+    // A later open starts in the page's own background as it last showed in this appearance, and
+    // the page shows once it has painted that, or at the cap ([AppPage.remembered]).
+    val opening = rememberPageBackground(app, covered = !drawn)
 
     val plain = LocalOvenColors.current.pageBackground
     val color = { css: String? -> css?.let(StatusBarTint::opaqueHex)?.let(::themeColor) }
+    val openingColor = color(opening)
     // The band under the status bar and the handle: the page's header, or until it loads the one from its last load.
-    val header = if (loaded) color(look.header) else tint
-    val band by animateColorAsState(header ?: plain, tween(250), label = "band")
+    val header = if (drawn) color(look.header) else tint
     // The owner's through the manager, which waits on a landed sign-in rather than restart ([NodeManager.restart]).
     val retryNode: () -> Unit = { coverNode?.let { node -> model.scope.launch { if (node === model.nodes.owner) model.nodes.restart() else node.restart() } } }
     // What each cover says goes with it, so one fading out keeps its words.
-    val showing = Cover.of(error, loaded, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
+    val showing = Cover.of(error, drawn, copyShown = copyMade != null, gate, nodeState, app, ownerEnabled, neverConnected, signInStage != NodeManager.SignInStage.None) {
         ConnectionCopy.cantReachDetail(app, refused = appNode == null, lockedOut = lockedOut)
     }
     val pull = rememberAppPull()
     val back = rememberAppBack(canGoBack = { showing.backInPage(page.view::canGoBack) }, goBack = page.view::goBack, close = close)
-    // Behind three-button navigation: the page's background, or the covers' until it shows.
-    val behindButtons = if (showing == Cover.None) color(look.background) ?: plain else plain
-    // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
-    val covered = showing.covers
-    SystemBarIcons(band, behindButtons)
-    Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(color(look.background) ?: plain).semantics { paneTitle = app.name }) {
+    val colors = coverColors(
+        showing.covers, header, color(look.background), plain,
+        surface = coverSurface(showing, openingColor, plain), surfaceBand = coverBand(showing, openingColor, tint, plain),
+    )
+    // The bars' icons switch once each way: to the cover's from the zoom's first frame, to the
+    // page's as the cover starts to leave, and back to the launcher's as the app starts to close.
+    val openNow by model.router.openApp.collectAsState()
+    SystemBarIcons(if (showing.covers) colors.top else colors.band, behindButtons = if (showing.covers) colors.bottom else colors.background, closing = openNow?.id != app.id)
+    Box(Modifier.backShrink(back, origin).graphicsLayer { translationY = pull.offset }.fillMaxSize().background(colors.background).semantics { paneTitle = app.name }) {
         // No page runs under the status bar or the handle, which lives in this band.
-        Box(Modifier.fillMaxWidth().background(band).windowInsetsPadding(chromeTop).height(chromeBand))
+        Box(Modifier.fillMaxWidth().background(colors.band).windowInsetsPadding(chromeTop).height(chromeBand))
         Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = chromeBand)) {
             AndroidView(
                 // The activity's context before the view joins its window, where WebView registers its
@@ -214,49 +228,44 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // keyboard reaches the page without a tap first, unless a cover is over it.
                 factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
                 // Above the soft keyboard, so the field being typed into stays in view on every Android.
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)),
+                // Clipped to its own bounds: a web view with no frame yet fills whatever clip it is
+                // drawn in with its background, which unclipped, as the app grows from the launcher,
+                // is the whole screen behind the growing app.
+                modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)).clipToBounds(),
                 update = { it.coveredBy(showing) },
             )
-            // Its background keeps an empty web view's white from showing as the covers fade.
-            if (covered) Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } })
-            AnimatedContent(
-                targetState = showing,
-                transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
-                label = "app cover",
-            ) { cover ->
-                // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                    when (cover) {
-                        Cover.None -> Unit
-                        Cover.Placeholder -> LaunchPlaceholder(app, icon)
-                        // A refused app has no way in that Try again could find.
-                        is Cover.CantReach -> LoadErrorView(
-                            R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
-                        )
-                        Cover.CouldNotConnect -> LoadErrorView(
-                            R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
-                        )
-                        Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
-                        is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
-                        is Cover.Node -> {
-                            // Ovenlight's own screen over the page: what the page raised goes, and it raises nothing more.
-                            CoversPage()
-                            DisposableEffect(Unit) {
-                                page.edges.takenAway()
-                                onDispose {}
-                            }
-                            NodeActionCard(
-                                app, cover.action, deviceName = model.nodes.deviceName, busy = SignInButton.of(signInStage, phoneOffline = false).busy,
-                                connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
-                                retry = retryNode,
-                                close = close,
-                            )
-                        }
+        }
+        // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
+        CoverLayer(showing, plain, openingColor, tint) { cover ->
+            when (cover) {
+                Cover.None -> Unit
+                Cover.Placeholder -> LaunchPlaceholder(app, icon, coverSurface(cover, openingColor, plain))
+                // A refused app has no way in that Try again could find.
+                is Cover.CantReach -> LoadErrorView(
+                    R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                )
+                Cover.CouldNotConnect -> LoadErrorView(
+                    R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
+                )
+                Cover.Offline -> LoadErrorView(R.drawable.ic_wifi_off, ConnectionCopy.offline, ConnectionCopy.offlineDetail, page::reload, close)
+                is Cover.Error -> LoadErrorView(R.drawable.ic_warning, stringResource(R.string.app_cant_open, app.name), cover.message, page::reload, close)
+                is Cover.Node -> {
+                    // Ovenlight's own screen over the page: what the page raised goes, and it raises nothing more.
+                    CoversPage()
+                    DisposableEffect(Unit) {
+                        page.edges.takenAway()
+                        onDispose {}
                     }
+                    NodeActionCard(
+                        app, cover.action, deviceName = model.nodes.deviceName, busy = SignInButton.of(signInStage, phoneOffline = false).busy,
+                        connect = { connectFromCover(model.nodes.owner.state.value, ownerEnabled, model.router) { model.nodes.signIn(onCover = true) } },
+                        retry = retryNode,
+                        close = close,
+                    )
                 }
             }
         }
-        AppChromeHost(model, page, app, icon, band, exits, nodeAction = (showing as? Cover.Node)?.action, explained = showing != Cover.None && showing != Cover.Placeholder, pull = pull)
+        AppChromeHost(model, page, app, icon, colors.top, exits, nodeAction = (showing as? Cover.Node)?.action, covered = colors.cover > 0f, pull = pull)
         // Last, so full screen covers everything else and its Back comes first.
         PageEdgesLayer(page.edges, app.name)
     }
@@ -272,6 +281,63 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
     CapturePrompt(page.capture, page.edges, app.name)
     DownloadSheet(model, page)
 }
+
+/** How long a cover takes to leave, and the band to change between two pages. */
+internal const val COVER_FADE_MILLIS = 300
+
+/** The one curve a cover leaves on, with everything under it: eased in and out, so its first frame barely moves. */
+internal fun <T> coverFade(): FiniteAnimationSpec<T> = tween(COVER_FADE_MILLIS, easing = EaseInOut)
+
+/**
+ * What each cover is painted on: the launch placeholder on the app's own background as it last
+ * showed ([opening]), when one is remembered, and Ovenlight's own screens (the node's card, Can't
+ * Reach and the load errors) on [plain], the system's. A cover leaving is painted as the placeholder.
+ */
+internal fun coverSurface(cover: Cover, opening: Color?, plain: Color): Color =
+    if (cover == Cover.Placeholder || cover == Cover.None) opening ?: plain else plain
+
+/**
+ * The band at the top of [cover]: over the page's remembered background ([opening]), the header
+ * remembered with it, or [plain] where none was, as over a top that isn't one color, which is
+ * what the page shows there too. Plain wherever the cover is ([coverSurface]).
+ */
+internal fun coverBand(cover: Cover, opening: Color?, header: Color?, plain: Color): Color =
+    if (opening != null && (cover == Cover.Placeholder || cover == Cover.None)) header ?: plain else plain
+
+/**
+ * What covers an open app's page: [showing]'s own screen ([content]) on its surface
+ * ([coverSurface]), over everything, band included, with its words below the band. Each arrives
+ * at once on its backing, its words fading in, and leaves in one fade with its words
+ * ([COVER_FADE_MILLIS]). One replaces another in the same fade, over that backing.
+ */
+@Composable
+internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, header: Color? = null, content: @Composable (Cover) -> Unit) {
+    // Its background keeps an empty web view from showing as one cover fades into another.
+    if (showing.covers) Box(Modifier.fillMaxSize().background(coverSurface(showing, opening, plain)).pointerInput(Unit) { awaitEachGesture { awaitFirstDown().consume() } }) {
+        CoverBand(coverBand(showing, opening, header, plain))
+    }
+    // No size transform: Cover.None measures nothing, so one would clip a cover leaving to a box
+    // shrinking away, and one arriving to a box growing in. A fixed full size only centers that box.
+    AnimatedContent(
+        targetState = showing,
+        transitionSpec = { fadeIn(coverFade()) togetherWith fadeOut(coverFade()) using null },
+        label = "app cover",
+    ) { cover ->
+        if (cover == Cover.None) return@AnimatedContent
+        // As on the launcher: nothing above gives a content color, which would leave the covers' text black.
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            // Its words below the band, as the page's are.
+            Box(Modifier.fillMaxSize().background(coverSurface(cover, opening, plain))) {
+                CoverBand(coverBand(cover, opening, header, plain))
+                Box(Modifier.fillMaxSize().windowInsetsPadding(chromeTop).padding(top = chromeBand)) { content(cover) }
+            }
+        }
+    }
+}
+
+/** The cover's band, where the page's is, under the status bar and the handle. */
+@Composable
+private fun CoverBand(color: Color) = Box(Modifier.fillMaxWidth().background(color).windowInsetsPadding(chromeTop).height(chromeBand))
 
 /** The page under [showing]: under any cover, out of TalkBack's reach and taking no keys, as it takes no touches. */
 internal fun View.coveredBy(showing: Cover) {
@@ -343,15 +409,55 @@ internal sealed interface Cover {
     }
 }
 
-/** The status bar's icons over [band], and the navigation bar's over [behindButtons]: the colors behind them. */
+/**
+ * The colors of an open app as a cover comes and goes. A cover is Ovenlight's own surface, in the
+ * app's plain background: it covers the band and the bottom too, arrives at once ([cover] is 1
+ * from that frame on, while it is up) and leaves in one fade with its words.
+ */
+internal data class CoverColors(
+    val cover: Float,
+    /** The band under the status bar and the handle: the page's header. */
+    val band: Color,
+    /** The page's own background, which the cover leaves on. */
+    val background: Color,
+    /** What the status bar's icons and the handle's mark sit on: the band, under what is left of the cover. */
+    val top: Color,
+    /** What three-button navigation's sit on: the page's background, under what is left of the cover. */
+    val bottom: Color,
+)
+
+/**
+ * The [CoverColors] for a page whose header and background read as [header] and [background],
+ * each [plain] when the page gives none. A cover arrives at once, as its plain backing does, and
+ * leaves in its fade. Under a cover the band takes a new header at once, so the cover leaves over
+ * the colors the page shows; between two shown pages it fades. The cover is in [surface], its
+ * band in [surfaceBand] ([coverBand]).
+ */
 @Composable
-private fun SystemBarIcons(band: Color, behindButtons: Color) {
+internal fun coverColors(covered: Boolean, header: Color?, background: Color?, plain: Color, surface: Color = plain, surfaceBand: Color = surface): CoverColors {
+    val leaving by animateFloatAsState(if (covered) 1f else 0f, if (covered) snap() else coverFade(), label = "cover")
+    // As the band's snap below, the arrival's lands a frame later: a cover is 1 in this very frame.
+    val cover = if (covered) 1f else leaving
+    val target = header ?: plain
+    val fading by animateColorAsState(target, if (cover > 0f) snap() else coverFade(), label = "band")
+    // The snap lands a frame later: under a cover the band is the header in this very frame.
+    val band = if (cover > 0f) target else fading
+    val page = background ?: plain
+    return CoverColors(cover, band, page, top = lerp(band, surfaceBand, cover), bottom = lerp(page, surface, cover))
+}
+
+/**
+ * The status bar's icons over [band], and the navigation bar's over [behindButtons]: the colors
+ * behind them. [closing]: the launcher's, as the app shrinks back into it.
+ */
+@Composable
+private fun SystemBarIcons(band: Color, behindButtons: Color, closing: Boolean) {
     val view = LocalView.current
     val dark = isSystemInDarkTheme()
     // enableEdgeToEdge sets the icons again on a configuration change, so they're set after it.
     val configuration = LocalConfiguration.current
-    val light = band.isLight()
-    val buttonsLight = behindButtons.isLight()
+    val light = if (closing) !dark else band.isLight()
+    val buttonsLight = if (closing) !dark else behindButtons.isLight()
     DisposableEffect(light, buttonsLight, dark, configuration) {
         val bars = view.context.componentActivity()?.window?.let { WindowCompat.getInsetsController(it, view) }
         bars?.isAppearanceLightStatusBars = light
@@ -381,7 +487,7 @@ private val insideBars: WindowInsets
  * spinner with "Connecting…" only after a beat, so fast loads never show one.
  */
 @Composable
-internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
+internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?, background: Color = LocalOvenColors.current.pageBackground) {
     var spinner by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         delay(700)
@@ -389,7 +495,7 @@ internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
     }
     val label = ConnectionCopy.connecting(to = app.name)
     Column(
-        Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground).clearAndSetSemantics { contentDescription = label },
+        Modifier.fillMaxSize().background(background).clearAndSetSemantics { contentDescription = label },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -399,11 +505,22 @@ internal fun LaunchPlaceholder(app: WebApp, icon: Bitmap?) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
             Text(
                 ConnectionCopy.connecting, Modifier.padding(top = 8.dp),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium, color = wordsOn(background),
             )
         }
     }
 }
+
+/**
+ * The placeholder's words: the theme's muted ones on its own background, and on an app's
+ * remembered one, which can be any tone, [primaryOn] it.
+ */
+@Composable
+internal fun wordsOn(background: Color): Color =
+    if (background == LocalOvenColors.current.pageBackground) MaterialTheme.colorScheme.onSurfaceVariant else primaryOn(background)
+
+/** Black on a light [background], white on a dark one: at least 4.5:1 on any, mid-tones too, where muted words fade into it. */
+internal fun primaryOn(background: Color): Color = if (background.isLight()) Color.Black else Color.White
 
 /**
  * Can't Reach, or a page that couldn't load, on the page's background as the placeholder before

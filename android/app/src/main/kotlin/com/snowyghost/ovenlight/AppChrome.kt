@@ -141,10 +141,12 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 
 /** What the chrome can do for the open app. Null leaves an item out of the menu. */
 data class AppChromeActions(
@@ -505,12 +507,32 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
 }
 
 /**
- * The color each app paints behind the status bar, remembered per appearance from its last
- * load, so the next launch starts with the right header color. Before the first load the
- * manifest's theme color stands in, in light mode only, since pages often darken it.
+ * The colors each app paints behind the status bar and behind its page, remembered per
+ * appearance from its last showing, so the next launch starts in them. A first launch starts
+ * plain, so the manifest's theme color never stands in.
  */
 class StatusBarTint(private val store: KeyValueStore) {
-    fun color(app: WebApp, dark: Boolean): Color? = store.getString(key(app, dark))?.let(::themeColor) ?: if (dark) null else themeColor(app.themeColorHex)
+    /** The header from the page's last showing in this appearance. */
+    fun color(app: WebApp, dark: Boolean): Color? = store.getString(key(app, dark))?.let(::themeColor)
+
+    /** The page's background as `#rrggbb`, which a later open starts in, or null before one has shown. */
+    fun background(app: WebApp, dark: Boolean): String? = store.getString(backgroundKey(app, dark))
+
+    /** Saves the background [PageLook] read from the page, when it is a color that is mostly opaque. */
+    fun rememberBackground(css: String?, app: WebApp, dark: Boolean) {
+        val hex = css?.let(::opaqueHex) ?: return
+        store.putString(backgroundKey(app, dark), hex)
+    }
+
+    /**
+     * Saves what a page that showed looked like: its header and background, and, for either it
+     * paints as something other than a color, nothing, with what was saved before removed, so
+     * the next open starts on the plain background as a first open does.
+     */
+    fun remember(look: PageLook, app: WebApp, dark: Boolean) {
+        if (look.unknown.header) store.remove(key(app, dark)) else remember(look.header, app, dark)
+        if (look.unknown.background) store.remove(backgroundKey(app, dark)) else rememberBackground(look.background, app, dark)
+    }
 
     /** Saves the header color [PageLook] read from the page, when it is a color that is mostly opaque. */
     fun remember(css: String?, app: WebApp, dark: Boolean) {
@@ -519,23 +541,32 @@ class StatusBarTint(private val store: KeyValueStore) {
     }
 
     fun forget(app: WebApp) {
-        for (dark in listOf(false, true)) store.remove(key(app, dark))
+        for (dark in listOf(false, true)) {
+            store.remove(key(app, dark))
+            store.remove(backgroundKey(app, dark))
+        }
     }
 
     companion object {
         private fun key(app: WebApp, dark: Boolean) = "statusBarTint.${app.id.toString().uppercase()}.${if (dark) "dark" else "light"}"
+        private fun backgroundKey(app: WebApp, dark: Boolean) = "pageBackground.${app.id.toString().uppercase()}.${if (dark) "dark" else "light"}"
 
         private val rgb = Regex("""^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$""")
 
         /** `#rrggbb` for a CSS color as Chromium writes one (`#rrggbb`, `rgb()` or `rgba()`) with alpha over 0.5, else null. */
         fun opaqueHex(css: String): String? {
+            val (channels, alpha) = rgba(css) ?: return null
+            if (alpha <= 0.5) return null
+            return "#" + channels.joinToString("") { "%02x".format(it) }
+        }
+
+        /** The channels, 0 to 255, and the alpha of a CSS color as Chromium writes one (`#rrggbb`, `rgb()` or `rgba()`), else null. */
+        fun rgba(css: String): Pair<List<Int>, Double>? {
             val text = css.trim().lowercase()
-            if (Regex("^#[0-9a-f]{6}$").matches(text)) return text
+            if (Regex("^#[0-9a-f]{6}$").matches(text)) return (0..2).map { text.substring(1 + it * 2, 3 + it * 2).toInt(16) } to 1.0
             val match = rgb.matchEntire(text) ?: return null
             val alpha = match.groupValues[4].takeIf { it.isNotEmpty() }?.toDoubleOrNull() ?: 1.0
-            if (alpha <= 0.5) return null
-            val channels = (1..3).map { match.groupValues[it].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null }
-            return "#" + channels.joinToString("") { "%02x".format(it) }
+            return (1..3).map { match.groupValues[it].toDoubleOrNull()?.toInt()?.coerceIn(0, 255) ?: return null } to alpha
         }
     }
 }
@@ -543,18 +574,44 @@ class StatusBarTint(private val store: KeyValueStore) {
 /**
  * What Ovenlight reads of a page, in one script: whether its viewport asks for
  * `viewport-fit=cover` (iOS's WebCoordinator.coverScript), its header color and its background.
- * CSS colors, as Chromium writes them.
+ * CSS colors, as Chromium writes them. A page that paints neither has the one its canvas is
+ * painted in ([decoded]).
  */
-data class PageLook(val cover: Boolean = true, val header: String? = null, val background: String? = null) {
+data class PageLook(val cover: Boolean = true, val header: String? = null, val background: String? = null, val unknown: Unknown = Unknown()) {
+    /** Which of the page's colors it paints as something other than a color, so they can't be known. */
+    data class Unknown(val header: Boolean = false, val background: Boolean = false)
+
     companion object {
         /**
          * The viewport is the last viewport meta's. The header is what WebKit gives iOS as the
-         * page's theme color, else its background: the first `theme-color` whose `media`
-         * matches, read through a canvas so any CSS color comes back as `#rrggbb` or `rgba()`
-         * without touching the page's DOM. The background is the computed one of `html`, or of
-         * `body`, which paints the page when `html` has none. Either, past sRGB's range (Chromium
-         * keeps `color(display-p3 …)` or `oklch()` as written), is drawn on the canvas, which is
-         * sRGB, and its nearest sRGB color read back.
+         * page's theme color, else what the page paints at its top: the first `theme-color` whose
+         * `media` matches, read through a canvas so any CSS color comes back as `#rrggbb` or
+         * `rgba()` without touching the page's DOM, else what the page paints at the top center.
+         * What it paints at a point is read through every layer there, topmost first, and then
+         * `html` and `body`, whose backgrounds reach the canvas wherever their boxes end. A layer
+         * counts at the top only when its box, clipped to the viewport, spans at least 80 percent
+         * of the viewport's width, and in the middle only when it covers at least half of the
+         * viewport's area, what sits inside an SVG measured as that SVG. One too small to be a
+         * background is passed over whole. Of the layers that count, it is the first mostly opaque
+         * background color, or "not one color" for replaced content (a canvas,
+         * video, image, SVG or frame) or a background image, a gradient among them. A layer drawn
+         * under half opaque, its opacity times its parents', is passed over, and one with
+         * `pointer-events: none` is past seeing. For the
+         * header, a linear gradient is its first stop when that is mostly opaque (only a
+         * direction, an angle or a color space comes before it), and past
+         * anything else that isn't one color the read goes on for the color declared behind it.
+         * With none, past such a thing, on a page that declares no color scheme, the header is
+         * unknown: the band takes the plain background and nothing is remembered for it, since the
+         * canvas there is only WebView's default. The background is what the page paints in the
+         * middle of the screen, and "not one color" there makes it unknown: nothing is remembered
+         * for it, and the chrome shows the plain background ([unknown]). Any color
+         * past sRGB's range (Chromium keeps `color(display-p3 …)` or `oklch()` as written) is
+         * drawn on the canvas, which is sRGB, and its nearest sRGB color read back. With none,
+         * the canvas shows: dark when the root's color scheme is (its `color-scheme`, else the
+         * first valid `color-scheme` meta, with dark used when it is the only one listed or the
+         * one preferred). That claim is checked against the text that sits on the canvas itself,
+         * which the walk only then looks for ([read]): what paints behind a dark app can be
+         * something the walk can't see, such as a pseudo-element, and its light text says so.
          *
          * The page shares this script's world and can replace anything it calls, so what comes back
          * is checked with operators alone: a color over 128 characters, or anything but a string,
@@ -576,16 +633,156 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     ctx.fillStyle = "#010203"; ctx.fillStyle = meta.content.trim();
     if (ctx.fillStyle !== "#010203" || /^#010203$/i.test(meta.content.trim())) { header = ctx.fillStyle; break; }
   }
-  const background = [document.documentElement, document.body].map(e => e && srgb(getComputedStyle(e).backgroundColor))
-    .find(c => c && c !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(c)) ?? null;
+  const opaque = c => typeof c === "string" && (c[0] === "#" || !/^rgba\(/.test(c) || +/([\d.]+)\)$/.exec(c)?.[1] > 0.5);
+  const fill = style => (c => opaque(c) ? c : null)(srgb(style.backgroundColor));
+  // What one layer paints: a mostly opaque color, "unknown" for anything that isn't one color
+  // (replaced content or a background image), or null.
+  const layer = e => {
+    const style = getComputedStyle(e);
+    return /^(canvas|video|img|svg|iframe|embed|object)$/i.test(e.tagName) || style.backgroundImage !== "none" ? "unknown" : fill(style);
+  };
+  // An element as drawn, worked out once each: its opacity times its parents', and whether it or
+  // one of them paints a background (a mostly opaque color or any image).
+  const drawn = new Map();
+  const under = e => {
+    if (!e || e.nodeType !== 1) return { opacity: 1, paints: false };
+    let d = drawn.get(e);
+    if (!d) {
+      const s = getComputedStyle(e), up = under(e.parentElement ?? e.getRootNode().host);
+      d = { opacity: up.opacity * +s.opacity, paints: up.paints || s.backgroundImage !== "none" || fill(s) !== null };
+      drawn.set(e, d);
+    }
+    return d;
+  };
+  // An element's box clipped to the viewport, as [width, height]. What sits inside an SVG is
+  // measured as the outermost SVG. The viewport is innerWidth by innerHeight, which a page without
+  // a doctype keeps too, where the root's client box is the page's own.
+  const vw = innerWidth, vh = innerHeight;
+  const box = e => {
+    let r = e;
+    for (let s = e.closest("svg"); s; s = s.parentElement?.closest("svg")) r = s;
+    const b = r.getBoundingClientRect();
+    return [Math.max(0, Math.min(b.right, vw) - Math.max(b.left, 0)), Math.max(0, Math.min(b.bottom, vh) - Math.max(b.top, 0))];
+  };
+  // Every layer at a point big enough to be a background there (counts), topmost first, then
+  // html and body, whose backgrounds reach the canvas wherever their boxes end, less any drawn
+  // under half opaque. Layers with pointer-events: none are past seeing.
+  const stack = (y, counts) => {
+    const root = document.documentElement, body = document.body;
+    return [...document.elementsFromPoint(innerWidth / 2, y)].filter(e => e !== root && e !== body).slice(0, 64).filter(counts).concat(root, body ?? [])
+      .filter(e => !(under(e).opacity < 0.5));
+  };
+  // At the top, a layer at least 80 percent of the viewport wide, as a centered app column is on
+  // the widest phones. In the middle, one covering at least half of it.
+  const wide = e => box(e)[0] >= 0.8 * vw;
+  const big = e => { const [w, h] = box(e); return w * h * 2 >= vw * vh; };
+  // The text that sits on the canvas itself, which says whether the canvas is what shows there:
+  // each color with the length of its text, trimmed, over the first 300 nodes of visible text
+  // (open shadow roots included, at least half opaque as drawn, past text that takes no room)
+  // that nothing under them paints behind. At most 5000 nodes are visited, and nothing in a
+  // script, style, noscript or svg is. Chromium's computed -webkit-text-fill-color is always a color, the text's own
+  // where none is set.
+  const onCanvas = () => {
+    const lengths = new Map(), roots = [document.documentElement];
+    let counted = 0, visited = 0;
+    while (roots.length > 0 && counted < 300 && visited < 5000) {
+      const walk = document.createTreeWalker(roots.shift(), NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+        n => n.matches?.("script, style, noscript, svg") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+      for (let n = walk.currentNode; n && counted < 300 && visited < 5000; n = walk.nextNode()) {
+        visited += 1;
+        if (n.nodeType !== 3) { if (n.shadowRoot) roots.push(n.shadowRoot); continue; }
+        const length = n.data.trim().length, e = n.parentElement;
+        if (length === 0 || !e || e.getClientRects().length === 0) continue;
+        const s = getComputedStyle(e), d = under(e);
+        if (s.visibility !== "visible" || d.opacity < 0.5) continue;
+        counted += 1;
+        if (d.paints) continue;
+        const c = srgb(s.webkitTextFillColor || s.color);
+        if (typeof c === "string" && c.length <= 128 && (lengths.has(c) || lengths.size < 32)) lengths.set(c, (lengths.get(c) ?? 0) + length);
+      }
+    }
+    return [...lengths];
+  };
+  // The band: a linear gradient counts as its first stop, when mostly opaque; past anything else
+  // that isn't one color, the color declared behind it.
+  const stop = e => {
+    const g = getComputedStyle(e).backgroundImage;
+    const m = typeof g === "string" && g.length <= 1024 ? /^linear-gradient\((?:(?:to\s[a-z\s]+|-?[\d.]+[a-z]+)?(?:\s*in\s[a-z\s-]+)?,\s*)?([a-z-]+\([^()]*\))/i.exec(g) : null;
+    const c = m && srgb(m[1]);
+    return opaque(c) ? c : null;
+  };
+  let passed = false, band = null;
+  for (const e of stack(0, wide)) {
+    const p = layer(e);
+    if (p === "unknown") { passed = true; band = stop(e) ?? fill(getComputedStyle(e)); } else band = p;
+    if (band) break;
+  }
+  const background = stack(innerHeight / 2, big).map(layer).find(p => p) ?? null;
+  // Where nothing painted was found, the canvas is claimed, and only then is the text checked.
+  const claimed = (!header && !band && !passed) || !background;
+  const known = c => c === "unknown" ? null : c;
+  const own = getComputedStyle(document.documentElement).colorScheme;
+  const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
+  // Chromium matches a meta's keywords in any case, and its content comes back as written.
+  const schemes = (own && own !== "normal" ? own : meta ?? "").toLowerCase().split(/\s+/);
+  const dark = schemes.includes("dark") && (!schemes.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches);
+  const declared = !!((own && own !== "normal") || meta !== undefined);
   const viewport = [...document.querySelectorAll('meta[name="viewport" i]')].pop();
   const navigation = performance.getEntriesByType("navigation")[0];
   const down = navigation?.responseStatus === 502 && document.contentType === "text/plain";
   const color = c => typeof c === "string" && c.length <= 128 ? c : null;
+  // Content the first paint can miss: form controls, frames and embeds that take up room, in open shadow roots too.
+  const sized = root => [...root.querySelectorAll("input, textarea, select, button, iframe, embed, object")]
+      .some(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) ||
+    [...root.querySelectorAll("*")].some(e => e.shadowRoot && sized(e.shadowRoot));
+  const contentful = () => { try { return sized(document) === true; } catch { return false; } };
   return { cover: /viewport-fit\s*=\s*cover/i.test(viewport?.content ?? "") === true,
-    header: color(srgb(header) ?? background), background: color(background), down: down === true,
-    blank: location.href === "about:blank" };
+    header: color(srgb(header) ?? band), background: color(known(background)), darkCanvas: dark === true, down: down === true,
+    headerUnknown: !header && !band && passed && !declared, backgroundUnknown: background === "unknown",
+    declared: declared === true, canvasText: claimed ? onCanvas() : [],
+    blank: location.href === "about:blank",
+    painted: document.contentType !== "text/html" || performance.getEntriesByName("first-contentful-paint").length > 0 || contentful(),
+    waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
 })()"""
+
+        /**
+         * [script] without the text check, for the wait for a page to show ([readyToShow]), which
+         * reads it every 50 ms and asks only whether the background is the remembered one, so a
+         * long page's text walk never runs in it. What is remembered comes from [script].
+         */
+        val revealScript: String = script.replace("const claimed = ", "const claimed = false && ").also { check(it != script) }
+
+        /**
+         * Whether the page the script read has content on screen: its first contentful paint,
+         * which text, an image, a canvas, a video or an SVG makes, and a blank document doesn't,
+         * or a form control, frame or embed that takes up room, which the first paint can miss,
+         * in an open shadow root too. A main document that isn't HTML, such as an image or plain
+         * text, waits for nothing. A screen drawn by CSS alone, such as a gradient, waits out
+         * [REVEAL_CAP_MILLIS].
+         */
+        fun hasPainted(result: String?): Boolean = flag(result, "painted")
+
+        /**
+         * Whether the page the script read can show: it has content on screen, and its background
+         * is the [remembered] one within a few levels a channel, when the app has one, so a page
+         * that turns dark by script shows already dark. Past [REVEAL_CAP_MILLIS] from its load, by
+         * its own clock, it shows as it is.
+         */
+        fun readyToShow(result: String?, remembered: String?): Boolean {
+            if (flag(result, "waited")) return true
+            if (!hasPainted(result)) return false
+            val want = remembered?.let(StatusBarTint::opaqueHex) ?: return true
+            val look = read(result) ?: return false
+            if (look.unknown.background) return true
+            val painted = look.background?.let(StatusBarTint::opaqueHex) ?: return false
+            return (0..2).all { channel ->
+                val at = 1 + channel * 2
+                kotlin.math.abs(want.substring(at, at + 2).toInt(16) - painted.substring(at, at + 2).toInt(16)) <= BACKGROUND_TOLERANCE
+            }
+        }
+
+        /** How far apart, in levels of 255 a channel, a painted background may be from the remembered one and still match. */
+        private const val BACKGROUND_TOLERANCE = 12
 
         /**
          * Whether the script read the view's first, empty document: WebView finishes a first
@@ -607,24 +804,102 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
             return (fields?.get(name) as? JsonPrimitive)?.booleanOrNull == true
         }
 
-        /** The script's answer, a JSON object; anything else is a page that didn't ask to cover the screen. */
-        fun decoded(result: String?): PageLook {
-            val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return PageLook(cover = false)
+        /**
+         * The canvas under a page that paints nothing: Chromium's under a dark color scheme, else
+         * the web view's own background, which is always white ([AppPage.remembered]).
+         */
+        const val DARK_CANVAS = "#121212"
+        const val LIGHT_CANVAS = "#ffffff"
+
+        /**
+         * The script's answer, a JSON object; anything else is a page that didn't ask to cover the
+         * screen. A page that paints nothing at its top, and has no theme color, has its canvas
+         * there: white unless its color scheme is dark.
+         */
+        fun decoded(result: String?): PageLook = read(result) ?: PageLook(cover = false)
+
+        /**
+         * The script's answer, or null for anything but a JSON object, such as a view that went
+         * first. Where the page claimed its canvas, the canvas filled in is the one its text on
+         * the canvas is checked against, in the same call: when at least half of that text, by
+         * length, has a contrast under 3 with it, the claim is false, and that answer "not one
+         * color" ([Unknown]). With no such text, the claim stands.
+         */
+        fun read(result: String?): PageLook? {
+            val fields = result?.let { runCatching { parseJSON(it) as? JsonObject }.getOrNull() } ?: return null
             fun text(name: String) = (fields[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-            return PageLook((fields["cover"] as? JsonPrimitive)?.booleanOrNull == true, text("header"), text("background"))
+            val canvas = if ((fields["darkCanvas"] as? JsonPrimitive)?.booleanOrNull == true) DARK_CANVAS else LIGHT_CANVAS
+            fun bool(name: String) = (fields[name] as? JsonPrimitive)?.booleanOrNull == true
+            // Where the page claimed the canvas, text on it that mostly wouldn't read there says
+            // something the walk can't see paints behind it: a claim that fails is not one color,
+            // and at the top, one passed, so the band is plain unless the page declares a color scheme.
+            val texts = (fields["canvasText"] as? JsonArray)?.take(32)?.mapNotNull { pair ->
+                val (color, length) = (pair as? JsonArray)?.takeIf { it.size == 2 }?.map { it as? JsonPrimitive } ?: return@mapNotNull null
+                val reads = color?.takeIf { it.isString }?.contentOrNull?.let { readsOn(it, canvas) } ?: return@mapNotNull null
+                reads to (length?.takeUnless { it.isString }?.longOrNull?.takeIf { it > 0 }?.coerceAtMost(1L shl 40) ?: return@mapNotNull null)
+            }.orEmpty()
+            val total = texts.sumOf { it.second }
+            val unread = total > 0 && texts.sumOf { (reads, length) -> if (reads) 0L else length } * 2 >= total
+            val unknown = Unknown(
+                header = bool("headerUnknown") || (unread && text("header") == null && !bool("declared")),
+                background = bool("backgroundUnknown") || (unread && text("background") == null),
+            )
+            return PageLook(
+                (fields["cover"] as? JsonPrimitive)?.booleanOrNull == true,
+                text("header") ?: canvas.takeUnless { unknown.header },
+                text("background") ?: canvas.takeUnless { unknown.background },
+                unknown,
+            )
         }
     }
+}
+
+/**
+ * Whether text in [css] reads on [canvas] (`#rrggbb`): drawn over it, a contrast ratio of 3 or
+ * more. A color under half opaque, or one that isn't a color as Chromium writes one, says
+ * nothing (null).
+ */
+internal fun readsOn(css: String, canvas: String): Boolean? {
+    val (text, alpha) = StatusBarTint.rgba(css)?.takeIf { css.length <= 128 } ?: return null
+    val (under, _) = StatusBarTint.rgba(canvas) ?: return null
+    if (alpha < 0.5) return null
+    val a = alpha.coerceAtMost(1.0)
+    val drawn = Color(red = ((text[0] * a + under[0] * (1 - a)) / 255).toFloat(), green = ((text[1] * a + under[1] * (1 - a)) / 255).toFloat(), blue = ((text[2] * a + under[2] * (1 - a)) / 255).toFloat())
+    val lum = listOf(drawn.luminance(), Color(under[0], under[1], under[2]).luminance())
+    return (lum.max() + 0.05f) / (lum.min() + 0.05f) >= 3f
 }
 
 /** Whether dark marks read better than light ones on this color: lighter than where black and white contrast with it equally. */
 fun Color.isLight(): Boolean = luminance() > 0.179f
 
-/** The app's remembered header color in the current appearance, for the band at the top until its first page loads. */
+/**
+ * The app's remembered header color in the current appearance, for the band at the top until its
+ * first page loads. Read again while the page is [covered], as [rememberPageBackground] is.
+ */
 @Composable
-fun rememberStatusBarTint(app: WebApp): Color? {
+fun rememberStatusBarTint(app: WebApp, covered: Boolean): Color? {
     val context = LocalContext.current
     val dark = isSystemInDarkTheme()
-    return remember(app.id, dark) { StatusBarTint(PreferencesStore(context)).color(app, dark) }
+    val tint = remember { StatusBarTint(PreferencesStore(context)) }
+    val kept = remember(app.id, dark) { mutableStateOf(tint.color(app, dark)) }
+    if (covered) tint.color(app, dark).let { if (it != kept.value) kept.value = it }
+    return kept.value
+}
+
+/**
+ * The app's remembered page background in the current appearance, as `#rrggbb`, which a later
+ * open starts in. Read again while the page is [covered], as when it goes back under its cover
+ * after showing and being remembered, and kept as it shows, so a leaving cover never changes color.
+ */
+@Composable
+fun rememberPageBackground(app: WebApp, covered: Boolean): String? {
+    val context = LocalContext.current
+    val dark = isSystemInDarkTheme()
+    val tint = remember { StatusBarTint(PreferencesStore(context)) }
+    val kept = remember(app.id, dark) { mutableStateOf(tint.background(app, dark)) }
+    // Written only when it differs, so the composition this changes it in is the only one more.
+    if (covered) tint.background(app, dark).let { if (it != kept.value) kept.value = it }
+    return kept.value
 }
 
 /**
@@ -737,15 +1012,15 @@ fun AppChrome(
     header: Color,
     /** What the chrome says of the copy on screen, or of calls that can't reach the computer. */
     label: CopyLabel? = null,
-    /** A screen under the handle says why the page can't show: the tip, which would cover its heading, waits. */
+    /** A cover is under the handle: the tip, which would sit on it, waits for the page. */
     tipWaits: Boolean = false,
     touchExploration: Boolean = rememberTouchExploration(),
     /** How far down a pull from the handle or All apps has the open app. */
     pull: AppPull = rememberAppPull(),
 ) {
     // The tip teaches the handle, so it shows only on the handle, once the page has loaded: never
-    // with TalkBack, which never needs the handle, nor over a screen that says why the page can't
-    // show. The pill brought back another way takes it away, and it stays due.
+    // with TalkBack, which never needs the handle, nor over a cover, so it comes in once the
+    // cover's fade has ended. The pill brought back another way takes it away, and it stays due.
     val tipShows = controller.tipDue && !controller.tipAway && isLoaded && !controller.isShown && !touchExploration && !tipWaits
     // Gone at once for the frame a snapshot takes, mid-animation or not. Back, it shows as it
     // was without animating in: AnimatedVisibility doesn't animate what is visible from the start.
@@ -1090,7 +1365,7 @@ private suspend fun snapshot(view: View): Bitmap? {
 }
 
 /** The page's script result, a JSON value as text, or null when the view goes first. */
-private suspend fun WebView.evaluate(script: String): String? = suspendCancellableCoroutine { done ->
+internal suspend fun WebView.evaluate(script: String): String? = suspendCancellableCoroutine { done ->
     evaluateJavascript(script) { if (done.isActive) done.resume(it) }
 }
 
@@ -1098,11 +1373,12 @@ private suspend fun WebView.evaluate(script: String): String? = suspendCancellab
  * The chrome over one open app, from the model: the pill and its menu, the page watched for the
  * pill to follow, the header color remembered as each load reads it, Send feedback, Report a
  * problem and Leave. [app] is as the registry lists it now, so a rename shows. [nodeAction]: what the
- * node's own screen over the page asks, if it is over it. [explained]: a screen says why the page can't show.
+ * node's own screen over the page asks, if it is over it. [covered]: a cover, or what is left of
+ * one as it fades, is under the handle.
  */
 @Composable
 fun AppChromeHost(
-    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, explained: Boolean, pull: AppPull = rememberAppPull(),
+    model: AppModel, page: AppPage, app: WebApp, icon: Bitmap?, header: Color, exits: AppExits, nodeAction: NodeActionOverlay.Action?, covered: Boolean, pull: AppPull = rememberAppPull(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1170,19 +1446,12 @@ fun AppChromeHost(
     }
     LaunchedEffect(calls.failing) { if (!calls.failing) aboutCalls = false }
     CopyAnnouncements(announcer)
-    // The header for the next launch, saved under the appearance it was read in: from each load
-    // while the app is open, never from the look already there, which an app reopened after a
-    // switch read in the other.
-    val tint = remember { StatusBarTint(PreferencesStore(context)) }
-    LaunchedEffect(page, dark) { page.look.drop(1).collect { tint.remember(it.header, app, dark) } }
     // Read again in the other appearance, and on opening an app that's loaded, which may have
-    // switched while it was closed. Saved here too, since a look equal to the last one doesn't
-    // reach the collector.
+    // switched while it was closed: for the band alone, since only the page's first showing is
+    // remembered ([AppPage.showOnceDrawn]).
     LaunchedEffect(page, dark) {
         if (!page.hasLoadedOnce.value) return@LaunchedEffect
-        val read = PageLook.decoded(page.view.evaluate(PageLook.script))
-        page.look.value = read
-        tint.remember(read.header, app, dark)
+        page.look.value = PageLook.decoded(page.view.evaluate(PageLook.script))
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }
@@ -1236,7 +1505,7 @@ fun AppChromeHost(
             CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
             liveAgain,
         ),
-        tipWaits = explained,
+        tipWaits = covered,
         pull = pull,
     )
     val made = copyMade

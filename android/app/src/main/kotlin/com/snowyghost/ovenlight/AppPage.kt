@@ -3,8 +3,10 @@ package com.snowyghost.ovenlight
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.HttpAuthHandler
@@ -39,6 +41,44 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * How long past its load a page may take to be ready ([PageLook.readyToShow]) before it shows as
+ * it is, counted by the page's own clock in its own process ([PageLook.script]), so a busy one is
+ * still drawn before it shows: a timer in the app would run out while the page's process is too
+ * busy to answer, and show a page it has not drawn.
+ */
+internal const val REVEAL_CAP_MILLIS = 500L
+
+/**
+ * How long [awaitDrawn] waits in all before the page shows as it is: only for a page's process
+ * that never answers, or a frame's callback WebView keeps while the view is off screen.
+ */
+internal const val REVEAL_BACKSTOP_MILLIS = 2_000L
+
+/**
+ * How long after a page shows, or loads again, its look is watched, read about every frame
+ * ([LOOK_WATCH_MILLIS]) so the band follows a page that turns dark by script as it shows, while
+ * the fade has barely begun, and the last reading remembered.
+ */
+internal const val LOOK_SETTLES_MILLIS = 1_000L
+private const val LOOK_WATCH_MILLIS = 16L
+
+/**
+ * Returns once a page that has just loaded is [ready] (asked again until it is), and then a frame
+ * holding it is drawn: [frame] has returned, which WebView does once a frame holding the DOM as it
+ * was is ready to draw (postVisualStateCallback). Past [REVEAL_BACKSTOP_MILLIS] it returns anyway.
+ * Loading alone says nothing of paint: a page can finish before its first frame, or build its
+ * screen by script after, on a document that is still blank and white.
+ */
+internal suspend fun awaitDrawn(ready: suspend () -> Boolean, frame: suspend () -> Unit) {
+    withTimeoutOrNull(REVEAL_BACKSTOP_MILLIS) {
+        while (!ready()) delay(READY_POLL_MILLIS)
+        frame()
+    }
+}
+
+private const val READY_POLL_MILLIS = 50L
 
 /**
  * One app's web view and everything about loading it (iOS's WebCoordinator): its profile, its
@@ -89,6 +129,12 @@ class AppPage(
     val gate: StateFlow<AppLoadGate> = mutableGate
     private val loaded = MutableStateFlow(false)
     val hasLoadedOnce: StateFlow<Boolean> = loaded
+    private val drawn = MutableStateFlow(false)
+    /** The page has loaded and drawn ([awaitDrawn]): what lifts the covers. */
+    val hasDrawn: StateFlow<Boolean> = drawn
+    private var drawing: Job? = null
+    /** Where the look the page first showed in is remembered, which the next open starts in. */
+    private val tint = StatusBarTint(PreferencesStore(context))
     private val error = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = error
 
@@ -106,6 +152,15 @@ class AppPage(
      * loading and before the first one shows, so it never moves (and again by the chrome).
      */
     val look = MutableStateFlow(PageLook())
+
+    /**
+     * The background the app's page last showed in this appearance, as `#rrggbb`, which a later
+     * open starts in and waits for the page to paint before it shows ([showOnceDrawn]), read as
+     * each reading asks, so a page loaded out of its window has it too. The web view's own color
+     * stays its white whatever is remembered: WebView draws it wherever a page whose scheme is
+     * light paints nothing, so it is part of how the page looks.
+     */
+    val remembered: String? get() = tint.background(app, isNight())
 
     /**
      * Send feedback while it's open. It outlasts the lock, which takes the screen apart, and goes
@@ -163,6 +218,9 @@ class AppPage(
     @Volatile
     internal var testAnswers: ((WebResourceRequest) -> WebResourceResponse?)? = null
 
+    /** Holds a load's look reading until the device test lets it go, for a reading that lands late. */
+    internal var testHoldsAtLoad: ((release: () -> Unit) -> Unit)? = null
+
     /** Downloads are under way (set by [downloads]); the pool keeps such pages. */
     var isDownloading = false
 
@@ -218,6 +276,21 @@ class AppPage(
 
     /** The navigation under way failed, so its finished page doesn't count as loaded. */
     private var navigationFailed = false
+
+    /**
+     * When the page last asked for a page of its own in the main frame, as `location.replace` or a
+     * link does, while nothing has committed, failed or finished since.
+     */
+    private var navigatingSince: Long? = null
+
+    /**
+     * A navigation of the page's own is under way ([navigatingSince]), for at most the time its
+     * computer has to answer ([AppLoadGate.reachTimeout]). While it is, the page doesn't show
+     * ([showOnceDrawn]): what is on screen is on its way out. Past that, it is the page there
+     * again, whatever became of a navigation that never said how it ended.
+     */
+    private val navigating: Boolean
+        get() = navigatingSince?.let { SystemClock.elapsedRealtime() - it < AppLoadGate.reachTimeout.inWholeMilliseconds } == true
 
     /** An app-down page or a lost load's error page was shown, so history is cleared once the real page loads. */
     private var clearHistoryOnLoad = false
@@ -311,6 +384,13 @@ class AppPage(
     private var unloads = 0
 
     /**
+     * Counts each document that commits, and each unload, so a wait for a page to show, or a
+     * reading of its look, made for one document counts for nothing once another is on screen
+     * ([showOnceDrawn]), as with a page that replaces itself by script as it loads.
+     */
+    private var documents = 0
+
+    /**
      * Where the live page moves once it has loaded, when the page to load differs from the one
      * on screen only by its fragment (see [loadAnew]).
      */
@@ -347,7 +427,11 @@ class AppPage(
         )
         view.webViewClient = Client()
         view.webChromeClient = edges.chrome
-        view.setDownloadListener(downloads)
+        // A navigation that turns out to be a download ends there, with no page.
+        view.setDownloadListener { url, agent, disposition, type, length ->
+            navigatingSince = null
+            downloads.onDownloadStart(url, agent, disposition, type, length)
+        }
         bridge = PageBridge(view, app.startURL, capture, downloads, scope)
         view.onPause()
     }
@@ -1384,9 +1468,105 @@ class AppPage(
     /** The page on screen no longer counts as loaded, nor does what its calls found. */
     private fun unload() {
         loaded.value = false
+        drawn.value = false
+        drawing?.cancel()
         unloads += 1
+        documents += 1
         endCalls()
     }
+
+    /**
+     * Marks the page drawn once it has content on screen ([awaitDrawn]): it has painted text or an
+     * image, which a blank document hasn't, and on a later open the background it showed last time
+     * ([remembered]), and a frame holding it is drawn. Its look is read again
+     * as it shows, and watched until it settles a second later ([settle]). One that has gone meanwhile doesn't
+     * count. [atLoad]: the look script's answer at the load, the first one asked.
+     *
+     * What the next open starts in is remembered from two readings alone: the one as the page
+     * shows, and the one a second later, each under the appearance it was asked in. Never from a
+     * later page, a later load, a page on its way out, or a reading in another appearance, whose
+     * colors aren't the ones this page opens in.
+     *
+     * While a navigation of the page's own is under way ([navigating]) it doesn't show, its cap
+     * and the backstop included: the next document's commit ends this wait and its load starts
+     * its own, and one that ends with no page, or never says, leaves this one to go on for the
+     * document still there. [documents]: the document [atLoad] was read in.
+     */
+    private fun showOnceDrawn(atLoad: String?, documents: Int) {
+        drawing?.cancel()
+        drawing = scope.launch {
+            var answer = atLoad
+            // Only a frame drawn in a window counts: out of one, as a share or a page made before
+            // its app opens loads, WebView draws nothing, and the wait starts again as it joins one.
+            do {
+                awaitAttached()
+                awaitDrawn(
+                    ready = { !navigating && PageLook.readyToShow(answer ?: view.evaluate(PageLook.revealScript), remembered).also { answer = null } },
+                    frame = {
+                        suspendCancellableCoroutine { done ->
+                            view.postVisualStateCallback(documents.toLong(), object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) { if (done.isActive) done.resume(Unit) }
+                            })
+                        }
+                    },
+                )
+            } while (!view.isAttachedToWindow || navigating)
+            // A renderer that never answers doesn't keep the cover up: past the backstop the page shows as it is.
+            if (withTimeoutOrNull(REVEAL_BACKSTOP_MILLIS) { readLookAgain(documents, remember = true) } == false) return@launch
+            drawn.value = true
+            if (settle(documents)) readLookAgain(documents, remember = true)
+        }
+    }
+
+    private suspend fun awaitAttached() {
+        if (view.isAttachedToWindow) return
+        suspendCancellableCoroutine { done ->
+            val listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    view.removeOnAttachStateChangeListener(this)
+                    if (done.isActive) done.resume(Unit)
+                }
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            }
+            view.addOnAttachStateChangeListener(listener)
+            done.invokeOnCancellation { view.removeOnAttachStateChangeListener(listener) }
+        }
+    }
+
+    /** Watches the look for a second after a load of [documents] that came once the page had shown, for a page that sets its colors by script soon after. */
+    private fun settleLater(documents: Int) {
+        drawing?.cancel()
+        drawing = scope.launch { settle(documents) }
+    }
+
+    /** Reads the look about every frame for a second, so the band follows a page that changes its colors as it shows. False once the page has gone. */
+    private suspend fun settle(documents: Int): Boolean {
+        val until = SystemClock.elapsedRealtime() + LOOK_SETTLES_MILLIS
+        while (SystemClock.elapsedRealtime() < until) {
+            delay(LOOK_WATCH_MILLIS)
+            if (!readLookAgain(documents)) return false
+        }
+        return true
+    }
+
+    /**
+     * The page's look, read again unless it has gone, and with [remember], saved for the next
+     * open under the appearance it was asked in, unless that changed before the answer came or
+     * the app has gone ([destroyed]), when nothing is. False once the page has gone.
+     */
+    private suspend fun readLookAgain(documents: Int, remember: Boolean = false): Boolean {
+        val dark = isNight()
+        val again = view.evaluate(PageLook.script)
+        if (destroyed || this.documents != documents) return false
+        if (PageLook.isBlank(again)) return true
+        val read = PageLook.read(again) ?: return true
+        look.value = read
+        if (remember && isNight() == dark && !navigating) tint.remember(read, app, dark)
+        return true
+    }
+
+    /** Whether the page's context is in dark mode: the activity's on screen, else the application's. */
+    private fun isNight() = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     // Leaving
 
@@ -1400,6 +1580,8 @@ class AppPage(
     internal fun destroy() {
         failShare()
         destroyed = true
+        // A reading still to come writes no color back for an app that has gone (see [readLookAgain]).
+        drawing?.cancel()
         feedback.value = null
         edges.destroy()
         gateJob?.cancel()
@@ -1465,11 +1647,13 @@ class AppPage(
             }
             // The computer answered.
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
+            if (request.isForMainFrame && !overridden) navigatingSince = SystemClock.elapsedRealtime()
             return overridden
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             navigationFailed = false
+            navigatingSince = null
             // Only the tapped page skips the cache ([load]): any other goes as ever, the tap still
             // pinned or not, Back and history.back() included, which shouldOverrideUrlLoading never sees.
             if (url?.let(::withoutFragment) != pinnedTap?.page) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -1486,12 +1670,19 @@ class AppPage(
             } else {
                 clearingLate = false
             }
+            documents += 1
+            // A wait for the page before to show is over: this one's load starts its own.
+            if (!drawn.value) drawing?.cancel()
             bridge.documentStarted()
             edges.pageStarted(url)
             capture.documentChanged()
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
+            // Committed or dropped, as a 204 is, the navigation has ended: but not by a fragment
+            // move of the document still there, which WebView finishes at once as its load goes on.
+            val moved = url != null && '#' in url && withoutFragment(url) == view.url?.let(::withoutFragment) && view.progress < 100
+            if (!moved) navigatingSince = null
             edges.pageFinished(url)
             bridge.documentFinished()
             if (backFromFailedShare()) return
@@ -1528,27 +1719,35 @@ class AppPage(
                 sharedIndex = view.copyBackForwardList().currentIndex
             }
             val unloads = unloads
+            val documents = documents
             // The history item's own, unless a next page has already taken its place.
             val item = view.copyBackForwardList().currentItem?.takeIf { withoutFragment(it.url) == withoutFragment(url) }
             val byGet = loadedByGet(mainFrameRequest, url, item?.originalUrl, sharedAddress)
             val landed = pendingShare.takeIf { shareStarted && shareCommitted }
-            view.evaluateJavascript(PageLook.script) {
+            val atLoad: (String?) -> Unit = atLoad@{
                 // An error that came meanwhile, the app-down one among them, has been seen to, and
                 // a page that has since gone no longer counts.
-                if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@evaluateJavascript
+                if (destroyed || navigationFailed || this@AppPage.unloads != unloads) return@atLoad
                 // Only now has the share got there, unless this is the connector's 502, which WebView
                 // may finish before it reports the error.
                 if (landed != null && pendingShare === landed) {
                     if (PageLook.appIsDown(it)) shareLoadFailed() else pendingShare = null
                 }
-                if (backFromFailedShare() || PageLook.isBlank(it)) return@evaluateJavascript
+                if (backFromFailedShare() || PageLook.isBlank(it)) return@atLoad
                 val inCopy = copyMade.value != null
+                // A reading of a document another has since replaced says nothing of the one on
+                // screen, whose own finish reads it. The page's bookkeeping below still counts.
+                val onScreen = this@AppPage.documents == documents
                 if (!loaded.value && !inCopy && PageLook.appIsDown(it)) {
+                    if (!onScreen) return@atLoad
                     navigationFailed = true
-                    return@evaluateJavascript appIsDown()
+                    return@atLoad appIsDown()
                 }
-                look.value = PageLook.decoded(it)
-                loaded.value = true
+                if (onScreen) {
+                    look.value = PageLook.decoded(it)
+                    loaded.value = true
+                    if (!drawn.value) showOnceDrawn(atLoad = it, documents) else settleLater(documents)
+                }
                 // Only a page that counts starts the tries over: an app-down one keeps its count.
                 error.value = null
                 failedLoads = 0
@@ -1571,11 +1770,13 @@ class AppPage(
                     view.loadUrl(page)
                 }
             }
+            view.evaluateJavascript(PageLook.script) { answer -> testHoldsAtLoad?.invoke { atLoad(answer) } ?: atLoad(answer) }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (!request.isForMainFrame) return
             navigationFailed = true
+            navigatingSince = null
             if (clearing != null) {
                 endClearing(false)
                 // As the copy opens, a load of the live page's own fails live as ever.

@@ -10,10 +10,53 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class AppLoadGateTests {
     private fun run(events: List<Event>, from: AppLoadGate = AppLoadGate.Waiting): AppLoadGate =
         events.fold(from) { gate, event -> gate.next(event) }
+
+    /**
+     * A loaded page shows only once it has content on screen and WebView has drawn a frame holding
+     * it, asked for only after the content is there: a blank white document that a script fills a
+     * moment later is drawn too, and must not show. Half a second past the load, by the page's own
+     * clock, it is ready anyway, and still drawn before it shows: a busy page's frame is waited for.
+     */
+    @Test
+    fun testThePageShowsOnlyOnceItHasDrawn() = runTest {
+        // When awaitDrawn returned and when it asked for a frame, in ms past the load, for content
+        // there from [readyAt] (null: never) and a frame [frameTakes] after it is asked for (null: never).
+        // The page reads ready at its own cap, as PageLook.readyToShow does from the script.
+        suspend fun TestScope.shownAt(readyAt: Long?, frameTakes: Long?): Pair<Long, Long> {
+            val start = currentTime
+            var shown = -1L
+            var asked = -1L
+            launch {
+                awaitDrawn(
+                    ready = { currentTime - start >= (readyAt ?: REVEAL_CAP_MILLIS).coerceAtMost(REVEAL_CAP_MILLIS) },
+                    frame = { asked = currentTime - start; if (frameTakes == null) awaitCancellation() else delay(frameTakes) },
+                )
+                shown = currentTime - start
+            }
+            advanceTimeBy(REVEAL_BACKSTOP_MILLIS + 1_000)
+            runCurrent()
+            return shown to asked
+        }
+        assertEquals("content at load: the next frame", 40L to 0L, shownAt(readyAt = 0, frameTakes = 40))
+        assertEquals("a script's content 120 ms in: a frame asked for once it is there", 190L to 150L, shownAt(readyAt = 120, frameTakes = 40))
+        assertEquals("never any content: as it is at the cap, once drawn", REVEAL_CAP_MILLIS + 40 to REVEAL_CAP_MILLIS, shownAt(readyAt = null, frameTakes = 40))
+        assertEquals("a busy page's frame is waited for past the cap", 1_250L to 400L, shownAt(readyAt = 400, frameTakes = 850))
+        assertEquals("no frame: the backstop", REVEAL_BACKSTOP_MILLIS to 0L, shownAt(readyAt = 0, frameTakes = null))
+    }
 
     @Test
     fun testLoadsOnlyAfterTheNodeIsReadyAndTheHostAnswers() {

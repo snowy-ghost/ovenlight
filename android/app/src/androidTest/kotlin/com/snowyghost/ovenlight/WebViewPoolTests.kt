@@ -19,6 +19,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
@@ -49,6 +51,7 @@ import java.net.URI
 import java.time.Instant
 import java.util.UUID
 import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -66,6 +69,7 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -2225,7 +2229,7 @@ class WebViewPoolTests {
         // The pill's one-time tip would keep the chrome out, with no handle to tap.
         PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
         composeRule.setContent {
-            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, explained = false) }
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, covered = false) }
         }
         // The chrome is tucked away: the handle, tapped, brings the pill and its label out.
         composeRule.onNodeWithContentDescription("Show app menu", substring = true).performClick()
@@ -3815,5 +3819,514 @@ class WebViewPoolTests {
         // while this thread waits.
         val removing = onMain { model.scope.launch { model.registry.remove(listed.id) } }
         runBlocking { withTimeout(30_000) { removing.join() } }
+    }
+
+    /**
+     * A start page that replaces itself as it loads shows only once the page it replaced itself
+     * with has loaded and drawn: while the next one is on its way, the first one's cap and the
+     * backstop don't show it, what its wait read counts for nothing once the next document is on
+     * screen, though that one has painted already, and nothing of the first is remembered.
+     */
+    @Test
+    fun testAPageReplacedAsItLoadsStaysCoveredUntilTheNextOneDraws() {
+        val app = recipes()
+        val image = CountDownLatch(1)
+        // Chromium reports no first paint for a document that started hidden, so it starts on screen.
+        val inWindow = CountDownLatch(1)
+        val asked = CountDownLatch(1)
+        fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/" -> {
+                    inWindow.await(5, TimeUnit.SECONDS)
+                    // Nothing in it, and it goes on within its cap, so its wait is still on.
+                    page("<!doctype html><title>First</title><script>addEventListener('load', () => setTimeout(() => location.replace('/next'), 300))</script>")
+                }
+                "/next" -> {
+                    asked.countDown()
+                    Thread.sleep(2_500)
+                    page("<!doctype html><title>Next</title><body style='background: #0b1020'><h1>Next</h1><img src='/slow.png'>")
+                }
+                "/slow.png" -> {
+                    image.await(10, TimeUnit.SECONDS)
+                    WebResourceResponse("image/png", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+                }
+                else -> null
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        onMain { pool.onScreen = app.id }
+        inWindow.countDown()
+        assertTrue("the next page was never asked for", asked.await(10, TimeUnit.SECONDS))
+        while (evaluate(page.view, "document.title") != "Next") {
+            assertFalse("shown as the next page was on its way", onMain { page.hasDrawn.value })
+            Thread.sleep(50)
+        }
+        waitFor("the next page painted") { evaluate(page.view, "document.title + performance.getEntriesByName('first-contentful-paint').length") == "Next1" }
+        Thread.sleep(REVEAL_BACKSTOP_MILLIS)
+        assertFalse("shown before the page on screen loaded", onMain { page.hasDrawn.value })
+        image.countDown()
+        waitFor("the next page shows") { onMain { page.hasDrawn.value } }
+        val tint = StatusBarTint(PreferencesStore(context))
+        waitFor("the next page's color is remembered") { listOf(false, true).mapNotNull { tint.background(app, it) } == listOf("#0b1020") }
+    }
+
+    /** Android only: a blank page whose navigation gets a 204 shows itself once the navigation ends. */
+    @Test
+    fun testAPageWhoseNavigationGetsNoPageShowsItself() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
+            WebResourceResponse("text/html", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+        }
+    }
+
+    /** Android only: a blank page whose navigation turns out to be a download shows itself. */
+    @Test
+    fun testAPageWhoseNavigationIsADownloadShowsItself() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere')") {
+            WebResourceResponse("application/octet-stream", null, 200, "OK", mapOf("Content-Disposition" to "attachment; filename=\"a.bin\"", "Cache-Control" to "no-store"), "a".byteInputStream())
+        }
+    }
+
+    /** Android only: a blank page that stops the navigation it started shows itself. */
+    @Test
+    fun testAPageThatStopsItsNavigationShowsItself() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere'); setTimeout(() => stop(), 200)") {
+            Thread.sleep(5_000)
+            WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<title>Late</title><h1>Late</h1>".byteInputStream())
+        }
+    }
+
+    /**
+     * Android only: a fragment move while the page's navigation goes on leaves the page covered:
+     * WebView finishes the move at once and loads on, so the page that shows is the next one.
+     */
+    @Test
+    fun testAFragmentMoveLeavesTheNavigationCovered() {
+        assertShowsOnceItsNavigationEnds("location.replace('/nowhere'); setTimeout(() => location.hash = 'x', 200)", coveredFor = 2_500L, within = 8_000L, shows = "Late") {
+            Thread.sleep(3_000)
+            WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<title>Late</title><h1>Late</h1>".byteInputStream())
+        }
+    }
+
+    /**
+     * A blank page whose navigation never says how it ended, here one its computer never answers,
+     * stays covered as a slow page would, then shows itself once its computer's time to answer is
+     * up: the cover never stays up for good.
+     */
+    @Test
+    fun testAPageWhoseNavigationNeverEndsShowsItselfInTime() {
+        val answered = CountDownLatch(1)
+        try {
+            assertShowsOnceItsNavigationEnds(
+                "location.replace('/nowhere')", coveredFor = 5_000L,
+                within = AppLoadGate.reachTimeout.inWholeMilliseconds + REVEAL_BACKSTOP_MILLIS + 2_000L,
+            ) {
+                answered.await(30, TimeUnit.SECONDS)
+                WebResourceResponse("text/html", "utf-8", 204, "No Content", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+            }
+        } finally {
+            answered.countDown()
+        }
+    }
+
+    /**
+     * A navigation answered just past the bound still ends as it would have without one: the
+     * start page shows at the bound, and the page that then comes is the page's load, its look
+     * read, the viewport that covers the screen among it.
+     */
+    @Test
+    fun testAPageAnsweredPastTheBoundIsStillThePagesLoad() {
+        val answered = CountDownLatch(1)
+        try {
+            val page = assertShowsOnceItsNavigationEnds(
+                "location.replace('/nowhere')", coveredFor = 5_000L,
+                within = AppLoadGate.reachTimeout.inWholeMilliseconds + REVEAL_BACKSTOP_MILLIS + 2_000L,
+            ) {
+                answered.await(30, TimeUnit.SECONDS)
+                WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                    "<!doctype html><meta name=viewport content='width=device-width, viewport-fit=cover'><title>Late</title><h1>Late</h1>".byteInputStream())
+            }
+            assertFalse("the start page doesn't cover the screen", onMain { page.look.value.cover })
+            answered.countDown()
+            waitFor("the late page") { evaluate(page.view, "document.title") == "Late" }
+            waitFor("its viewport read") { onMain { page.look.value.cover } }
+            assertTrue("and it shows", onMain { page.hasDrawn.value })
+        } finally {
+            answered.countDown()
+        }
+    }
+
+    /**
+     * A blank start page that, 300 ms after its load, starts a navigation [go] that [answer]
+     * ends with no page: the cover stays up while it is under way, at least [coveredFor] from its
+     * start, then lifts onto the start page [within] that, or onto the page titled [shows].
+     */
+    private fun assertShowsOnceItsNavigationEnds(go: String, coveredFor: Long = 0, within: Long = REVEAL_BACKSTOP_MILLIS * 4, shows: String = "Stub", answer: () -> WebResourceResponse): AppPage {
+        val app = recipes()
+        val inWindow = CountDownLatch(1)
+        val asked = CountDownLatch(1)
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/" -> {
+                    inWindow.await(5, TimeUnit.SECONDS)
+                    WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"),
+                        "<!doctype html><title>Stub</title><script>addEventListener('load', () => setTimeout(() => { $go }, 300))</script>".byteInputStream())
+                }
+                "/nowhere" -> {
+                    asked.countDown()
+                    answer()
+                }
+                else -> null
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        onMain { pool.onScreen = app.id }
+        inWindow.countDown()
+        assertTrue("the navigation never went", asked.await(10, TimeUnit.SECONDS))
+        val went = SystemClock.elapsedRealtime()
+        if (coveredFor > 0) {
+            Thread.sleep(coveredFor)
+            assertFalse("covered while it is under way", onMain { page.hasDrawn.value })
+        }
+        waitFor("the start page shows", within - (SystemClock.elapsedRealtime() - went)) { onMain { page.hasDrawn.value } }
+        assertEquals("the page", shows, evaluate(page.view, "document.title"))
+        return page
+    }
+
+    /** The app's page as it first shows in a dark background, and its later page in white, on screen. */
+    private fun darkThenWhite(laterImage: CountDownLatch? = null): Pair<WebApp, AppPage> {
+        val app = recipes()
+        fun page(html: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
+        val page = open(app) { request ->
+            when (request.url.path) {
+                "/" -> page("<!doctype html><title>Start</title><body style='background: #111827'><h1>Start</h1>")
+                "/later" -> page("<!doctype html><title>Later</title><body style='background: #ffffff'><h1>Later</h1>" + if (laterImage != null) "<img src='/later.png'>" else "")
+                "/later.png" -> {
+                    laterImage?.await(30, TimeUnit.SECONDS)
+                    WebResourceResponse("image/png", null, 404, "Not Found", mapOf("Cache-Control" to "no-store"), "".byteInputStream())
+                }
+                else -> null
+            }
+        }
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the start page shows") { onMain { page.hasDrawn.value } }
+        return app to page
+    }
+
+    /** What is remembered for [app], in either appearance. */
+    private fun remembered(app: WebApp) = StatusBarTint(PreferencesStore(context)).let { tint -> listOf(false, true).mapNotNull { tint.background(app, it) } }
+
+    /**
+     * The next open starts in the colors the page first showed in: what is remembered comes from
+     * the reading as it shows and the one a second later, never from a later page. One gone on
+     * to within that second keeps the start page's color: the second reading counts only while
+     * the page that showed is still the one showing, here with the later page still loading as
+     * that second ends.
+     */
+    @Test
+    fun testOnlyTheRevealsReadingsAreRemembered() {
+        val image = CountDownLatch(1)
+        try {
+            val (app, page) = darkThenWhite(laterImage = image)
+            onMain { page.view.loadUrl("${app.startURL}later") }
+            waitFor("the later page") { evaluate(page.view, "document.title") == "Later" }
+            Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+            assertEquals("still the start page's", listOf("#111827"), remembered(app))
+            image.countDown()
+            waitFor("the later page's white") { onMain { page.look.value.background?.let(StatusBarTint::opaqueHex) } == "#ffffff" }
+            Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+            assertEquals("and after it loads", listOf("#111827"), remembered(app))
+        } finally {
+            image.countDown()
+        }
+    }
+
+    /** A box on screen that shows one page at a time ([show]), as each open of an app has a page of its own. */
+    private fun pageBox(): FrameLayout {
+        lateinit var box: FrameLayout
+        composeRule.setContent { AndroidView({ FrameLayout(it).also { frame -> box = frame } }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        return box
+    }
+
+    /** As AppHostView shows a page: in the activity, and on screen, which a page out of it never draws. */
+    private fun FrameLayout.show(page: AppPage) = onMain {
+        removeAllViews()
+        (page.view.parent as? ViewGroup)?.removeView(page.view)
+        page.attach(context)
+        addView(page.view, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pool.onScreen = null
+        pool.onScreen = page.app.id
+    }
+
+    /** The color on screen at ([x], [y]) of [view], as fractions of its width and height. */
+    private fun drawnAt(view: View, x: Float, y: Float): String {
+        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
+        val at = IntArray(2)
+        val (width, height) = onMain { view.getLocationOnScreen(at); view.width to view.height }
+        assertTrue("the view has a size", width > 0 && height > 0)
+        return "#%06x".format(shot.getPixel(at[0] + (width * x).toInt(), at[1] + (height * y).toInt()) and 0xffffff)
+    }
+
+    /**
+     * A later open of a page with content from the start, no background and no color scheme,
+     * dark only by its script after load, waits for the script to paint the remembered color and
+     * shows on it, or shows on its own white at the cap. So does one that declares `light dark` on
+     * a light phone, since the scheme it uses there is light: the web view is never painted in
+     * the remembered color to stand in for the page.
+     */
+    @Test
+    fun testALaterOpenOfAPageThatPaintsNothingYetWaitsForItsRememberedColor() {
+        val app = recipes()
+        val dark = "#14213d"
+        fun html(head: String, after: Int) = "<!doctype html>$head<title>Late</title><body style='margin: 0'><p>Late</p>" +
+            "<script>addEventListener('load', () => setTimeout(() => document.body.style.background = '$dark', $after))</script>"
+        val pages = listOf(
+            "no scheme" to html("", 200),
+            "light dark" to html("<meta name=color-scheme content='light dark'>", 200),
+            "no scheme, dark past the cap" to html("", 3000),
+        )
+        val box = pageBox()
+        for ((name, body) in pages) {
+            onMain {
+                box.removeAllViews()
+                pool.discard(app.id)
+                StatusBarTint(PreferencesStore(context)).rememberBackground(dark, app, dark = false)
+            }
+            val page = open(app) { request ->
+                if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream()) else null
+            }
+            box.show(page)
+            waitFor("$name shows") { onMain { page.hasDrawn.value } }
+            val painted = "getComputedStyle(document.body).backgroundColor"
+            if (name == "no scheme") assertFalse("a light phone", evaluate(page.view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+            if (name.endsWith("past the cap")) {
+                assertEquals("$name shown before its script paints it", "rgba(0, 0, 0, 0)", evaluate(page.view, painted))
+                assertEquals("$name on its own white", "#ffffff", drawnAt(page.view, 0.5f, 0.75f))
+                assertEquals("$name still unpainted as it was taken", "rgba(0, 0, 0, 0)", evaluate(page.view, painted))
+            } else {
+                assertEquals("$name waited for its script", "rgb(20, 33, 61)", evaluate(page.view, painted))
+                // The frame the reveal waited for is on its way to the screen.
+                var seen = ""
+                try {
+                    waitFor("$name on the remembered color", millis = 3_000) { drawnAt(page.view, 0.5f, 0.75f).also { seen = it } == dark }
+                } catch (e: AssertionError) {
+                    throw AssertionError("${e.message}: $seen")
+                }
+            }
+        }
+    }
+
+    /**
+     * Where a page paints nothing, the look reads the canvas as WebView draws it: the web view's
+     * own white, which Ovenlight never changes ([AppPage.remembered]), where the page's scheme is
+     * light, and Chromium's dark one where it is dark, a meta's keywords matched in any case. Here on a light phone, each page in a view of its own: a later load in the same view
+     * can keep the last document's canvas on screen.
+     */
+    @Test
+    fun testAnUnpaintedMiddleReadsAsTheCanvasWebViewDraws() {
+        val white = PageLook.LIGHT_CANVAS
+        val pages = listOf(
+            "" to white,
+            "<meta name=color-scheme content='light dark'>" to white,
+            "<meta name=color-scheme content=light>" to white,
+            "<meta name=color-scheme content=dark>" to PageLook.DARK_CANVAS,
+            "<meta name=color-scheme content='Dark'>" to PageLook.DARK_CANVAS,
+            "<style>:root { color-scheme: dark }</style>" to PageLook.DARK_CANVAS,
+        )
+        lateinit var box: FrameLayout
+        composeRule.setContent { AndroidView({ FrameLayout(it).also { frame -> box = frame } }, Modifier.fillMaxSize()) }
+        composeRule.waitForIdle()
+        for ((head, drawn) in pages) {
+            val view = onMain {
+                box.removeAllViews()
+                WebView(box.context).also {
+                    WebViewSetup.configure(it)
+                    box.addView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                    // Text that reads on either canvas, so the reading of the canvas stands.
+                    it.loadDataWithBaseURL("https://canvas.example.invalid/", "<!doctype html>$head<title>Bare</title><body style='margin: 0; color: #808080'><p>Bare", "text/html", "utf-8", null)
+                }
+            }
+            try {
+                // The view's own color shows before the page loads too.
+                waitFor("${head.ifEmpty { "no scheme" }} loads") { evaluate(view, "document.title + ' ' + document.readyState") == "Bare complete" }
+                if (head == "") assertFalse("a light phone", evaluate(view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+                var seen = "no screenshot"
+                try {
+                    waitFor("${head.ifEmpty { "no scheme" }} drawn on its canvas") {
+                        val shot = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return@waitFor false
+                        val at = IntArray(2)
+                        val (width, height) = onMain { view.getLocationOnScreen(at); view.width to view.height }
+                        seen = "#%06x".format(shot.getPixel(at[0] + width / 2, at[1] + height * 3 / 4) and 0xffffff)
+                        seen == drawn
+                    }
+                } catch (e: AssertionError) {
+                    throw AssertionError("${e.message}: $seen")
+                }
+                assertEquals("${head.ifEmpty { "no scheme" }} read as what's drawn", drawn, PageLook.read(evaluate(view, PageLook.script))?.background)
+            } finally {
+                onMain { box.removeAllViews(); view.destroy() }
+            }
+        }
+    }
+
+    /**
+     * A later open never changes the color a page's unpainted area is drawn in: a bare page whose
+     * middle is a dark panel over half the screen, with dark text on the canvas above and below
+     * it, remembers the panel's color, and on its next open the page around the panel is still
+     * the white it first showed on. So is a second document in the same view, plain text.
+     */
+    @Test
+    fun testALaterOpenNeverChangesTheColorAPagesUnpaintedAreaIsDrawnIn() {
+        val app = recipes()
+        val panel = "#1f2937"
+        val html = "<!doctype html><title>Bare</title><body style='margin: 0'><p style='margin: 0'>Above</p>" +
+            "<div style='position: fixed; left: 0; right: 0; top: 20vh; height: 60vh; background: $panel'></div>" +
+            "<p style='position: fixed; bottom: 0; margin: 0'>Below</p>"
+        val answer: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+            if (request.url.path == "/") WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream()) else null
+        }
+        val box = pageBox()
+        val first = open(app, answers = answer)
+        box.show(first)
+        waitFor("the first open shows") { onMain { first.hasDrawn.value } }
+        assertFalse("a light phone", evaluate(first.view, "matchMedia('(prefers-color-scheme: dark)').matches").toBoolean())
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        val stored = StatusBarTint(PreferencesStore(context)).background(app, dark = false)
+        assertEquals("the panel's color remembered", panel, stored)
+        // Clear of the text, under the panel, and the panel itself, which shows the page is on screen.
+        assertEquals("the first open on white", "#ffffff", drawnAt(first.view, 0.95f, 0.9f))
+        assertEquals("the panel", panel, drawnAt(first.view, 0.5f, 0.5f))
+        onMain { box.removeAllViews(); pool.discard(app.id) }
+        val later = open(app) { request ->
+            when (request.url.path) {
+                "/" -> answer(request)
+                "/export" -> WebResourceResponse("text/plain", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "Exported".byteInputStream())
+                else -> null
+            }
+        }
+        box.show(later)
+        waitFor("the later open shows") { onMain { later.hasDrawn.value } }
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals("the later open's unpainted area", "#ffffff", drawnAt(later.view, 0.95f, 0.9f))
+        evaluate(later.view, "location.href = '/export'")
+        waitFor("the second document loads") { evaluate(later.view, "document.contentType + ' ' + document.readyState") == "text/plain complete" }
+        Thread.sleep(500)
+        assertEquals("the second document's unpainted area", "#ffffff", drawnAt(later.view, 0.95f, 0.9f))
+    }
+
+    /**
+     * A load's reading that lands once the next document has started, as a page that sends
+     * itself on at load can have it, never shows the next one: on a later open, that one shows
+     * only once its own reading finds the remembered color, though the first page painted it.
+     * The first page's own bookkeeping still counts: as a notification's tapped page, it is no
+     * longer pinned to its node. It moves on by location.href, since after location.replace the
+     * next page's history item keeps the first one's original URL, and its own finish ends the tap.
+     */
+    @Test
+    fun testALoadsReadingThatLandsAfterTheNextDocumentStartsNeverShowsIt() {
+        val app = recipes()
+        val dark = "#14213d"
+        onMain { StatusBarTint(PreferencesStore(context)).rememberBackground(dark, app, dark = false) }
+        var first: (() -> Unit)? = null
+        val readings = CopyOnWriteArrayList<String>()
+        val nodes = CopyOnWriteArrayList<String?>()
+        fun html(body: String) = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), body.byteInputStream())
+        // The first page's reading is held until the next page's comes, and lands after it.
+        val page = open(app, then = {
+            open(app.startURL.toString(), "n1")
+            testHoldsAtLoad = { release ->
+                readings += view.url?.toUri()?.path.orEmpty()
+                val held = first
+                if (held == null) first = release else { release(); held() }
+                if (held != null) testHoldsAtLoad = null
+            }
+        }) { request ->
+            if (request.url.path == "/") nodes += request.requestHeaders.entries.firstOrNull { it.key.equals(AppPage.NODE_HEADER, ignoreCase = true) }?.value
+            when (request.url.path) {
+                "/" -> html("<!doctype html><title>First</title><body style='background: $dark'><button>First</button>" +
+                    "<script>addEventListener('load', () => setTimeout(() => location.href = '/next', 300))</script>")
+                "/next" -> html("<!doctype html><title>Next</title><body><p>Next</p>" +
+                    "<script>addEventListener('load', () => setTimeout(() => document.body.style.background = '$dark', 300))</script>")
+                else -> null
+            }
+        }
+        val shownOn = ArrayBlockingQueue<String>(1)
+        val watch = onMain {
+            OvenlightApp.model.scope.launch {
+                page.hasDrawn.first { it }
+                page.view.evaluateJavascript("document.title + ' ' + getComputedStyle(document.body).backgroundColor") { shownOn.offer(it) }
+            }
+        }
+        pageBox().show(page)
+        try {
+            val shown = shownOn.poll(10, TimeUnit.SECONDS)
+            assertEquals("the readings, the first held until the next one's came", listOf("/", "/next"), readings.toList())
+            assertEquals("what showed", "\"Next rgb(20, 33, 61)\"", shown)
+            onMain { page.loadStart() }
+            waitFor("the first page again") { nodes.size == 2 }
+            assertEquals("the node each load of the tapped page named", listOf("n1", null), nodes.toList())
+        } finally {
+            onMain { watch.cancel() }
+        }
+    }
+
+    /**
+     * Nothing is remembered for an app once it has gone, as it is removed or left, though its
+     * page was still watching its look: no reading writes its colors back after they're forgotten.
+     */
+    @Test
+    fun testAnAppRemovedAsItsColorsAreReadLeavesNoColors() {
+        val (app, _) = darkThenWhite()
+        assertEquals("as it shows", listOf("#111827"), remembered(app))
+        // As the registry removes it: its page goes, then what was remembered.
+        onMain {
+            pool.discard(app.id)
+            StatusBarTint(PreferencesStore(context)).forget(app)
+        }
+        Thread.sleep(LOOK_SETTLES_MILLIS + 500)
+        assertEquals(emptyList<String>(), remembered(app))
+        assertEquals("nor its header", emptyList<String>(), StatusBarTint(PreferencesStore(context)).let { tint -> listOf(false, true).mapNotNull { tint.color(app, it) } })
+    }
+
+    /**
+     * A page that loads out of its window, as a share's does before its app opens, shows only
+     * once it has drawn in it: until then a reopen would find nothing drawn under no cover.
+     */
+    @Test
+    fun testAPageLoadedOutOfItsWindowShowsOnceItHasDrawnInOne() {
+        val app = recipes()
+        val page = open(app) { live() }
+        waitFor("the page loaded") { onMain { page.hasLoadedOnce.value } }
+        Thread.sleep(REVEAL_BACKSTOP_MILLIS + 500)
+        assertFalse("shown out of its window", onMain { page.hasDrawn.value })
+        composeRule.setContent { AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the page shows in its window") { onMain { page.hasDrawn.value } }
+    }
+
+    /**
+     * A warm reopen, the page taken out of its window and put back, shows it straight away: it
+     * never goes back under the cover.
+     */
+    @Test
+    fun testAWarmReopenNeverCoversThePage() {
+        val app = recipes()
+        val page = open(app) { live() }
+        var inWindow by mutableStateOf(true)
+        composeRule.setContent { if (inWindow) AndroidView({ page.view }, Modifier.fillMaxSize()) }
+        waitFor("the page shows") { onMain { page.hasDrawn.value } }
+        val covered = AtomicBoolean(false)
+        val watch = onMain { OvenlightApp.model.scope.launch { page.hasDrawn.collect { if (!it) covered.set(true) } } }
+        composeRule.runOnIdle { inWindow = false }
+        composeRule.waitForIdle()
+        assertFalse("out of its window", onMain { page.view.isAttachedToWindow })
+        Thread.sleep(300)
+        composeRule.runOnIdle { inWindow = true }
+        composeRule.waitForIdle()
+        Thread.sleep(REVEAL_BACKSTOP_MILLIS + 500)
+        onMain { watch.cancel() }
+        assertFalse("the reopened page went back under the cover", covered.get())
     }
 }
