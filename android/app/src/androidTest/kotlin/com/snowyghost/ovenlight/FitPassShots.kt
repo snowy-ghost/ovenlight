@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -444,7 +445,7 @@ class FitPassShots {
         shot("share-setup")
     }
 
-    private val plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))
+    private val plans = listOf(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
 
     @Test
     fun testPilotLight() {
@@ -456,6 +457,33 @@ class FitPassShots {
         shot("pilot-light-paid")
         subscribed = true
         shot("pilot-light-subscriber")
+    }
+
+    /** Request a refund: the row with no scroll, its confirm dialog, the support dialog, and the refunded dialog over the plans. */
+    @Test
+    fun testPilotLightRefund() {
+        val mac = PilotLightComputer.Status(PilotLightStatus(active = true, computer = "Dimitri’s MacBook", sleepAlert = SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = Instant.now().minusSeconds(240), apps = listOf(PilotLightStatus.AppCounts("recipes")), answered = Instant.now()))
+        var said = PilotLightCopy.REFUND_SUPPORT
+        val subscriber = PilotLightScreenState(
+            active = true, boughtHere = true, willAutoRenew = true, hasOrder = true, computers = mapOf("riley-mac.tail1.ts.net" to mac),
+            manage = {}, appsOn = { listOf("Recipe Box") }, refund = { it(said) },
+        )
+        var state by mutableStateOf(subscriber)
+        show { PilotLightScreen(state, onBack = {}) }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
+        shot("pilot-light-refund-row")
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        shot("pilot-light-refund-confirm")
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+        shot("pilot-light-refund-support")
+        composeRule.onNodeWithText("OK").performClick()
+        said = PilotLightCopy.REFUND_DONE
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+        // The Mac still holds the purchase the refund ended, which raises no warning.
+        val holding = PilotLightComputer.Status(mac.status.copy(active = false, refused = true, proof = "play:t1"))
+        state = PilotLightScreenState(plans = plans, computers = mapOf("riley-mac.tail1.ts.net" to holding), appsOn = subscriber.appsOn, ended = setOf("play:t1"))
+        shot("pilot-light-refund-done")
     }
 
     /** The paid screen's lines in place of, or beside, the plans. */
@@ -472,7 +500,7 @@ class FitPassShots {
         shot("pilot-light-too-old")
     }
 
-    /** A subscriber's screen with a computer's Sleep alert row, then what its apps missed this week. */
+    /** A subscriber's screen with a computer's offline alert row, then the Missed this week sheet its row opens. */
     @Test
     fun testPilotLightSubscriberAlerts() {
         val counts = PilotLightStatus.AppCounts("recipes", missing = 2, waits = listOf(PilotLightStatus.AppCounts.Wait("Sam", 300)))
@@ -487,7 +515,8 @@ class FitPassShots {
             )
         }
         shot("pilot-light-subscriber-alerts")
-        composeRule.onNodeWithText(PilotLightCopy.MISSED).performScrollTo()
+        composeRule.onNodeWithText(PilotLightCopy.MISSED).performScrollTo().performClick()
+        Thread.sleep(1_000)
         shot("pilot-light-subscriber-missed")
     }
 }

@@ -555,7 +555,7 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 servers deliver none of this computer's notifications. A lapse of more than about a day
 also reaches the phones: any phone that opens Ovenlight with this computer reachable
 after that, a guest's included, gets this computer's notifications (and on yours, the
-sleep alert) again only once Ovenlight opens on it with this computer reachable after
+offline alert) again only once Ovenlight opens on it with this computer reachable after
 Pilot Light is back.
 
 A phone of yours that you delete from the tailnet, such as a lost one, stops getting this
@@ -567,7 +567,7 @@ computer's apps is connected to your tailnet. With an API access token stored
 ovenlight pilot-light
 ```
 
-says whether Pilot Light covers this computer. While it does and the sleep alert is on,
+says whether Pilot Light covers this computer. While it does and the offline alert is on,
 the connector checks in with Pilot Light's relay every five minutes, and when two
 check-ins go missing (the computer asleep or offline, or every app signed out: its
 sign-in expired, or it lost its login or its device approval), your phone gets an alert.
@@ -609,7 +609,7 @@ a laptop does. The connector checks this hourly:
   to power off or reboot counts whatever those say.
 
 Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
-Sleep alert), or here:
+Offline Alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
@@ -805,7 +805,7 @@ connector replaces the uninstall script in `~/ovenlight-connector` (where the in
 command and Install by hand put it) with its release's own, within a minute of the
 update's 10-minute trial passing (with updates off, the old script may still be there),
 so after that it deletes the copies. An uninstall script older than the running connector
-also brings the sleep alert, so turn the sleep alert off first
+also brings the offline alert, so turn the offline alert off first
 ([Notifications](#notifications)), or use the current release's script. If you ran the
 script from another folder, or from a clone, and it is older than the current release,
 use the current release's, or delete the `copies` folder yourself: in
@@ -1138,7 +1138,7 @@ Each release from 1.0.1 on also stays in its own folder, such as
 in `allowed_signers` as it was at that release's tag. The release you updated from is in
 `ovenlight status`'s Last update line. To install an older release and stay on it, first
 run `ovenlight update off`, or the connector may move to the newest again. To go back to
-a release before Pilot Light, also turn the sleep alert off first
+a release before Pilot Light, also turn the offline alert off first
 ([Notifications](#notifications)), or it stays armed. Check the download on a Mac or
 Linux with its version in place of `1.0.9`, and the Linux changes above:
 
@@ -1256,8 +1256,8 @@ that's only stopped starts again within a minute.
 - Stop: `Disable-ScheduledTask ovenlight; Stop-ScheduledTask ovenlight`
 - Restart: `Stop-ScheduledTask ovenlight; Start-ScheduledTask ovenlight`
 
-Leaving the connector stopped while the [sleep alert](#notifications) is on brings the
-alert, as a computer that sleeps does. To stop it without one, first turn the sleep alert
-off ([Notifications](#notifications)). Once it's running again,
+Leaving the connector stopped while the [offline alert](#notifications) is on brings the
+alert, as a computer that sleeps does. To stop it without one, first turn the offline
+alert off ([Notifications](#notifications)). Once it's running again,
 `ovenlight pilot-light alerts default` puts the alert back on its default (or `alerts on`
 turns it on).

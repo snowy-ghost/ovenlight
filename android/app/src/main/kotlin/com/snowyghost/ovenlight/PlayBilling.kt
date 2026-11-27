@@ -123,7 +123,7 @@ class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Uni
                 purchase.purchaseState == Purchase.PurchaseState.PENDING -> PlayPurchase.State.Pending
                 else -> PlayPurchase.State.Other
             },
-            purchase.isAcknowledged, purchase.isAutoRenewing,
+            purchase.isAcknowledged, purchase.isAutoRenewing, purchase.orderId,
         )
     }
 }

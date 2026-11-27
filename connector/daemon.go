@@ -596,7 +596,7 @@ func (d *daemon) noteTwoOwners() {
 	d.mu.Unlock()
 	if begins {
 		log.Printf("this computer's apps are signed in to two Tailscale accounts (%s), so no one owns it: the admin API turns both away, "+
-			"and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says how to fix it", two)
+			"and notifications and offline alerts reach neither account's phones. `ovenlight doctor` says how to fix it", two)
 	}
 }
 

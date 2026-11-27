@@ -448,12 +448,12 @@ of it ([security.md](security.md#pilot-light)).
   node can't see a guest's device ([security.md](security.md#revocation)). `phoneLimit`,
   present when any, is the phones it's for that Pilot Light's relay didn't deliver it to:
   it sends a computer's notifications to at most 15 phones in 30 days, with 5 more places
-  kept for its sleep alerts, and a phone's place frees up 30 days after its last one, so
-  the owner makes room by removing guests who no longer use the app. 400 `bad_request`,
-  401 for another token, 402 `not_subscribed` while Pilot Light's servers aren't
-  delivering for this computer (the owner subscribes in Ovenlight on their phone), 404
-  `not_found` for an app no longer published, 429 `rate_limited` with `Retry-After`, 500
-  `internal` when the connector couldn't send it, and 503 `unavailable` when it can't
+  kept for its offline alerts, and a phone's place frees up 30 days after its last one,
+  so the owner makes room by removing guests who no longer use the app. 400
+  `bad_request`, 401 for another token, 402 `not_subscribed` while Pilot Light's servers
+  aren't delivering for this computer (the owner subscribes in Ovenlight on their phone),
+  404 `not_found` for an app no longer published, 429 `rate_limited` with `Retry-After`,
+  500 `internal` when the connector couldn't send it, and 503 `unavailable` when it can't
   send now. That's while Pilot Light's relay can't be reached or turns the request down
   for another reason, while the owner's purchase is already in use on its 10 computers,
   or while the computer's apps are still starting. A 503 with `Retry-After` means the
@@ -471,8 +471,8 @@ of it ([security.md](security.md#pilot-light)).
   answers, or that fails with a 5xx, does. The connector counts each app's limits in
   memory, so they start again when it restarts. Pilot Light's relay also caps all of the
   owner's apps and computers together at 100 messages a minute and 2,000 a day, counting
-  each phone a message reaches ([security.md](security.md#pilot-light)). Sleep alerts and
-  the test notification count against no app.
+  each phone a message reaches ([security.md](security.md#pilot-light)). Offline alerts
+  and the test notification count against no app.
 - **On the iPhone,** a notification shows the app's name under its title, and a tap opens
   the app at `path`, behind Ovenlight's lock. Ovenlight registers each iPhone with the
   connector of each app it has, and a person turns one app's notifications off in its

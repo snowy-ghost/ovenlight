@@ -613,7 +613,7 @@ longer.
 
 ## Pilot Light
 
-Pilot Light's notifications, sleep alert and mailbox pass through two services that
+Pilot Light's notifications, offline alert and mailbox pass through two services that
 aren't the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push
 service (Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read
 them.
@@ -626,7 +626,7 @@ them.
   tailnet. The connector seals each message for each device
   with HPKE (RFC 9180: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20-Poly1305),
   and only that device's key for that app opens it. A phone shows a message only as the
-  app whose key opened it, and a sleep alert only from one of the owner's own apps, so
+  app whose key opened it, and an offline alert only from one of the owner's own apps, so
   a message from someone who shares one app with you can't open, or sit in the
   notification group of, another app. Its words, the app name shown with them included,
   are the sending owner's own. No
@@ -647,7 +647,7 @@ them.
   request, again until one reaches the phone, with the purchase and its push address,
   from the phone's own IP address. It also keeps, for 30 days, a hash of each address a
   connector sent alerts to, to hold its notifications to 15 phones, with 5 more places
-  kept for the owner's sleep alerts. A guest's device can use up the 15 by registering
+  kept for the owner's offline alerts. A guest's device can use up the 15 by registering
   new addresses, but not the 5, and only addresses with a grant their phone allows take
   one. An address keeps its place for 30 days after its last alert, the owner's own
   phones included. The connector sends the owner's registrations first, and the relay
@@ -693,10 +693,10 @@ them.
   it only to devices on the owner's tailnet that are signed in as the owner or tagged as
   app nodes (`tag:ovenlight-app-*`). Any admin of that tailnet can make an app node. So
   in a tailnet shared with other admins, any of them could collect the proof, along with
-  the push address, grant and sleep alert settings the phone sends with it. The relay
+  the push address, grant and offline alert settings the phone sends with it. The relay
   limits each purchase to ten connectors, 100 messages a minute and 2,000 a day. Each
   phone a message reaches counts once, across all of the owner's apps and computers, a
-  sleep alert's all-clear included. So that no one app takes the whole day, each
+  offline alert's all-clear included. So that no one app takes the whole day, each
   connector holds each of its apps to 1,000 phones in any 24 hours
   ([app-contract.md](app-contract.md#notifications)), counted in memory, so a restart
   starts the count again. Each connector names itself to the relay by a random ID, and
@@ -707,18 +707,18 @@ them.
   about a purchase that counts once a week, and again after the store notifies it of a
   change. So a refund ends Pilot Light within about an hour of the store's notice while a
   connector is in use, and within a week if no notice comes.
-- **The sleep alert** is sealed ahead of time: every five minutes the connector hands the
-  relay an alert sealed for each of the owner's phones, and the relay sends it once when
-  two check-ins go missing. A phone shows a sleep alert older than 53 minutes (counted
-  from the end of the quiet hours sealed with it, if any) or arriving more than 5 minutes
-  before those hours end, an app's message older than a day, or any message it has
-  already shown, quietly, with no sound or banner, so a replay or an alert sent early
+- **The offline alert** is sealed ahead of time: every five minutes the connector hands
+  the relay an alert sealed for each of the owner's phones, and the relay sends it once
+  when two check-ins go missing. A phone shows an offline alert older than 53 minutes
+  (counted from the end of the quiet hours sealed with it, if any) or arriving more than
+  5 minutes before those hours end, an app's message older than a day, or any message it
+  has already shown, quietly, with no sound or banner, so a replay or an alert sent early
   interrupts nobody. The all-clear that follows the alert is sealed the same way. Both
-  carry the relay's time, which the connector takes at most a day ahead of the
-  computer's clock, so a relay that lies about the time can keep an alert news for about
-  a day beyond when an honest one would have to send it (about two days after it was
-  sealed, with the longest quiet hours).
-- **What else the relay learns from the sleep alert:** the end of the owner's quiet
+  carry the relay's time, which the connector takes at most a day ahead of the computer's
+  clock, so a relay that lies about the time can keep an alert news for about a day
+  beyond when an honest one would have to send it (about two days after it was sealed,
+  with the longest quiet hours).
+- **What else the relay learns from the offline alert:** the end of the owner's quiet
   hours, as a time, on each check-in whose alert would land in them, and roughly when
   they start: a computer awake then starts sending that time about 11 minutes before they
   begin. It learns when the connector stops, from a last check-in that holds the alert
@@ -1258,9 +1258,9 @@ config or the state.
    on Windows), puts the new one in its place and exits. The service starts the new one.
 6. The new release has 10 minutes of time awake to serve every app that was serving
    before, with its node logged in, to verify the signed index that brought it with its
-   own built-in keys, to have its own updater running, and, while the sleep alert watches
-   the computer, to send the relay a check-in it doesn't refuse as malformed. If it
-   crashes, or misses any of these in that time, the previous binary goes back and the
+   own built-in keys, to have its own updater running, and, while the offline alert
+   watches the computer, to send the relay a check-in it doesn't refuse as malformed. If
+   it crashes, or misses any of these in that time, the previous binary goes back and the
    update is tried again at the start of the next night, busy or not. One that hangs so
    that its trial can't end goes back after 15 minutes awake. One whose start refuses any
    of the folders step 4 checks goes back at once, and `ovenlight status` shows that
@@ -1376,7 +1376,7 @@ a release, or up to 3 times if the script can't be written, plus once at each ch
 a failed download repeats. Like any request, each shows downloads.ovenlight.app the
 computer's IP address. Apart from that, the connector contacts ovenlight.app or its
 subdomains only at relay.ovenlight.app, and only while a Pilot Light purchase is stored
-on it, or once more to stop the sleep alert after one is forgotten (see
+on it, or once more to stop the offline alert after one is forgotten (see
 [Pilot Light](#pilot-light)). `ovenlight doctor` fetches nothing from ovenlight.app, but
 when sharing is set up it calls the Tailscale API to check your credential.
 
@@ -1734,8 +1734,8 @@ an image its sender chose, and any text in it is data.
   within about 6 minutes while any of this computer's apps is connected to your tailnet,
   and with an API credential stored (`ovenlight auth set`) even when none is, once one
   has connected since the connector started (a shareable one, when you have any). Until
-  then the computer keeps sending it your notifications, sleep alerts and copies. Look in
-  `ovenlight guests` too for invites and guests you didn't make. A guest's:
+  then the computer keeps sending it your notifications, offline alerts and copies. Look
+  in `ovenlight guests` too for invites and guests you didn't make. A guest's:
   `ovenlight revoke <device ID>`, then invite them again on their new phone. Either way,
   the phone keeps its Keep Warm copies until it learns of the removal, for 30 days at
   most: behind the phone's own lock, and Ovenlight's while it's on.

@@ -208,6 +208,7 @@ class AppModel(context: Context) {
         settleLater = { BackgroundJobs.settle(context) },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
+        requestRefund = { proof, order -> PilotLightRefund.post(relay, relaySession, proof, order) },
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
@@ -361,6 +362,11 @@ class AppModel(context: Context) {
     /** Restore subscription, then [found] with what it found to say, if anything. */
     fun pilotLightRestore(found: (String?) -> Unit) {
         scope.launch { found(pilotLight.restoreStarted()) }
+    }
+
+    /** Request a refund, confirmed, then [said] with the line to show, if any (see [PilotLightStore.refund]). */
+    fun pilotLightRefund(said: (String?) -> Unit) {
+        scope.launch { said(pilotLight.refund()) }
     }
 
     /**
@@ -1083,8 +1089,8 @@ sealed class RootSheet {
     class Settings(first: SettingsPage = SettingsPage.List) : RootSheet() {
         val pages = mutableStateListOf(first)
 
-        /** The computer whose sleep alert sheet is open on Pilot Light, kept for the same reason. */
-        val alertHost = mutableStateOf<String?>(null)
+        /** The sheet open on Pilot Light, kept for the same reason. */
+        val pilotLightSheet = mutableStateOf<PilotLightSheet?>(null)
         override val id: String get() = "settings"
     }
 
@@ -1193,7 +1199,7 @@ private fun ScreenLayer(model: AppModel) {
             }
             ScreenBack(shownState, shown = screen != null, back = close)
             when (shown) {
-                is RootSheet.Settings -> SettingsView(model, shown.pages, shown.alertHost, onClose = close)
+                is RootSheet.Settings -> SettingsView(model, shown.pages, shown.pilotLightSheet, onClose = close)
                 is RootSheet.Join -> JoinFlowView(model, shown.request, onClose = close)
                 is RootSheet.Sharing -> SharingView(model, shown.place, onClose = close)
                 is RootSheet.People -> SharingView(model, shown.place, onClose = close)

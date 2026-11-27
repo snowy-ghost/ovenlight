@@ -67,6 +67,7 @@ class DeepJSONTests {
                 runBlocking { (PushRegistration.post("{}", appHost, send = { FetchResponse(200, json.toByteArray()) }) as? PushRegistration.Outcome.Registered)?.push == true }
             }),
             "relay reply" to ("""{"result":{"status":"sent"}}""" to { json -> runBlocking { PilotLightTest.post("https://relay.example/", { FetchResponse(200, json.toByteArray()) }, "{}") } }),
+            "refund reply" to ("""{"result":"refunded"}""" to { json -> runBlocking { PilotLightRefund.post("https://relay.example/", { FetchResponse(200, json.toByteArray()) }, "play:t", "GPA.1") } != null }),
             "whoami" to (File(wire, "whoami-guest.json").readText() to { json -> GuestProbe.userID(json.toByteArray()) != null }),
             "whoami app name" to (File(wire, "whoami-guest.json").readText() to { json -> GuestProbe.appName(json.toByteArray()) != null }),
             "ovenlight.json" to ("""{"name":"Recipes","version":1}""" to { json -> OvenlightManifest.parse(json.toByteArray()) != null }),
