@@ -1422,8 +1422,30 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
   if [[ $SCENARIO == refundrow ]]; then
     # PilotLightCopy.REFUND_DONE, the spec's refunded line, which shows in a dialog with no title and an OK.
     done_line="Pilot Light is off. Google Play is sending your refund."
-    # A computer's refusal warning, PilotLightCopy.refused: "… has a Pilot Light subscription that ended or couldn’t be confirmed."
-    warned() { screen_text | LC_ALL=C grep -F "subscription that ended or couldn" | grep .; }
+    # Pilot Light's whole page: what shows, then each drag of its scroll (which ends above the
+    # pinned offer) until nothing new shows, and back to the top. Below the pitch, a warning is out
+    # of sight, and uiautomator leaves out what is.
+    page_text() {
+      local box seen last shown x from to i
+      box=($(a exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | grep -m1 'scrollable="true"' |
+        sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' || true))
+      seen=$(screen_text); last=$seen
+      if [[ ${#box[@]} == 4 ]]; then
+        x=$(((box[0] + box[2]) / 2)) from=$((box[1] + (box[3] - box[1]) * 4 / 5)) to=$((box[1] + (box[3] - box[1]) / 5))
+        for i in 1 2 3 4 5 6; do
+          a shell input swipe $x $from $x $to 400; sleep 1
+          shown=$(screen_text)
+          [[ $shown == "$last" ]] && break
+          seen+=$'\n'$shown; last=$shown
+        done
+        for i in 1 2 3 4 5 6 7; do a shell input swipe $x $to $x $from 150; done; sleep 1
+      fi
+      awk '!seen[$0]++' <<<"$seen"
+    }
+    # A computer's refusal warning, PilotLightCopy.stopped with only (one computer): "Pilot Light is
+    # off for your computer.", on the plans' page with STILL_SUBSCRIBED after it in the same text.
+    refusal="Pilot Light is off for "
+    warned() { page_text | grep -F "$refusal" | grep .; }
     # Whether the screen raises the warning within $1 seconds, noted with what it said.
     warns_within() { within $1 warned || return 1; note "the warning: $(warned)"; }
     revoked() { grep -F '"revoke":' $D/play.jsonl; }
@@ -1456,13 +1478,13 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     say "refundrow: OK, and while Play Billing still holds the purchase, the plans with no row and no warning"
     tap_text OK
     within 10 offered || { shot refundrow-no-plans; fail "after OK, no plans: $(screen_text | tr '\n' '|')"; }
-    screen_text > $OUT/refundrow-before-drop.txt
     shot refundrow-before-drop
-    note "the screen: $(tr '\n' '|' < $OUT/refundrow-before-drop.txt)"
+    page_text > $OUT/refundrow-before-drop.txt
+    note "the page: $(tr '\n' '|' < $OUT/refundrow-before-drop.txt)"
     ! grep -xF "$done_line" $OUT/refundrow-before-drop.txt >/dev/null || fail "OK left the dialog up"
     ! grep -xF "Pilot Light is on" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it still says Pilot Light is on"
     ! grep -xF "Request a refund" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it still offers Request a refund"
-    ! LC_ALL=C grep -F "subscription that ended or couldn" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it warns: $(LC_ALL=C grep -F 'ended or couldn' $OUT/refundrow-before-drop.txt)"
+    ! grep -F "$refusal" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it warns: $(grep -F "$refusal" $OUT/refundrow-before-drop.txt)"
     # The stand-in logs each ask of Play Billing: no restore ran after refunded. Nothing on the
     # phone or the connector logs a hand-on of the proof, so that one goes unchecked here.
     ! logged "$since_tap" "debugBilling: holds one" OvenlightLab || fail "Play Billing was asked again after refunded, as a restore does"
@@ -1515,12 +1537,12 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     pilot_light_screen refundrow-next-settings
     within 60 settled || true
     within 20 warned || true
-    screen_text > $OUT/refundrow-next-launch.txt
     shot refundrow-next-launch
-    note "the next launch's screen: $(tr '\n' '|' < $OUT/refundrow-next-launch.txt)"
+    page_text > $OUT/refundrow-next-launch.txt
+    note "the next launch's page: $(tr '\n' '|' < $OUT/refundrow-next-launch.txt)"
     grep -xF "Pilot Light is on" $OUT/refundrow-next-launch.txt >/dev/null && note "it says Pilot Light is on" || note "it doesn't say Pilot Light is on"
     grep -xF "Request a refund" $OUT/refundrow-next-launch.txt >/dev/null && note "it offers Request a refund" || note "it doesn't offer Request a refund"
-    LC_ALL=C grep -F "subscription that ended or couldn" $OUT/refundrow-next-launch.txt >/dev/null && note "it warns: $(LC_ALL=C grep -F 'ended or couldn' $OUT/refundrow-next-launch.txt)" || note "it raises no warning"
+    grep -F "$refusal" $OUT/refundrow-next-launch.txt >/dev/null && note "it warns: $(grep -F "$refusal" $OUT/refundrow-next-launch.txt)" || note "it raises no warning"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
   fi
