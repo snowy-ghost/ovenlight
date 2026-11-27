@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.safeDrawing
@@ -66,7 +67,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -99,8 +99,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -124,7 +130,9 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.core.graphics.createBitmap
 import androidx.core.view.drawToBitmap
 import java.net.URI
@@ -1047,22 +1055,24 @@ fun AppChrome(
             enter = fadeIn(),
             exit = fadeOut(),
         ) {
-            HandleTip(tipShows, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label, pull, actions.home) { controller.reveal() } }
+            HandleTip(tipShows, tagged = label != null, close = controller::closeTip, putAway = controller::putTipAway) { ChromeHandle(header, label, pull, actions.home) { controller.reveal() } }
         }
     }
 }
 
 /**
- * The one-time tip, pointing up at the tucked handle while it [shows]. Tapping the handle or Got
- * it ([close]) closes it for good; Back, or a touch on the page, puts it away for this open
- * ([putAway]), still due. It sits in the chrome's own window rather than a popup, so a keyboard
- * reaches Got it after the handle, and the tip takes no focus as it appears.
+ * The one-time tip, pointing up at the tucked handle while it [shows], its caret [handleTipTop]
+ * under the handle's mark or tag ([tagged]). Tapping the handle or Got it ([close]) closes it for
+ * good; Back, or a touch on the page, puts it away for this open ([putAway]), still due. It sits
+ * in the chrome's own window rather than a popup, so a keyboard reaches Got it after the handle,
+ * and the tip takes no focus as it appears. Its top reaches into the handle's 48 dp target, and
+ * the handle lies over it, so a tap there is still the handle's.
  */
 @Composable
-private fun HandleTip(shows: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        handle()
-        AnimatedVisibility(shows, Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
+private fun HandleTip(shows: Boolean, tagged: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
+    Box(contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.zIndex(1f)) { handle() }
+        AnimatedVisibility(shows, Modifier.padding(top = handleTipTop(chromeBand, tagged), start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
             // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's
             // other surfaces, and Back puts it away before anything else, as the latest to ask.
             CoversPage()
@@ -1073,44 +1083,65 @@ private fun HandleTip(shows: Boolean, close: () -> Unit, putAway: () -> Unit, ha
 }
 
 /**
- * Material's rich tooltip, in its shape, colors, type roles and spacing (Tooltip.kt in material3
- * 1.4.0), with its caret pointing up. RichTooltip itself draws only inside a TooltipBox's popup.
+ * Material's rich tooltip, in its shape, type roles and spacing (Tooltip.kt in material3 1.4.0),
+ * with its caret pointing up, in [cardColor]: Material's fill all but vanishes on a light page.
+ * RichTooltip itself draws only inside a TooltipBox's popup.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RichTip(close: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val colors = TooltipDefaults.richTooltipColors(titleContentColor = scheme.onSurface, contentColor = scheme.onSurfaceVariant)
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(TooltipDefaults.caretSize).background(colors.containerColor, CaretUp))
-        Surface(
-            shape = TooltipDefaults.richTooltipContainerShape,
-            color = colors.containerColor,
-            shadowElevation = 3.dp,
-            modifier = Modifier.widthIn(min = 40.dp, max = TooltipDefaults.richTooltipMaxWidth).heightIn(min = 24.dp),
-        ) {
-            Column(Modifier.padding(horizontal = 16.dp)) {
-                Text(
-                    stringResource(R.string.chrome_tip_title), Modifier.paddingFromBaseline(top = 28.dp),
-                    color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    stringResource(R.string.chrome_tip_body), Modifier.paddingFromBaseline(top = 24.dp).padding(bottom = 16.dp),
-                    color = colors.contentColor, style = MaterialTheme.typography.bodyMedium,
-                )
-                Box(Modifier.heightIn(min = 36.dp).padding(bottom = 8.dp)) {
-                    TextButton(onClick = close) { Text(stringResource(R.string.chrome_tip_action)) }
-                }
-            }
+    // A card raised off any page, light or dark, its caret and shadow one outline with it.
+    Surface(
+        shape = TipShape(TooltipDefaults.richTooltipContainerShape),
+        color = cardColor,
+        shadowElevation = 3.dp,
+        modifier = Modifier.widthIn(min = 40.dp, max = TooltipDefaults.richTooltipMaxWidth).heightIn(min = 24.dp),
+    ) {
+        Column(Modifier.padding(top = TooltipDefaults.caretSize.height).padding(horizontal = 16.dp)) {
+            Text(
+                stringResource(R.string.chrome_tip_title), Modifier.paddingFromBaseline(top = 28.dp),
+                color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                stringResource(R.string.chrome_tip_body), Modifier.paddingFromBaseline(top = 24.dp),
+                color = colors.contentColor, style = MaterialTheme.typography.bodyMedium,
+            )
+            // At the end, as a dialog's action, its label in line with the text's edge: the offset
+            // takes up the button's own 12 dp inset, and its 48 dp target sets the card's foot.
+            TextButton(onClick = close, Modifier.align(Alignment.End).offset(x = 12.dp)) { Text(stringResource(R.string.chrome_tip_action)) }
         }
     }
 }
 
-private val CaretUp = GenericShape { size, _ ->
-    moveTo(size.width / 2, 0f)
-    lineTo(size.width, size.height)
-    lineTo(0f, size.height)
-    close()
+/** How far the tip's caret points below the bottom of what the handle shows. */
+private val HandleTipGap = 4.dp
+
+/**
+ * Where the tip's caret points, below the top of the [band] ([chromeBand]): [HandleTipGap] under
+ * what the handle shows ([ChromeHandle]), its 4 dp mark or its 18 dp tag, centered in the band's
+ * foot.
+ */
+private fun handleTipTop(band: Dp, tagged: Boolean): Dp = band - ChromeHandleHeight / 2 + (if (tagged) 9.dp else 2.dp) + HandleTipGap
+
+/** The tip's [card] with Material's caret on top, centered, as one outline. */
+@OptIn(ExperimentalMaterial3Api::class)
+private class TipShape(private val card: Shape) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val caret = with(density) { TooltipDefaults.caretSize.toSize() }
+        val body = Path().apply {
+            addOutline(card.createOutline(Size(size.width, size.height - caret.height), layoutDirection, density))
+            translate(Offset(0f, caret.height))
+        }
+        val point = Path().apply {
+            moveTo(size.width / 2, 0f)
+            lineTo((size.width + caret.width) / 2, caret.height + 1)
+            lineTo((size.width - caret.width) / 2, caret.height + 1)
+            close()
+        }
+        return Outline.Generic(Path.combine(PathOperation.Union, body, point))
+    }
 }
 
 @Composable

@@ -276,21 +276,37 @@ class AppChromeTests {
         }
     }
 
-    /** The tip, its caret's point included, starts below the handle's full 48 dp target, so a tap meant for the handle never lands on it. */
+    /**
+     * The tip's caret points 4 dp under the handle's mark, and the handle, lying over the tip's top,
+     * keeps its whole 48 dp target: a tap there on the tip brings the chrome out and closes the tip.
+     */
     @Test
-    fun testTheTipSitsBelowTheHandlesReach() {
+    fun testTheTipPointsRightUnderTheHandle() {
         var container = Color.Unspecified
         loaded = true
-        show(recipes, ChromeController(MemoryStore())) { container = MaterialTheme.colorScheme.surfaceContainer }
+        val controller = ChromeController(MemoryStore())
+        // Over a painted page, as an open app has, so only the tip is in the tip's color.
+        show(recipes, controller) {
+            container = cardColor
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        }
         composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
-        val handle = with(composeRule.density) { node("Show app menu").getUnclippedBoundsInRoot().let { it.top.toPx() to ((it.left + it.right) / 2).toPx() } }
-        val reach = handle.first + with(composeRule.density) { 48.dp.toPx() }
+        val band = node("Show app menu").getUnclippedBoundsInRoot()
+        val density = composeRule.density
+        val mark = with(density) { (band.bottom - 8.dp).toPx() }
+        val middle = with(density) { ((band.left + band.right) / 2).toPx() }
         // The first pixel down the handle's middle in the tip's color: the caret's point.
         val pixels = composeRule.onRoot().captureToImage().asAndroidBitmap()
         val want = container.toArgb()
         fun near(a: Int, b: Int) = (0..2).all { kotlin.math.abs((a shr (it * 8) and 0xFF) - (b shr (it * 8) and 0xFF)) <= 6 }
-        val tip = (handle.first.toInt() until pixels.height).firstOrNull { near(pixels.getPixel(handle.second.toInt(), it), want) }
-        assertTrue("the tip's top at $tip px, the handle's reach ending at $reach px", tip != null && tip >= reach)
+        val caret = (mark.toInt() until pixels.height).firstOrNull { near(pixels.getPixel(middle.toInt(), it), want) }
+        val gap = caret?.let { with(density) { (it - mark).toDp() } }
+        assertTrue("the caret's point $gap under the mark", gap != null && gap >= 3.dp && gap <= 6.dp)
+        val onTipInReach = with(density) { (band.bottom + 24.dp).toPx() }
+        composeRule.onRoot().performTouchInput { click(Offset(middle, onTipInReach)) }
+        composeRule.waitForIdle()
+        assertTrue("the handle took the tap", controller.isShown)
+        assertFalse("the tip closed for good", controller.tipDue)
     }
 
     /**
