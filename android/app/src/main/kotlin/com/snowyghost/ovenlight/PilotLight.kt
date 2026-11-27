@@ -1441,11 +1441,11 @@ object PilotLightCopy {
             if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "",
         HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
         "Do two computers cost twice?" to "No. $PHONES",
-        "What do invites show?" to "With Pilot Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
+        "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
         "Do guests keep a copy?" to "Only for apps where you turn that on, from your computer or with your agent.",
         "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts each copy for the phones it’s meant for, so no one in between can read it, us included. " +
             "Each phone makes its own key and keeps it, and the copy an invite shows opens with a key in the invite’s link. " +
-            "A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot Light on. Notifications and offline alerts are encrypted the same way. " +
+            "A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot\u00A0Light on. Notifications and offline alerts are encrypted the same way. " +
             "The Privacy Policy lists everything else we keep.",
         "Who counts what was missed?" to "Your computer, from the notifications your apps ask it to send and what each phone tells it the next time that phone connects. It keeps the counts for a week, and they never reach our servers.",
     )
@@ -1604,7 +1604,7 @@ object PilotLightCopy {
      */
     fun missedFact(apps: List<Pair<String, PilotLightStatus.AppCounts>>, subscriber: Boolean): String? {
         fun most(count: (PilotLightStatus.AppCounts) -> Int) = apps.filter { count(it.second) > 0 }.maxByOrNull { count(it.second) }?.let { it.first to count(it.second) }
-        fun opened(app: Pair<String, Int>?, how: String) = app?.let { (name, n) -> if (n == 1) "$name opened once $how." else "$name opened $n times $how." }
+        fun opened(app: Pair<String, Int>?, how: String, howOnce: String = how) = app?.let { (name, n) -> if (n == 1) "$name opened once $howOnce." else "$name opened $n times $how." }
         val wait = apps.flatMap { (name, counts) -> counts.waits.map { name to it } }.maxByOrNull { it.second.seconds }
         return wait?.let { (app, wait) -> "${wait.name} waited ${waited(wait.seconds)} to join $app." }
             ?: opened(most { it.missing }, "with no saved copy")
@@ -1612,14 +1612,14 @@ object PilotLightCopy {
             ?: most { it.refused }?.let { (name, n) -> if (n == 1) "$name had 1 notification with no server to deliver it." else "$name had $n notifications with no server to deliver them." }
             ?: if (!subscriber) null else {
                 most { it.phoneLimit }?.let { (name, n) -> if (n == 1) "$name had 1 notification that wasn’t delivered." else "$name had $n notifications that weren’t delivered." }
-                    ?: opened(most { it.copiesOff }, "by people it keeps no copy for")
+                    ?: opened(most { it.copiesOff }, "by people it keeps no copy for", "by someone it keeps no copy for")
                     ?: apps.firstOrNull { it.second.tooLarge }?.let { "${it.first}’s copies are too large to send through Pilot Light." }
             }
     }
 
     /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
     fun counts(counts: PilotLightStatus.AppCounts): List<String> {
-        fun opened(n: Int, how: String) = if (n == 1) "Opened once $how." else "Opened $n times $how."
+        fun opened(n: Int, how: String, howOnce: String = how) = if (n == 1) "Opened once $howOnce." else "Opened $n times $how."
         fun notifications(n: Int, what: String) = if (n == 1) "1 notification wasn’t $what." else "$n notifications weren’t $what."
         return buildList {
             if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
@@ -1627,7 +1627,7 @@ object PilotLightCopy {
             if (counts.refused > 0) add(if (counts.refused == 1) "1 notification had no server to deliver it." else "${counts.refused} notifications had no server to deliver them.")
             if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
             for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")
-            if (counts.copiesOff > 0) add(opened(counts.copiesOff, "by people it keeps no copy for"))
+            if (counts.copiesOff > 0) add(opened(counts.copiesOff, "by people it keeps no copy for", "by someone it keeps no copy for"))
             if (counts.tooLarge) add("Its copies are too large to send through Pilot Light.")
         }
     }

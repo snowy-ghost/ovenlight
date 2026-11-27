@@ -2431,7 +2431,7 @@ class PilotLightTests {
                 "Opened once with an old copy.",
                 "1 notification had no server to deliver it.",
                 "Sam waited 2 hours to join.",
-                "Opened once by people it keeps no copy for.",
+                "Opened once by someone it keeps no copy for.",
                 "Its copies are too large to send through Pilot Light.",
             ),
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
@@ -2470,7 +2470,7 @@ class PilotLightTests {
         assertEquals("Recipes had 2 notifications that weren’t delivered.", fact(true, "Recipes" to counts("recipes", phoneLimit = 2), "Budget" to counts("budget", copiesOff = 2, tooLarge = true)))
         assertEquals("Recipes had 1 notification that wasn’t delivered.", fact(true, "Recipes" to counts("recipes", phoneLimit = 1)))
         assertEquals("Budget opened 2 times by people it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 2, tooLarge = true)))
-        assertEquals("Budget opened once by people it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 1)))
+        assertEquals("Budget opened once by someone it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 1)))
         assertEquals("Budget’s copies are too large to send through Pilot Light.", fact(true, "Budget" to counts("budget", tooLarge = true)))
         assertNull(fact(false))
 
