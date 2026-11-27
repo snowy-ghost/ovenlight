@@ -1253,23 +1253,27 @@ struct PilotLightView: View {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
             VStack(spacing: 24) {
-                if covered {
-                    header(store.offer(purchasing: purchasing), failing: false)
-                } else if store.purchaseAwaitingApproval {
-                    // The wait for approval, in the pitch's place.
-                    Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
-                } else {
-                    PilotLightPitch(inset: 0)
+                // Closer together, so who pays and the free month show above the plans.
+                VStack(spacing: 14) {
+                    if covered {
+                        header(store.offer(purchasing: purchasing), failing: false)
+                    } else if store.purchaseAwaitingApproval {
+                        // The wait for approval, in the pitch's place.
+                        Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondaryText)
+                    } else {
+                        PilotLightPitch(inset: 0)
+                    }
+                    terms
+                    warnings
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(PilotLightCopy.youPay)
+                        if !covered, let freeMonthEnds { Text(PilotLightCopy.freeMonth(ends: freeMonthEnds)) }
+                    }
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                terms
-                warnings
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(PilotLightCopy.youPay)
-                    if !covered, let freeMonthEnds { Text(PilotLightCopy.freeMonth(ends: freeMonthEnds)) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 if !covered, PilotLightComputers.fact(store.computers, covered: false, apps: registry.apps) != nil {
                     card(missedRow(covered: false))
                 }
@@ -1279,7 +1283,7 @@ struct PilotLightView: View {
             // Every line at its full height: the store offers its content less than the words
             // need once they span its margins, and the lines it cuts move with the words.
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 8)
+            .padding(.top, 4)
             .padding(.bottom, 24)
             // At the top, where the store would centre a page shorter than its room.
             .frame(maxHeight: .infinity, alignment: .top)
@@ -1340,19 +1344,30 @@ struct PilotLightView: View {
         }
     }
 
-    /// A row on the plans' paper, drawn as a list's row.
+    /// The phone line's small print, left out while a computer's warning says its line is full,
+    /// which says it already.
+    static func showsPhoneLine(_ computers: [String: PilotLightStore.Computer], now: Date = .now) -> Bool {
+        !computers.values.contains { computer in
+            guard case .status(let status) = computer else { return false }
+            return PilotLightComputers.warning(status, apps: [], now: now) == PilotLightCopy.phoneLineFull(status.computer, apps: [])
+        }
+    }
+
+    /// A row on the plans' paper, drawn as a list's row: plain, since the store gives the
+    /// buttons in its content its own filled style.
     private func card(_ row: some View) -> some View {
         row
+            .buttonStyle(.plain)
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
             .background(Color.groupedRow, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    /// What Pilot Light keeps for the owner, by the terms, and its limits.
+    /// What Pilot Light keeps for the owner, and its limits.
     private var smallPrint: some View {
         VStack(spacing: 8) {
             Text(PilotLightPitch.footnote)
-            Text(PilotLightPitch.phoneLine)
+            if Self.showsPhoneLine(store.computers) { Text(PilotLightPitch.phoneLine) }
         }
         .font(.footnote)
         .foregroundStyle(Color.secondaryText)
@@ -1933,14 +1948,14 @@ enum PilotLightCopy {
             : "Your computer keeps these counts, and they never reach our servers."
     }
 
-    /// The Missed This Week row's kinds of fact, each with the app named, in the order each page
-    /// looks for them. The plans leave out what a subscription doesn't fix; a subscriber's row
-    /// ends with notifications that had no server, from before Pilot Light was on, so it never
-    /// says nothing was missed over a page that lists them.
-    enum MissedFact {
+    /// The Missed This Week row's kinds of fact, each with the app named, in the order the row
+    /// looks for them. The plans leave out what a subscription doesn't fix. A subscriber's row
+    /// takes every kind, notifications with no server too (from before Pilot Light was on), so
+    /// it never says nothing was missed over a page that lists something.
+    enum MissedFact: CaseIterable {
         case wait, missing, old, refused, phoneLimit, copiesOff, tooLarge
         static let plans: [MissedFact] = [.wait, .missing, .old, .refused]
-        static let subscriber: [MissedFact] = [.wait, .missing, .old, .phoneLimit, .copiesOff, .tooLarge, .refused]
+        static let subscriber = allCases
 
         /// How much of it the app has, none at 0: for a wait, the longest.
         func measure(_ counts: PilotLightStatus.AppCounts) -> Int {
@@ -2031,18 +2046,18 @@ struct PilotLightPitch: View {
     static let footnote = "Your apps’ copies, notifications and alerts are encrypted on your computer, so no one in between can read them, us included."
     static let phoneLine = "One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."
 
-    /// The page's side margin (`PilotLightView.group`).
+    /// The pitch's side margin.
     var inset: CGFloat = 24
     /// One width for every row's symbol, so the titles and their lines start together.
     @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 24
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             Text(Self.headline)
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.rows, id: \.title) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: row.symbol)

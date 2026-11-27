@@ -3422,12 +3422,12 @@ final class PilotLightActivationTests: XCTestCase {
         }
     }
 
-    /// The row's one fact is the first kind in its page's order that any app has, and of those
-    /// the largest count or longest wait, the first app in the list on a tie. The plans speak
-    /// only of what Pilot Light fixes, and a subscriber's row never says nothing was missed over
-    /// a page that lists something.
+    /// The row's one fact is the first kind in its order that any app has, and of those the
+    /// largest count or longest wait, the first app in the list on a tie. The plans speak only of
+    /// what Pilot Light fixes, and a subscriber's row never says nothing was missed over a page
+    /// that lists something.
     @MainActor
-    func testTheMissedRowsFactFollowsEachPagesOrder() throws {
+    func testTheMissedRowsFactTakesTheFirstKindAndTheLargestCount() throws {
         let both = [false, true]
         func fact(_ apps: [[String: Any]], covered: Bool) throws -> String? {
             PilotLightComputers.fact(["a": try missedStatus(apps)], covered: covered, apps: [])
@@ -3452,49 +3452,84 @@ final class PilotLightActivationTests: XCTestCase {
         let unfixed: [[String: Any]] = [["slug": "Budget", "copiesOff": 2, "tooLarge": true], ["slug": "Recipes", "phoneLimit": 3]]
         XCTAssertNil(try fact(unfixed, covered: false))
         XCTAssertEqual(try fact(unfixed + [["slug": "Notes", "refused": 2]], covered: false), "Notes had 2 notifications with no server to deliver them.")
-        XCTAssertEqual(try fact(unfixed + [["slug": "Notes", "refused": 2]], covered: true), "Recipes had 3 notifications that weren’t delivered.")
+        XCTAssertEqual(try fact(unfixed + [["slug": "Notes", "refused": 2]], covered: true), "Notes had 2 notifications with no server to deliver them.")
+        XCTAssertEqual(try fact(unfixed, covered: true), "Recipes had 3 notifications that weren’t delivered.")
         XCTAssertEqual(try fact([["slug": "Recipes", "phoneLimit": 1]], covered: true), "Recipes had 1 notification that wasn’t delivered.")
         XCTAssertEqual(try fact([["slug": "Budget", "copiesOff": 2, "tooLarge": true]], covered: true), "Budget opened 2 times by people it keeps no copy for.")
         XCTAssertEqual(try fact([["slug": "Budget", "copiesOff": 1]], covered: true), "Budget opened once by people it keeps no copy for.")
         XCTAssertEqual(try fact([["slug": "Budget", "tooLarge": true]], covered: true), "Budget’s copies are too large to send through Pilot Light.")
+        XCTAssertNil(try fact([], covered: true))
         // Across computers, in the list's order.
         XCTAssertEqual(PilotLightComputers.fact(["b": try missedStatus([["slug": "Chores", "old": 2]]), "a": try missedStatus([["slug": "Budget", "old": 2]]), "c": .tooOld],
                                                 covered: false, apps: []), "Budget opened 2 times with an old copy.")
     }
 
-    /// How It Works shows the agent's line in full, once, and its one button copies exactly it.
+    /// How It Works, the same page with Pilot Light off or on, shows the agent's line in full,
+    /// once, and its one button copies exactly it.
     @MainActor
-    func testHowItWorksShowsTheAgentLineItCopies() throws {
+    func testHowItWorksShowsTheAgentLineToEveryoneAndCopiesIt() throws {
         XCTAssertEqual(PilotLightCopy.agentLine,
                        "Add Ovenlight notifications to my apps for the moments someone should hear about, like a chore assigned to them.")
-        let page = PilotLightHowItWorks()
-        XCTAssertEqual(try count(PilotLightCopy.agentLine, in: page), 1)
-        XCTAssertEqual(try count(PilotLightCopy.copyLine, in: page), 1)
+        let (shown, window) = try elements(PilotLightCopy.agentLine, in: PilotLightHowItWorks())
+        defer { window.isHidden = true }
+        XCTAssertEqual(shown.count, 1)
+        let button = try XCTUnwrap(try elements(PilotLightCopy.copyLine, in: window.rootViewController!.view).first)
+        XCTAssertEqual(try elements(PilotLightCopy.copyLine, in: window.rootViewController!.view).count, 1)
+        UIPasteboard.general.string = ""
+        XCTAssertTrue(button.accessibilityActivate())
+        XCTAssertEqual(UIPasteboard.general.string, PilotLightCopy.agentLine)
     }
 
-    /// How many distinct accessibility elements read as `label` on the view, laid out in a window.
+    /// The view, laid out in a window the caller hides, and its accessibility elements that
+    /// read as `label`.
     @MainActor
-    private func count<Root: View>(_ label: String, in root: Root) throws -> Int {
+    private func elements<Root: View>(_ label: String, in root: Root) throws -> ([NSObject], UIWindow) {
         let host = UIHostingController(rootView: root)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
         window.rootViewController = host
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
         host.view.layoutIfNeeded()
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        return (try elements(label, in: host.view), window)
+    }
+
+    /// The distinct accessibility elements under `view` that read as `label`.
+    @MainActor
+    private func elements(_ label: String, in view: UIView) throws -> [NSObject] {
         // A scroll view's elements are reached both as its elements and through its subviews.
-        var seen: Set<ObjectIdentifier> = []
-        func count(_ element: NSObject) -> Int {
-            guard seen.insert(ObjectIdentifier(element)).inserted else { return 0 }
-            if element.isAccessibilityElement { return element.accessibilityLabel == label ? 1 : 0 }
+        var seen: Set<ObjectIdentifier> = [], found: [NSObject] = []
+        func walk(_ element: NSObject) {
+            guard seen.insert(ObjectIdentifier(element)).inserted else { return }
+            if element.isAccessibilityElement {
+                if element.accessibilityLabel == label { found.append(element) }
+                return
+            }
             let n = element.accessibilityElementCount()
             let children = n == NSNotFound || n == 0 ? element.accessibilityElements ?? [] : (0..<n).compactMap { element.accessibilityElement(at: $0) }
-            return children.compactMap { $0 as? NSObject }.map(count).reduce(0, +)
-                + ((element as? UIView)?.subviews ?? []).map(count).reduce(0, +)
+            children.compactMap { $0 as? NSObject }.forEach(walk)
+            ((element as? UIView)?.subviews ?? []).forEach(walk)
         }
-        return count(host.view)
+        walk(view)
+        return found
+    }
+
+    /// While a computer's warning says its phone line is full, the footnote's phone line, which
+    /// says the same, is left out. Every other state keeps it.
+    func testTheLimitFootnoteHidesWhileTheLimitWarningShows() throws {
+        func computer(_ json: String) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: Data(json.utf8)))
+        }
+        let full = try computer(#"{"active":true,"apps":[{"slug":"chores","phoneLimit":2}]}"#)
+        XCTAssertFalse(PilotLightView.showsPhoneLine(["a": full]))
+        XCTAssertFalse(PilotLightView.showsPhoneLine(["a": full, "b": try computer(#"{"active":true,"apps":[{"slug":"notes"}]}"#)]), "one computer's is enough")
+        XCTAssertTrue(PilotLightView.showsPhoneLine([:]))
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": .tooOld]))
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": try computer(#"{"active":true,"apps":[{"slug":"chores"}]}"#)]))
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": try computer(#"{"active":true,"sleepPhoneLimit":3,"apps":[]}"#)]), "the offline alert's own line")
+        XCTAssertTrue(PilotLightView.showsPhoneLine(["a": try computer(#"{"active":false,"refused":true,"apps":[{"slug":"chores","phoneLimit":2}]}"#)]),
+                      "the refused purchase's warning shows instead")
     }
 
     private func warning(_ json: String, apps: [String] = ["Chores"]) throws -> String? {
@@ -3549,7 +3584,7 @@ final class PilotLightActivationTests: XCTestCase {
     /// computer" when it's the owner's only one: on the plans the whole stopped line, on the
     /// list its first sentence.
     @MainActor
-    func testTheStoppedLineNamesTheComputer() throws {
+    func testTheStoppedLineNamesYourComputerOnlyWhenThereIsOne() throws {
         let refused = try missedStatus([], active: false)
         guard case .status(var status) = refused else { return XCTFail() }
         status.refused = true
@@ -3574,9 +3609,13 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld], full: true).map(\.stopped), [true, false])
     }
 
-    /// When am I charged? speaks of the free month only while one applies, and of the Settings
-    /// app only where the App Store manages the purchase.
-    func testWhenAmIChargedFollowsTheFreeMonth() throws {
+    /// The plans' free-month line gives the day it would end. When am I charged? speaks of the
+    /// free month only while one applies, and of the Settings app only where the App Store
+    /// manages the purchase.
+    func testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() throws {
+        let ends = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
+        XCTAssertEqual(PilotLightCopy.freeMonth(ends: ends),
+                       "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.")
         func charged(_ freeMonth: Bool, _ settings: Bool) throws -> String {
             try XCTUnwrap(PilotLightHowItWorks.answers(freeMonth: freeMonth, cancelInSettings: settings).first { $0.question == "When am I charged?" }).answer
         }
@@ -3617,7 +3656,7 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// The plan line names the plan and its price as the store gives it, and nothing for a
     /// product it doesn't know. In the free month it says when that ends, with the price after
-    /// while it renews, and the plans say when one started today would end.
+    /// while it renews.
     func testThePlanLineNamesThePlanAndItsPrice() throws {
         XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.yearly, price: "$39.99"), "Yearly plan, $39.99 a year")
         XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.monthly, price: "$4.99"), "Monthly plan, $4.99 a month")
@@ -3626,8 +3665,6 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.freeUntil(ends, plan: PilotLightStore.monthly, price: "$4.99"), "Free until Dec 26, then $4.99 a month")
         XCTAssertEqual(PilotLightCopy.freeUntil(ends, plan: PilotLightStore.yearly, price: "$39.99"), "Free until Dec 26, then $39.99 a year")
         XCTAssertEqual(PilotLightCopy.freeUntil(ends, plan: PilotLightStore.monthly, price: nil), "Free until Dec 26")
-        XCTAssertEqual(PilotLightCopy.freeMonth(ends: ends),
-                       "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.")
     }
 }
 
@@ -4278,8 +4315,35 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(served.contains { !$0.get && $0.host == owed }, "the hand-off still goes: \(served)")
     }
 
-    /// The free month: the plans say when one started now would end while the store offers
-    /// it, the plan line when this iPhone's ends, and the reminder comes two days before.
+    /// The plans' free-month line shows only while this Apple Account can still take the free
+    /// month: it ends a month from now, and once a purchase has used it there's none.
+    @MainActor
+    func testTheFreeMonthLineShowsOnlyWhileAPlanCarriesATrial() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        let now = Date.now
+        let offered = await PilotLightStore.freeMonthEnds(now: now)
+        XCTAssertEqual(offered, Calendar.current.date(byAdding: .month, value: 1, to: now), "a month from now while one is offered")
+        let transaction = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        await transaction.finish()
+        // StoreKit takes a moment to count the purchase against the offer.
+        var used = await PilotLightStore.freeMonthEnds()
+        for _ in 0..<50 where used != nil {
+            try await Task.sleep(for: .milliseconds(100))
+            used = await PilotLightStore.freeMonthEnds()
+        }
+        XCTAssertNil(used, "no second free month")
+    }
+
+    /// The plan line says when this iPhone's free month ends, and the reminder comes two days
+    /// before it while the plan renews.
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
@@ -4288,9 +4352,6 @@ final class PilotLightStoreKitTests: XCTestCase {
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         let product = "com.snowyghost.ovenlight.pilotlight.monthly"
-        let now = Date.now
-        let offered = await PilotLightStore.freeMonthEnds(now: now)
-        XCTAssertEqual(offered, Calendar.current.date(byAdding: .month, value: 1, to: now), "a month from now while one is offered")
         // Bought through the session itself, never the App Store sandbox, which asks for a sign-in.
         // The session refuses an app without get-task-allow (notEntitled): see project.yml.
         let transaction = try await session.buyProduct(identifier: product)
@@ -4308,8 +4369,6 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(plan.id, product)
         XCTAssertEqual(PilotLightCopy.plan(plan.id, price: plan.displayPrice), "Monthly plan, $4.99 a month")
         XCTAssertEqual(store.freeUntil, expires, "in the free month")
-        let used = await PilotLightStore.freeMonthEnds()
-        XCTAssertNil(used, "no second free month")
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().first { $0.identifier == TrialReminder.id }
         XCTAssertEqual((pending?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) },

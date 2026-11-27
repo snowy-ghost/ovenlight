@@ -914,6 +914,56 @@ final class FitTests: XCTestCase {
                           "the terms on one line", file: file, line: line)
     }
 
+    /// Who pays and the free month's end show above the plans' hard edge, as the page opens in
+    /// its sheet: a real sheet on the test phone (402 x 874), and on a 390 x 844 phone a window
+    /// where that sheet would sit, the same gap under its 47-point status bar. The fit's own
+    /// 62 points of slack (`show`) would leave them no room.
+    func testWhoPaysAndTheFreeMonthShowAboveThePlans() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        try XCTSkipIf(PilotLightStore.shared.transaction != nil || PilotLightStore.shared.coverage != .none, "this run holds a purchase")
+        let offered = await PilotLightStore.freeMonthEnds()
+        let free = try XCTUnwrap(offered, "the session offers a free month")
+        func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared) }
+        func assertAbove(_ window: UIWindow, _ name: String) async throws {
+            let answers = try await frames(PilotLightCopy.youPay, in: window) + frames(PilotLightCopy.freeMonth(ends: free), in: window)
+            let edge = (try await (frames("$39.99", in: window) + frames("$4.99", in: window)).map(\.minY).min() ?? 0) - 16
+            let end = answers.map(\.maxY).max() ?? .infinity
+            print("FIT \(name): the answers end \(end), the plans' edge \(edge)")
+            XCTAssertLessThanOrEqual(end, edge, "both answers above the plans at \(name)")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        try XCTSkipUnless(scene.screen.bounds.size == CGSize(width: 402, height: 874), "the test phone is an iPhone 17")
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.frame = scene.screen.bounds
+        window.makeKeyAndVisible()
+        windows.append(window)
+        let sheet = UIHostingController(rootView: page())
+        root.present(sheet, animated: false)
+        defer { root.dismiss(animated: false) }
+        try await assertAbove(window, "402x874")
+        let gap = sheet.view.convert(CGPoint.zero, to: nil).y - window.safeAreaInsets.top
+        window.isHidden = true
+        let small = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: page())
+        small.rootViewController = host
+        small.frame = CGRect(x: 0, y: 47 + gap, width: 390, height: 844 - 47 - gap)
+        small.makeKeyAndVisible()
+        windows.append(small)
+        small.layoutIfNeeded()
+        let screen = host.view.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: -screen.top, left: 0, bottom: 34 - screen.bottom, right: 0)
+        try await assertAbove(small, "390x844")
+    }
+
     /// This iPhone's subscription in billing retry, with no computer covering: the line that
     /// Pilot Light is off and how to fix the payment, beside Manage Subscription, in place of
     /// the plans.
@@ -1052,6 +1102,47 @@ final class FitTests: XCTestCase {
             print("FIT \(Int(size.width))x\(Int(size.height)) stopped: Missed row \(missed), bar \(bar)")
             paid.isHidden = true
         }
+    }
+
+    /// Off, what Pilot Light does comes first, then the week's misses, then the small print. On,
+    /// Pilot Light Is On comes first, then each computer's offline alert, Missed This Week and
+    /// How It Works.
+    func testASubscriberSeesStatusBeforeThePitch() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let store = PilotLightStore.shared, host = "recipes.tail1.ts.net"
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.ownerForgotten() }
+        func status(active: Bool) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+                "active": active, "alerts": true, "apps": [["slug": "recipes", "missing": 2]],
+            ] as [String: Any])))
+        }
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+                            size: CGSize(width: 402, height: 874))
+        // Once the screen's own look is over, so the read doesn't replace the computer.
+        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        func top(_ words: String) async throws -> CGFloat { try await frames(words, in: page).map(\.minY).min() ?? .infinity }
+        store.took([host: try status(active: false)], proof: "play:token", asked: store.alertAnswers)
+        let headline = try await top(PilotLightPitch.headline), offMissed = try await top(PilotLightCopy.missedHeading)
+        let footnote = try await top(PilotLightPitch.footnote)
+        XCTAssertLessThan(headline, offMissed)
+        XCTAssertLessThan(offMissed, footnote)
+        store.took([host: try status(active: true)], proof: "play:token", asked: store.alertAnswers)
+        let on = try await top(PilotLightCopy.isOn)
+        try await Task.sleep(for: .milliseconds(500))
+        let alert = try await top(PilotLightCopy.sleepAlert), missed = try await top(PilotLightCopy.missedHeading)
+        let how = try await top(PilotLightHowItWorks.title)
+        XCTAssertLessThan(on, alert)
+        XCTAssertLessThan(alert, missed)
+        XCTAssertLessThan(missed, how)
     }
 
     /// A copy's handle spelling its label out as the copy first shows, in its widest forms (a
