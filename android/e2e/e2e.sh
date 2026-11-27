@@ -232,7 +232,7 @@ printf 'subjectAltName=DNS:*.%s,DNS:*.riley.%s\nextendedKeyUsage=serverAuth\nkey
 openssl x509 -req -in $D/leaf.csr -CA $CA/ca.pem -CAkey $CA/ca.key -CAcreateserial -CAserial $D/ca.srl -days 2 -extfile $D/leaf.ext -out $D/leaf.pem 2>/dev/null
 
 say "the debug build, which trusts that CA"
-(cd $ROOT/android && ./gradlew -q :app:assembleDebug) > $D/gradle.log 2>&1 || fail "the build failed: $(tail -20 $D/gradle.log)"
+(cd $ROOT/android && ./gradlew -q --no-daemon :app:assembleDebug) > $D/gradle.log 2>&1 || fail "the build failed: $(tail -20 $D/gradle.log)"
 APK=$ROOT/android/app/build/outputs/apk/debug/app-debug.apk
 
 say "headscale on 127.0.0.1, base domain $BASE"
