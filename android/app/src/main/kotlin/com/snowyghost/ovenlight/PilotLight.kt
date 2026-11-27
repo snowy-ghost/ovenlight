@@ -607,10 +607,14 @@ class PilotLightStore(
     }
 
     /** This phone's own purchase as connectors and the relay take it. */
-    val ownProof: String? get() = token?.let { "play:$it" }
+    val ownProof: String? get() = token?.takeIf { it != over }?.let { "play:$it" }
 
-    /** What covers the owner now, with this account's subscription held or paused as Play last said: what every screen reads (see [Companion.coverage]). */
-    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldPurchases)
+    /**
+     * What covers the owner now, with this account's subscription held or paused as Play last
+     * said, and a computer still holding the one the relay just refunded left out: what every
+     * screen reads (see [Companion.coverage]).
+     */
+    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldPurchases + listOfNotNull(ended?.let(::sum)))
 
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
     val isActive: Boolean get() = coverage() != Coverage.None
@@ -736,21 +740,41 @@ class PilotLightStore(
 
     /**
      * Request a refund, confirmed, for this account's purchase: once the relay refunded it, or
-     * finds it ended, Play is asked again, as a restore does, and the plans follow what it says.
-     * The line to show, if any: that it's refunded, whatever Play's answer, or why there's
-     * nothing to refund, or that the request failed.
+     * finds it ended, it covers nothing here (see [over]). The line to show: that it's refunded,
+     * or why there's nothing to refund, or that the refund needs us ([PilotLightCopy.REFUND_SUPPORT]),
+     * or that the request failed.
      */
     suspend fun refund(): String? {
         val bought = mutablePurchase.value ?: return null
         val order = bought.order ?: return null
-        return when (requestRefund("play:${bought.token}", order)) {
-            "refunded" -> PilotLightCopy.REFUND_DONE.also { restore(asking = true) }
-            "ended" -> null.also { restore(asking = true) }
-            "trial" -> PilotLightCopy.REFUND_TRIAL
-            "grace" -> PilotLightCopy.REFUND_GRACE
-            else -> PilotLightCopy.REFUND_FAILED
+        val said = when (requestRefund("play:${bought.token}", order)) {
+            "refunded" -> PilotLightCopy.REFUND_DONE
+            "ended" -> PilotLightCopy.REFUND_ENDED
+            "trial" -> return PilotLightCopy.REFUND_TRIAL
+            "grace" -> return PilotLightCopy.REFUND_GRACE
+            "support" -> return PilotLightCopy.REFUND_SUPPORT
+            else -> return PilotLightCopy.REFUND_FAILED
         }
+        // Play goes on returning a refunded purchase for a while: Play's last answer is taken
+        // again without it, so the screen shows the plans now and nothing hands it on.
+        over = bought.token
+        take(answer)
+        return said
     }
+
+    /**
+     * The token the relay said is refunded or ended, which never counts again: Play's answers
+     * leave it out (see [take]) for the rest of the launch. Kept in memory only, never saved: a
+     * launch after, with Play still returning it, counts it again, and a second request then
+     * hears it ended.
+     */
+    private var over: String? = null
+
+    /** The purchase a refund here ended this launch: a computer refusing it is no news to the owner. */
+    val ended: String? get() = over?.let { "play:$it" }
+
+    /** Play's last answer, as [take] had it. */
+    private var answer = emptyList<PlayPurchase>()
 
     /** Shows Play's purchase sheet. */
     fun buy(plan: PilotLightPlan, activity: Activity?) {
@@ -830,7 +854,8 @@ class PilotLightStore(
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
-        val ours = purchases.filter { PRODUCT in it.products }
+        answer = purchases
+        val ours = purchases.filter { PRODUCT in it.products && it.token != over }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
@@ -1156,9 +1181,9 @@ class PilotLightStore(
         return shown
     }
 
-    /** A purchase one of the owner's computers holds that the relay takes. */
+    /** A purchase one of the owner's computers holds that the relay takes, but for one it just refunded. */
     private fun handedOn(): String? = mutableComputers.value.values.firstNotNullOfOrNull { computer ->
-        (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active }?.proof
+        (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active }?.proof?.takeIf { it != ended }
     }
 
     companion object {
@@ -1313,15 +1338,16 @@ object PilotLightTest {
 /** Request a refund: the relay asks Google Play to refund the latest payment (in full within 14 days of it, the unused part after), under one rule with no person in the loop. */
 object PilotLightRefund {
     /**
-     * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial`, `grace`
-     * or `ended`, or null for anything else (403, 429, 503, no network, a relay with no such route).
+     * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial`, `grace`,
+     * `ended` or `support`, or null for anything else (403, 429, 503, no network, a relay with no
+     * such route).
      */
     suspend fun post(relay: String, session: Send, proof: String, order: String): String? {
         val body = JsonObject(sortedMapOf("order" to JsonPrimitive(order), "proof" to JsonPrimitive(proof))).toString()
         val request = Request.Builder().url("${relay}v1/refund").post(body.toRequestBody("application/json".toMediaType())).build()
         val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return null
         val result = runCatching { parseJSON(response.body).jsonObject["result"] as? JsonPrimitive }.getOrNull()?.content
-        return result?.takeIf { it in setOf("refunded", "trial", "grace", "ended") }
+        return result?.takeIf { it in setOf("refunded", "trial", "grace", "ended", "support") }
     }
 }
 
@@ -1357,6 +1383,9 @@ object PilotLightCopy {
     const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
     const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
+    const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing to refund."
+    /** Shown in a dialog of its own, with Contact us. */
+    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Because you subscribed again or changed plans, Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
