@@ -1419,8 +1419,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     # The line the screen shows after Turn off and refund, where a restore's shows.
     said_line() { screen_text | grep -E "^(Pilot.Light is off\.|Ovenlight couldn|Nothing has been charged yet|Your last payment hasn)" | head -1 | grep .; }
     revoked() { grep -F '"revoke":' $D/play.jsonl; }
-    want=fullRefund
-    ((REFUNDROW_PAID_DAYS < 14)) || want=proratedRefund
+    revoke_kind=fullRefund
+    ((REFUNDROW_PAID_DAYS < 14)) || revoke_kind=proratedRefund
 
     say "refundrow: Settings > Pilot Light says Pilot Light is on, bought here, with Request a refund under Manage subscription"
     since_open=$(phone_now)
@@ -1477,10 +1477,10 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     shot refundrow-off
     say "Pilot Light opened again offers the plans, $((SECONDS - refunded)) s after the tap"
 
-    say "refundrow: the fake Play took one revoke, $want, after reading the order's date"
+    say "refundrow: the fake Play took one revoke, $revoke_kind, after reading the order's date"
     grep -F '"url":"orders.get","known":true' $D/play.jsonl >/dev/null || fail "the relay never read the order's date: $(tail -5 $D/play.jsonl)"
     [[ $(revoked | wc -l | tr -d ' ') == 1 ]] || fail "the fake Play took $(revoked | wc -l | tr -d ' ') revokes"
-    revoked | grep -F "\"revoke\":\"$want\"" >/dev/null || fail "the revoke wasn't $want: $(revoked)"
+    revoked | grep -F "\"revoke\":\"$revoke_kind\"" >/dev/null || fail "the revoke wasn't $revoke_kind: $(revoked)"
     note "$(revoked | sed 's/"purchase":"[^"]*",//')"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
