@@ -4330,8 +4330,8 @@ func TestProofWithNoUntilAsked(t *testing.T) {
 	}
 }
 
-// A claim counts its wait only where a starter copy could have helped: on a personal
-// invite to an app whose Keep Warm isn't off, signed or not.
+// A claim counts its wait only where a starter copy would have helped and the link carried
+// none: on an unsigned personal invite to an app whose Keep Warm isn't off.
 func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	d, _, _, _ := mailboxDaemon(t)
 	claim := func(res shareResult, err error, who, name string, app App) {
@@ -4352,26 +4352,31 @@ func TestClaimWaitCountsOnlyWhereAStarterHelps(t *testing.T) {
 	res, err := d.createGroupInvite("Family chat", "coach", "terminal")
 	claim(res, err, "n-lee", "Lee", app)
 	res, err = d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
-	claim(res, err, "n-kim", "", app)
+	if !res.Invite.Signed || linkField(t, res.Link, "sign") == "" {
+		t.Error("Kim's invite isn't signed")
+	}
+	claim(res, err, "n-kim", "", app) // Kim had a starter copy while waiting
 	proof := d.pilot.st.Proof
 	d.pilot.forgetProof() // an invite opened without Pilot Light has a link with no sign, so no starter
-	res, err = d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
-	if l, _ := parseInviteLink(res.Link); l.Sign != "" {
-		t.Error("Sam's invite is signed")
+	sam, samErr := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	pat, patErr := d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
+	for _, res := range []shareResult{sam, pat} {
+		if res.Invite.Signed || linkField(t, res.Link, "sign") != "" {
+			t.Errorf("%s's invite is signed", res.Invite.To)
+		}
 	}
 	d.pilot.setProof(proof)
-	claim(res, err, "n-sam", "", app)
-	res, err = d.createInvite(guestRef{To: "Pat"}, "coach", "terminal", false)
+	claim(sam, samErr, "n-sam", "", app)
 	d.cfg.Apps[0].KeepWarm = keepWarmOff // the invite's app, whichever node takes the claim
-	claim(res, err, "n-pat", "", app)
+	claim(pat, patErr, "n-pat", "", app)
 	var names []string
 	for _, a := range d.pilotView().Apps {
 		for _, w := range a.Waits {
 			names = append(names, w.Name)
 		}
 	}
-	if !slices.Equal(names, []string{"Kim", "Sam"}) {
-		t.Errorf("waits counted for %q, want Kim's and Sam's", names)
+	if !slices.Equal(names, []string{"Sam"}) {
+		t.Errorf("waits counted for %q, want only Sam's", names)
 	}
 }
 
