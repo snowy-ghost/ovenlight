@@ -1331,6 +1331,47 @@ class PilotLightTests {
     }
 
     /**
+     * This phone's purchase, refunded or lapsed while Pilot Light is open, which Play last
+     * returned: a computer refusing it asks Play at once, not at the four-hourly ask, and the
+     * screen follows Play. Once per refusal: one Play doesn't share isn't asked about at every look.
+     */
+    @Test
+    fun testARefusalOfThisPhonesPurchaseAsksTheStoreOnce() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        owned = listOf(purchase("t1"))
+        store.opened(emptyList())
+        runCurrent()
+        assertEquals(Coverage.Own, store.coverage())
+        suspend fun look() {
+            clock += 61_000
+            store.computersAnswered(emptyList())
+            runCurrent()
+        }
+        fun refuse(refused: Boolean) {
+            computers.statuses["a.ts.net"] = PilotLightStatus(active = !refused, refused = refused, proof = "play:t1")
+            if (refused) computers.refusedProofs += "play:t1" else computers.refusedProofs -= "play:t1"
+        }
+        val restores = billing!!.restores
+        // The relay refuses it while Play still returns it.
+        refuse(true)
+        look()
+        assertEquals("asked at the refusal", restores + 1, billing!!.restores)
+        look()
+        assertEquals("not again for the same refusal", restores + 1, billing!!.restores)
+        assertEquals(Coverage.Own, store.coverage())
+        // The relay takes it again, then it's refunded: Play has none, and the screen follows.
+        refuse(false)
+        look()
+        assertEquals(restores + 1, billing!!.restores)
+        refuse(true)
+        owned = emptyList()
+        look()
+        assertEquals(restores + 2, billing!!.restores)
+        assertEquals(Coverage.None, store.coverage())
+    }
+
+    /**
      * Android only: a restore Play didn't answer, its billing out of reach say, isn't an answer
      * without the purchase, so Play's next answer having it doesn't hand a refused proof again
      * within the hour.

@@ -539,6 +539,9 @@ class PilotLightStore(
     /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
     private var lastRestore: Long? = null
 
+    /** The last look found a computer refusing the purchase Play last returned here, which it asked Play about (see [pass]). */
+    private var refusalAsked = false
+
     /** Play's last answer this launch had no purchase of ours: one in its next is handed at once (see [take]). */
     private var leftOut = false
 
@@ -948,7 +951,17 @@ class PilotLightStore(
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof?.startsWith("play:") == true } == true
         }
-        if (hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
+        // A computer refusing the very purchase that covers here, refunded or lapsed say, which
+        // Play last called current: Play is asked at once, so an open screen follows it, and
+        // once per refusal, so a refusal Play doesn't share isn't asked about at every look. Play
+        // asked in the last minute, by the opening's own restore say, is that ask.
+        val ours = mutablePurchase.value?.takeIf { it.state == PlayPurchase.State.Purchased }?.let { "play:${it.token}" }
+        val refused = ours != null && mutableComputers.value.values.any { computer ->
+            (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof == ours } == true
+        }
+        val askRefusal = refused && !refusalAsked && lastRestore?.let { now() - it < LOOK_EVERY } != true
+        refusalAsked = refused
+        if (askRefusal || hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
     }
 
     /**

@@ -476,6 +476,23 @@ final class PilotLightStore: ObservableObject {
         let read = await readComputers(apps: apps, fresh: true)
         if look == looks { looking = false }
         if read { await forward() }
+        // A computer refusing the purchase that covers here, lapsed say, which StoreKit may
+        // announce no change for: StoreKit is read again, so an open screen follows it, and once
+        // per refusal, so a refusal StoreKit doesn't share isn't read again at every look.
+        let refused = Self.refuses(computers, own: transaction)
+        if refused, !refusalRead { await refresh(handingOff: false) }
+        refusalRead = refused
+    }
+
+    /// The last look found a computer refusing this iPhone's purchase, and read StoreKit again (see `look`).
+    private var refusalRead = false
+
+    /// Whether a computer refuses the purchase `own` signs, or a renewal of it.
+    static func refuses(_ computers: [String: Computer], own: String?) -> Bool {
+        guard let original = own.flatMap(originalTransaction(of:)) else { return false }
+        return computers.values.contains {
+            if case .status(let status) = $0 { status.refused && purchase(of: status.proof) == original } else { false }
+        }
     }
 
     /// A row reads not watching yet (`SleepAlert.row`) for a computer that's online to ask:

@@ -4308,6 +4308,53 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 
+    /// This iPhone's purchase, lapsed while Pilot Light is open: a computer refusing it makes the
+    /// screen's next look read StoreKit again, so the screen follows the store.
+    @MainActor
+    func testARefusalOfThisPhonesPurchaseAsksTheStoreOnce() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            store.ownerForgotten()
+            session.clearTransactions()
+            for _ in 0..<300 {
+                await store.refresh(handingOff: false)
+                if store.transaction == nil { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        let product = "com.snowyghost.ovenlight.pilotlight.monthly"
+        let bought = try await session.buyProduct(identifier: product)
+        await bought.finish()
+        for _ in 0..<300 {
+            await store.refresh(handingOff: false)
+            if store.transaction != nil { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let proof = try XCTUnwrap(store.proof)
+        let refusing = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "refused": true, "proof": proof, "apps": []]))
+        store.took(["lapsed.tailabc123.ts.net": .status(refusing)], proof: proof, asked: store.alertAnswers)
+        XCTAssertEqual(store.coverage, .own, "StoreKit's word outranks the computer's")
+        // Lapsed, and StoreKit's own reads say so: only the store's state is stale.
+        try session.expireSubscription(productIdentifier: product)
+        func entitled() async -> Bool {
+            for await result in Transaction.currentEntitlements {
+                if case .verified(let transaction) = result, transaction.productID == product { return true }
+            }
+            return false
+        }
+        for _ in 0..<300 {
+            if await !entitled() { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await store.look(apps: [])
+        XCTAssertNil(store.transaction)
+        XCTAssertEqual(store.coverage, .none)
+    }
+
     /// A trial bought through the test session and set not to renew, once the store reads it
     /// so: the store's own refreshes in the test host then read as a fresh refresh does.
     @MainActor
