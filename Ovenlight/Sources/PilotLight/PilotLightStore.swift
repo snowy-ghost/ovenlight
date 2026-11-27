@@ -19,6 +19,8 @@ final class PilotLightStore: ObservableObject {
     @Published private(set) var transaction: String? {
         didSet { coverageChanged() }
     }
+    /// StoreKit's purchases have been read this launch: until then, nil `transaction` says nothing.
+    @Published private(set) var readOnce = false
     /// The purchase as connectors and the relay take it.
     var proof: String? { transaction.map { "apple:" + $0 } }
     /// The covering transaction Request a Refund names: none in the free month, where nothing
@@ -129,6 +131,10 @@ final class PilotLightStore: ObservableObject {
     enum Offer: Equatable {
         case own(anotherSubscription: Bool)
         case status
+        /// Pilot Light on through a computer before StoreKit's first read this launch, when the
+        /// purchase may be this iPhone's: on, with neither the line naming another store nor
+        /// Restore Subscription.
+        case statusUnread
         case plans(looking: Bool)
     }
 
@@ -141,13 +147,13 @@ final class PilotLightStore: ObservableObject {
     func offer(purchasing: Bool = false) -> Offer {
         Self.offer(shownCoverage, looking: looking,
                    anotherSubscription: Self.anotherSubscription(own: transaction, willAutoRenew: willAutoRenew, computers: computers, now: .now),
-                   purchasing: purchasing)
+                   purchasing: purchasing, read: readOnce)
     }
 
-    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool, purchasing: Bool = false) -> Offer {
+    static func offer(_ coverage: Coverage, looking: Bool, anotherSubscription: Bool, purchasing: Bool = false, read: Bool = true) -> Offer {
         switch coverage {
         case .own: .own(anotherSubscription: anotherSubscription)
-        case .elsewhere where !purchasing: .status
+        case .elsewhere where !purchasing: read ? .status : .statusUnread
         case .elsewhere, .none: .plans(looking: looking)
         }
     }
@@ -403,6 +409,7 @@ final class PilotLightStore: ObservableObject {
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
+        readOnce = true
         refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
         freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? $0.expires : nil }
         if transaction != nil { purchaseAwaitingApproval = false }
