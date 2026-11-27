@@ -3582,19 +3582,19 @@ func TestPilotLine(t *testing.T) {
 		nil: "Pilot Light: restart the connector to use it.",
 		{}:  "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. ",
 		// Alert settings changed before a purchase show they took.
-		{Quiet: &quietHours{"23:00", "07:00"}}:                   "Settings > Pilot Light. With Pilot Light, the sleep alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
-		{Alerts: true, AlertsDefault: true}:                      "Settings > Pilot Light. With Pilot Light, the sleep alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "Pilot Light: on (this period runs to 12 Nov 2026), the sleep alert is on, 1 phone registered.",
-		{Active: true, Expires: &exp, Devices: 2}:                "the sleep alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
+		{Quiet: &quietHours{"23:00", "07:00"}}:                   "Settings > Pilot Light. With Pilot Light, the offline alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
+		{Alerts: true, AlertsDefault: true}:                      "Settings > Pilot Light. With Pilot Light, the offline alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "Pilot Light: on (this period runs to 12 Nov 2026), the offline alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Devices: 2}:                "the offline alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
 		{Refused: true, Expires: &exp, Devices: 2}:               "no longer accepts the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
-		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The sleep alert is on, 1 phone",
+		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The offline alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the sleep alert is on but can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the offline alert is on but can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered.",
 		{Refused: true, Devices: 1}:                                  "no longer accepts the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
-		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the sleep alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
-		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the sleep alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
-		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the sleep alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered.",
+		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the offline alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
+		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the offline alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
+		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the offline alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered.",
 	} {
 		if got := pilotLine(v, now); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
@@ -3650,12 +3650,12 @@ func TestPilotRelayLines(t *testing.T) {
 		{"an HTTP status", &pilotView{LastRefusal: "502", LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM (502)."}},
 		{"a check-in", &pilotView{CheckedIn: at(14, 5)},
-			[]string{"Pilot Light's relay last accepted a sleep-alert check-in at 2:05 PM."}},
+			[]string{"Pilot Light's relay last accepted an offline-alert check-in at 2:05 PM."}},
 		{"all three", &pilotView{CheckedIn: at(9, 30), LastRefusal: "502", LastRefusalAt: at(10, 0), MailboxHeldUntil: at(15, 40), MailboxHeldFor: "503"},
 			[]string{
 				"Pilot Light's mailbox is paused until 3:40 PM: the relay refused it (503).",
 				"Pilot Light's relay last refused this computer at 10:00 AM (502).",
-				"Pilot Light's relay last accepted a sleep-alert check-in at 9:30 AM.",
+				"Pilot Light's relay last accepted an offline-alert check-in at 9:30 AM.",
 			}},
 	} {
 		got := pilotRelayLines(c.v, now, dir)
@@ -3723,7 +3723,7 @@ func TestDoctorWarnsOfAClockDaysOff(t *testing.T) {
 		early = "so a Keep Warm copy that reaches a phone through Pilot Light leaves it that much early"
 		none  = "so phones keep no Keep Warm copy that comes through Pilot Light"
 		late  = "so a Keep Warm copy that reaches a phone through Pilot Light can stay on it up to that much past its 30 days"
-		alert = ", and a sleep alert can reach your phones with no sound or banner"
+		alert = ", and an offline alert can reach your phones with no sound or banner"
 	)
 	day := 24 * time.Hour
 	for _, c := range []struct {
@@ -4763,7 +4763,7 @@ func TestTwoOwnersAreNamedWhereTheOwnerLooks(t *testing.T) {
 		t.Fatalf("the pilot view's two owners: %+v", two)
 	}
 	if line := twoOwnersLine(two); line != "No one owns this computer: its apps are signed in to two Tailscale accounts (notes as alex@work.example, coach as alex@example.com), "+
-		"so the admin API turns both away, and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
+		"so the admin API turns both away, and notifications and offline alerts reach neither account's phones. `ovenlight doctor` says which app to sign in again." ||
 		strings.Contains(pilotLine(reply.PilotLight, d.pilot.now()), "two Tailscale accounts") {
 		t.Errorf("pilot-light says %q, then %q", line, pilotLine(reply.PilotLight, d.pilot.now()))
 	}

@@ -1546,7 +1546,7 @@ func (d *daemon) checkInFor(grace time.Duration) {
 		for _, reg := range owners {
 			sealed, err := push.Seal(reg.key, msg)
 			if err != nil {
-				log.Printf("Pilot Light: sealing the sleep alert for a device: %v", err)
+				log.Printf("Pilot Light: sealing the offline alert for a device: %v", err)
 				continue
 			}
 			down = append(down, push.Outgoing{To: *reg.To, Grant: reg.Grant, Sealed: sealed, Collapse: key})
@@ -1776,7 +1776,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		p.pokeHeartbeat()
 	}
 	if err := p.reg.Refused(down, answers); err != nil {
-		log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the sleep alert: %v", err)
+		log.Printf("Pilot Light: forgetting the addresses of phones that no longer allow the offline alert: %v", err)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1788,7 +1788,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 	case err == nil:
 		if len(held) != p.sleepHeld {
 			p.sleepHeld = len(held)
-			log.Printf("Pilot Light: the relay's %d-phone line keeps the sleep alert from %s of the owner's", push.SleepLinePhones, plural(len(held), "phone"))
+			log.Printf("Pilot Light: the relay's %d-phone line keeps the offline alert from %s of the owner's", push.SleepLinePhones, plural(len(held), "phone"))
 		}
 		p.refused, p.lineFull, p.watchedElsewhere = "", "", false
 		// The answer is about the newer proof it holds, which answered keeps in place of the
@@ -1827,7 +1827,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 		var e *push.Error
 		elsewhere := errors.As(err, &e) && e.Code == push.CodeNotYours
 		if elsewhere {
-			log.Printf("Pilot Light: another purchase is watching this computer for the sleep alert, so the relay takes no check-in under this one; asking again hourly")
+			log.Printf("Pilot Light: another purchase is watching this computer for the offline alert, so the relay takes no check-in under this one; asking again hourly")
 		} else {
 			log.Printf("Pilot Light: the relay refused a check-in: %v", err)
 		}

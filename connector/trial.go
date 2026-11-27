@@ -461,7 +461,7 @@ func (t *trial) failure(d *daemon) error {
 }
 
 // errNoCheckIn is failure's reason when a watch armed at the swap had no check-in tried.
-var errNoCheckIn = errors.New("the relay's watch would have sent the sleep alert")
+var errNoCheckIn = errors.New("the relay's watch would have sent the offline alert")
 
 // errHeartbeatHeld is failure's answer while the heartbeat loop holds Pilot Light's lock:
 // the trial waits, as for the updater's.

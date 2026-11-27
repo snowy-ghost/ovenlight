@@ -151,7 +151,7 @@ func cmdNotify(args []string) error {
 // phoneLineHelp says what the relay's line of push.LinePhones is and how the owner makes
 // room.
 var phoneLineHelp = fmt.Sprintf("Pilot Light's relay sends this computer's notifications to at most %d phones in 30 days, "+
-	"with %d more places kept for its sleep alerts, and a phone's place frees up 30 days after its last one. "+
+	"with %d more places kept for its offline alerts, and a phone's place frees up 30 days after its last one. "+
 	"To make room, remove guests who no longer use your apps: "+
 	"ovenlight guests shows when each last opened them, and ovenlight revoke <name> removes one.", push.LinePhones, push.SleepPlaces)
 
@@ -432,7 +432,7 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		lines = append(lines, refused)
 	}
 	if v.CheckedIn != nil {
-		lines = append(lines, fmt.Sprintf("Pilot Light's relay last accepted a sleep-alert check-in at %s.", clockAt(*v.CheckedIn, now)))
+		lines = append(lines, fmt.Sprintf("Pilot Light's relay last accepted an offline-alert check-in at %s.", clockAt(*v.CheckedIn, now)))
 	}
 	return lines
 }
@@ -441,7 +441,7 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 // computer no owner, whether or not Pilot Light is on.
 func twoOwnersLine(two *twoOwners) string {
 	return "No one owns this computer: its apps are signed in to two Tailscale accounts (" + two.String() + "), so the admin API turns both away, " +
-		"and notifications and the sleep alert reach neither account's phones. `ovenlight doctor` says which app to sign in again."
+		"and notifications and offline alerts reach neither account's phones. `ovenlight doctor` says which app to sign in again."
 }
 
 // pilotLine is Pilot Light in a line at now, for status and pilot-light.
@@ -452,9 +452,9 @@ func pilotLine(v *pilotView, now time.Time) string {
 	v = v.onComputer()
 	devices := plural(v.Devices, "phone") + " registered"
 	// Without Pilot Light, the setting is what applies once it's on.
-	alert := "the sleep alert is "
+	alert := "the offline alert is "
 	if !v.Active {
-		alert = "with Pilot Light, the sleep alert will be "
+		alert = "with Pilot Light, the offline alert will be "
 	}
 	switch {
 	case v.Alerts && v.AlertsDefault:
