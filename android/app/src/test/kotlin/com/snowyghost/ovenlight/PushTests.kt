@@ -1685,7 +1685,7 @@ class PushTests {
             mapOf(
                 PushChannels.app(own.host) to PushChannel("Recipes", "Notifications from Recipes", PushChannels.APPS_GROUP),
                 PushChannels.app(riley.host) to PushChannel("Riley’s Recipes", "Notifications from Riley’s Recipes", PushChannels.APPS_GROUP),
-                PushChannels.COMPUTERS to PushChannel("Sleep alert", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP),
+                PushChannels.COMPUTERS to PushChannel("Offline alerts", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP),
                 PushChannels.PILOT_LIGHT to PushChannel("Pilot Light", "Pilot Light’s test notification", PushChannels.OVENLIGHT_GROUP),
             ),
             PushChannels.of(listOf(own, riley)),
@@ -4158,9 +4158,9 @@ class NotificationTapTests {
         // As a phone from before groups has it.
         manager.createNotificationChannel(android.app.NotificationChannel(PushChannels.COMPUTERS, "Computer asleep or offline", NotificationManager.IMPORTANCE_HIGH))
         val notices = AndroidNotices(context)
-        notices.makeChannel(PushChannels.COMPUTERS, PushChannel("Sleep alert", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP))
+        notices.makeChannel(PushChannels.COMPUTERS, PushChannel("Offline alerts", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP))
         val channel = manager.getNotificationChannel(PushChannels.COMPUTERS)
-        assertEquals("Sleep alert", channel.name)
+        assertEquals("Offline alerts", channel.name)
         assertEquals("When a computer you leave on can’t be reached, and when it’s back", channel.description)
         assertEquals(PushChannels.OVENLIGHT_GROUP, channel.group)
         assertEquals("Ovenlight", manager.getNotificationChannelGroup(PushChannels.OVENLIGHT_GROUP).name)
