@@ -2233,13 +2233,15 @@ final class ChromeTipTests: XCTestCase {
                        "put away for this open")
     }
 
-    /// The tip starts below the strip the handle reaches into the page, so the handle it points
-    /// at keeps its touches: under an island, beside a Home button's status bar, and on the Duo.
+    /// The tip's arrow points 4 points under what the handle shows, its mark or its tag: under
+    /// an island, beside a Home button's status bar, and on the Duo.
     @MainActor
-    func testTheTipSitsBelowTheHandlesReach() {
-        for band: CGFloat in [0, 20, 56] {
-            XCTAssertGreaterThanOrEqual(AppChrome.tipTop(band: band), band + AppChrome.handleReach, "band \(band)")
-        }
+    func testTheTipPointsRightUnderTheHandle() {
+        XCTAssertEqual(AppChrome.tipTop(band: 0, tagged: false), 1, "the mark, 3 above the island's foot")
+        XCTAssertEqual(AppChrome.tipTop(band: 0, tagged: true), 24, "the tag, hanging below it")
+        XCTAssertEqual(AppChrome.tipTop(band: 20, tagged: false), 16.5, "the mark, centered in the band")
+        XCTAssertEqual(AppChrome.tipTop(band: 20, tagged: true), 24, "the tag, filling the band's foot")
+        XCTAssertEqual(AppChrome.tipTop(band: 56, tagged: false), 52.5, "the Duo's band")
     }
 
     /// Over Can't Reach, Can't Open or the connecting screen, which covers the band, the handle's
