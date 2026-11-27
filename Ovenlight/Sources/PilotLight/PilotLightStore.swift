@@ -1684,18 +1684,18 @@ enum PilotLightCopy {
         default: nil
         }
     }
-    static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or the sleep alert."
+    static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     static let openSettings = "Open Settings"
     static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = "Pilot Light is on"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    static let trialEndsTitle = "Your Pilot Light trial ends in 2 days"
-    static let trialEndsBody = "Your subscription starts then and renews until you cancel. To avoid a charge, cancel in Settings at least a day before the trial ends."
+    static let trialEndsTitle = "Your Pilot Light free month ends in 2 days"
+    static let trialEndsBody = "Your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
 
-    static let sleepAlert = "Sleep Alert"
-    static let sleepAlertTitle = "Sleep Alert"
+    static let sleepAlert = "Offline Alert"
+    static let sleepAlertTitle = "Offline Alert"
     static let alertOn = "On"
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
@@ -1751,7 +1751,7 @@ enum PilotLightCopy {
 
     /// A computer whose sleep alert can't reach some of the owner's phones, past the relay's line.
     static func sleepPastLine(_ computer: String?, apps: [String], phones: Int) -> String {
-        "The sleep alert for \(Self.computer(computer, apps: apps)) can’t reach \(phones) of your phones. It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
+        "The offline alert for \(Self.computer(computer, apps: apps)) can’t reach \(phones) of your phones. It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
     }
 
     /// A computer whose mailbox the relay paused until `until`, for its writes: the relay asked
@@ -1833,7 +1833,7 @@ struct PilotLightPitch: View {
         Row(symbol: "app.badge", title: "Our servers deliver notifications",
             detail: "When an app sends one, it reaches you and the people you share with."),
         Row(symbol: "bell.badge", title: offlineTitle,
-            detail: "Get an alert when it stops answering, and another when it’s back."),
+            detail: "Get an alert when a computer you leave on stops answering."),
     ]
     static let offlineTitle = "Know when your computer is offline"
     static let footnote = "Everything Pilot Light sends is encrypted on your computer, so no one in between can read it, us included. Your subscription keeps Ovenlight open source."

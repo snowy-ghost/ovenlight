@@ -3528,11 +3528,11 @@ final class PilotLightActivationTests: XCTestCase {
     func testASleepAlertPastItsLineWarns() throws {
         let line = " It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
         XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":1,"apps":[]}"#),
-                       "The sleep alert for the computer with Chores can’t reach 1 of your phones." + line)
+                       "The offline alert for the computer with Chores can’t reach 1 of your phones." + line)
         XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"computer":"Riley’s Mac","apps":[]}"#),
-                       "The sleep alert for Riley’s Mac can’t reach 3 of your phones." + line)
+                       "The offline alert for Riley’s Mac can’t reach 3 of your phones." + line)
         XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"apps":[]}"#, apps: []),
-                       "The sleep alert for your computer can’t reach 3 of your phones." + line)
+                       "The offline alert for your computer can’t reach 3 of your phones." + line)
         XCTAssertEqual(try warning(#"{"active":true,"sleepPhoneLimit":3,"apps":[{"slug":"chores","phoneLimit":1}]}"#),
                        PilotLightCopy.phoneLineFull(nil, apps: ["Chores"]))
     }
