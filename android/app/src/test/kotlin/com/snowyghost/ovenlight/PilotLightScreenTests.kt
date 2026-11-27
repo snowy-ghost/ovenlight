@@ -315,10 +315,10 @@ class PilotLightScreenTests {
 
     /**
      * Request a refund shows right under Manage subscription, with no scroll before it, for this
-     * account's purchase once Play named its order, and asks first: Cancel changes nothing, the
-     * free month's line or a failure shows in a dialog and nothing else changes, and a refund says
-     * nothing. Never for another store's purchase, one Play named no order for, a pending one, one
-     * on hold or beside the plans.
+     * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
+     * nothing. What a request said shows under the row, where it's under the plans once they
+     * show, as a restore's line, and nothing else changes. Never for another store's purchase,
+     * one Play named no order for, a pending one, one on hold or beside the plans.
      */
     @Test
     fun testARefundIsOfferedOnlyForAPurchaseHereAndAsksFirst() {
@@ -331,28 +331,27 @@ class PilotLightScreenTests {
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
         fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
         assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
-        val confirm = composeRule.onNode(hasText(PilotLightCopy.REFUND) and hasAnyAncestor(isDialog()))
+        val asks = "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}"
         composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
-        inEveryLook { assertShows(PilotLightCopy.REFUND_CONFIRM, "Cancel") }
-        composeRule.onNodeWithText("Cancel").performClick()
-        assertLacks(PilotLightCopy.REFUND_CONFIRM)
+        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, asks, PilotLightCopy.REFUND_YES, PilotLightCopy.REFUND_KEEP) }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
+        assertLacks(asks)
         assertEquals(0, refunds)
-        for (line in listOf(PilotLightCopy.REFUND_TRIAL, PilotLightCopy.REFUND_FAILED)) {
+        val lines = listOf(PilotLightCopy.REFUND_TRIAL, PilotLightCopy.REFUND_GRACE, PilotLightCopy.REFUND_FAILED, PilotLightCopy.REFUND_DONE)
+        for (line in lines) {
             said = line
             composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
-            confirm.performClick()
-            assertLacks(PilotLightCopy.REFUND_CONFIRM)
-            assertShows(line)
-            composeRule.onNodeWithText("OK").performClick()
-            assertLacks(line)
-            assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+            composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+            assertLacks(asks, *(lines - line).toTypedArray())
+            inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND, line) }
+            assertTrue("under the row", top(PilotLightCopy.REFUND) < top(line))
+            composeRule.onNodeWithText(line).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         }
-        said = null
-        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
-        confirm.performClick()
-        assertEquals(3, refunds)
-        assertLacks(PilotLightCopy.REFUND_CONFIRM, PilotLightCopy.REFUND_TRIAL, PilotLightCopy.REFUND_FAILED)
+        assertEquals(lines.size, refunds)
         val plans = listOf(yearly, monthly)
+        // The restore found nothing: the plans show, with the refund's line under them.
+        state = PilotLightScreenState(plans = plans)
+        assertShows("Yearly", PilotLightCopy.REFUND_DONE)
         for (other in listOf(
             here.copy(boughtHere = false), here.copy(hasOrder = false), here.copy(pending = true, plans = plans),
             here.copy(onHold = true), PilotLightScreenState(boughtOnPlay = true, plans = plans),

@@ -229,8 +229,6 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     val offersRefund = state.boughtHere && state.hasOrder && !state.onHold
     var confirmingRefund by remember { mutableStateOf(false) }
     var refunding by remember { mutableStateOf(false) }
-    // The free month's line, or that the request failed: a refund itself says nothing, the plans show.
-    var refundSaid by remember { mutableStateOf<String?>(null) }
     // Anyone without Pilot Light has the offer pinned under what it does, and a subscriber nothing to buy.
     val offer: (@Composable ColumnScope.() -> Unit)? = if (subscribed) null else {
         {
@@ -246,7 +244,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState(), bottomBar = offer) {
         if (subscribed) {
-            Subscribed(state, alertHost, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, refunding)
+            Subscribed(state, alertHost, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, refunding, restored)
         } else {
             Pitch(state, alertHost)
         }
@@ -260,29 +258,25 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             confirmButton = { TextButton(onClick = state.problemShown) { Text(stringResource(R.string.ok)) } },
         )
     }
-    // No system sheet comes first, and a refund ends the subscription at once. Cancel leaves everything as it was.
+    // No system sheet comes first, and a refund ends the subscription at once. Keep Pilot Light leaves everything as it was.
     if (confirmingRefund) {
         AlertDialog(
             onDismissRequest = { confirmingRefund = false },
-            text = { DialogText(PilotLightCopy.REFUND_CONFIRM) },
+            title = { Text(PilotLightCopy.REFUND_TITLE) },
+            text = { DialogText("${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingRefund = false
+                    restored = null
                     refunding = true
+                    // What it said shows where a restore's does: under the plans once they show.
                     state.refund {
-                        refundSaid = it
+                        restored = it
                         refunding = false
                     }
-                }) { Text(PilotLightCopy.REFUND) }
+                }) { Text(PilotLightCopy.REFUND_YES) }
             },
-            dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
-    refundSaid?.let { said ->
-        AlertDialog(
-            onDismissRequest = { refundSaid = null },
-            text = { DialogText(said) },
-            confirmButton = { TextButton(onClick = { refundSaid = null }) { Text(stringResource(R.string.ok)) } },
+            dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
         )
     }
 }
@@ -300,7 +294,7 @@ private val atMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
 @Composable
 private fun Subscribed(
     state: PilotLightScreenState, alertHost: MutableState<String?>, canManage: Boolean, asksWhyLeaving: Boolean, tellUs: () -> Unit,
-    askRefund: (() -> Unit)?, refunding: Boolean,
+    askRefund: (() -> Unit)?, refunding: Boolean, said: String?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(free) {
@@ -317,8 +311,13 @@ private fun Subscribed(
             for (line in lines) Small(line, Modifier.padding(top = 8.dp))
             if (canManage) FilledTonalButton(onClick = state.manage, modifier = Modifier.padding(top = 12.dp)) { Text(PilotLightCopy.MANAGE) }
         }
-        // Right under Manage subscription, with no scroll before it.
-        askRefund?.let { TextButton(onClick = it, enabled = !refunding, contentPadding = atMargin) { Text(PilotLightCopy.REFUND) } }
+        // Right under Manage subscription, with no scroll before it, and what a request said under it, as a restore's line.
+        askRefund?.let {
+            Column {
+                TextButton(onClick = it, enabled = !refunding, contentPadding = atMargin) { Text(PilotLightCopy.REFUND) }
+                said?.let { line -> Small(line, free.semantics { liveRegion = LiveRegionMode.Polite }) }
+            }
+        }
         if (asksWhyLeaving) TextButton(onClick = tellUs, contentPadding = atMargin) { Text(PilotLightCopy.TELL_US) }
         // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
         val alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }

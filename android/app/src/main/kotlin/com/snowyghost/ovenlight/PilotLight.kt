@@ -737,14 +737,17 @@ class PilotLightStore(
     /**
      * Request a refund, confirmed, for this account's purchase: once the relay refunded it, or
      * finds it ended, Play is asked again, as a restore does, and the plans follow what it says.
-     * The line to show, if any: the free month's, or that the request failed.
+     * The line to show, if any: that it's refunded, whatever Play's answer, or why there's
+     * nothing to refund, or that the request failed.
      */
     suspend fun refund(): String? {
         val bought = mutablePurchase.value ?: return null
         val order = bought.order ?: return null
         return when (requestRefund("play:${bought.token}", order)) {
-            "refunded", "ended" -> null.also { restore(asking = true) }
+            "refunded" -> PilotLightCopy.REFUND_DONE.also { restore(asking = true) }
+            "ended" -> null.also { restore(asking = true) }
             "trial" -> PilotLightCopy.REFUND_TRIAL
+            "grace" -> PilotLightCopy.REFUND_GRACE
             else -> PilotLightCopy.REFUND_FAILED
         }
     }
@@ -1310,15 +1313,15 @@ object PilotLightTest {
 /** Request a refund: the relay asks Google Play to refund the unused part of the latest payment, under one rule with no person in the loop. */
 object PilotLightRefund {
     /**
-     * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial` or
-     * `ended`, or null for anything else (403, 429, 503, no network, a relay with no such route).
+     * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial`, `grace`
+     * or `ended`, or null for anything else (403, 429, 503, no network, a relay with no such route).
      */
     suspend fun post(relay: String, session: Send, proof: String, order: String): String? {
         val body = JsonObject(sortedMapOf("order" to JsonPrimitive(order), "proof" to JsonPrimitive(proof))).toString()
         val request = Request.Builder().url("${relay}v1/refund").post(body.toRequestBody("application/json".toMediaType())).build()
         val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return null
         val result = runCatching { parseJSON(response.body).jsonObject["result"] as? JsonPrimitive }.getOrNull()?.content
-        return result?.takeIf { it in setOf("refunded", "trial", "ended") }
+        return result?.takeIf { it in setOf("refunded", "trial", "grace", "ended") }
     }
 }
 
@@ -1345,9 +1348,16 @@ object PilotLightCopy {
     const val TELL_US = "Leaving Pilot Light? Tell us why"
     const val MANAGE = "Manage subscription"
     const val REFUND = "Request a refund"
+    const val REFUND_TITLE = "Request a refund?"
     const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds the unused part of your last payment."
-    const val REFUND_TRIAL = "Nothing has been charged yet. To stop before the first charge, cancel in Manage subscription."
-    const val REFUND_FAILED = "Your refund couldn’t be requested. Try again in a moment."
+    /** True only while Play's free month is for new customers only. */
+    const val REFUND_AGAIN = "You can subscribe again any time, but without a free month."
+    const val REFUND_YES = "Turn off and refund"
+    const val REFUND_KEEP = "Keep Pilot Light"
+    const val REFUND_DONE = "Pilot Light is off. Google Play will refund the unused part of your last payment."
+    const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
+    const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
+    const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."

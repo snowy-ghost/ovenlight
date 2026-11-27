@@ -543,15 +543,15 @@ class PilotLightTests {
 
     /**
      * A refund request goes to the relay's `/v1/refund` with the purchase and its order, and only
-     * a 200 naming one of its three results is an answer: a 403 for an order that isn't the
+     * a 200 naming one of its four results is an answer: a 403 for an order that isn't the
      * purchase's, a relay with no such route and no network are failures.
      */
     @Test
-    fun testARefundRequestReadsOnlyTheRelaysThreeResults() = runTest {
+    fun testARefundRequestReadsOnlyTheRelaysFourResults() = runTest {
         var sent: Request? = null
         suspend fun post(status: Int, body: String) =
             PilotLightRefund.post("https://relay.example/", { sent = it; FetchResponse(status, body.toByteArray()) }, "play:t1", "GPA.1")
-        for (result in listOf("refunded", "trial", "ended")) assertEquals(result, post(200, """{"result":"$result"}"""))
+        for (result in listOf("refunded", "trial", "grace", "ended")) assertEquals(result, post(200, """{"result":"$result"}"""))
         val request = sent!!
         assertEquals("https://relay.example/v1/refund", request.url.toString())
         assertEquals("POST", request.method)
@@ -1689,8 +1689,9 @@ class PilotLightTests {
 
     /**
      * Request a refund carries this account's purchase and its order, which no computer is
-     * handed. The free month and a failure each have their line and change nothing else; a
-     * refund, or a purchase the relay finds ended, asks Play again, and the plans follow it.
+     * handed. The free month, a payment in its grace period and a failure each have their line
+     * and change nothing else. A refund, or a purchase the relay finds ended, asks Play again,
+     * and the plans follow it; a refund says so even while Play still returns the purchase.
      */
     @Test
     fun testARefundRequestCarriesTheOrderAndAsksPlayAgainOnceDone() = runTest {
@@ -1703,25 +1704,29 @@ class PilotLightTests {
         assertEquals(Coverage.Own, store.coverage())
         assertTrue("the computer was handed the purchase", computers.puts.isNotEmpty())
 
-        for ((answer, line) in listOf("trial" to PilotLightCopy.REFUND_TRIAL, null to PilotLightCopy.REFUND_FAILED)) {
+        val noes = listOf("trial" to PilotLightCopy.REFUND_TRIAL, "grace" to PilotLightCopy.REFUND_GRACE, null to PilotLightCopy.REFUND_FAILED)
+        for ((answer, line) in noes) {
             refundAnswer = answer
             val restores = billing!!.restores
             assertEquals(line, store.refund())
             assertEquals("Play isn't asked again", restores, billing!!.restores)
             assertEquals(Coverage.Own, store.coverage())
         }
-        for (answer in listOf("ended", "refunded")) {
+        refundAnswer = "refunded"
+        assertEquals("Play still returns it", PilotLightCopy.REFUND_DONE, store.refund())
+        assertEquals(Coverage.Own, store.coverage())
+        for ((answer, line) in listOf("ended" to null, "refunded" to PilotLightCopy.REFUND_DONE)) {
             refundAnswer = answer
             owned = listOf(purchase("t1").copy(order = "GPA.1"))
             store.restoreStarted()
             val restores = billing!!.restores
             owned = emptyList()
-            assertNull(store.refund())
+            assertEquals(line, store.refund())
             assertEquals(restores + 1, billing!!.restores)
             assertEquals(Coverage.None, store.coverage())
             assertNull("nothing left to refund", store.refund())
         }
-        assertEquals(List(4) { "play:t1" to "GPA.1" }, refundRequests)
+        assertEquals(List(6) { "play:t1" to "GPA.1" }, refundRequests)
         assertTrue("no computer is handed the order", computers.puts.none { "GPA.1" in it.second })
     }
 
