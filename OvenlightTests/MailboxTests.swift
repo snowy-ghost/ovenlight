@@ -3459,6 +3459,13 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try fact([["slug": "Budget", "copiesOff": 1]], covered: true), "Budget opened once by someone it keeps no copy for.")
         XCTAssertEqual(try fact([["slug": "Budget", "tooLarge": true]], covered: true), "Budget’s copies are too large to send through Pilot Light.")
         XCTAssertNil(try fact([], covered: true))
+        // A subscriber's row has a fact exactly when the page lists something.
+        let kinds: [[String: Any]] = [[:], ["waits": [["name": "Sam", "seconds": 720]]], ["missing": 1], ["old": 1], ["refused": 1],
+                                      ["phoneLimit": 1], ["copiesOff": 1], ["tooLarge": true]]
+        for kind in kinds {
+            let computers = ["a": try missedStatus([kind.merging(["slug": "Budget"]) { $1 }])]
+            XCTAssertEqual(PilotLightComputers.fact(computers, covered: true, apps: []) == nil, PilotLightComputers.missed(computers)?.isEmpty, "\(kind)")
+        }
         // Across computers, in the list's order.
         XCTAssertEqual(PilotLightComputers.fact(["b": try missedStatus([["slug": "Chores", "old": 2]]), "a": try missedStatus([["slug": "Budget", "old": 2]]), "c": .tooOld],
                                                 covered: false, apps: []), "Budget opened 2 times with an old copy.")
@@ -3601,12 +3608,13 @@ final class PilotLightActivationTests: XCTestCase {
             })
         }
         sharing.useFixture([machine("a", ["Budget", "Chores"])])
-        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)], full: true).map(\.text), ["Pilot Light is off for your computer." + rest])
-        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)], full: false).map(\.text), ["Pilot Light is off for your computer."])
+        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)]).map(\.text), ["Pilot Light is off for your computer." + rest])
+        XCTAssertEqual(PilotLightMissedPage.closing(["a": .status(status)]), "Your computer keeps these counts, and they never reach our servers.")
         sharing.useFixture([machine("a", ["Budget", "Chores"]), machine("b", ["Recipes"])])
-        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld], full: true).map(\.text),
+        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld]).map(\.text),
                        ["Pilot Light is off for the computer with Budget and Chores." + rest, PilotLightCopy.tooOld(apps: ["Recipes"])])
-        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld], full: true).map(\.stopped), [true, false])
+        XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld]).map(\.stopped), [true, false])
+        XCTAssertEqual(PilotLightMissedPage.closing(["a": .status(status), "b": .tooOld]), "Your computers keep these counts, and they never reach our servers.")
     }
 
     /// The plans' free-month line gives the day it would end. When am I charged? speaks of the
@@ -3866,7 +3874,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
             var body: some View {
                 NavigationStack {
                     Form { PilotLightComputers(computers: computers, covered: cover.covered, page: $page) }
-                        .pilotLightPages($page, computers: computers, covered: cover.covered, apps: [])
+                        .pilotLightPages($page, computers: computers, covered: cover.covered, apps: [], freeMonth: false, cancelInSettings: true)
                 }
             }
         }
@@ -4316,7 +4324,8 @@ final class PilotLightStoreKitTests: XCTestCase {
     }
 
     /// The plans' free-month line shows only while this Apple Account can still take the free
-    /// month: it ends a month from now, and once a purchase has used it there's none.
+    /// month: it ends the day the App Store ends the free month it sells, and once a purchase
+    /// has used it there's none.
     @MainActor
     func testTheFreeMonthLineShowsOnlyWhileAPlanCarriesATrial() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
@@ -4328,16 +4337,19 @@ final class PilotLightStoreKitTests: XCTestCase {
             session.clearTransactions()
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
-        let now = Date.now
-        let offered = await PilotLightStore.freeMonthEnds(now: now)
-        XCTAssertEqual(offered, Calendar.current.date(byAdding: .month, value: 1, to: now), "a month from now while one is offered")
+        let offered = await PilotLightStore.freeMonth()
+        let period = try XCTUnwrap(offered, "one is offered")
+        let predicted = try XCTUnwrap(PilotLightStore.freeMonthEnds(period))
         let transaction = try await session.buyProduct(identifier: PilotLightStore.monthly)
         await transaction.finish()
+        let expires = try XCTUnwrap(transaction.expirationDate)
+        XCTAssertEqual(Calendar.current.dateComponents([.year, .month, .day], from: predicted),
+                       Calendar.current.dateComponents([.year, .month, .day], from: expires), "the day the free month ends")
         // StoreKit takes a moment to count the purchase against the offer.
-        var used = await PilotLightStore.freeMonthEnds()
+        var used = await PilotLightStore.freeMonth()
         for _ in 0..<50 where used != nil {
             try await Task.sleep(for: .milliseconds(100))
-            used = await PilotLightStore.freeMonthEnds()
+            used = await PilotLightStore.freeMonth()
         }
         XCTAssertNil(used, "no second free month")
     }

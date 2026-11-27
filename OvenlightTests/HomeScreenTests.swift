@@ -915,9 +915,9 @@ final class FitTests: XCTestCase {
     }
 
     /// Who pays and the free month's end show above the plans' hard edge, as the page opens in
-    /// its sheet: a real sheet on the test phone (402 x 874), and on a 390 x 844 phone a window
-    /// where that sheet would sit, the same gap under its 47-point status bar. The fit's own
-    /// 62 points of slack (`show`) would leave them no room.
+    /// its sheet: a real sheet on the test phone, and on a 390 x 844 phone a window where that
+    /// sheet would sit, the same gap under its 47-point status bar. The fit's own 62 points of
+    /// slack (`show`) would leave them no room.
     func testWhoPaysAndTheFreeMonthShowAboveThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -928,8 +928,9 @@ final class FitTests: XCTestCase {
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         try XCTSkipIf(PilotLightStore.shared.transaction != nil || PilotLightStore.shared.coverage != .none, "this run holds a purchase")
-        let offered = await PilotLightStore.freeMonthEnds()
-        let free = try XCTUnwrap(offered, "the session offers a free month")
+        let offered = await PilotLightStore.freeMonth()
+        let period = try XCTUnwrap(offered, "the session offers a free month")
+        let free = try XCTUnwrap(PilotLightStore.freeMonthEnds(period))
         func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared) }
         func assertAbove(_ window: UIWindow, _ name: String) async throws {
             let answers = try await frames(PilotLightCopy.youPay, in: window) + frames(PilotLightCopy.freeMonth(ends: free), in: window)
@@ -939,7 +940,6 @@ final class FitTests: XCTestCase {
             XCTAssertLessThanOrEqual(end, edge, "both answers above the plans at \(name)")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
-        try XCTSkipUnless(scene.screen.bounds.size == CGSize(width: 402, height: 874), "the test phone is an iPhone 17")
         let window = UIWindow(windowScene: scene)
         let root = UIViewController()
         window.rootViewController = root
@@ -949,7 +949,7 @@ final class FitTests: XCTestCase {
         let sheet = UIHostingController(rootView: page())
         root.present(sheet, animated: false)
         defer { root.dismiss(animated: false) }
-        try await assertAbove(window, "402x874")
+        try await assertAbove(window, "\(Int(window.bounds.width))x\(Int(window.bounds.height))")
         let gap = sheet.view.convert(CGPoint.zero, to: nil).y - window.safeAreaInsets.top
         window.isHidden = true
         let small = UIWindow(windowScene: scene)
