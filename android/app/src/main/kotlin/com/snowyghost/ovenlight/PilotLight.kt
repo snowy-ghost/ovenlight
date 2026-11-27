@@ -607,14 +607,14 @@ class PilotLightStore(
     }
 
     /** This phone's own purchase as connectors and the relay take it. */
-    val ownProof: String? get() = token?.takeIf { it != over }?.let { "play:$it" }
+    val ownProof: String? get() = token?.takeIf { it !in over }?.let { "play:$it" }
 
     /**
      * What covers the owner now, with this account's subscription held or paused as Play last
      * said, and a computer still holding the one the relay just refunded left out: what every
      * screen reads (see [Companion.coverage]).
      */
-    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldPurchases + listOfNotNull(ended?.let(::sum)))
+    fun coverage(): Coverage = coverage(mutablePurchase.value, mutableComputers.value, clock(), held = heldPurchases + ended.map(::sum))
 
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
     val isActive: Boolean get() = coverage() != Coverage.None
@@ -757,21 +757,21 @@ class PilotLightStore(
         }
         // Play goes on returning a refunded purchase for a while: Play's last answer is taken
         // again without it, so the screen shows the plans now and nothing hands it on.
-        over = bought.token
+        over += bought.token
         take(answer)
         return said
     }
 
     /**
-     * The token the relay said is refunded or ended, which never counts again: Play's answers
-     * leave it out (see [take]) for the rest of the launch. Kept in memory only, never saved: a
-     * launch after, with Play still returning it, counts it again, and a second request then
-     * hears it ended.
+     * The tokens the relay said are refunded or ended, which never count again: Play's answers
+     * leave them out (see [take]) for the rest of the launch, a resubscribe's refund included.
+     * Kept in memory only, never saved: a launch after, with Play still returning one, counts it
+     * again, and a second request then hears it ended.
      */
-    private var over: String? = null
+    private val over = mutableSetOf<String>()
 
-    /** The purchase a refund here ended this launch: a computer refusing it is no news to the owner. */
-    val ended: String? get() = over?.let { "play:$it" }
+    /** The purchases refunds here ended this launch: a computer refusing one is no news to the owner. */
+    val ended: Set<String> get() = over.mapTo(mutableSetOf()) { "play:$it" }
 
     /** Play's last answer, as [take] had it. */
     private var answer = emptyList<PlayPurchase>()
@@ -855,7 +855,7 @@ class PilotLightStore(
     internal suspend fun take(purchases: List<PlayPurchase>) {
         buying = false
         answer = purchases
-        val ours = purchases.filter { PRODUCT in it.products && it.token != over }
+        val ours = purchases.filter { PRODUCT in it.products && it.token !in over }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
@@ -1183,7 +1183,7 @@ class PilotLightStore(
 
     /** A purchase one of the owner's computers holds that the relay takes, but for one it just refunded. */
     private fun handedOn(): String? = mutableComputers.value.values.firstNotNullOfOrNull { computer ->
-        (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active }?.proof?.takeIf { it != ended }
+        (computer as? PilotLightComputer.Status)?.status?.takeIf { it.active }?.proof?.takeIf { it !in ended }
     }
 
     companion object {
@@ -1383,7 +1383,7 @@ object PilotLightCopy {
     const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
     const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
-    const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing to refund."
+    const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing left to refund. If you asked for a refund here before, Google Play is sending it."
     /** Shown in a dialog of its own, with Contact us. */
     const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Because you subscribed again or changed plans, Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."

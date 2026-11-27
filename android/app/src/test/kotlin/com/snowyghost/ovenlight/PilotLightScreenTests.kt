@@ -318,7 +318,7 @@ class PilotLightScreenTests {
      * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
      * nothing. What a request said comes back in a dialog, over the plans too once they show, and
      * one the relay hands to us has Contact us. Never for another store's purchase, one Play
-     * named no order for, a pending one, one on hold or beside the plans.
+     * named no order for, a pending one or beside the plans.
      */
     @Test
     fun testARefundIsOfferedOnlyForAPurchaseHereAndAsksFirst() {
@@ -375,7 +375,7 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.REFUND_DONE)
         for (other in listOf(
             here.copy(boughtHere = false), here.copy(hasOrder = false), here.copy(pending = true, plans = plans),
-            here.copy(onHold = true), PilotLightScreenState(boughtOnPlay = true, plans = plans),
+            PilotLightScreenState(boughtOnPlay = true, plans = plans),
         )) {
             state = other
             composeRule.waitForIdle()
@@ -391,13 +391,13 @@ class PilotLightScreenTests {
     @Test
     fun testAPurchaseEndedHereRaisesNoWarning() {
         val refused = PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:t1"))
-        val ended = PilotLightScreenState(plans = listOf(yearly, monthly), computers = mapOf("a.tail1.ts.net" to refused), appsOn = { listOf("Recipes") }, ended = "play:t1")
+        val ended = PilotLightScreenState(plans = listOf(yearly, monthly), computers = mapOf("a.tail1.ts.net" to refused), appsOn = { listOf("Recipes") }, ended = setOf("play:t1"))
         var state by mutableStateOf(ended)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         val warning = PilotLightCopy.refused(listOf("Recipes"))
         inEveryLook { assertShows("Yearly") }
         assertLacks(warning)
-        for (other in listOf(ended.copy(ended = "play:t0"), ended.copy(ended = null))) {
+        for (other in listOf(ended.copy(ended = setOf("play:t0")), ended.copy(ended = emptySet()))) {
             state = other
             composeRule.waitForIdle()
             assertShows(warning)

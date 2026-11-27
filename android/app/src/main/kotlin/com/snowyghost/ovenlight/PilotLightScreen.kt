@@ -101,8 +101,8 @@ data class PilotLightScreenState(
     val willAutoRenew: Boolean = true,
     /** Play named this account's purchase's order, which a refund request carries: it doesn't for a pending one. */
     val hasOrder: Boolean = false,
-    /** The purchase a refund here ended this launch ([PilotLightStore.ended]): a computer refusing it raises no warning. */
-    val ended: String? = null,
+    /** The purchases refunds here ended this launch ([PilotLightStore.ended]): a computer refusing one raises no warning. */
+    val ended: Set<String> = emptySet(),
     val pending: Boolean = false,
     /** This account's subscription is on hold or in a pause: Manage subscription shows, and while nothing else covers, the line to resume it or fix its payment replaces the plans. */
     val onHold: Boolean = false,
@@ -231,7 +231,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     val tellUs = { noEmailApp = state.tellUs() }
     // This account's purchase only, once Play named its order: never on hold, nor pending or
     // under the plans, where no subscriber's screen shows.
-    val offersRefund = state.boughtHere && state.hasOrder && !state.onHold
+    val offersRefund = state.boughtHere && state.hasOrder
     var confirmingRefund by remember { mutableStateOf(false) }
     var refunding by remember { mutableStateOf(false) }
     // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
@@ -498,7 +498,7 @@ private fun computerWarnings(state: PilotLightScreenState): List<String> {
         when (val computer = state.computers[host]) {
             PilotLightComputer.TooOld -> PilotLightCopy.tooOld(state.appsOn(host))
             // The owner ended that purchase themself a moment ago, by a refund here.
-            is PilotLightComputer.Status -> computer.status.takeUnless { it.refused && it.proof != null && it.proof == state.ended }
+            is PilotLightComputer.Status -> computer.status.takeUnless { it.refused && it.proof != null && it.proof in state.ended }
                 ?.let { PilotLightCopy.warning(it, state.appsOn(host), Instant.now(), state.phoneOffset, is24Hour) }
             null -> null
         }

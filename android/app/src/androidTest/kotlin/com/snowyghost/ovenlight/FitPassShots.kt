@@ -482,7 +482,7 @@ class FitPassShots {
         composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
         // The Mac still holds the purchase the refund ended, which raises no warning.
         val holding = PilotLightComputer.Status(mac.status.copy(active = false, refused = true, proof = "play:t1"))
-        state = PilotLightScreenState(plans = plans, computers = mapOf("riley-mac.tail1.ts.net" to holding), appsOn = subscriber.appsOn, ended = "play:t1")
+        state = PilotLightScreenState(plans = plans, computers = mapOf("riley-mac.tail1.ts.net" to holding), appsOn = subscriber.appsOn, ended = setOf("play:t1"))
         shot("pilot-light-refund-done")
     }
 

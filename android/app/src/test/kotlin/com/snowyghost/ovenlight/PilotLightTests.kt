@@ -1693,7 +1693,7 @@ class PilotLightTests {
      * each have their line and change nothing else. A refund, or a purchase the relay finds
      * ended, covers nothing at once, though Play goes on returning it and a computer still holds
      * it: the plans show, the row goes, Play isn't asked and no computer is handed it, for the
-     * rest of the launch.
+     * rest of the launch, as is one refunded before a resubscribe's.
      */
     @Test
     fun testARefundRequestCarriesTheOrderAndEndsThePurchaseHere() = runTest {
@@ -1717,7 +1717,7 @@ class PilotLightTests {
             assertEquals("Play isn't asked again", restores, billing!!.restores)
             assertEquals(Coverage.Own, store.coverage())
             assertNotNull("the row stays", store.purchase.value)
-            assertNull("nothing is marked", store.ended)
+            assertEquals("nothing is marked", emptySet<String>(), store.ended)
         }
 
         refundAnswer = "refunded"
@@ -1726,7 +1726,7 @@ class PilotLightTests {
         assertEquals("Play isn't asked again", restores, billing!!.restores)
         assertEquals("nor does the computer still holding it cover", Coverage.None, store.coverage())
         assertNull("no row", store.purchase.value)
-        assertEquals("play:t1", store.ended)
+        assertEquals(setOf("play:t1"), store.ended)
         computers.unreachable.clear()
         clock += 2 * 3_600_000L
         store.look(emptyList())
@@ -1760,7 +1760,15 @@ class PilotLightTests {
         owned = listOf(purchase("t2").copy(order = "GPA.2"))
         store.restoreStarted()
         assertEquals(Coverage.None, store.coverage())
-        assertEquals("play:t2", store.ended)
+        assertEquals(setOf("play:t1", "play:t2"), store.ended)
+
+        // Play still returning the first refund's purchase beside the second's: neither counts.
+        owned = listOf(purchase("t1").copy(order = "GPA.1"), purchase("t2").copy(order = "GPA.2"))
+        store.restoreStarted()
+        runCurrent()
+        assertNull(store.purchase.value)
+        assertEquals(Coverage.None, store.coverage())
+        assertNull(store.ownProof)
 
         assertEquals(List(5) { "play:t1" to "GPA.1" } + ("play:t2" to "GPA.2"), refundRequests)
         assertTrue("no computer is handed the order", computers.puts.none { "GPA." in it.second })
