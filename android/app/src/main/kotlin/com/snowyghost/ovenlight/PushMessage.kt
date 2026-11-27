@@ -240,8 +240,8 @@ object PushCopy {
         return "It may be asleep or offline, or its apps may need signing in to Tailscale again. $list ${if (named.size + others == 1) "isn’t" else "aren’t"} live until it’s back."
     }
 
-    /** The sleep alert's channel, in Android's settings. */
-    const val COMPUTERS_CHANNEL = "Sleep alert"
+    /** The offline alerts' channel, in Android's settings: its ID stays [PushChannels.COMPUTERS], so people's settings for it carry over. */
+    const val COMPUTERS_CHANNEL = "Offline alerts"
     const val COMPUTERS_CHANNEL_LINE = "When a computer you leave on can’t be reached, and when it’s back"
     const val PILOT_LIGHT_CHANNEL_LINE = "Pilot Light’s test notification"
     fun appChannelLine(app: String) = "Notifications from $app"

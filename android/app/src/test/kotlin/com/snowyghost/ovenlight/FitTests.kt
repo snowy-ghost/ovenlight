@@ -50,7 +50,13 @@ class FitTests {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val plans = listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month"))
+    // Both carry the free month, as Play's plans do.
+    private val plans = listOf(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
+    // The owner's only computer refused an earlier purchase: the stopped line is the longest the pitch gets.
+    private val refused = PilotLightScreenState(
+        plans = plans, appsOn = { listOf("Budget", "Chores", "Recipes") },
+        computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:earlier", computer = "Riley’s MacBook", answered = Instant.now()))),
+    )
     private val found = WebApp(name = "Chores", startURL = URI("https://chores.tail0000.ts.net/"), discovered = true)
     private val signedIn = LauncherState(
         ownerEnabled = true, ownerState = NodeState.Ready, signedInBefore = true,
@@ -69,11 +75,12 @@ class FitTests {
         assertInside(composeRule.onNodeWithText(text, useUnmergedTree = unmerged), text)
 
     /**
-     * The paid screen: the plans, Try it free, the line that it renews and the links under them,
-     * with the pitch's last row clear of them. The setup sheet signed in: the third step's number
-     * clears the fold; arrived, Open is in view. At the largest text the bar ends the scroll, and
-     * a scroll reaches each button, and so it does in landscape, too short for a pinned bar.
-     * Then each other screen's primary action, unscrolled.
+     * The paid screen, for an owner whose only computer refused an earlier purchase: the plans,
+     * Try it free, the line that it renews and the links under them, with the pitch's last row
+     * clear of them. The setup sheet signed in: the third step's number clears the fold; arrived,
+     * Open is in view. At the largest text the bar ends the scroll, and a scroll reaches each
+     * button, and so it does in landscape, too short for a pinned bar. Then each other screen's
+     * primary action, unscrolled.
      */
     @Test
     fun testEachScreensActionFitsASmallPhone() {
@@ -91,14 +98,15 @@ class FitTests {
                     override val containerSize get() = IntSize((800 * density).toInt(), (360 * density).toInt())
                 }
                 CompositionLocalProvider(LocalDensity provides Density(density, fontScale), LocalWindowInfo provides window) {
-                    screen?.invoke() ?: if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(state, onClose = {})
+                    screen?.invoke() ?: if (paid) PilotLightScreen(refused, onBack = {}) else SetUpComputerScreen(state, onClose = {})
                 }
             }
         }
         for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
+        // The stopped line and the answers under the reasons, who pays and the free month, come up with a short scroll: the pinned bar leaves room for the reasons only.
         val row = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second).getUnclippedBoundsInRoot()
-        val yearly = composeRule.onNodeWithText("Yearly").getUnclippedBoundsInRoot()
-        assertTrue("the offline row ends at ${row.bottom}, Yearly starts at ${yearly.top}", row.bottom + 16.dp <= yearly.top)
+        val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
+        assertTrue("the offline row ends at ${row.bottom}, Monthly starts at ${monthly.top}", row.bottom + 16.dp <= monthly.top)
 
         paid = false
         composeRule.waitForIdle()
@@ -163,7 +171,7 @@ class FitTests {
         var paid by mutableStateOf(false)
         composeRule.setContent {
             Looked(Look.Light) {
-                if (paid) PilotLightScreen(PilotLightScreenState(plans = plans), onBack = {}) else SetUpComputerScreen(signedIn.copy(apps = listOf(found)), onClose = {})
+                if (paid) PilotLightScreen(refused, onBack = {}) else SetUpComputerScreen(signedIn.copy(apps = listOf(found)), onClose = {})
             }
         }
         assertBelowTheBar(SetUpComputer.open(found.name), "Close")

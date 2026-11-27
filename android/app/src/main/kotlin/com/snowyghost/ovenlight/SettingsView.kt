@@ -194,7 +194,7 @@ internal fun versionRowText(version: String, build: Int, taps: Int) = if (taps <
 
 /** Settings (SettingsView in LauncherView.swift, and SharedSettings.swift). */
 @Composable
-fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertHost: MutableState<String?>, onClose: () -> Unit) {
+fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotLightSheet: MutableState<PilotLightSheet?>, onClose: () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current as? MainActivity
     val nodes = model.nodes
@@ -265,7 +265,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, alertH
         pilotLightOn = pilotLightOn,
         notificationsOff = !notificationsEnabled,
         pilotLightOnHold = pilotLightOnHold,
-        pilotLight ={ onBack -> PilotLightPage(model, alertHost, onBack) },
+        pilotLight ={ onBack -> PilotLightPage(model, pilotLightSheet, onBack) },
     )
     SettingsScreen(state, onClose, pages)
 }

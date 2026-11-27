@@ -1152,10 +1152,7 @@ class PilotLightTests {
         clock += 61_000
         store.computersAnswered(emptyList())
         assertEquals("not again within the hour", 2, computers.puts.size)
-        assertEquals(
-            "The computer with Chores has a Pilot Light subscription that ended or couldn’t be confirmed.",
-            PilotLightCopy.refused(listOf("Chores")),
-        )
+        assertEquals("Pilot Light is off for the computer with Chores.", PilotLightCopy.stopped(listOf("Chores"), only = false))
         // A problem Play's sheet reports shows as the purchase screen's alert.
         billing!!.problem = BillingProblem.Offline
         store.buy(store.plans.value!!.first(), activity = null)
@@ -2153,22 +2150,22 @@ class PilotLightTests {
         assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
-    /** Play's offers: yearly first, a trial this account can have from its free phase, and the price it renews at. */
+    /** Play's offers: monthly first, so it opens picked, a trial this account can have from its free phase, and the price it renews at. */
     @Test
     fun testThePlansComeFromPlaysOffers() {
         val yearly = PilotLightPlans.Offer("yearly", null, "year", listOf(PilotLightPlans.Phase("$39.99", 39_990_000, "P1Y")))
         val yearlyTrial = PilotLightPlans.Offer("yearly", "free-month", "year-trial", listOf(PilotLightPlans.Phase("Free", 0, "P1M"), PilotLightPlans.Phase("$39.99", 39_990_000, "P1Y")))
         val monthly = PilotLightPlans.Offer("monthly", null, "month", listOf(PilotLightPlans.Phase("$4.99", 4_990_000, "P1M")))
         assertEquals(
-            listOf(PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"), PilotLightPlan("monthly", "$4.99", "P1M", null, "month")),
-            PilotLightPlans.from(listOf(monthly, yearly, yearlyTrial)),
+            listOf(PilotLightPlan("monthly", "$4.99", "P1M", null, "month"), PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial")),
+            PilotLightPlans.from(listOf(yearly, yearlyTrial, monthly)),
         )
         val plans = PilotLightPlans.from(listOf(yearly, monthly))
-        assertEquals("no trial for an account that had one", listOf("year" to null, "month" to null), plans.map { it.offerToken to it.trial })
+        assertEquals("no trial for an account that had one", listOf("month" to null, "year" to null), plans.map { it.offerToken to it.trial })
         assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
-        assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[1]))
+        assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[0]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.STILL_SUBSCRIBED + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -2192,7 +2189,7 @@ class PilotLightTests {
             "Notifications from the computer with Budget, Chores, and Recipes reach up to 15 different phones in any 30 days. " +
                 "It was at 15 this week, so notifications to any more phones weren’t delivered. " +
                 "A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps.",
-            PilotLightCopy.warning(full, listOf("Budget", "Chores", "Recipes"), Instant.EPOCH, 0, false),
+            PilotLightCopy.warning(full, listOf("Budget", "Chores", "Recipes"), false, Instant.EPOCH, 0, false),
         )
     }
 
@@ -2203,11 +2200,11 @@ class PilotLightTests {
                 "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
                 "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
                 "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
-                "Know when your computer is offline" to "Get an alert when it stops answering, and another when it’s back.",
+                "Know when your computer is offline" to "Get an alert when a computer you leave on stops answering.",
             ),
             PilotLightCopy.pitch,
         )
-        assertEquals("Each computer’s notifications reach up to 15 different phones in any 30 days.", PilotLightCopy.PHONES)
+        assertEquals("One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days.", PilotLightCopy.PHONES)
     }
 
     /** Two lines at most at the row's size: a title of 34 characters at most, a sentence of 75, with no aside. */
@@ -2217,13 +2214,6 @@ class PilotLightTests {
             assertTrue(title, title.length <= 34)
             assertTrue(sentence, sentence.length <= 75 && '(' !in sentence)
         }
-        assertEquals(
-            listOf(
-                "A personal invite shows a copy while your computer sleeps. A group link waits for it to wake.",
-                "Guests keep a copy too only if you choose that on your computer.",
-            ),
-            PilotLightCopy.howItWorks,
-        )
     }
 
     /** Play answering the product with no offer this account can have is no plan to show: the screen says it isn't sold to the account. */
@@ -2441,7 +2431,7 @@ class PilotLightTests {
                 "Opened once with an old copy.",
                 "1 notification had no server to deliver it.",
                 "Sam waited 2 hours to join.",
-                "Opened once by people it keeps no copy for.",
+                "Opened once by someone it keeps no copy for.",
                 "Its copies are too large to send through Pilot Light.",
             ),
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
@@ -2453,19 +2443,89 @@ class PilotLightTests {
         assertEquals(emptyList<String>(), PilotLightCopy.counts(PilotLightStatus.AppCounts("chores")))
     }
 
+    /**
+     * The Missed this week row's one fact, by the app's name: the longest wait, then the most opens
+     * with no saved copy, then with an old one, then notifications with no server, and for a
+     * subscriber then those past the phone line, opens kept no copy, and copies too large. A
+     * subscriber's row has a fact for every kind the Missed sheet lists, and none when it lists nothing.
+     */
+    @Test
+    fun testTheMissedRowsFactTakesTheFirstKindAndTheLargestCount() {
+        fun counts(slug: String, refused: Int = 0, phoneLimit: Int = 0, waits: List<Int> = emptyList(), missing: Int = 0, old: Int = 0, copiesOff: Int = 0, tooLarge: Boolean = false) =
+            PilotLightStatus.AppCounts(slug, refused = refused, phoneLimit = phoneLimit, waits = waits.map { PilotLightStatus.AppCounts.Wait("Sam", it) }, missing = missing, old = old, copiesOff = copiesOff, tooLarge = tooLarge)
+        fun fact(subscriber: Boolean, vararg apps: Pair<String, PilotLightStatus.AppCounts>) = PilotLightCopy.missedFact(apps.toList(), subscriber)
+        val everything = arrayOf("Budget" to counts("budget", refused = 9, missing = 1, old = 4), "Chores" to counts("chores", waits = listOf(90, 720)))
+        for (subscriber in listOf(false, true)) {
+            assertEquals("Sam waited 12 minutes to join Chores.", fact(subscriber, *everything))
+            assertEquals("Budget opened once with no saved copy.", fact(subscriber, "Budget" to counts("budget", missing = 1, old = 4)))
+            assertEquals("Recipes opened 3 times with no saved copy.", fact(subscriber, "Budget" to counts("budget", missing = 2), "Recipes" to counts("recipes", missing = 3)))
+            assertEquals("Budget opened 4 times with an old copy.", fact(subscriber, "Budget" to counts("budget", old = 4, refused = 9, phoneLimit = 9)))
+            assertEquals("Budget opened once with an old copy.", fact(subscriber, "Budget" to counts("budget", old = 1)))
+        }
+        val held = arrayOf("Recipes" to counts("recipes", refused = 3, phoneLimit = 2), "Budget" to counts("budget", copiesOff = 2, tooLarge = true))
+        assertEquals("Recipes had 3 notifications with no server to deliver them.", fact(false, *held))
+        assertEquals("Recipes had 1 notification with no server to deliver it.", fact(false, "Recipes" to counts("recipes", refused = 1)))
+        assertNull("what a subscription doesn't fix sells nothing", fact(false, "Budget" to counts("budget", phoneLimit = 2, copiesOff = 2, tooLarge = true)))
+        assertEquals("subscribed during the week", "Recipes had 3 notifications with no server to deliver them.", fact(true, *held))
+        assertEquals("Recipes had 2 notifications that weren’t delivered.", fact(true, "Recipes" to counts("recipes", phoneLimit = 2), "Budget" to counts("budget", copiesOff = 2, tooLarge = true)))
+        assertEquals("Recipes had 1 notification that wasn’t delivered.", fact(true, "Recipes" to counts("recipes", phoneLimit = 1)))
+        assertEquals("Budget opened 2 times by people it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 2, tooLarge = true)))
+        assertEquals("Budget opened once by someone it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 1)))
+        assertEquals("Budget’s copies are too large to send through Pilot Light.", fact(true, "Budget" to counts("budget", tooLarge = true)))
+        assertNull(fact(false))
+
+        // Each kind alone: the subscriber's row has a fact exactly when the sheet has a line.
+        val kinds = listOf(
+            counts("budget", waits = listOf(30)), counts("budget", missing = 1), counts("budget", old = 1), counts("budget", refused = 1),
+            counts("budget", phoneLimit = 1), counts("budget", copiesOff = 1), counts("budget", tooLarge = true), counts("budget"),
+        )
+        for (kind in kinds) assertEquals(kind.toString(), PilotLightCopy.counts(kind).isEmpty(), fact(true, "Budget" to kind) == null)
+    }
+
+    /** A computer that refused the purchase is "your computer" when it is the owner's only one, else named by its apps. */
+    @Test
+    fun testTheStoppedLineNamesYourComputerOnlyWhenThereIsOne() {
+        assertEquals("Pilot Light is off for your computer.", PilotLightCopy.stopped(listOf("Budget"), only = true))
+        assertEquals("Pilot Light is off for the computer with Budget, Chores, and Recipes.", PilotLightCopy.stopped(listOf("Budget", "Chores", "Recipes"), only = false))
+        assertEquals("Pilot Light is off for one of your computers.", PilotLightCopy.stopped(emptyList(), only = false))
+        assertEquals(
+            "If you’re still subscribed, open Ovenlight on the phone you subscribed with, or tap Restore subscription.",
+            PilotLightCopy.STILL_SUBSCRIBED,
+        )
+    }
+
+    /** The free month's end, as the plans page says it, and How it works's way to avoid a charge only while one is offered. */
+    @Test
+    fun testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() {
+        assertEquals(
+            "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.",
+            PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 11, 26).plus(java.time.Period.parse("P1M"))),
+        )
+        val charged = "When your free month ends, or when you subscribe if you’ve had one before. After that, your plan renews each month or year until you cancel."
+        assertEquals(charged, PilotLightCopy.howItWorks(freeMonth = false).toMap()["When am I charged?"])
+        assertEquals("$charged To avoid a charge, cancel at least a day before the free month ends.", PilotLightCopy.howItWorks(freeMonth = true).toMap()["When am I charged?"])
+        assertEquals(
+            listOf(
+                "Who pays?", "What if I don’t subscribe?", "When am I charged?", "How do my apps send notifications?", "Do two computers cost twice?",
+                "What do invites show?", "Do guests keep a copy?", "What’s kept on our servers?", "Who counts what was missed?",
+            ),
+            PilotLightCopy.howItWorks(freeMonth = false).map { it.first },
+        )
+    }
+
     /** A refused purchase warns ahead of a full phone line, and a pause warns only for a rate limit that ends more than 5 minutes from now. */
     @Test
     fun testARefusalWarnsFirstAndOnlyALongerRateLimitPauseWarns() {
         val now = Instant.parse("2026-11-02T20:00:00Z")
         val apps = listOf("Chores")
-        fun warning(status: PilotLightStatus) = PilotLightCopy.warning(status, apps, now, 0, false)
+        fun warning(status: PilotLightStatus) = PilotLightCopy.warning(status, apps, false, now, 0, false)
         fun paused(until: Instant, code: String = "rate_limited") = PilotLightStatus(active = true, mailboxHeldUntil = until, mailboxHeldFor = code)
         assertNull("a pause ending exactly 5 minutes from now", warning(paused(now.plusSeconds(5 * 60))))
         assertNotNull("one ending a second later", warning(paused(now.plusSeconds(5 * 60 + 1))))
         assertNull("a hold for another code", warning(paused(now.plusSeconds(3600), "not_yours")))
         assertNull("a pause already past", warning(paused(now.minusSeconds(60))))
         val full = listOf(PilotLightStatus.AppCounts("chores", phoneLimit = 2))
-        assertEquals(PilotLightCopy.refused(apps), warning(PilotLightStatus(refused = true, apps = full)))
+        assertEquals(PilotLightCopy.stopped(apps, only = false), warning(PilotLightStatus(refused = true, apps = full)))
     }
 
     /** The connector reads HH:MM in ASCII digits only, whatever the phone's language writes. */
