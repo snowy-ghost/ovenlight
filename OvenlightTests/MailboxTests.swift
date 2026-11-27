@@ -3589,8 +3589,8 @@ final class PilotLightActivationTests: XCTestCase {
     /// The plan line names the plan and its price as the store gives it, and nothing for a
     /// product it doesn't know.
     func testThePlanLineNamesThePlanAndItsPrice() {
-        XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.productIDs[0], price: "$39.99"), "Yearly plan, $39.99 a year")
-        XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.productIDs[1], price: "$4.99"), "Monthly plan, $4.99 a month")
+        XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.yearly, price: "$39.99"), "Yearly plan, $39.99 a year")
+        XCTAssertEqual(PilotLightCopy.plan(PilotLightStore.monthly, price: "$4.99"), "Monthly plan, $4.99 a month")
         XCTAssertNil(PilotLightCopy.plan("com.snowyghost.ovenlight.pilotlight.weekly", price: "$1.99"))
     }
 }

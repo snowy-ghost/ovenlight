@@ -10,9 +10,10 @@ import UserNotifications
 @MainActor
 final class PilotLightStore: ObservableObject {
     static let shared = PilotLightStore()
-    /// Yearly at $39.99 and monthly at $4.99, each with a month's free trial. The store screen
+    /// Monthly at $4.99 and yearly at $39.99, each with a month's free trial. The store screen
     /// lists them in this order and starts with the first selected.
-    nonisolated static let productIDs = ["com.snowyghost.ovenlight.pilotlight.yearly", "com.snowyghost.ovenlight.pilotlight.monthly"]
+    nonisolated static let monthly = "com.snowyghost.ovenlight.pilotlight.monthly", yearly = "com.snowyghost.ovenlight.pilotlight.yearly"
+    nonisolated static let productIDs = [monthly, yearly]
 
     /// The purchase that covers now, as the App Store signed it.
     @Published private(set) var transaction: String? {
@@ -1678,8 +1679,8 @@ enum PilotLightCopy {
     /// product that isn't one of the two.
     static func plan(_ productID: String, price: String) -> String? {
         switch productID {
-        case PilotLightStore.productIDs[0]: "Yearly plan, \(price) a year"
-        case PilotLightStore.productIDs[1]: "Monthly plan, \(price) a month"
+        case PilotLightStore.yearly: "Yearly plan, \(price) a year"
+        case PilotLightStore.monthly: "Monthly plan, \(price) a month"
         default: nil
         }
     }
