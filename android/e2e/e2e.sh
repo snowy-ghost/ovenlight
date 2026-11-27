@@ -5,7 +5,7 @@
 # connector runs from this run's folder with its own HOME, config and state, logs in only to
 # the local Headscale, and stops by its recorded pid.
 #
-#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | groups | shortcuts | conditions | perf | keepwarm | pilotlight | refund] [avd]
+#   android/e2e/e2e.sh [gates | signin [seconds] | screens | app | chrome | downloads | upload | return | guests | sharing | groups | shortcuts | conditions | perf | keepwarm | pilotlight | refund | refundrow] [avd]
 #
 # gates runs Phase 1's checks G2 to G5 through the debug lab. signin taps the welcome's
 # Connect my computer and follows the sign-in page in Chrome's Custom Tab, approves the phone
@@ -86,6 +86,15 @@
 # period's end and refuses the next check-in 402 not_subscribed, `ovenlight pilot-light` says the
 # relay no longer accepts the purchase, and the screen, left open, offers the plans at its next
 # look. Play's notification isn't played: the relay takes only one Google signed.
+# refundrow plays Request a refund on the phone that bought: as in refund, the connector holds a
+# Play purchase the relay looked up at the fake Play, and here the debug build's Play Billing holds
+# it too, with its order (PlayBillingStandIn), so Settings > Pilot Light offers Request a refund
+# under Manage subscription. Turn off and refund asks the relay, which reads the order's date at the
+# fake and revokes there: fullRefund when it was paid REFUNDROW_PAID_DAYS days ago (1 unless told
+# otherwise) and that's under 14, proratedRefund at 14 or more. The screen's line after the relay's
+# refunded, while Play Billing still holds the purchase, is written to refundrow-before-drop.txt
+# and shot. Once the connector says the relay no longer accepts the purchase, Play Billing drops
+# it, as Play does once a refund lands, and Pilot Light opened again offers the plans.
 # pilotlight runs Pilot Light's mailbox and notifications against a frozen copy of the relay under
 # wrangler dev (RELAY_REF of RELAY_REPO, by default the commit checked out in
 # ~/src/ovenlight-relay, so a run tests the relay it was handed) with a
@@ -202,7 +211,7 @@ until_ok() {
 }
 
 [[ -x $HS ]] || fail "no headscale at $HS"
-[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|groups|shortcuts|conditions|perf|keepwarm|pilotlight|refund)$ ]] || fail "unknown scenario $SCENARIO"
+[[ $SCENARIO =~ ^(gates|signin|screens|app|chrome|downloads|upload|return|guests|sharing|groups|shortcuts|conditions|perf|keepwarm|pilotlight|refund|refundrow)$ ]] || fail "unknown scenario $SCENARIO"
 [[ -z ${OVENLIGHT_E2E_CONDITION:-} || $OVENLIGHT_E2E_CONDITION =~ ^(dark|font|threebutton|landscape)$ ]] || fail "unknown condition $OVENLIGHT_E2E_CONDITION"
 
 say "the test CA in $CA, made once, and a *.$BASE certificate for this run"
@@ -319,7 +328,7 @@ if [[ $SCENARIO == perf ]]; then
 fi
 
 RELAY_ENV=
-if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
+if [[ $SCENARIO =~ ^(pilotlight|refund|refundrow)$ ]]; then
   RELAY_REPO=${RELAY_REPO:-$HOME/src/ovenlight-relay}
   say "the relay at ${RELAY_REF:=$(git -C $RELAY_REPO rev-parse --short HEAD)} in $RELAY_REPO, a frozen copy under wrangler dev, with a fake APNs, a fake FCM, a fake App Store and a test root"
   mkdir -p $D/relay
@@ -339,15 +348,19 @@ if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
     -e "s|http://127.0.0.1:8792|http://127.0.0.1:$FCMPORT|g" $D/relay/.dev.vars
   # FCM_BASE, and the token_uri in FCM_SERVICE_ACCOUNT.
   [[ $(grep -c "127.0.0.1:$FCMPORT" $D/relay/.dev.vars) == 2 ]] || fail "the relay's FCM settings don't name the fake FCM"
-  if [[ $SCENARIO == refund ]]; then
+  if [[ $SCENARIO =~ ^refund(row)?$ ]]; then
     [[ -f $D/relay/scripts/fake-play.mjs ]] || fail "no scripts/fake-play.mjs at $RELAY_REF"
+    [[ $SCENARIO == refund ]] || grep latestSuccessfulOrderId $D/relay/scripts/fake-play.mjs >/dev/null || fail "the fake Play at $RELAY_REF names no order, so the relay can't refund"
     PLAYPORT=$(port)
-    # Set here, not inside the subshell below, so the wait for the refusal sees it too.
-    : "${REFUND_PERIOD:=120}"
+    # Set here, not inside the subshell below, so the wait for the refusal sees them too. The
+    # order is the fake Play's latest, which the phone's Play Billing names in refundrow.
+    : "${REFUND_PERIOD:=120}" "${REFUNDROW_PAID_DAYS:=1}"
+    [[ $REFUNDROW_PAID_DAYS =~ ^[0-9]+$ ]] || fail "REFUNDROW_PAID_DAYS is a whole number of days"
+    PLAY_ORDER=GPA.3300-$(openssl rand -hex 2)-e2e0-00000
     # Play's API at the fake, signed in to as FCM is, at the fake FCM's /token.
     grep '^FCM_SERVICE_ACCOUNT=' $D/relay/.dev.vars | sed 's/^FCM_/PLAY_/' >> $D/relay/.dev.vars
     printf 'PLAY_BASE="http://127.0.0.1:%s"\n' $PLAYPORT >> $D/relay/.dev.vars
-    ( cd $D/relay && exec node scripts/fake-play.mjs $PLAYPORT $REFUND_PERIOD > $D/play.jsonl 2> $D/play.log ) &
+    ( cd $D/relay && exec node scripts/fake-play.mjs $PLAYPORT $REFUND_PERIOD $PLAY_ORDER $REFUNDROW_PAID_DAYS > $D/play.jsonl 2> $D/play.log ) &
     pids="$pids $!"
   fi
   ( cd $D/relay && exec node scripts/fake-apns.mjs $APNSPORT > $D/apns.jsonl 2> $D/apns.log ) &
@@ -379,9 +392,9 @@ for app in $apps; do
     --run "python3 $ROOT/android/e2e/app.py" --dir "$D/$app" >> $D/publish.log 2>&1 || fail "publish $app: $(cat $D/publish.log)"
 done
 # As the owner's Ovenlight would have sent it (PUT /v1/pilot-light): signed by the relay's test
-# root, or for refund, a Play purchase's token.
-[[ $SCENARIO != refund ]] || echo "play:e2e$(openssl rand -hex 24).AO-J1Oe2e$(openssl rand -hex 24)" > $D/proof.txt
-if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
+# root, or for refund and refundrow, a Play purchase's token.
+[[ ! $SCENARIO =~ ^refund(row)?$ ]] || echo "play:e2e$(openssl rand -hex 24).AO-J1Oe2e$(openssl rand -hex 24)" > $D/proof.txt
+if [[ $SCENARIO =~ ^(pilotlight|refund|refundrow)$ ]]; then
   mkdir -p -m 700 $D/st
   python3 -c 'import json, sys; json.dump({"proof": open(sys.argv[1]).read().strip(), "connector": "e2eConnectorAAAAAAAAAA"}, open(sys.argv[2], "w"))' $D/proof.txt $D/st/pilot-light.json
   chmod 600 $D/st/pilot-light.json
@@ -1084,7 +1097,7 @@ EOF
   exit 0
 fi
 
-if [[ $SCENARIO == pilotlight || $SCENARIO == refund ]]; then
+if [[ $SCENARIO =~ ^(pilotlight|refund|refundrow)$ ]]; then
   mode_start=$SECONDS
   # keepwarm's page, with a write: a note posted to the app, then read back from it.
   cat > $D/recipes/index.html <<'EOF'
@@ -1306,7 +1319,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     note "the mailbox's copy opened: $(screen_text | grep -E '^(origin|note|save|copy at) ' | tr '\n' '|')"
   }
 
-  if [[ $SCENARIO == refund ]]; then
+  if [[ $SCENARIO =~ ^refund(row)?$ ]]; then
     pilot() { c pilot-light --config $D/config.json --state $D/st 2>&1; }
     pilot_says() { pilot | grep -F -- "$1" >/dev/null; }
     # Settings > Pilot Light, from the launcher.
@@ -1316,21 +1329,30 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       shot $1
       tap_text "Pilot Light"
     }
-    say "refund: the owner's computer holds a Play purchase, which the relay looked up at the fake Play"
+    # The plans' headline, whose space before Light is a no-break one.
+    offered() { local seen; seen=$(screen_text); grep -E '^When your computer sleeps, Pilot.Light stays lit\.$' <<<"$seen" >/dev/null && ! grep -xF "Pilot Light is on" <<<"$seen" >/dev/null; }
+    # Whether the command after it succeeds within $1 seconds by the clock, however long each try takes.
+    within() { local end=$((SECONDS + $1)); shift; until "$@" >/dev/null 2>&1; do ((SECONDS < end)) || return 1; sleep 1; done; }
+    say "$SCENARIO: the owner's computer holds a Play purchase, which the relay looked up at the fake Play"
     until_ok 60 pilot_says 'Pilot Light: on (this period runs to' || fail "the connector doesn't hold the purchase: $(pilot)"
     note "$(pilot | grep 'Pilot Light: on (this period runs to')"
     grep '"subscriptionState":"SUBSCRIPTION_STATE_ACTIVE"' $D/play.jsonl >/dev/null || fail "the relay never asked the fake Play"
 
-    say "refund: the owner's phone registers with its FCM address and notifications allowed, so the connector checks in each minute"
+    # In refundrow the phone's Play Billing holds the same purchase, with its order, from this launch on.
+    say "$SCENARIO: the owner's phone registers with its FCM address and notifications allowed, so the connector checks in each minute"
     shareable_recipes Owen
     use_relay $owner_token
     n=$(sent_count)
-    launch --ei keepWarmSettleSeconds 2 --es controlURL $CTRL --es authKey $KEY
+    launch --ei keepWarmSettleSeconds 2 --es controlURL $CTRL --es authKey $KEY \
+      $([[ $SCENARIO == refund ]] || echo "--es playPurchase $(sed 's/^play://' $D/proof.txt) --es playOrder $PLAY_ORDER")
     claimed $n $owner_token
     until_ok 120 registration owner $owner_token 0 || fail "no registration for the owner's phone: $(cat $D/st/push.json 2>/dev/null)"
-    allow_notifications 30 || { shot refund-ask-failed; fail "Ovenlight didn't ask for notifications: $(screen_text | tr '\n' '|')"; }
+    allow_notifications 30 || { shot $SCENARIO-ask-failed; fail "Ovenlight didn't ask for notifications: $(screen_text | tr '\n' '|')"; }
     until_ok 60 registration owner $owner_token 1 || fail "the registration didn't turn alerts on: $(cat $D/st/push.json)"
     await_text 60 Recipes Pantry || fail "no launcher with both apps: $(screen_text | tr '\n' '|')"
+  fi
+
+  if [[ $SCENARIO == refund ]]; then
 
     say "refund: Settings > Pilot Light says Pilot Light is on"
     pilot_light_screen refund-settings-on
@@ -1352,10 +1374,6 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     note "$(grep -F 'last refused' $OUT/refund-connector.txt || true)"
     note "$(grep -F 'Pilot Light: the relay refused' $D/connector.log | tail -1 | sed -E 's/^[0-9/]+ [0-9:.]+ //')"
 
-    # The plans' headline, whose space before Light is a no-break one.
-    offered() { local seen; seen=$(screen_text); grep -E '^When your computer sleeps, Pilot.Light stays lit\.$' <<<"$seen" >/dev/null && ! grep -xF "Pilot Light is on" <<<"$seen" >/dev/null; }
-    # Whether the command after it succeeds within $1 seconds by the clock, however long each try takes.
-    within() { local end=$((SECONDS + $1)); shift; until "$@" >/dev/null 2>&1; do ((SECONDS < end)) || return 1; sleep 1; done; }
     say "refund: Pilot Light's screen, left open for 2 minutes after the connector said so"
     start=$SECONDS
     if within 120 offered; then
@@ -1393,6 +1411,77 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       fail "the phone deleted its Firebase registration after the refund, while the connector still answers push"
     fi
     say "the phone kept its Firebase registration 2 minutes after coming back to the front"
+    say "PASSED in $((SECONDS - mode_start)) s"
+    exit 0
+  fi
+
+  if [[ $SCENARIO == refundrow ]]; then
+    # The line the screen shows after Turn off and refund, where a restore's shows.
+    said_line() { screen_text | grep -E "^(Pilot.Light is off\.|Ovenlight couldn|Nothing has been charged yet|Your last payment hasn)" | head -1 | grep .; }
+    revoked() { grep -F '"revoke":' $D/play.jsonl; }
+    want=fullRefund
+    ((REFUNDROW_PAID_DAYS < 14)) || want=proratedRefund
+
+    say "refundrow: Settings > Pilot Light says Pilot Light is on, bought here, with Request a refund under Manage subscription"
+    since_open=$(phone_now)
+    pilot_light_screen refundrow-settings-on
+    await_text 60 "Pilot Light is on" "Manage subscription" "Request a refund" || { shot refundrow-no-row; fail "no Request a refund under Manage subscription: $(screen_text | tr '\n' '|')"; }
+    logged "$since_open" "debugBilling: holds one" OvenlightLab || fail "Pilot Light never asked Play Billing's stand-in"
+    shot refundrow-on
+
+    say "refundrow: Request a refund, and Turn off and refund in its dialog"
+    tap_text "Request a refund"
+    await_text 10 "Request a refund?" "Turn off and refund" "Keep Pilot Light" || { shot refundrow-no-dialog; fail "no refund dialog: $(screen_text | tr '\n' '|')"; }
+    shot refundrow-confirm
+    since_tap=$(phone_now)
+    tap_text "Turn off and refund"
+    refunded=$SECONDS
+    until_ok 60 revoked || { shot refundrow-no-revoke; fail "the relay never revoked at the fake Play: $(tail -5 $D/play.jsonl)"; }
+    within 30 said_line || { shot refundrow-no-line; fail "the screen showed no line after Turn off and refund: $(screen_text | tr '\n' '|')"; }
+    line=$(said_line)
+    note "$((SECONDS - refunded)) s after the tap, the screen says: $line"
+    [[ $line =~ ^Pilot.Light\ is\ off\. ]] || { shot refundrow-wrong-line; fail "the relay revoked, but the screen says: $line"; }
+
+    say "refundrow: the screen after the relay's refunded, while Play Billing still holds the purchase"
+    within 20 logged "$since_tap" "debugBilling: holds one" OvenlightLab && note "Play Billing was asked again after refunded, and still holds the purchase" ||
+      note "Play Billing wasn't asked again within 20 s of the tap"
+    screen_text > $OUT/refundrow-before-drop.txt
+    shot refundrow-before-drop
+    note "the screen: $(tr '\n' '|' < $OUT/refundrow-before-drop.txt)"
+    grep -xF "Pilot Light is on" $OUT/refundrow-before-drop.txt >/dev/null && note "it still says Pilot Light is on" || note "it no longer says Pilot Light is on"
+    grep -xF "Request a refund" $OUT/refundrow-before-drop.txt >/dev/null && note "it still offers Request a refund" || note "it no longer offers Request a refund"
+    offered && note "it offers the plans" || note "it doesn't offer the plans"
+
+    say "refundrow: the relay, told by the refund to ask Play again, refuses the connector's next check-in"
+    until_ok $((REFUND_PERIOD + 180)) pilot_says "Pilot Light's relay no longer accepts the purchase this computer holds" ||
+      fail "the connector still says: $(pilot)"
+    pilot > $OUT/refundrow-connector.txt
+    note "$((SECONDS - refunded)) s after the tap: $(grep -F 'no longer accepts' $OUT/refundrow-connector.txt)"
+
+    say "refundrow: Play Billing drops the purchase, as Play does once the refund lands"
+    since_drop=$(phone_now)
+    a shell "am start -n $PKG/.MainActivity --ez playPurchaseGone true" >/dev/null
+    if within 60 offered; then
+      say "the open screen offered the plans by itself, $((SECONDS - refunded)) s after the tap"
+    else
+      shot refundrow-still-on
+      note "the open screen a minute after the drop: $(screen_text | tr '\n' '|')"
+    fi
+
+    say "refundrow: back to Settings, and Pilot Light opened again asks Play Billing, which holds none"
+    a shell input keyevent KEYCODE_BACK; sleep 1
+    await_text 10 "Require screen lock" || fail "no Settings: $(screen_text | tr '\n' '|')"
+    tap_text "Pilot Light"
+    within 60 offered || { shot refundrow-still-on-again; fail "Pilot Light's screen, opened again, still shows: $(screen_text | tr '\n' '|')"; }
+    logged "$since_drop" "debugBilling: holds none" OvenlightLab || fail "Pilot Light opened again never asked Play Billing's stand-in"
+    shot refundrow-off
+    say "Pilot Light opened again offers the plans, $((SECONDS - refunded)) s after the tap"
+
+    say "refundrow: the fake Play took one revoke, $want, after reading the order's date"
+    grep -F '"url":"orders.get","known":true' $D/play.jsonl >/dev/null || fail "the relay never read the order's date: $(tail -5 $D/play.jsonl)"
+    [[ $(revoked | wc -l | tr -d ' ') == 1 ]] || fail "the fake Play took $(revoked | wc -l | tr -d ' ') revokes"
+    revoked | grep -F "\"revoke\":\"$want\"" >/dev/null || fail "the revoke wasn't $want: $(revoked)"
+    note "$(revoked | sed 's/"purchase":"[^"]*",//')"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
   fi
