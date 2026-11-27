@@ -134,8 +134,9 @@
 # bash, not zsh: zsh skips its EXIT trap when err_exit fires inside a function, which would
 # leave Headscale, the connector and the emulator running after a failure.
 set -Eeuo pipefail
-# A grep fed by a pipe reads all its input (>/dev/null, never -q): one that stops at its first
-# match can leave the writer a closed pipe, which pipefail counts as a failure and ! as a pass.
+# A reader fed by a pipe reads all its input: grep >/dev/null (never -q or -m), sed -n 1p (never
+# head), awk with a first-match flag, Python's stdin read whole. One that stops at its first match
+# can leave the writer a closed pipe, which pipefail counts as a failure and ! as a pass.
 # A shell that didn't read the profile may lack adb, and the free port check would then count
 # every port as free.
 PATH=${ANDROID_HOME:?set ANDROID_HOME}/platform-tools:$PATH
@@ -495,7 +496,7 @@ bounds() {
   a exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | python3 -c '
 import re, sys
 by, want = sys.argv[1], sys.argv[2]
-for line in sys.stdin:
+for line in sys.stdin.read().splitlines():
     if by == "class":
         hit = "class=\"%s\"" % want in line
     elif by == "match":
@@ -754,7 +755,7 @@ share() {
   local at=${3:-$D}
   script -q /dev/null env HOME=$at/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight share $1 --to "$2" \
     --config $at/config.json --state $at/st < /dev/null > $at/share-$2.txt 2>&1 || fail "sharing $1 with $2: $(tail -5 $at/share-$2.txt)"
-  LC_ALL=C grep -o -E 'https://ovenlight\.app/join#[^[:space:][:cntrl:]]+' $at/share-$2.txt | head -1
+  LC_ALL=C grep -o -E 'https://ovenlight\.app/join#[^[:space:][:cntrl:]]+' $at/share-$2.txt | sed -n 1p
 }
 
 case ${OVENLIGHT_E2E_CONDITION:-} in
@@ -969,7 +970,7 @@ if [[ $SCENARIO == app ]]; then
   await_text 40 "Recipe Box" || { shot app-failed; fail "Recipes never loaded: $(screen_text | tr '\n' '|')"; }
   sleep 8; shot app-recipes
   a exec-out uiautomator dump /dev/tty > "$OUT/app-recipes.xml" 2>/dev/null || true
-  report=$(screen_text | grep -m1 -F '"ws"' || true)
+  report=$(screen_text | grep -F '"ws"' | sed -n 1p || true)
   note "Recipes opened and its page loaded: $report"
   # Its WebSocket and the internet work; Pantry's files don't, since the connector refuses a
   # request another site's page makes (fromThisSite in connector/proxy.go).
@@ -1096,7 +1097,7 @@ EOF
   tap_matching '^Saved copy from ' || { a shell cmd connectivity airplane-mode disable; fail "no copy label in the pill: $(screen_text | tr '\n' '|')"; }
   if ! await_matching 5 '^This phone is offline, so '; then a shell cmd connectivity airplane-mode disable; fail "the copy didn't say the phone is offline: $(screen_text | tr '\n' '|')"; fi
   shot keepwarm-offline
-  note "offline: $(screen_text | grep -E '^This phone is offline' | head -1)"
+  note "offline: $(screen_text | grep -E '^This phone is offline' | sed -n 1p)"
   a shell cmd connectivity airplane-mode disable
   say "PASSED"
   exit 0
@@ -1146,7 +1147,7 @@ EOF
   sends() { tail -n +$(($1 + 1)) $D/fcm.jsonl; }
   sent_count() { wc -l < $D/fcm.jsonl | tr -d ' '; }
   # The first send after the first $1 to address $2, with data $3 in it if given, as JSON.
-  send_to() { sends $1 | python3 -c 'import json, sys; [print(l.strip()) or sys.exit(0) for l in sys.stdin if json.loads(l).get(sys.argv[2]) == sys.argv[1] and (not sys.argv[3] or sys.argv[3] in json.loads(l)["data"])]; sys.exit(1)' "$2" $FCM_FIELD "${3:-}"; }
+  send_to() { sends $1 | python3 -c 'import json, sys; [print(l.strip()) or sys.exit(0) for l in sys.stdin.read().splitlines() if json.loads(l).get(sys.argv[2]) == sys.argv[1] and (not sys.argv[3] or sys.argv[3] in json.loads(l)["data"])]; sys.exit(1)' "$2" $FCM_FIELD "${3:-}"; }
   # A data message handed to Ovenlight as Firebase would, and done.
   hand_over() {
     local since=$(phone_now)
@@ -1184,7 +1185,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       seen=$(screen_text) || return 2
       [[ -z $seen ]] || saw=1
       if grep -qxE 'Unlock Ovenlight|Ovenlight is locked' <<<"$seen"; then a emu finger touch 1 >/dev/null; sleep 1; continue; fi
-      grep 'can send notifications to your phone' <<<"$seen" | head -1 | grep . && return 0
+      grep -m1 'can send notifications to your phone' <<<"$seen" && return 0
       sleep 1
     done
     # 1: no line, with a screen read; 2: no screen was read, so nothing can be said.
@@ -1351,7 +1352,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     page_text() {
       local box=() seen last shown x from to i
       for i in 1 2 3 4 5; do
-        box=($(a exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | grep -m1 'scrollable="true"' |
+        box=($(a exec-out uiautomator dump /dev/tty 2>/dev/null | tr '>' '\n' | awk '/scrollable="true"/ && !n++' |
           sed -E 's/.*bounds="\[([0-9]+),([0-9]+)\]\[([0-9]+),([0-9]+)\]".*/\1 \2 \3 \4/' || true))
         [[ ${#box[@]} == 4 ]] && break
         sleep 1
@@ -1690,7 +1691,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   start=$SECONDS
   await_text 120 "Open Recipes" || { shot pilotlight-starter-failed; fail "the invite didn't offer its starter copy: $(screen_text | tr '\n' '|')"; }
   (( $(asked $starter) > before )) || fail "the starter copy didn't come from the relay"
-  note "Open Recipes $((SECONDS - start)) s after Join, the claim waiting: $(screen_text | grep -v '^Open Recipes$' | head -2 | tr '\n' '|')"
+  note "Open Recipes $((SECONDS - start)) s after Join, the claim waiting: $(screen_text | grep -v '^Open Recipes$' | sed -n 1,2p | tr '\n' '|')"
   shot pilotlight-starter-join
   tap_text "Open Recipes"
   close_tip
@@ -1783,7 +1784,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   note "with no app left, the phone deleted its registration $((SECONDS - start)) s after the wake"
   return_to_front
   await_text 60 "No longer shared with you" || { shot pilotlight-removed-failed; fail "Recipes wasn't taken away: $(screen_text | tr '\n' '|')"; }
-  note "back at the front, still offline: $(screen_text | grep -v '^OK$' | head -2 | tr '\n' '|')"
+  note "back at the front, still offline: $(screen_text | grep -v '^OK$' | sed -n 1,2p | tr '\n' '|')"
   shot pilotlight-removed
   tap_text OK
   a shell cmd connectivity airplane-mode disable
@@ -1803,7 +1804,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", sys.stdin.read().split("Enqu
   owner_pass nogms -
   a logcat -d -T "$since_gms" --uid=$uid '*:E' > $OUT/pilotlight-nogms-errors.log 2>/dev/null || fail "couldn't read the system log for Ovenlight's process"
   ! LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log >/dev/null ||
-    fail "errors from Ovenlight without Play services: $(LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log | head -5)"
+    fail "errors from Ovenlight without Play services: $(LC_ALL=C grep -E ' (Ovenlight[A-Za-z]*|AndroidRuntime) *:|[Gg]ms|GooglePlay|Firebase|FATAL' $OUT/pilotlight-nogms-errors.log | sed -n 1,5p)"
   note "no errors from Ovenlight's own code; $(LC_ALL=C grep -c ' E ' $OUT/pilotlight-nogms-errors.log || true) error lines in all from its process (pilotlight-nogms-errors.log)"
   say "PASSED in $(( (SECONDS - mode_start) / 60 )) min"
   exit 0
@@ -2034,7 +2035,7 @@ EOF
     # The picker makes the file empty; Ovenlight writes it once back in front.
     local saved= got=
     for i in $(seq 1 15); do
-      saved=$(a shell "find /sdcard/ -path '*/Android' -prune -o -type f -newer /sdcard/Download/e2e-start -print 2>/dev/null" | tr -d '\r' | head -1)
+      saved=$(a shell "find /sdcard/ -path '*/Android' -prune -o -type f -newer /sdcard/Download/e2e-start -print 2>/dev/null" | tr -d '\r' | sed -n 1p)
       [[ -n $saved ]] && got=$(a shell cat "'$saved'" | tr -d '\r')
       [[ $got == "$3" ]] && break; sleep 1
     done
@@ -2098,7 +2099,7 @@ EOF
     await_text 20 Pantry || fail "no launcher after the unlock: $(screen_text | tr '\n' '|')"
     note "closing stopped the camera, and the lock showed and let go over the launcher"
   else
-    answer=$(screen_text | grep -m1 '^Camera error' || echo "no answer")
+    answer=$(screen_text | grep '^Camera error' | sed -n 1p || echo "no answer")
     # Only a phone with no camera to give excuses this; Ovenlight refusing it fails.
     [[ $answer == "Camera error NotFoundError" || $answer == "Camera error NotReadableError" ]] || fail "the page didn't get the camera: $answer"
     # Said as SKIPPED, so a run that passes without the check shows it.
@@ -2159,7 +2160,7 @@ EOF
     sleep 2; tap_text Downloads || tap_text Download || return 1
     await_text 10 "$1" && tap_text "$1"
   }
-  page_state() { screen_text | grep -m1 -E '^(any|photo) ' || true; }
+  page_state() { screen_text | grep -E '^(any|photo) ' | sed -n 1p || true; }
   owner_launcher
   tap_text Recipes
   close_tip
@@ -2177,7 +2178,7 @@ EOF
   # The photo picker labels each photo "Photo taken on <date>"; its tab reads "Photos".
   for i in $(seq 1 15); do tap_matching '^Photo taken' && break; sleep 1; done
   photo=
-  for i in $(seq 1 30); do photo=$(screen_text | grep -m1 -E '^photo .* sent$' || true); [[ -n $photo ]] && break; sleep 1; done
+  for i in $(seq 1 30); do photo=$(screen_text | grep -E '^photo .* sent$' | sed -n 1p || true); [[ -n $photo ]] && break; sleep 1; done
   [[ -n $photo ]] || { shot upload-failed; fail "the page didn't send the photo: $(page_state) $(front)"; }
   size=$(wc -c < $D/e2e-photo.png | tr -d ' ')
   name=$(sed -E 's/^photo (.*) [0-9]+ sent$/\1/' <<<"$photo")
@@ -2234,12 +2235,12 @@ ws.onmessage = () => text("echo", "echo " + ++echoes);
 function ping() { ws.send("ping"); }
 </script></body></html>
 EOF
-  load_id() { screen_text | grep -m1 -E '^load [0-9]+$' || true; }
+  load_id() { screen_text | grep -E '^load [0-9]+$' | sed -n 1p || true; }
   # The page's echo count, and whether it moved from $echoes_before. A screen that can't be read
   # shows none, so it never reads as an answer.
   echoes() { local text; text=$(screen_text) || return 1; grep -m1 -E '^(no echo|echo [0-9]+)$' <<< "$text"; }
   answered() { local now; now=$(echoes) && [[ $now != "$echoes_before" ]]; }
-  pause_secs() { screen_text | sed -n -E 's/^longest pause ([0-9]+)$/\1/p' | head -1; }
+  pause_secs() { screen_text | sed -n -E 's/^longest pause ([0-9]+)$/\1/p' | sed -n 1p; }
   # The same page, its socket the first and still open, answering, and its timers not held up.
   same_page() { # what
     await_text 20 "socket open 1" || fail "$1: the socket isn't the page's first, still open: $(screen_text | tr '\n' '|')"
@@ -2539,7 +2540,7 @@ const who = () => fetch("/__ovenlight/whoami").then(r => r.json()).then(j => { d
 who(); setInterval(who, 2000);
 </script>
 HTML
-  whoami() { screen_text | grep -m1 '^whoami ' || true; }
+  whoami() { screen_text | grep '^whoami ' | sed -n 1p || true; }
   # The active guest record for device $1 (or the first named $1), as "name person deviceId".
   guest_record() { guests_json | python3 -c '
 import json, sys
@@ -2583,7 +2584,7 @@ print(g["name"], g["person"], g["deviceId"])' "$1"; }
   say "groups: a Book club link from the terminal"
   script -q /dev/null env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight share recipes --group "Book club" \
     --config $D/config.json --state $D/st < /dev/null > $D/share-group.txt 2>&1 || fail "share --group: $(tail -5 $D/share-group.txt)"
-  link=$(LC_ALL=C grep -o -E 'https://ovenlight\.app/join#[^[:space:][:cntrl:]]+' $D/share-group.txt | head -1)
+  link=$(LC_ALL=C grep -o -E 'https://ovenlight\.app/join#[^[:space:][:cntrl:]]+' $D/share-group.txt | sed -n 1p)
   [[ -n $link ]] || fail "share --group printed no link: $(cat $D/share-group.txt)"
   grep 'up to 10 phones' $D/share-group.txt >/dev/null || fail "share --group doesn't say up to 10 phones: $(cat $D/share-group.txt)"
   # v=2 with group=1 and no to; no sign while Pilot Light isn't on.
@@ -2694,15 +2695,15 @@ function ask() {
 }
 </script></body></html>
 EOF
-  load_id() { screen_text | grep -m1 -E '^load [0-9]+$' || true; }
+  load_id() { screen_text | grep -E '^load [0-9]+$' | sed -n 1p || true; }
   # Taps Fetch until the page's own fetch of Recipes answers, within $2 seconds.
   fetches_within() { # what seconds
     local start=$SECONDS n line
     while (( SECONDS - start < $2 )); do
-      n=$(( $(screen_text | sed -n -E 's/^fetch ([0-9]+) .*/\1/p' | head -1) + 1 ))
+      n=$(( $(screen_text | sed -n -E 's/^fetch ([0-9]+) .*/\1/p' | sed -n 1p) + 1 ))
       tap_text Fetch || fail "$1: no Fetch button: $(screen_text | tr '\n' '|')"
       for i in $(seq 1 15); do
-        line=$(screen_text | grep -m1 -E "^fetch $n " || true)
+        line=$(screen_text | grep -E "^fetch $n " | sed -n 1p || true)
         [[ $line == "fetch $n ok" ]] && { note "$1: the page reached Recipes after $((SECONDS - start)) s"; return 0; }
         [[ -n $line && $line != "fetch $n waiting" ]] && break
         sleep 1
@@ -2875,8 +2876,8 @@ if [[ $SCENARIO == shortcuts ]]; then
   note "the launcher asks: $(screen_text | tr '\n' '|')"
   tap_matching '^(Add|ADD|Add automatically|ADD AUTOMATICALLY|Add to home screen)$' || fail "no Add in the launcher's dialog: $(screen_text | tr '\n' '|')"
   sleep 2
-  id=$(a shell dumpsys shortcut | LC_ALL=C sed -n "/Package: $PKG /,/Package: /p" | LC_ALL=C grep -o -E 'id=[0-9a-f-]{36}' | head -1 | sed 's/id=//' || true)
-  [[ -n $id ]] || fail "no shortcut for Recipes: $(a shell dumpsys shortcut | LC_ALL=C grep -A40 "Package: $PKG" | head -60)"
+  id=$(a shell dumpsys shortcut | LC_ALL=C sed -n "/Package: $PKG /,/Package: /p" | LC_ALL=C grep -o -E 'id=[0-9a-f-]{36}' | sed -n 1p | sed 's/id=//' || true)
+  [[ -n $id ]] || fail "no shortcut for Recipes: $(a shell dumpsys shortcut | LC_ALL=C grep -A40 "Package: $PKG" | sed -n 1,60p)"
   note "pinned $id: $(shortcut $id | tr -s ' ' | tr '\n' ' ' | cut -c1-400)"
   # Asked again, Android answers without its dialog, and Ovenlight says it's already there.
   hold Recipes || fail "no Recipes tile"
@@ -2920,7 +2921,7 @@ if [[ $SCENARIO == shortcuts ]]; then
   a shell input keyevent KEYCODE_MOVE_END $(printf 'KEYCODE_DEL %.0s' 1 2 3 4 5 6 7 8 9 10)
   type_words Cookbook
   tap_text Save
-  until_ok 15 sh -c "adb -s $S shell dumpsys shortcut | grep -q 'shortLabel=Cookbook'" || fail "the shortcut kept its name: $(shortcut $id | head -5)"
+  until_ok 15 sh -c "adb -s $S shell dumpsys shortcut | grep -q 'shortLabel=Cookbook'" || fail "the shortcut kept its name: $(shortcut $id | sed -n 1,5p)"
   note "the shortcut is called Cookbook too"
 
   say "shortcuts: Remove app disables the shortcut"
@@ -2930,7 +2931,7 @@ if [[ $SCENARIO == shortcuts ]]; then
   await_text 5 "Remove Cookbook?" || fail "Remove didn't ask first"
   tap_text "Remove app"
   until_ok 15 sh -c "adb -s $S shell dumpsys shortcut | grep -q 'disabledMessage=No longer in Ovenlight'" ||
-    fail "the shortcut isn't disabled: $(shortcut $id | head -8)"
+    fail "the shortcut isn't disabled: $(shortcut $id | sed -n 1,8p)"
   note "disabled: $(shortcut $id | LC_ALL=C grep -o -E 'disabledMessage=[^,]*|disabledReason=\[[^]]*\]' | tr '\n' ' ')"
   a shell input keyevent KEYCODE_HOME; sleep 3
   shot shortcuts-disabled
@@ -2965,7 +2966,7 @@ if [[ $SCENARIO == signin ]]; then
   # Headscale's registration page, in the Custom Tab: its address names the registration.
   reg=
   for i in $(seq 1 30); do
-    reg=$(a shell dumpsys activity activities | LC_ALL=C grep -o -E "127\.0\.0\.1:$HSPORT/register/[A-Za-z0-9_-]+" | head -1 | sed 's|.*/register/||' || true)
+    reg=$(a shell dumpsys activity activities | LC_ALL=C grep -o -E "127\.0\.0\.1:$HSPORT/register/[A-Za-z0-9_-]+" | sed -n 1p | sed 's|.*/register/||' || true)
     [[ -n $reg ]] && break
     sleep 1
   done
@@ -3044,7 +3045,7 @@ note "first probe after the restart: answering after $took"
 
 say "G2: four nodes at once"
 a shell dumpsys meminfo $PKG > $OUT/meminfo-1-node.log
-note "one node: $(grep -E 'TOTAL PSS|TOTAL:' $OUT/meminfo-1-node.log | head -1 | tr -s ' ' || true)"
+note "one node: $(grep -E 'TOTAL PSS|TOTAL:' $OUT/meminfo-1-node.log | sed -n 1p | tr -s ' ' || true)"
 for n in g1 g2 g3; do
   lab "start --es labId $n --es labHostname ovenlight-$n --es controlURL $CTRL --es authKey $KEY"
   await 60 "^start $n" >/dev/null || fail "node $n didn't start"
@@ -3054,7 +3055,7 @@ for n in g1 g2 g3; do
 done
 sleep 10
 a shell dumpsys meminfo $PKG > $OUT/meminfo-4-nodes.log
-note "four nodes: $(grep -E 'TOTAL PSS|TOTAL:' $OUT/meminfo-4-nodes.log | head -1 | tr -s ' ' || true)"
+note "four nodes: $(grep -E 'TOTAL PSS|TOTAL:' $OUT/meminfo-4-nodes.log | sed -n 1p | tr -s ' ' || true)"
 for n in g1 g2 g3; do lab "close --es labId $n"; await 20 "^close $n" >/dev/null || true; done
 
 # ---- G3, the proxy and WebView ------------------------------------------------------------
@@ -3112,7 +3113,7 @@ grep -q "^proxy: app-A ovenlight.app:443: open" $D/core-A.log || fail "the inter
 # that is what a lost removeImplicitRules would look like.
 ! grep -q "127.0.0.1:$PROXY_PORT: open" $D/core-A.log || fail "the page opened a tunnel to the proxy's own port"
 ! grep -q '^proxy: GET origin form' $D/core-A.log || fail "the page reached the proxy's port directly, past the proxy"
-note "the page's fetch of the proxy's port: $(grep -E "^proxy: GET http://127.0.0.1:$PROXY_PORT/: " $D/core-A.log | head -1 || echo "never reached the proxy")"
+note "the page's fetch of the proxy's port: $(grep -E "^proxy: GET http://127.0.0.1:$PROXY_PORT/: " $D/core-A.log | sed -n 1p || echo "never reached the proxy")"
 { grep -E '^challenge' $D/lab-A.log || true; } | while read -r l; do note "$l"; done
 shot g3-profile-A
 
