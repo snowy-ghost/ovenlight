@@ -1597,9 +1597,10 @@ object PilotLightCopy {
 
     /**
      * The [MISSED] row's line, the one fact of the week, by each app's name: the longest wait, then
-     * the most opens with no saved copy, then with an old one, then on the plans page the most
-     * notifications with no server, or for a [subscriber] the most past the phone line, opens by
-     * people kept no copy, and copies too large. Null when none applies.
+     * the most opens with no saved copy, then with an old one, then the most notifications with no
+     * server. For a [subscriber], then the most past the phone line, opens by people kept no copy,
+     * and copies too large, so it is null only when [counts] has no line for any app. On the plans
+     * page those three stay off the row, since a subscription doesn't fix them.
      */
     fun missedFact(apps: List<Pair<String, PilotLightStatus.AppCounts>>, subscriber: Boolean): String? {
         fun most(count: (PilotLightStatus.AppCounts) -> Int) = apps.filter { count(it.second) > 0 }.maxByOrNull { count(it.second) }?.let { it.first to count(it.second) }
@@ -1608,9 +1609,8 @@ object PilotLightCopy {
         return wait?.let { (app, wait) -> "${wait.name} waited ${waited(wait.seconds)} to join $app." }
             ?: opened(most { it.missing }, "with no saved copy")
             ?: opened(most { it.old }, "with an old copy")
-            ?: if (!subscriber) {
-                most { it.refused }?.let { (name, n) -> if (n == 1) "$name had 1 notification with no server to deliver it." else "$name had $n notifications with no server to deliver them." }
-            } else {
+            ?: most { it.refused }?.let { (name, n) -> if (n == 1) "$name had 1 notification with no server to deliver it." else "$name had $n notifications with no server to deliver them." }
+            ?: if (!subscriber) null else {
                 most { it.phoneLimit }?.let { (name, n) -> if (n == 1) "$name had 1 notification that wasn’t delivered." else "$name had $n notifications that weren’t delivered." }
                     ?: opened(most { it.copiesOff }, "by people it keeps no copy for")
                     ?: apps.firstOrNull { it.second.tooLarge }?.let { "${it.first}’s copies are too large to send through Pilot Light." }

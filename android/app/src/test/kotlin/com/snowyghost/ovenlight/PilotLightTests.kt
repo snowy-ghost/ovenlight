@@ -2445,8 +2445,9 @@ class PilotLightTests {
 
     /**
      * The Missed this week row's one fact, by the app's name: the longest wait, then the most opens
-     * with no saved copy, then with an old one, then on the plans page notifications with no
-     * server, or for a subscriber those past the phone line, opens kept no copy, and copies too large.
+     * with no saved copy, then with an old one, then notifications with no server, and for a
+     * subscriber then those past the phone line, opens kept no copy, and copies too large. A
+     * subscriber's row has a fact for every kind the Missed sheet lists, and none when it lists nothing.
      */
     @Test
     fun testTheMissedRowsFactTakesTheFirstKindAndTheLargestCount() {
@@ -2465,13 +2466,20 @@ class PilotLightTests {
         assertEquals("Recipes had 3 notifications with no server to deliver them.", fact(false, *held))
         assertEquals("Recipes had 1 notification with no server to deliver it.", fact(false, "Recipes" to counts("recipes", refused = 1)))
         assertNull("what a subscription doesn't fix sells nothing", fact(false, "Budget" to counts("budget", phoneLimit = 2, copiesOff = 2, tooLarge = true)))
-        assertEquals("Recipes had 2 notifications that weren’t delivered.", fact(true, *held))
+        assertEquals("subscribed during the week", "Recipes had 3 notifications with no server to deliver them.", fact(true, *held))
+        assertEquals("Recipes had 2 notifications that weren’t delivered.", fact(true, "Recipes" to counts("recipes", phoneLimit = 2), "Budget" to counts("budget", copiesOff = 2, tooLarge = true)))
         assertEquals("Recipes had 1 notification that wasn’t delivered.", fact(true, "Recipes" to counts("recipes", phoneLimit = 1)))
         assertEquals("Budget opened 2 times by people it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 2, tooLarge = true)))
         assertEquals("Budget opened once by people it keeps no copy for.", fact(true, "Budget" to counts("budget", copiesOff = 1)))
-        assertEquals("Budget’s copies are too large to send through Pilot Light.", fact(true, "Budget" to counts("budget", refused = 3, tooLarge = true)))
-        assertNull(fact(true, "Budget" to counts("budget", refused = 3)))
+        assertEquals("Budget’s copies are too large to send through Pilot Light.", fact(true, "Budget" to counts("budget", tooLarge = true)))
         assertNull(fact(false))
+
+        // Each kind alone: the subscriber's row has a fact exactly when the sheet has a line.
+        val kinds = listOf(
+            counts("budget", waits = listOf(30)), counts("budget", missing = 1), counts("budget", old = 1), counts("budget", refused = 1),
+            counts("budget", phoneLimit = 1), counts("budget", copiesOff = 1), counts("budget", tooLarge = true), counts("budget"),
+        )
+        for (kind in kinds) assertEquals(kind.toString(), PilotLightCopy.counts(kind).isEmpty(), fact(true, "Budget" to kind) == null)
     }
 
     /** A computer that refused the purchase is "your computer" when it is the owner's only one, else named by its apps. */
