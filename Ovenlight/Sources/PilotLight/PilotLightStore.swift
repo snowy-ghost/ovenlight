@@ -1984,7 +1984,7 @@ enum PilotLightCopy {
             case .phoneLimit:
                 return counts.phoneLimit == 1 ? "\(app) had 1 notification that wasn’t delivered."
                     : "\(app) had \(counts.phoneLimit) notifications that weren’t delivered."
-            case .copiesOff: return "\(opened(counts.copiesOff)) by people it keeps no copy for."
+            case .copiesOff: return "\(opened(counts.copiesOff)) by \(counts.copiesOff == 1 ? "someone" : "people") it keeps no copy for."
             case .tooLarge: return "\(app)’s copies are too large to send through Pilot Light."
             }
         }
@@ -2008,7 +2008,7 @@ enum PilotLightCopy {
         }
         if counts.phoneLimit > 0 { lines.append(notifications(counts.phoneLimit, "wasn’t delivered.", "weren’t delivered.")) }
         for wait in counts.waits { lines.append("\(wait.name) waited \(waited(wait.seconds)) to join.") }
-        if counts.copiesOff > 0 { lines.append("\(opened(counts.copiesOff)) by people it keeps no copy for.") }
+        if counts.copiesOff > 0 { lines.append("\(opened(counts.copiesOff)) by \(counts.copiesOff == 1 ? "someone" : "people") it keeps no copy for.") }
         if counts.tooLarge { lines.append("Its copies are too large to send through Pilot Light.") }
         return lines
     }
@@ -2115,10 +2115,10 @@ struct PilotLightHowItWorks: View {
             Answer(question: "Do two computers cost twice?",
                    answer: "No. One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."),
             Answer(question: "What do invites show?",
-                   answer: "With Pilot Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake."),
+                   answer: "With Pilot\u{00A0}Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake."),
             Answer(question: "Do guests keep a copy?", answer: "Only for apps where you turn that on, from your computer or with your agent."),
             Answer(question: "What’s kept on our servers?",
-                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts each copy for the phones it’s meant for, so no one in between can read it, us included. Each phone makes its own key and keeps it, and the copy an invite shows opens with a key in the invite’s link. A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot Light on. Notifications and offline alerts are encrypted the same way. The Privacy Policy lists everything else we keep."),
+                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts each copy for the phones it’s meant for, so no one in between can read it, us included. Each phone makes its own key and keeps it, and the copy an invite shows opens with a key in the invite’s link. A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot\u{00A0}Light on. Notifications and offline alerts are encrypted the same way. The Privacy Policy lists everything else we keep."),
             Answer(question: "Who counts what was missed?",
                    answer: "Your computer, from the notifications your apps ask it to send and what each phone tells it the next time that phone connects. It keeps the counts for a week, and they never reach our servers."),
         ]

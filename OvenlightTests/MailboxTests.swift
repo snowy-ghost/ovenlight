@@ -3390,7 +3390,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification had no server to deliver it."])
         XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications had no server to deliver them."])
         XCTAssertEqual(try lines(["slug": "a", "waits": [["name": "Sam", "seconds": 7200]]]), ["Sam waited 2 hours to join."])
-        XCTAssertEqual(try lines(["slug": "a", "copiesOff": 1]), ["Opened once by people it keeps no copy for."])
+        XCTAssertEqual(try lines(["slug": "a", "copiesOff": 1]), ["Opened once by someone it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "copiesOff": 2]), ["Opened 2 times by people it keeps no copy for."])
         XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Its copies are too large to send through Pilot Light."])
         XCTAssertEqual(try lines(["slug": "a"]), [], "nothing missed")
@@ -3456,7 +3456,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try fact(unfixed, covered: true), "Recipes had 3 notifications that weren’t delivered.")
         XCTAssertEqual(try fact([["slug": "Recipes", "phoneLimit": 1]], covered: true), "Recipes had 1 notification that wasn’t delivered.")
         XCTAssertEqual(try fact([["slug": "Budget", "copiesOff": 2, "tooLarge": true]], covered: true), "Budget opened 2 times by people it keeps no copy for.")
-        XCTAssertEqual(try fact([["slug": "Budget", "copiesOff": 1]], covered: true), "Budget opened once by people it keeps no copy for.")
+        XCTAssertEqual(try fact([["slug": "Budget", "copiesOff": 1]], covered: true), "Budget opened once by someone it keeps no copy for.")
         XCTAssertEqual(try fact([["slug": "Budget", "tooLarge": true]], covered: true), "Budget’s copies are too large to send through Pilot Light.")
         XCTAssertNil(try fact([], covered: true))
         // Across computers, in the list's order.
