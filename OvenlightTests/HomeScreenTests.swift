@@ -356,7 +356,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             (ConnectionCopy.signIn(toOpen: "Book Club"),
              AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
             (PilotLightPitch.headline, AnyView(PilotLightPitch())),
-            (PilotLightHowItWorks.title, AnyView(PilotLightHowItWorks())),
+            ("Who pays?", AnyView(PilotLightHowItWorks())),
             ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
         ]
         for (title, screen) in titles {
@@ -899,14 +899,19 @@ final class FitTests: XCTestCase {
         }
     }
 
-    /// The paid screen's plans and Try It Free in view, the terms ending 16 above the plans.
+    /// The paid screen's plans and Try It Free in view, Monthly first, the terms on one line
+    /// ending 16 above the plans.
     private func assertPlansFit(_ paid: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
         try await assertInside("Try It Free", paid, file: file, line: line)
         try await assertInside("$39.99", paid, file: file, line: line)
         try await assertInside("$4.99", paid, file: file, line: line)
-        let picker = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
-        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
-        XCTAssertLessThanOrEqual(terms + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+        let yearly = try await frames("$39.99", in: paid), monthly = try await frames("$4.99", in: paid)
+        XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
+        let picker = (yearly + monthly).map(\.minY).min() ?? 0
+        let terms = try await frames(PilotLightCopy.renews, in: paid)
+        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+        XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 1.5,
+                          "the terms on one line", file: file, line: line)
     }
 
     /// This iPhone's subscription in billing retry, with no computer covering: the line that
@@ -943,14 +948,17 @@ final class FitTests: XCTestCase {
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
-        let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
-        try await assertPlansFit(paid)
-        // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard edge,
-        // 16 above the plans.
-        let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
-        let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
-        XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar")
-        paid.isHidden = true
+        for size in [phone, CGSize(width: 402, height: 874)] {
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            try await assertPlansFit(paid)
+            // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
+            // edge, 16 above the plans.
+            let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
+            let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+            XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar at \(size)")
+            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), bar \(bar)")
+            paid.isHidden = true
+        }
 
         // The same while the computers are read, and with a purchase waiting for approval.
         let store = PilotLightStore.shared
@@ -1007,6 +1015,43 @@ final class FitTests: XCTestCase {
         // The welcome, on the smallest screen Ovenlight runs on.
         let welcome = try show(LauncherWelcome(join: {}, setUp: {}).environmentObject(nodes), size: CGSize(width: 375, height: 667))
         try await assertInside(SignInCopy.connect, welcome)
+    }
+
+    /// The plans with a computer that turned the owner's purchase down and a week's misses: the
+    /// pitch and terms still fit above the plans at both sizes, the stopped line shows in full,
+    /// and the Missed This Week row with its fact, which the plans pick from what Pilot Light fixes.
+    func testThePlansFitWithAStoppedComputerAndMisses() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let store = PilotLightStore.shared, sharing = OwnerSharing.shared, host = "riley-mac.tail1.ts.net"
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.ownerForgotten(); sharing.forget() }
+        sharing.useFixture([OwnerSharing.Machine(adminHost: host, apps: ["Budget", "Chores", "Recipes"].map {
+            AdminApp(slug: $0.lowercased(), name: $0, url: "https://\($0.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
+        })])
+        let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+            "active": false, "refused": true, "proof": "apple:2000000123456789", "computer": "Riley’s MacBook",
+            "apps": [["slug": "budget", "old": 2], ["slug": "chores", "waits": [["name": "Sam", "seconds": 720]]], ["slug": "recipes", "refused": 3]],
+        ] as [String: Any]))
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            // Once the screen's own look is over, so the read doesn't replace the computer.
+            try await Task.sleep(for: .milliseconds(500))
+            for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+            store.took([host: .status(status)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+            _ = try await frames("Pilot Light is off for your computer. If you’re still subscribed", in: paid)
+            try await assertPlansFit(paid)
+            let missed = try await frames("Sam waited 12 minutes to join Chores.", in: paid)
+            let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
+            print("FIT \(Int(size.width))x\(Int(size.height)) stopped: Missed row \(missed), bar \(bar)")
+            paid.isHidden = true
+        }
     }
 
     /// A copy's handle spelling its label out as the copy first shows, in its widest forms (a
