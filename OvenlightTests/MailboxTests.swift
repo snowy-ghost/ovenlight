@@ -3617,6 +3617,33 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightMissedPage.closing(["a": .status(status), "b": .tooOld]), "Your computers keep these counts, and they never reach our servers.")
     }
 
+    /// The Missed list names each computer, by its own name or else its apps, only once two have
+    /// missed something, and two computers that turned a purchase down share one sentence saying
+    /// what to do, after the last one's.
+    @MainActor
+    func testMissedThisWeekNamesEachComputerWhenTwoMissedSomething() throws {
+        let sharing = OwnerSharing.shared
+        defer { sharing.forget() }
+        sharing.useFixture([("mac", "Budget"), ("pc", "Chores")].map { host, app in
+            OwnerSharing.Machine(adminHost: host, apps: [
+                AdminApp(slug: app.lowercased(), name: app, url: "https://\(app.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0),
+            ])
+        })
+        func computer(_ fields: [String: Any]) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false].merging(fields) { $1 })))
+        }
+        let mac = try computer(["computer": "Riley’s MacBook", "refused": true, "apps": [["slug": "budget", "old": 2]]])
+        let pc = try computer(["apps": [["slug": "chores", "missing": 1]]])
+        XCTAssertEqual(PilotLightMissedPage.sections(["mac": mac, "pc": pc]).map(\.title), ["Riley’s MacBook", "The computer with Chores"])
+        XCTAssertEqual(PilotLightMissedPage.sections(["mac": mac, "pc": try computer(["apps": [["slug": "chores"]]])]).map(\.title), [nil],
+                       "only one computer missed something")
+        let refusing = try computer(["refused": true, "apps": [["slug": "chores", "missing": 1]]])
+        XCTAssertEqual(PilotLightComputers.warnings(["mac": mac, "pc": refusing]).map(\.text), [
+            "Pilot Light is off for the computer with Budget.",
+            "Pilot Light is off for the computer with Chores. " + PilotLightCopy.stoppedRest,
+        ])
+    }
+
     /// The plans' free-month line gives the day it would end. When am I charged? speaks of the
     /// free month only while one applies, and of the Settings app only where the App Store
     /// manages the purchase.
@@ -4343,8 +4370,10 @@ final class PilotLightStoreKitTests: XCTestCase {
         let transaction = try await session.buyProduct(identifier: PilotLightStore.monthly)
         await transaction.finish()
         let expires = try XCTUnwrap(transaction.expirationDate)
-        XCTAssertEqual(Calendar.current.dateComponents([.year, .month, .day], from: predicted),
-                       Calendar.current.dateComponents([.year, .month, .day], from: expires), "the day the free month ends")
+        // StoreKit may add its month in UTC, a day off from the local calendar's near a month's end.
+        let calendar = Calendar.current
+        let days = try XCTUnwrap(calendar.dateComponents([.day], from: calendar.startOfDay(for: predicted), to: calendar.startOfDay(for: expires)).day)
+        XCTAssertLessThanOrEqual(abs(days), 1, "the day the free month ends")
         // StoreKit takes a moment to count the purchase against the offer.
         var used = await PilotLightStore.freeMonth()
         for _ in 0..<50 where used != nil {
