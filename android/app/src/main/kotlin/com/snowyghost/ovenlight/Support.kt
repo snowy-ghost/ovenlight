@@ -42,6 +42,12 @@ data class MailDraft(val to: String = AppLinks.supportEmail, val subject: String
     /** Tell us why, from Pilot Light's page: this draft under Pilot Light's name, opening on its question. */
     fun leaving() = copy(subject = PilotLightCopy.CHANNEL, body = "Why I’m leaving:$body")
 
+    /**
+     * Contact us for a refund the relay can't make: Play's order number, so the purchase is found
+     * in Play Console whatever address it's sent from. Put in only at the tap, from memory.
+     */
+    fun refund(order: String?) = copy(subject = "Pilot Light refund", body = body + order?.let { "\nGoogle Play order: $it" }.orEmpty())
+
     companion object {
         /**
          * Contact us: room to write, then the lines Report a Problem ends with, and how the

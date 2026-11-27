@@ -313,6 +313,97 @@ class PilotLightScreenTests {
         assertEquals(1, managed)
     }
 
+    /**
+     * Request a refund shows right under Manage subscription, with no scroll before it, for this
+     * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
+     * nothing. What a request said comes back in a dialog, over the plans too once they show, and
+     * one the relay hands to us has Contact us. Never for another store's purchase, one Play
+     * named no order for, a pending one or beside the plans.
+     */
+    @Test
+    fun testARefundIsOfferedOnlyForAPurchaseHereAndAsksFirst() {
+        var said: String? = null
+        var refunds = 0
+        var helps = 0
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, refund = { refunds++; it(said) }, refundHelp = { helps++; null })
+        var state by mutableStateOf(here)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
+        val asks = "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}"
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, asks, PilotLightCopy.REFUND_YES, PilotLightCopy.REFUND_KEEP) }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
+        assertLacks(asks)
+        assertEquals(0, refunds)
+        fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        fun ask() {
+            composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+            composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+        }
+        // Each answer comes back in a dialog, as the question was asked, and OK closes it.
+        val lines = listOf(PilotLightCopy.REFUND_TRIAL, PilotLightCopy.REFUND_GRACE, PilotLightCopy.REFUND_FAILED, PilotLightCopy.REFUND_ENDED, PilotLightCopy.REFUND_DONE)
+        for (line in lines) {
+            said = line
+            ask()
+            assertLacks(asks, "Contact us")
+            inEveryLook { inDialog(line); inDialog("OK") }
+            composeRule.onNodeWithText("OK").performClick()
+            assertLacks(line)
+            inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
+        }
+        // One the relay hands to us has Contact us too, which opens the draft; OK only closes it.
+        said = PilotLightCopy.REFUND_SUPPORT
+        for (button in listOf("Contact us", "OK")) {
+            ask()
+            inEveryLook { inDialog(PilotLightCopy.REFUND_SUPPORT); inDialog("Contact us"); inDialog("OK") }
+            composeRule.onNodeWithText(button).performClick()
+            assertLacks(PilotLightCopy.REFUND_SUPPORT)
+        }
+        assertEquals("Contact us drafts the message", 1, helps)
+        assertEquals(lines.size + 2, refunds)
+        // A refund turns the screen to the plans: its answer stays over them until OK.
+        val plans = listOf(yearly, monthly)
+        said = PilotLightCopy.REFUND_DONE
+        ask()
+        state = PilotLightScreenState(plans = plans)
+        inDialog(PilotLightCopy.REFUND_DONE)
+        composeRule.onNodeWithText("OK").performClick()
+        assertShows("Yearly")
+        assertLacks(PilotLightCopy.REFUND_DONE)
+        for (other in listOf(
+            here.copy(boughtHere = false), here.copy(hasOrder = false), here.copy(pending = true, plans = plans),
+            PilotLightScreenState(boughtOnPlay = true, plans = plans),
+        )) {
+            state = other
+            composeRule.waitForIdle()
+            assertLacks(PilotLightCopy.REFUND)
+        }
+    }
+
+    /**
+     * A computer still holding the purchase a refund here just ended raises no warning over the
+     * plans: the owner ended it a moment ago. One refusing any other purchase still does, as does
+     * that one at a later launch, which holds no mark.
+     */
+    @Test
+    fun testAPurchaseEndedHereRaisesNoWarning() {
+        val refused = PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:t1"))
+        val ended = PilotLightScreenState(plans = listOf(yearly, monthly), computers = mapOf("a.tail1.ts.net" to refused), appsOn = { listOf("Recipes") }, ended = setOf("play:t1"))
+        var state by mutableStateOf(ended)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val warning = PilotLightCopy.refused(listOf("Recipes"))
+        inEveryLook { assertShows("Yearly") }
+        assertLacks(warning)
+        for (other in listOf(ended.copy(ended = setOf("play:t0")), ended.copy(ended = emptySet()))) {
+            state = other
+            composeRule.waitForIdle()
+            assertShows(warning)
+        }
+    }
+
     /** A phone that bought on Play here keeps Manage subscription while Play no longer returns the purchase, on account hold, beside the plans. */
     @Test
     fun testManageShowsForAPhoneThatBoughtHere() {

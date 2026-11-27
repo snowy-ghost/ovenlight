@@ -99,6 +99,10 @@ data class PilotLightScreenState(
     /** This phone ever bought on Play: Manage subscription shows though Play no longer returns the purchase, on account hold. */
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
+    /** Play named this account's purchase's order, which a refund request carries: it doesn't for a pending one. */
+    val hasOrder: Boolean = false,
+    /** The purchases refunds here ended this launch ([PilotLightStore.ended]): a computer refusing one raises no warning. */
+    val ended: Set<String> = emptySet(),
     val pending: Boolean = false,
     /** This account's subscription is on hold or in a pause: Manage subscription shows, and while nothing else covers, the line to resume it or fix its payment replaces the plans. */
     val onHold: Boolean = false,
@@ -135,9 +139,13 @@ data class PilotLightScreenState(
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
     /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
     val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
+    /** Requests a refund, then calls its argument with the line to show, if any. */
+    val refund: (said: (String?) -> Unit) -> Unit = { it(null) },
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
+    /** As [tellUs], for a refund the relay hands to us ([PilotLightCopy.REFUND_SUPPORT]), with Play's order number. */
+    val refundHelp: () -> MailDraft? = { null },
     val privacyPolicy: () -> Unit = {},
     val problemShown: () -> Unit = {},
 )
@@ -170,7 +178,7 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
-        willAutoRenew = purchase?.autoRenewing != false, pending = pending, onHold = onHold, looking = looking,
+        willAutoRenew = purchase?.autoRenewing != false, hasOrder = purchase?.order != null, ended = store.ended, pending = pending, onHold = onHold, looking = looking,
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
@@ -183,8 +191,10 @@ fun PilotLightPage(model: AppModel, alertHost: MutableState<String?>, onBack: ()
         problem = problem,
         buy = store::buy,
         restore = model::pilotLightRestore,
+        refund = model::pilotLightRefund,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).leaving().takeUnless { it.send(context) } },
+        refundHelp = { MailDraft.contactUs(context, model.nodes).refund(store.purchase.value?.order).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         problemShown = store::problemShown,
     )
@@ -219,6 +229,13 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
     // Set not to renew: the one way to hear why, with no accounts.
     val asksWhyLeaving = state.boughtHere && !state.willAutoRenew
     val tellUs = { noEmailApp = state.tellUs() }
+    // This account's purchase only, once Play named its order: never on hold, nor pending or
+    // under the plans, where no subscriber's screen shows.
+    val offersRefund = state.boughtHere && state.hasOrder
+    var confirmingRefund by remember { mutableStateOf(false) }
+    var refunding by remember { mutableStateOf(false) }
+    // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
+    var refundSaid by remember { mutableStateOf<String?>(null) }
     // Anyone without Pilot Light has the offer pinned under what it does, and a subscriber nothing to buy.
     val offer: (@Composable ColumnScope.() -> Unit)? = if (subscribed) null else {
         {
@@ -233,7 +250,11 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
         }
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState(), bottomBar = offer) {
-        if (subscribed) Subscribed(state, alertHost, canManage, asksWhyLeaving, tellUs) else Pitch(state, alertHost)
+        if (subscribed) {
+            Subscribed(state, alertHost, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, refunding)
+        } else {
+            Pitch(state, alertHost)
+        }
     }
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
     state.problem?.let { problem ->
@@ -242,6 +263,43 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, alertHost
             title = { Text(PilotLightCopy.COULDNT_SUBSCRIBE) },
             text = { DialogText(problem) },
             confirmButton = { TextButton(onClick = state.problemShown) { Text(stringResource(R.string.ok)) } },
+        )
+    }
+    // No system sheet comes first, and a refund ends the subscription at once. Keep Pilot Light leaves everything as it was.
+    if (confirmingRefund) {
+        AlertDialog(
+            onDismissRequest = { confirmingRefund = false },
+            title = { Text(PilotLightCopy.REFUND_TITLE) },
+            text = { DialogText("${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingRefund = false
+                    refunding = true
+                    state.refund {
+                        refundSaid = it
+                        refunding = false
+                    }
+                }) { Text(PilotLightCopy.REFUND_YES) }
+            },
+            dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
+        )
+    }
+    refundSaid?.let { said ->
+        // One the relay hands to us has Contact us, with Play's order number.
+        val needsUs = said == PilotLightCopy.REFUND_SUPPORT
+        val ok = @Composable { TextButton(onClick = { refundSaid = null }) { Text(stringResource(R.string.ok)) } }
+        AlertDialog(
+            onDismissRequest = { refundSaid = null },
+            text = { DialogText(said) },
+            confirmButton = if (!needsUs) ok else {
+                {
+                    TextButton(onClick = {
+                        refundSaid = null
+                        noEmailApp = state.refundHelp()
+                    }) { Text(stringResource(R.string.contact_us)) }
+                }
+            },
+            dismissButton = ok.takeIf { needsUs },
         )
     }
 }
@@ -257,7 +315,10 @@ private val atMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
  * what needs their eye, the sleep alerts, what was missed, how it works and the small print.
  */
 @Composable
-private fun Subscribed(state: PilotLightScreenState, alertHost: MutableState<String?>, canManage: Boolean, asksWhyLeaving: Boolean, tellUs: () -> Unit) {
+private fun Subscribed(
+    state: PilotLightScreenState, alertHost: MutableState<String?>, canManage: Boolean, asksWhyLeaving: Boolean, tellUs: () -> Unit,
+    askRefund: (() -> Unit)?, refunding: Boolean,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(free) {
             Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
@@ -273,6 +334,8 @@ private fun Subscribed(state: PilotLightScreenState, alertHost: MutableState<Str
             for (line in lines) Small(line, Modifier.padding(top = 8.dp))
             if (canManage) FilledTonalButton(onClick = state.manage, modifier = Modifier.padding(top = 12.dp)) { Text(PilotLightCopy.MANAGE) }
         }
+        // Right under Manage subscription, with no scroll before it.
+        askRefund?.let { TextButton(onClick = it, enabled = !refunding, contentPadding = atMargin) { Text(PilotLightCopy.REFUND) } }
         if (asksWhyLeaving) TextButton(onClick = tellUs, contentPadding = atMargin) { Text(PilotLightCopy.TELL_US) }
         // The sleep alert's channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
         val alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }
@@ -434,7 +497,9 @@ private fun computerWarnings(state: PilotLightScreenState): List<String> {
     return state.computers.keys.sorted().mapNotNull { host ->
         when (val computer = state.computers[host]) {
             PilotLightComputer.TooOld -> PilotLightCopy.tooOld(state.appsOn(host))
-            is PilotLightComputer.Status -> PilotLightCopy.warning(computer.status, state.appsOn(host), Instant.now(), state.phoneOffset, is24Hour)
+            // The owner ended that purchase themself a moment ago, by a refund here.
+            is PilotLightComputer.Status -> computer.status.takeUnless { it.refused && it.proof != null && it.proof in state.ended }
+                ?.let { PilotLightCopy.warning(it, state.appsOn(host), Instant.now(), state.phoneOffset, is24Hour) }
             null -> null
         }
     }

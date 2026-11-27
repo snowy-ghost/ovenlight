@@ -4169,11 +4169,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            for _ in 0..<300 {
-                await store.refresh(handingOff: false)
-                if store.transaction == nil { return }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let host = "mac.tailabc123.ts.net"
         try computersOnline([host])
@@ -4184,12 +4180,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         ComputersProtocol.set(host, slow: true)
         XCTAssertFalse(store.isActive)
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
-        // A purchase through the session shows in StoreKit's reads a moment after it returns.
-        for _ in 0..<300 where store.transaction == nil {
-            await store.refresh(handingOff: false)
-            if store.transaction == nil { try await Task.sleep(for: .milliseconds(100)) }
-        }
-        XCTAssertNotNil(store.transaction)
+        try await refreshed("the purchase") { store.transaction != nil }
 
         let began = ContinuousClock.now
         let failure = await store.purchased(.success(.success(.verified(transaction))), apps: [])
@@ -4261,15 +4252,6 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
 
         let store = PilotLightStore.shared
-        // A change through the session shows in StoreKit's reads a moment after it returns: up
-        // to 30 s for a loaded run.
-        func refresh(until done: () -> Bool) async throws {
-            for _ in 0..<300 {
-                await store.refresh()
-                if done() { return }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-        }
         await store.refresh()
         XCTAssertTrue(store.isActive)
         XCTAssertEqual(store.ended, [])
@@ -4284,7 +4266,7 @@ final class PilotLightStoreKitTests: XCTestCase {
                        Int((expires - 2 * 24 * 3600).timeIntervalSince1970))
 
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
-        try await refresh { !store.willAutoRenew }
+        try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
         XCTAssertFalse(store.willAutoRenew, "the mail link goes to the top")
         // The app's own status listener refreshes on the same change, and can turn the flag off
         // while the test's refresh is still finishing, before the listener's removal goes: wait
@@ -4298,13 +4280,13 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertFalse(left, "no reminder for a trial that won't renew")
 
         try session.expireSubscription(productIdentifier: product)
-        try await refresh { !store.isActive }
+        try await refreshed("the expiry", handingOff: true) { !store.isActive }
         XCTAssertFalse(store.isActive)
         XCTAssertNil(store.plan, "no purchase, no plan line")
         XCTAssertEqual(store.ended, [], "expired, not refunded")
 
         try session.refundTransaction(identifier: UInt(transaction.id))
-        try await refresh { !store.ended.isEmpty }
+        try await refreshed("the refund", handingOff: true) { !store.ended.isEmpty }
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 
@@ -4373,6 +4355,54 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(store.coverage, .none)
     }
 
+    /// Request a Refund names this iPhone's covering transaction once one has been paid for:
+    /// never another store's purchase, nor the free month. A refund of it, granted while it
+    /// covers, turns Pilot Light off and the plans show again.
+    @MainActor
+    func testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        store.took(["refund.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: store.alertAnswers)
+        XCTAssertEqual(store.offer(), .status)
+        XCTAssertNil(store.refundable, "the store it was bought from takes its refunds")
+        store.ownerForgotten()
+
+        let product = "com.snowyghost.ovenlight.pilotlight.monthly"
+        let trial = try await session.buyProduct(identifier: product)
+        await trial.finish()
+        try await refreshed("the trial") { store.transaction != nil }
+        XCTAssertEqual(store.offer(), .own(anotherSubscription: false))
+        XCTAssertNil(store.refundable, "nothing charged in the free month")
+
+        // A renewal forced as soon as the trial reads as current can miss StoreKit's reads: it's
+        // forced once more if the latest transaction is still the trial.
+        func renewed() async -> Bool { await Transaction.latest(for: product).map { $0.unsafePayloadValue.id != trial.id } ?? false }
+        try session.forceRenewalOfSubscription(productIdentifier: product)
+        if try await !refreshed("the forced renewal", within: .seconds(10), failing: false, until: renewed) {
+            try session.forceRenewalOfSubscription(productIdentifier: product)
+            try await refreshed("the renewal forced again", until: renewed)
+        }
+        try await refreshed("the paid renewal's refund") { store.refundable != nil }
+        let paid = try XCTUnwrap(store.refundable)
+        XCTAssertNotEqual(paid, trial.id, "the renewal, which was paid for")
+        XCTAssertEqual(store.offer(), .own(anotherSubscription: false))
+
+        try session.refundTransaction(identifier: UInt(paid))
+        try await refreshed("the refund") { !store.isActive }
+        XCTAssertFalse(store.isActive)
+        XCTAssertNil(store.refundable)
+        XCTAssertTrue(PilotLightView.showsStore(store.offer(), purchasing: false), "the plans, to subscribe again")
+    }
+
     /// A trial bought through the test session and set not to renew, once the store reads it
     /// so: the store's own refreshes in the test host then read as a fresh refresh does.
     @MainActor
@@ -4386,23 +4416,31 @@ final class PilotLightStoreKitTests: XCTestCase {
             session.clearTransactions()
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
             // The next test finds the store holding no purchase, as it was.
-            for _ in 0..<300 {
-                await store.refresh(handingOff: false)
-                if store.transaction == nil { return }
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
         await transaction.finish()
         XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
-        // A change through the session shows a moment after it returns.
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
-        for _ in 0..<300 {
-            await store.refresh()
-            if !store.willAutoRenew { break }
+        try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
+    }
+
+    /// Refreshes the store until `done` holds, as a change through the test session shows in
+    /// StoreKit's reads a moment after it returns: up to a minute for a loaded run. Once `budget`
+    /// runs out it returns false and, unless `failing` is off, fails naming `step`, so a read
+    /// that never comes fails by name instead of running into the test's time allowance.
+    @MainActor
+    @discardableResult
+    private func refreshed(_ step: String, within budget: Duration = .seconds(60), handingOff: Bool = false, failing: Bool = true,
+                           file: StaticString = #filePath, line: UInt = #line, until done: () async -> Bool) async throws -> Bool {
+        let deadline = ContinuousClock.now + budget
+        while ContinuousClock.now < deadline {
+            await PilotLightStore.shared.refresh(handingOff: handingOff)
+            if await done() { return true }
             try await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertFalse(store.willAutoRenew)
+        if failing { XCTFail("\(step): not read within \(budget)", file: file, line: line) }
+        return false
     }
 
     /// Two refreshes can overlap, as a return to the front and a status update do. One that

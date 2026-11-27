@@ -99,4 +99,12 @@ class SupportMailTests {
         assertEquals("Why I’m leaving:\n\n\nOvenlight: 1.1.0 (35)\nAndroid: 16\nWebView: 145.0.7632.218\nModel: Google Pixel 9", draft.body)
         CopyRules.assertNeutral(draft.body)
     }
+
+    /** A refund the relay hands to us: its subject, and Play's order number labelled on its own line. */
+    @Test
+    fun testRefundDraftCarriesThePlayOrder() {
+        val draft = MailDraft.contactUs("1.1.0 (35)", android = "16", webView = "145.0.7632.218", model = "Google Pixel 9", computers = null).refund("GPA.1234-5678-9012-34567")
+        assertEquals("Pilot Light refund", draft.subject)
+        assertEquals("\n\n\nOvenlight: 1.1.0 (35)\nAndroid: 16\nWebView: 145.0.7632.218\nModel: Google Pixel 9\nGoogle Play order: GPA.1234-5678-9012-34567", draft.body)
+    }
 }
