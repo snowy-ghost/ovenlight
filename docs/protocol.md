@@ -139,7 +139,7 @@ optional: how long, in seconds, the phone has waited to claim since it accepted 
 invite. `name` is optional too, and read only for a group invite (below). A claim that
 waited a minute or more shows among the app's `waits` in `GET /v1/pilot-light`, unless a
 starter copy couldn't have helped (a group invite, or an app whose Keep Warm is off) or the
-invite's link carried `sign`, so the person had a starter copy while waiting. The
+invite's link carried `sign`, which sends the person to a starter copy while they wait. The
 connector matches the key's SHA-256 against its open invites. The claim may arrive at any
 of the connector's shareable app nodes:
 
