@@ -1274,10 +1274,13 @@ struct PilotLightView: View {
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                if !covered, PilotLightComputers.fact(store.computers, covered: false, apps: registry.apps) != nil {
-                    card(missedRow(covered: false))
+                card {
+                    if !covered, PilotLightComputers.fact(store.computers, covered: false, apps: registry.apps) != nil {
+                        missedRow(covered: false)
+                        Divider()
+                    }
+                    PilotLightRow(title: PilotLightHowItWorks.title) { page = .howItWorks }
                 }
-                card(PilotLightRow(title: PilotLightHowItWorks.title) { page = .howItWorks })
                 smallPrint
             }
             // Every line at its full height: the store offers its content less than the words
@@ -1337,7 +1340,9 @@ struct PilotLightView: View {
                         .foregroundStyle(Color.secondaryText)
                 }
                 ForEach(warnings, id: \.host) { warning in
-                    if warning.stopped { Text(warning.text) } else { ProblemLabel(warning.text).font(.subheadline) }
+                    // The stopped line in the answers' style, so the plain lines read as one block.
+                    Group { if warning.stopped { Text(warning.text) } else { ProblemLabel(warning.text) } }
+                        .font(.subheadline)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1355,8 +1360,8 @@ struct PilotLightView: View {
 
     /// A row on the plans' paper, drawn as a list's row: plain, since the store gives the
     /// buttons in its content its own filled style.
-    private func card(_ row: some View) -> some View {
-        row
+    private func card(@ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(spacing: 6) { rows() }
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
             .padding(.vertical, 6)
@@ -1683,7 +1688,7 @@ struct PilotLightMissedPage: View {
                 Section {
                     Text(PilotLightCopy.nothingMissed)
                 } header: {
-                    FormHeader { Text(PilotLightCopy.missedOpening) }.textCase(nil)
+                    FormHeader { Self.opening }.textCase(nil)
                 } footer: {
                     FormFooter { Text(closing) }
                 }
@@ -1697,7 +1702,7 @@ struct PilotLightMissedPage: View {
                 } header: {
                     FormHeader {
                         VStack(alignment: .leading, spacing: 16) {
-                            if index == 0 { Text(PilotLightCopy.missedOpening) }
+                            if index == 0 { Self.opening }
                             if hosts.count > 1 {
                                 Text(PilotLightCopy.computer(computerName(host), apps: PilotLightComputers.names(on: host), start: true))
                                     .accessibilityAddTraits(.isHeader)
@@ -1715,6 +1720,9 @@ struct PilotLightMissedPage: View {
         .navigationTitle(PilotLightCopy.missedHeading)
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    /// The line saying what's counted, quiet as a footer, not in a header's weight.
+    private static var opening: some View { Text(PilotLightCopy.missedOpening).font(.footnote) }
 
     private func computerName(_ host: String) -> String? {
         if case .status(let status) = store.computers[host] { status.computer } else { nil }
@@ -1811,7 +1819,7 @@ enum PilotLightCopy {
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
     static let refund = "Request a Refund"
-    static let lapsing = "Your last payment didn’t go through, so Pilot Light is off. Tap Manage Subscription to fix it."
+    static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off. Tap Manage Subscription to fix it."
     /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
     /// reason to fix.
     static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool) -> String? {
@@ -2140,7 +2148,9 @@ struct PilotLightHowItWorks: View {
                         }
                     }
                 }
-                Text(Self.openSource).font(.subheadline)
+                Text(Self.openSource)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.secondaryText)
                 Button(Self.privacyPolicy) { privacy = true }
                     .font(.subheadline.weight(.semibold))
                     .minimumHitArea()
