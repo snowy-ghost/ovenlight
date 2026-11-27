@@ -137,8 +137,8 @@ The MCP server can't set the command an app runs, share an app or let anyone in.
 - Checks of your apps go to them at `127.0.0.1`. Feedback, logs and the app list come from
   files on your computer.
 - If you subscribe to Pilot Light, the connector also reaches
-  `https://relay.ovenlight.app`: it checks in every five minutes while the sleep alert is
-  on, and sends the notifications and copies it has sealed for your phones and your
+  `https://relay.ovenlight.app`: it checks in every five minutes while the offline alert
+  is on, and sends the notifications and copies it has sealed for your phones and your
   guests', which the relay can't read.
 - The connector, which you install yourself, checks
   `https://downloads.ovenlight.app/connector/latest.json` once a day and installs a signed
