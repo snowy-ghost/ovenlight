@@ -72,6 +72,8 @@ import okhttp3.Request
  *   --ez sharingFixture true                   sample sharing data for screenshots (see SharingFixture)
  *   --es relayURL http://localhost:8787/       Pilot Light's relay, as `wrangler dev` (after adb reverse), from the next launch
  *   --es pushAddress <fid or token>            a stand-in for Firebase's address, from the next launch (PushAddressStandIn)
+ *   --es playPurchase <token> --es playOrder <order ID>   a purchase Play Billing holds, for a fake Play only (PlayBillingStandIn)
+ *   --ez playPurchaseGone true                 Play Billing holds none from then on, as once a refund lands (PlayBillingStandIn)
  *
  * Results go to logcat under OvenlightLab, never a secret or a sign-in link. Commands wait
  * until WebViewSetup is Ready, which means it found every WebView feature they use.
@@ -119,6 +121,9 @@ object DebugLaunch {
         intent.getStringExtra("authKey")?.let { preferences.putString(NodeManager.AUTH_KEY_KEY, it) }
         intent.getStringExtra("relayURL")?.let { preferences.putString(PilotLightRelay.OVERRIDE_KEY, it) }
         intent.getStringExtra("pushAddress")?.let { preferences.putString(PushAddressStandIn.KEY, it) }
+        intent.getStringExtra("playPurchase")?.let { preferences.putString(PlayBillingStandIn.KEY, it) }
+        intent.getStringExtra("playOrder")?.let { preferences.putString(PlayBillingStandIn.ORDER_KEY, it) }
+        if (intent.getBooleanExtra("playPurchaseGone", false)) preferences.putString(PlayBillingStandIn.KEY, "")
         val model = OvenlightApp.model
         // A key given now, after the model read the settings, starts the owner's node too.
         if (intent.hasExtra("authKey")) model.nodes.enableOwner()

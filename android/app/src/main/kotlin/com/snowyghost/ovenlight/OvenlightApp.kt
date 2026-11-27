@@ -193,7 +193,7 @@ class AppModel(context: Context) {
     val pilotLight = PilotLightStore(
         preferences,
         OwnerComputers(nodes, sharing),
-        makeBilling = { updated -> PlayBilling(context, updated) },
+        makeBilling = { updated -> PlayBillingStandIn.billing(context, PlayBilling(context, updated)) },
         scope = scope,
         sendTest = { proof ->
             PilotLightTest.sendIfDue(
