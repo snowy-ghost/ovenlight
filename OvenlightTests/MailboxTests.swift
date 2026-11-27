@@ -2547,7 +2547,8 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// An owner covered is never offered Pilot Light again, wherever they bought it: their
     /// own App Store purchase gets Apple's management sheet, and one a computer holds from
-    /// another store shows Pilot Light on, with no offer and no sheet.
+    /// another store shows Pilot Light on, with no offer and no sheet. Which store manages it
+    /// waits for StoreKit's first read this launch, since the computer's may be this iPhone's.
     @MainActor
     func testWhatThePilotLightScreenOffers() throws {
         func status(active: Bool) throws -> PilotLightStore.Computer {
@@ -2561,6 +2562,8 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.offer(.own, looking: false, anotherSubscription: true), .own(anotherSubscription: true))
         // A covering answer that lands during a purchase leaves the plans up, so the purchase completes on them.
         XCTAssertEqual(PilotLightStore.offer(.elsewhere, looking: false, anotherSubscription: false, purchasing: true), .plans(looking: false))
+        XCTAssertEqual(PilotLightStore.offer(.elsewhere, looking: false, anotherSubscription: false, read: false), .statusUnread)
+        XCTAssertEqual(PilotLightStore.offer(.elsewhere, looking: false, anotherSubscription: false, read: true), .status)
         XCTAssertEqual(PilotLightCopy.anotherSubscription, "Your computers already have Pilot Light through another subscription. "
                        + "To pay once, cancel that one where you bought it. This one takes over when it ends.")
     }
@@ -3132,7 +3135,7 @@ final class PilotLightActivationTests: XCTestCase {
             func screen() -> Screen {
                 switch store.offer() {
                 case .own(let another): .own(line: another)
-                case .status: .status
+                case .status, .statusUnread: .status
                 case .plans(let looking): .plans(looking: looking)
                 }
             }
