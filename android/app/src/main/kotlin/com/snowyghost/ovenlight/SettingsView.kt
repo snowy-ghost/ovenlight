@@ -820,13 +820,15 @@ internal fun SettingsRow(
     selected: Boolean? = null,
     /** A row that's one choice of several, read as a radio button, in a group of [SettingsGroup]'s choices. */
     picked: Boolean? = null,
+    /** A button that can't be pressed now, read as disabled. */
+    enabled: Boolean = true,
     onClick: (() -> Unit)? = null,
 ) {
     val action = when {
-        picked != null -> Modifier.selectable(picked, enabled = onClick != null, role = Role.RadioButton) { onClick?.invoke() }
-        selected != null -> Modifier.toggleable(selected, enabled = onClick != null, role = Role.Checkbox) { onClick?.invoke() }
-        onClick != null && onLongClick != null -> Modifier.combinedClickable(role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
-        onClick != null -> Modifier.clickable(role = Role.Button, onClick = onClick)
+        picked != null -> Modifier.selectable(picked, enabled = enabled && onClick != null, role = Role.RadioButton) { onClick?.invoke() }
+        selected != null -> Modifier.toggleable(selected, enabled = enabled && onClick != null, role = Role.Checkbox) { onClick?.invoke() }
+        onClick != null && onLongClick != null -> Modifier.combinedClickable(enabled = enabled, role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
+        onClick != null -> Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         else -> Modifier.semantics(mergeDescendants = true) {}
     }
     ListItem(

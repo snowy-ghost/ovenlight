@@ -76,7 +76,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Instant
@@ -251,8 +250,9 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     var refunding by remember { mutableStateOf(false) }
     // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
     var refundSaid by remember { mutableStateOf<String?>(null) }
-    // Play's free month while the plans offer one: the pitch says when it would end, and How it works how to avoid a charge.
-    val trial = state.plans?.firstNotNullOfOrNull { it.trial }?.takeIf { !subscribed && !held && state.plansProblem == null }
+    // Play's free month while the first plan, the one chosen at first, offers one and nothing is bought yet: the pitch says
+    // when it would end, and How it works how to avoid a charge.
+    val trial = state.plans?.firstOrNull()?.trial?.takeIf { !subscribed && !held && !state.pending && state.plansProblem == null }
     val restoreTapped = {
         restored = null
         restoring = true
@@ -351,7 +351,6 @@ private fun Subscribed(
             Text(PilotLightCopy.ON, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
             val lines = listOfNotNull(
                 PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
-                PilotLightCopy.TWO_SUBSCRIPTIONS.takeIf { state.twoSubscriptions && !manages },
                 // Manage subscription opens Play's page, which only a Play purchase is on.
                 PilotLightCopy.MANAGED_ELSEWHERE.takeIf { !state.boughtHere },
             )
@@ -372,7 +371,7 @@ private fun Subscribed(
                     row { shape ->
                         SettingsRow(
                             shape, PilotLightCopy.REFUND, color = if (refunding) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f) else primary,
-                            onClick = ask.takeUnless { refunding },
+                            enabled = !refunding, onClick = ask,
                         )
                     }
                 }
@@ -436,8 +435,7 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
             for (warning in others) Warning(warning.value)
             Text(PilotLightCopy.YOU_PAY, style = MaterialTheme.typography.bodyMedium)
             trial?.let { period ->
-                val ends = remember(period) { LocalDate.now().plus(Period.parse(period)) }
-                Text(PilotLightCopy.freeMonth(ends), style = MaterialTheme.typography.bodyMedium)
+                Text(PilotLightCopy.freeMonth(LocalDate.now().plus(Period.parse(period))), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -474,8 +472,9 @@ private fun ownsOne(state: PilotLightScreenState) = (state.owned + state.compute
 private fun SmallPrint(state: PilotLightScreenState) {
     Column(free, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Small(PilotLightCopy.FOOTNOTE)
-        // Not beside a computer's warning that it reached the line, which says the same.
-        if (state.computers.values.none { it is PilotLightComputer.Status && PilotLightCopy.warnsOfPhoneLimit(it.status, Instant.now()) }) Small(PilotLightCopy.PHONES)
+        // Beside a computer's warning that it reached the phone line, which says the same, without the phones.
+        val warnsOfPhones = state.computers.values.any { it is PilotLightComputer.Status && PilotLightCopy.warnsOfPhoneLimit(it.status, Instant.now()) }
+        Small(if (warnsOfPhones) PilotLightCopy.COVERS else PilotLightCopy.PHONES)
     }
 }
 
@@ -620,7 +619,7 @@ private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightS
                 SleepAlertSheet(
                     PilotLightCopy.computer(status.computer, state.appsOn(host)), PilotLightCopy.computerFirst(status.computer, state.appsOn(host)),
                     state.alertsWanted[host] ?: alert, state.alertProblems[host], away = host in state.away, phoneOffset = state.phoneOffset, is24Hour = is24Hour,
-                    blocked = { NotificationsBlocked(state, alertOn = (state.alertsWanted[host] ?: alert).on, inset = 16.dp) },
+                    blocked = { NotificationsBlocked(state, alertOn = (state.alertsWanted[host] ?: alert).on) },
                     take = { state.changeAlert(host, it) },
                 )
             }
@@ -709,12 +708,12 @@ private fun HowItWorksSheet(freeMonth: Boolean, privacyPolicy: () -> Unit) {
  * [alertOn], with the way to turn them on, in a computer's offline alert sheet.
  */
 @Composable
-private fun NotificationsBlocked(state: PilotLightScreenState, alertOn: Boolean, inset: Dp = 8.dp) {
+private fun NotificationsBlocked(state: PilotLightScreenState, alertOn: Boolean) {
     val (warning, open) = blocked(state, alertOn) ?: return
     // The button's words line up with the warning's edge.
     Column {
-        Warning(warning, Modifier.padding(horizontal = inset))
-        TextButton(onClick = open, contentPadding = PaddingValues(horizontal = inset, vertical = 8.dp)) { Text(stringResource(R.string.open_settings)) }
+        Warning(warning, Modifier.padding(horizontal = 16.dp))
+        TextButton(onClick = open, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { Text(stringResource(R.string.open_settings)) }
     }
 }
 
