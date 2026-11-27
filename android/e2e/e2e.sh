@@ -91,10 +91,14 @@
 # it too, with its order (PlayBillingStandIn), so Settings > Pilot Light offers Request a refund
 # under Manage subscription. Turn off and refund asks the relay, which reads the order's date at the
 # fake and revokes there: fullRefund when it was paid REFUNDROW_PAID_DAYS days ago (1 unless told
-# otherwise) and that's under 14, proratedRefund at 14 or more. The screen's line after the relay's
-# refunded, while Play Billing still holds the purchase, is written to refundrow-before-drop.txt
-# and shot. Once the connector says the relay no longer accepts the purchase, Play Billing drops
-# it, as Play does once a refund lands, and Pilot Light opened again offers the plans.
+# otherwise) and that's under 14, proratedRefund at 14 or more. The refunded line shows in a dialog
+# with no title (refundrow-dialog), and after OK, while Play Billing still holds the purchase, the
+# screen offers the plans with no Request a refund, no warning, and no new ask of Play Billing
+# (refundrow-before-drop.txt). Once the connector says the relay no longer accepts the purchase,
+# Pilot Light opened again still raises no warning for it. Play Billing then drops it, as Play does
+# once a refund lands, and Pilot Light opened again offers the plans with no warning. Last, Play
+# Billing holds it again and Ovenlight starts afresh, and what Pilot Light shows is only noted
+# (refundrow-next-launch.txt): the spec says it reads on again, with the row, beside the warning.
 # pilotlight runs Pilot Light's mailbox and notifications against a frozen copy of the relay under
 # wrangler dev (RELAY_REF of RELAY_REPO, by default the commit checked out in
 # ~/src/ovenlight-relay, so a run tests the relay it was handed) with a
@@ -1416,9 +1420,15 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
   fi
 
   if [[ $SCENARIO == refundrow ]]; then
-    # The line the screen shows after Turn off and refund, where a restore's shows.
-    said_line() { screen_text | grep -E "^(Pilot.Light is off\.|Ovenlight couldn|Nothing has been charged yet|Your last payment hasn)" | head -1 | grep .; }
+    # PilotLightCopy.REFUND_DONE, the spec's refunded line, which shows in a dialog with no title and an OK.
+    done_line="Pilot Light is off. Google Play is sending your refund."
+    # A computer's refusal warning, PilotLightCopy.refused: "… has a Pilot Light subscription that ended or couldn’t be confirmed."
+    warned() { screen_text | LC_ALL=C grep -F "subscription that ended or couldn" | grep .; }
+    # Whether the screen raises the warning within $1 seconds, noted with what it said.
+    warns_within() { within $1 warned || return 1; note "the warning: $(warned)"; }
     revoked() { grep -F '"revoke":' $D/play.jsonl; }
+    # Whether Pilot Light's screen reads on or offers the plans.
+    settled() { grep -qxF "Pilot Light is on" <<<"$(screen_text)" || offered; }
     revoke_kind=fullRefund
     ((REFUNDROW_PAID_DAYS < 14)) || revoke_kind=proratedRefund
 
@@ -1436,37 +1446,50 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     since_tap=$(phone_now)
     tap_text "Turn off and refund"
     refunded=$SECONDS
-    until_ok 60 revoked || { shot refundrow-no-revoke; fail "the relay never revoked at the fake Play: $(tail -5 $D/play.jsonl)"; }
-    within 30 said_line || { shot refundrow-no-line; fail "the screen showed no line after Turn off and refund: $(screen_text | tr '\n' '|')"; }
-    line=$(said_line)
-    note "$((SECONDS - refunded)) s after the tap, the screen says: $line"
-    [[ $line =~ ^Pilot.Light\ is\ off\. ]] || { shot refundrow-wrong-line; fail "the relay revoked, but the screen says: $line"; }
 
-    say "refundrow: the screen after the relay's refunded, while Play Billing still holds the purchase"
-    within 20 logged "$since_tap" "debugBilling: holds one" OvenlightLab && note "Play Billing was asked again after refunded, and still holds the purchase" ||
-      note "Play Billing wasn't asked again within 20 s of the tap"
+    say "refundrow: the relay revokes at the fake Play, and the refunded line shows in a dialog with no title"
+    await_text 60 "$done_line" OK || { shot refundrow-no-line; fail "no dialog saying \"$done_line\" after Turn off and refund: $(screen_text | tr '\n' '|')"; }
+    shot refundrow-dialog
+    note "$((SECONDS - refunded)) s after the tap, the dialog: $(screen_text | tr '\n' '|')"
+    until_ok 5 revoked || fail "the screen says refunded, but the fake Play took no revoke: $(tail -5 $D/play.jsonl)"
+
+    say "refundrow: OK, and while Play Billing still holds the purchase, the plans with no row and no warning"
+    tap_text OK
+    within 10 offered || { shot refundrow-no-plans; fail "after OK, no plans: $(screen_text | tr '\n' '|')"; }
     screen_text > $OUT/refundrow-before-drop.txt
     shot refundrow-before-drop
     note "the screen: $(tr '\n' '|' < $OUT/refundrow-before-drop.txt)"
-    grep -xF "Pilot Light is on" $OUT/refundrow-before-drop.txt >/dev/null && note "it still says Pilot Light is on" || note "it no longer says Pilot Light is on"
-    grep -xF "Request a refund" $OUT/refundrow-before-drop.txt >/dev/null && note "it still offers Request a refund" || note "it no longer offers Request a refund"
-    offered && note "it offers the plans" || note "it doesn't offer the plans"
+    ! grep -xF "$done_line" $OUT/refundrow-before-drop.txt >/dev/null || fail "OK left the dialog up"
+    ! grep -xF "Pilot Light is on" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it still says Pilot Light is on"
+    ! grep -xF "Request a refund" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it still offers Request a refund"
+    ! LC_ALL=C grep -F "subscription that ended or couldn" $OUT/refundrow-before-drop.txt >/dev/null || fail "after OK, it warns: $(LC_ALL=C grep -F 'ended or couldn' $OUT/refundrow-before-drop.txt)"
+    # The stand-in logs each ask of Play Billing: no restore ran after refunded. Nothing on the
+    # phone or the connector logs a hand-on of the proof, so that one goes unchecked here.
+    ! logged "$since_tap" "debugBilling: holds one" OvenlightLab || fail "Play Billing was asked again after refunded, as a restore does"
 
     say "refundrow: the relay, told by the refund to ask Play again, refuses the connector's next check-in"
     until_ok $((REFUND_PERIOD + 180)) pilot_says "Pilot Light's relay no longer accepts the purchase this computer holds" ||
       fail "the connector still says: $(pilot)"
     pilot > $OUT/refundrow-connector.txt
     note "$((SECONDS - refunded)) s after the tap: $(grep -F 'no longer accepts' $OUT/refundrow-connector.txt)"
+    ! warns_within 5 || { shot refundrow-warns-open; fail "the open screen warns once the connector heard the refusal"; }
+
+    say "refundrow: Pilot Light opened again reads the refusal, while Play Billing still holds the purchase, and raises no warning for it"
+    since_reopen=$(phone_now)
+    a shell input keyevent KEYCODE_BACK; sleep 1
+    await_text 10 "Require screen lock" || fail "no Settings: $(screen_text | tr '\n' '|')"
+    tap_text "Pilot Light"
+    within 30 offered || { shot refundrow-on-after-refusal; fail "Pilot Light opened again after the refusal shows: $(screen_text | tr '\n' '|')"; }
+    ! warns_within 20 || { shot refundrow-warns-after-refusal; fail "Pilot Light opened again warns of the refusal of the purchase it refunded"; }
+    shot refundrow-after-refusal
+    logged "$since_reopen" "debugBilling: holds one" OvenlightLab && note "opened again, it asked Play Billing, which still holds the purchase" ||
+      note "opened again, it didn't ask Play Billing"
 
     say "refundrow: Play Billing drops the purchase, as Play does once the refund lands"
     since_drop=$(phone_now)
     a shell "am start -n $PKG/.MainActivity --ez playPurchaseGone true" >/dev/null
-    if within 60 offered; then
-      say "the open screen offered the plans by itself, $((SECONDS - refunded)) s after the tap"
-    else
-      shot refundrow-still-on
-      note "the open screen a minute after the drop: $(screen_text | tr '\n' '|')"
-    fi
+    within 60 offered || { shot refundrow-on-after-drop; fail "the open screen a minute after the drop: $(screen_text | tr '\n' '|')"; }
+    ! warns_within 10 || { shot refundrow-warns-after-drop; fail "the open screen warns after the drop"; }
 
     say "refundrow: back to Settings, and Pilot Light opened again asks Play Billing, which holds none"
     a shell input keyevent KEYCODE_BACK; sleep 1
@@ -1474,14 +1497,30 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     tap_text "Pilot Light"
     within 60 offered || { shot refundrow-still-on-again; fail "Pilot Light's screen, opened again, still shows: $(screen_text | tr '\n' '|')"; }
     logged "$since_drop" "debugBilling: holds none" OvenlightLab || fail "Pilot Light opened again never asked Play Billing's stand-in"
+    ! warns_within 20 || { shot refundrow-warns-off; fail "Pilot Light opened again after the drop warns"; }
     shot refundrow-off
-    say "Pilot Light opened again offers the plans, $((SECONDS - refunded)) s after the tap"
+    say "Pilot Light opened again offers the plans with no warning, $((SECONDS - refunded)) s after the tap"
 
     say "refundrow: the fake Play took one revoke, $revoke_kind, after reading the order's date"
     grep -F '"url":"orders.get","known":true' $D/play.jsonl >/dev/null || fail "the relay never read the order's date: $(tail -5 $D/play.jsonl)"
     [[ $(revoked | wc -l | tr -d ' ') == 1 ]] || fail "the fake Play took $(revoked | wc -l | tr -d ' ') revokes"
     revoked | grep -F "\"revoke\":\"$revoke_kind\"" >/dev/null || fail "the revoke wasn't $revoke_kind: $(revoked)"
     note "$(revoked | sed 's/"purchase":"[^"]*",//')"
+
+    # Noted only: the spec says the next launch holds no mark, so with Play still returning the
+    # purchase it reads on, the row is back, and a computer that heard the refusal warns beside them.
+    say "refundrow: Play Billing holds the purchase again, and Ovenlight starts afresh"
+    launch --es playPurchase $(sed 's/^play://' $D/proof.txt) --es playOrder $PLAY_ORDER
+    await_text 30 More || fail "no launcher after starting afresh: $(screen_text | tr '\n' '|')"
+    pilot_light_screen refundrow-next-settings
+    within 60 settled || true
+    within 20 warned || true
+    screen_text > $OUT/refundrow-next-launch.txt
+    shot refundrow-next-launch
+    note "the next launch's screen: $(tr '\n' '|' < $OUT/refundrow-next-launch.txt)"
+    grep -xF "Pilot Light is on" $OUT/refundrow-next-launch.txt >/dev/null && note "it says Pilot Light is on" || note "it doesn't say Pilot Light is on"
+    grep -xF "Request a refund" $OUT/refundrow-next-launch.txt >/dev/null && note "it offers Request a refund" || note "it doesn't offer Request a refund"
+    LC_ALL=C grep -F "subscription that ended or couldn" $OUT/refundrow-next-launch.txt >/dev/null && note "it warns: $(LC_ALL=C grep -F 'ended or couldn' $OUT/refundrow-next-launch.txt)" || note "it raises no warning"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
   fi
