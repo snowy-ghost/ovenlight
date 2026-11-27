@@ -4361,12 +4361,12 @@ final class PilotLightStoreKitTests: XCTestCase {
     }
 
     /// Refreshes the store until `done` holds, as a change through the test session shows in
-    /// StoreKit's reads a moment after it returns: up to 30 s for a loaded run. Once `budget`
+    /// StoreKit's reads a moment after it returns: up to a minute for a loaded run. Once `budget`
     /// runs out it returns false and, unless `failing` is off, fails naming `step`, so a read
     /// that never comes fails by name instead of running into the test's time allowance.
     @MainActor
     @discardableResult
-    private func refreshed(_ step: String, within budget: Duration = .seconds(30), handingOff: Bool = false, failing: Bool = true,
+    private func refreshed(_ step: String, within budget: Duration = .seconds(60), handingOff: Bool = false, failing: Bool = true,
                            file: StaticString = #filePath, line: UInt = #line, until done: () async -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + budget
         while ContinuousClock.now < deadline {
