@@ -122,6 +122,8 @@ data class PilotLightScreenState(
     /** The sleep alert's channel in the phone's Settings. */
     val openSleepAlertSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
+    /** The owner's computers as their apps list them, by admin host, answered or not. */
+    val owned: Set<String> = emptySet(),
     /** The computers that didn't answer: their sleep alert shows read-only, since the connector holds it. */
     val away: Set<String> = emptySet(),
     /** Changes a computer's sleep alert to the settings wanted. */
@@ -182,7 +184,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
         willAutoRenew = purchase?.autoRenewing != false, hasOrder = purchase?.order != null, ended = store.ended, pending = pending, onHold = onHold, looking = looking,
-        twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, away = away, changeAlert = model::changeSleepAlert,
+        twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, owned = machines.map { it.adminHost }.toSet(), away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         sleepAlertShows = sleepAlertShows, openSleepAlertSettings = { RuntimePermissions.openNotificationSettings(context, PushChannels.COMPUTERS) },
@@ -459,9 +461,13 @@ private fun GroupRows.missedAndHow(fact: String?, nothingMissed: Boolean, open: 
 }
 
 /** Each app's counts on the owner's computers, by its name, in the computers' order. */
-private fun countedApps(state: PilotLightScreenState) = state.computers.keys.sorted().flatMap { host ->
+private fun countedApps(state: PilotLightScreenState) = state.computers.keys.sorted().flatMap { countedOn(state, it) }
+
+private fun countedOn(state: PilotLightScreenState, host: String) =
     (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty().map { state.name(it.slug, host) to it }
-}
+
+/** Whether the owner has one computer, which the page then calls "your computer": as their apps list them, and as Pilot Light read them. */
+private fun ownsOne(state: PilotLightScreenState) = (state.owned + state.computers.keys).size == 1
 
 /** By what Pilot Light does: what it encrypts, and how many computers and phones it covers. */
 @Composable
@@ -577,7 +583,7 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
 @Composable
 private fun computerWarnings(state: PilotLightScreenState): Map<String, String> {
     val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
-    val only = state.computers.size == 1
+    val only = ownsOne(state)
     return state.computers.keys.sorted().mapNotNull { host ->
         when (val computer = state.computers[host]) {
             PilotLightComputer.TooOld -> PilotLightCopy.tooOld(state.appsOn(host))
@@ -624,21 +630,32 @@ private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightS
     }
 }
 
-/** Missed this week: what it counts, what each app missed (an app that missed nothing has no lines), and who keeps the counts. */
+/**
+ * Missed this week: what it counts, what each app missed (an app that missed nothing has no
+ * lines), under its computer's name when more than one computer missed something, and who keeps the counts.
+ */
 @Composable
 private fun MissedSheet(state: PilotLightScreenState) {
-    val rows = countedApps(state).map { (name, counts) -> name to PilotLightCopy.counts(counts) }.filter { it.second.isNotEmpty() }
+    val byComputer = state.computers.keys.sorted().map { host ->
+        host to countedOn(state, host).map { (name, counts) -> name to PilotLightCopy.counts(counts) }.filter { it.second.isNotEmpty() }
+    }.filter { it.second.isNotEmpty() }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(PilotLightCopy.MISSED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
         Text(PilotLightCopy.MISSED_OPENING, style = MaterialTheme.typography.bodyMedium)
-        if (rows.isEmpty()) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for ((name, lines) in rows) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(name, style = MaterialTheme.typography.titleSmall)
-                for (line in lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (byComputer.isEmpty()) Text(PilotLightCopy.NOTHING_MISSED, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for ((host, rows) in byComputer) {
+            if (byComputer.size > 1) {
+                val named = (state.computers[host] as? PilotLightComputer.Status)?.status?.computer
+                Text(PilotLightCopy.computerFirst(named, state.appsOn(host)), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp).semantics { heading() })
+            }
+            for ((name, lines) in rows) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(name, style = MaterialTheme.typography.titleSmall)
+                    for (line in lines) Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        Small(PilotLightCopy.missedClosing(many = state.computers.size > 1))
+        Small(PilotLightCopy.missedClosing(many = !ownsOne(state)))
     }
 }
 

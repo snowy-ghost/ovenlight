@@ -271,6 +271,46 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.HOW_IT_WORKS)
     }
 
+    /**
+     * Missed this week names each computer above its apps only when more than one missed
+     * something. The owner's computers are counted as their apps list them too, so one that
+     * hasn't answered still makes the counts and the stopped line speak of computers.
+     */
+    @Test
+    fun testMissedThisWeekNamesEachComputerWhenTwoMissedSomething() {
+        val mac = "riley-mac.tail1.ts.net"
+        val pc = "riley-pc.tail1.ts.net"
+        val counts = mapOf(
+            mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", old = 2))),
+            pc to PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("chores", missing = 1))),
+        )
+        val answered = mutableStateOf(setOf(mac, pc))
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = answered.value.associateWith { PilotLightComputer.Status(counts.getValue(it)) }
+                val apps = mapOf(mac to listOf("Budget"), pc to listOf("Chores"))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(monthly, yearly), computers = computers, owned = setOf(mac, pc), appsOn = { apps.getValue(it) }), onBack = {})
+            }
+        }
+        reach(PilotLightCopy.MISSED).performClick()
+        inEveryLook { for (text in listOf("Riley’s MacBook", "The computer with Chores")) inSheet(text).performScrollTo().assertIsDisplayed() }
+        fun sheetTop(text: String) = inSheet(text).getUnclippedBoundsInRoot().top
+        val order = listOf(PilotLightCopy.MISSED_OPENING, "Riley’s MacBook", "budget", "The computer with Chores", "chores", PilotLightCopy.missedClosing(many = true))
+        assertEquals(order, order.sortedBy { sheetTop(it) })
+        for (name in listOf("Riley’s MacBook", "The computer with Chores")) inSheet(name).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        closeSheet()
+
+        // Only the Mac answered: one computer's counts, no name over them, yet the owner has two.
+        answered.value = setOf(mac)
+        composeRule.waitForIdle()
+        reach(PilotLightCopy.MISSED).performClick()
+        inSheet(PilotLightCopy.missedClosing(many = true)).performScrollTo().assertIsDisplayed()
+        inSheet("Riley’s MacBook").assertDoesNotExist()
+        closeSheet()
+        composeRule.onNodeWithText("Pilot Light is off for the computer with Budget.", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(PilotLightCopy.stopped(listOf("Budget"), only = true), substring = true).assertDoesNotExist()
+    }
+
     /** A subscriber sees that Pilot Light is on and their computers before what was missed; anyone else sees what it does first. */
     @Test
     fun testASubscriberSeesStatusBeforeThePitch() {

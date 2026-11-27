@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -52,10 +53,15 @@ class FitTests {
 
     // Both carry the free month, as Play's plans do.
     private val plans = listOf(PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial"), PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial"))
-    // The owner's only computer refused an earlier purchase: the stopped line is the longest the pitch gets.
+    // The owner's only computer refused an earlier purchase, and the week has misses: the stopped line and the Missed row make the page its longest.
+    private val misses = listOf(
+        PilotLightStatus.AppCounts("budget", old = 2),
+        PilotLightStatus.AppCounts("chores", waits = listOf(PilotLightStatus.AppCounts.Wait("Sam", 720))),
+        PilotLightStatus.AppCounts("recipes", refused = 3),
+    )
     private val refused = PilotLightScreenState(
-        plans = plans, appsOn = { listOf("Budget", "Chores", "Recipes") },
-        computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:earlier", computer = "Riley’s MacBook", answered = Instant.now()))),
+        plans = plans, appsOn = { listOf("Budget", "Chores", "Recipes") }, name = { slug, _ -> slug.replaceFirstChar { it.uppercase() } },
+        computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:earlier", computer = "Riley’s MacBook", apps = misses, answered = Instant.now()))),
     )
     private val found = WebApp(name = "Chores", startURL = URI("https://chores.tail0000.ts.net/"), discovered = true)
     private val signedIn = LauncherState(
@@ -75,16 +81,34 @@ class FitTests {
         assertInside(composeRule.onNodeWithText(text, useUnmergedTree = unmerged), text)
 
     /**
-     * The paid screen, for an owner whose only computer refused an earlier purchase: the plans,
-     * Try it free, the line that it renews and the links under them, with the pitch's last row
-     * clear of them. The setup sheet signed in: the third step's number clears the fold; arrived,
-     * Open is in view. At the largest text the bar ends the scroll, and a scroll reaches each
-     * button, and so it does in landscape, too short for a pinned bar. Then each other screen's
-     * primary action, unscrolled.
+     * The paid screen, for an owner whose only computer refused an earlier purchase and whose week
+     * has misses: the plans, Try it free, the line that it renews and the links under them, with
+     * the pitch's last row clear of them. The stopped line and the Missed row with its fact come
+     * up above the pinned plans with a short scroll: at 360 dp the bar leaves room for the reasons only.
+     */
+    @Test
+    fun testThePlansFitWithAStoppedComputerAndMisses() {
+        composeRule.setContent { Looked(Look.Light) { PilotLightScreen(refused, onBack = {}) } }
+        for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
+        val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
+        val row = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second).getUnclippedBoundsInRoot()
+        assertTrue("the offline row ends at ${row.bottom}, Monthly starts at ${monthly.top}", row.bottom + 16.dp <= monthly.top)
+        for (text in listOf("Pilot Light is off for your computer.", "Sam waited 12 minutes to join Chores.")) {
+            val shown = composeRule.onNodeWithText(text, substring = true).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$text ends at ${shown.bottom}, Monthly starts at ${monthly.top}", shown.bottom <= monthly.top)
+        }
+        composeRule.onNodeWithText(PilotLightCopy.MISSED).assertHasClickAction()
+    }
+
+    /**
+     * The setup sheet signed in: the third step's number clears the fold; arrived, Open is in
+     * view. At the largest text the bar ends the scroll, and a scroll reaches each button, the
+     * paid screen's too, and so it does in landscape, too short for a pinned bar. Then each other
+     * screen's primary action, unscrolled.
      */
     @Test
     fun testEachScreensActionFitsASmallPhone() {
-        var paid by mutableStateOf(true)
+        var paid by mutableStateOf(false)
         var state by mutableStateOf(signedIn)
         var fontScale by mutableStateOf(1f)
         var landscape by mutableStateOf(false)
@@ -102,14 +126,6 @@ class FitTests {
                 }
             }
         }
-        for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
-        // The stopped line and the answers under the reasons, who pays and the free month, come up with a short scroll: the pinned bar leaves room for the reasons only.
-        val row = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second).getUnclippedBoundsInRoot()
-        val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
-        assertTrue("the offline row ends at ${row.bottom}, Monthly starts at ${monthly.top}", row.bottom + 16.dp <= monthly.top)
-
-        paid = false
-        composeRule.waitForIdle()
         assertInside(SetUpComputer.step(3), unmerged = true)
         state = signedIn.copy(apps = listOf(found))
         composeRule.waitForIdle()
