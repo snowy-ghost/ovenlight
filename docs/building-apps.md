@@ -416,9 +416,16 @@ rule), so add an entry as the person moves to a screen, not on load.
 **Status bar and color.** The status bar's text turns light or dark to read on your
 header's color. Support both modes with `prefers-color-scheme` (a `theme-color` for each,
 as in the head above) and give `html` a background color, which also fills what shows
-when the page is pulled down. Ovenlight remembers the `theme-color` of the last page the
-app showed (its background without one), for light and dark mode, and paints the top with
-it while the app next opens.
+when the page is pulled down.
+
+**Opening smoothly.** Ovenlight shows your app's icon until your page has drawn, then
+fades to the page. For a smooth fade, keep the head's `color-scheme` line and set that
+`html` background as a plain color in CSS for light and dark, not on an inner element or
+from a script. If people can pick a theme in your app, apply it with a small script in
+the head, before the page draws. Draw the first screen from the HTML, or from a script
+that runs as the page loads, and don't make it wait on large images: a page that hasn't
+drawn half a second after it loads shows as it is. Ovenlight remembers the colors of the
+page your app opens to, for light and dark mode, and opens in them next time.
 
 **Type.** Use the system font at the reader's text size, and size the rest in `rem` so it
 scales. On iPhone, `-apple-system-body` follows Dynamic Type. Android's WebView ignores
