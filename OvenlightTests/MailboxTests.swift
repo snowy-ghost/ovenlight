@@ -4308,6 +4308,60 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
     }
 
+    /// Request a Refund names this iPhone's covering transaction once one has been paid for:
+    /// never another store's purchase, nor the free month. A refund of it, granted while it
+    /// covers, turns Pilot Light off and the plans show again.
+    @MainActor
+    func testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            for _ in 0..<300 {
+                await store.refresh(handingOff: false)
+                if store.transaction == nil { return }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        // A change through the session shows in StoreKit's reads a moment after it returns.
+        func refresh(until done: () -> Bool) async throws {
+            for _ in 0..<300 {
+                await store.refresh(handingOff: false)
+                if done() { return }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        }
+
+        let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        store.took(["refund.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: store.alertAnswers)
+        XCTAssertEqual(store.offer(), .status)
+        XCTAssertNil(store.refundable, "the store it was bought from takes its refunds")
+        store.ownerForgotten()
+
+        let product = "com.snowyghost.ovenlight.pilotlight.monthly"
+        let trial = try await session.buyProduct(identifier: product)
+        await trial.finish()
+        try await refresh { store.transaction != nil }
+        XCTAssertEqual(store.offer(), .own(anotherSubscription: false))
+        XCTAssertNil(store.refundable, "nothing charged in the free month")
+
+        try session.forceRenewalOfSubscription(productIdentifier: product)
+        try await refresh { store.refundable != nil }
+        let paid = try XCTUnwrap(store.refundable)
+        XCTAssertNotEqual(paid, trial.id, "the renewal, which was paid for")
+        XCTAssertEqual(store.offer(), .own(anotherSubscription: false))
+
+        try session.refundTransaction(identifier: UInt(paid))
+        try await refresh { !store.isActive }
+        XCTAssertFalse(store.isActive)
+        XCTAssertNil(store.refundable)
+        XCTAssertTrue(PilotLightView.showsStore(store.offer(), purchasing: false), "the plans, to subscribe again")
+    }
+
     /// A trial bought through the test session and set not to renew, once the store reads it
     /// so: the store's own refreshes in the test host then read as a fresh refresh does.
     @MainActor

@@ -20,6 +20,9 @@ final class PilotLightStore: ObservableObject {
     }
     /// The purchase as connectors and the relay take it.
     var proof: String? { transaction.map { "apple:" + $0 } }
+    /// The covering transaction Request a Refund names: none in the free month, where nothing
+    /// was charged and Manage Subscription is the way out.
+    @Published private(set) var refundable: StoreKit.Transaction.ID?
     /// False once the subscription is set not to renew: the Pilot Light screen's mail link
     /// then goes to the top.
     @Published private(set) var willAutoRenew = true
@@ -392,6 +395,7 @@ final class PilotLightStore: ObservableObject {
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
+        refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
         if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
         // Asked of the store again only as the plan changes, or until it answers.
@@ -977,6 +981,8 @@ struct PilotLightView: View {
     @State private var failure: String?
     @State private var mail: MailDraft?
     @State private var managing = false
+    /// The transaction Request a Refund was tapped for, kept while Apple's sheet is up.
+    @State private var refunding: StoreKit.Transaction.ID?
     /// The Terms or Privacy Policy, opened in a sheet.
     @State private var policy: URL?
     /// A purchase begun here hasn't completed. The view's own, so one it never hears end goes with it.
@@ -1035,6 +1041,9 @@ struct PilotLightView: View {
         .manageSubscriptionsSheet(isPresented: $managing)
         // A renewal turned off in the sheet may reach the status updates only later.
         .onChange(of: managing) { _, open in if !open { Task { await store.refresh() } } }
+        // At the root, not on the button, which a refund granted while the sheet is up takes
+        // away. The outcome arrives as any refund does, through the store's updates.
+        .refundRequestSheet(for: refunding ?? 0, isPresented: Binding(get: { refunding != nil }, set: { if !$0 { refunding = nil } }))
         // Again as the owner's node comes up, and as their computers come online or their
         // apps are found.
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
@@ -1059,7 +1068,8 @@ struct PilotLightView: View {
     }
 
     /// Where the purchase stands, at the top of the covered screen: the flame and Pilot Light on,
-    /// with the plan and Manage Subscription for this iPhone's own purchase, or who manages it.
+    /// with the plan, Manage Subscription and Request a Refund for this iPhone's own purchase,
+    /// or who manages it.
     private func statusLines(_ offer: PilotLightStore.Offer) -> some View {
         VStack(spacing: 0) {
             // Not in billing retry, where the relay takes no purchase.
@@ -1090,6 +1100,13 @@ struct PilotLightView: View {
                     .buttonStyle(.bordered)
                     .buttonBorderShape(.capsule)
                     .padding(.top, 12)
+                // Right under it, as the HIG asks: no scroll or second screen before the sheet.
+                if let id = store.refundable {
+                    Button(PilotLightCopy.refund) { refunding = id }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .padding(.top, 8)
+                }
                 // Set not to renew: the one way to hear why, with no accounts.
                 if !store.willAutoRenew {
                     Button(PilotLightCopy.tellUs) { mail = .leaving(.contactUs()) }
@@ -1628,6 +1645,7 @@ enum PilotLightCopy {
     static let tellUs = "Leaving Pilot Light? Tell Us Why"
     static let anotherSubscription = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     static let manage = "Manage Subscription"
+    static let refund = "Request a Refund"
     static let lapsing = "Your last payment didn’t go through, so Pilot Light is off. Tap Manage Subscription to fix it."
     /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
     /// reason to fix.
