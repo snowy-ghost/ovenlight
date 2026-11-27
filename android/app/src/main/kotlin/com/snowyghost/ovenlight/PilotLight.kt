@@ -1310,7 +1310,7 @@ object PilotLightTest {
     private fun newID(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
 }
 
-/** Request a refund: the relay asks Google Play to refund the unused part of the latest payment, under one rule with no person in the loop. */
+/** Request a refund: the relay asks Google Play to refund the latest payment (in full within 14 days of it, the unused part after), under one rule with no person in the loop. */
 object PilotLightRefund {
     /**
      * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial`, `grace`
@@ -1349,12 +1349,12 @@ object PilotLightCopy {
     const val MANAGE = "Manage subscription"
     const val REFUND = "Request a refund"
     const val REFUND_TITLE = "Request a refund?"
-    const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds the unused part of your last payment."
-    /** True only while Play's free month is for new customers only. */
+    const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds your last payment: all of it within 14 days of paying, or the unused part after that."
+    /** ", but without a free month" is true only while Play's free month is for new customers only. */
     const val REFUND_AGAIN = "You can subscribe again any time, but without a free month."
     const val REFUND_YES = "Turn off and refund"
     const val REFUND_KEEP = "Keep Pilot Light"
-    const val REFUND_DONE = "Pilot Light is off. Google Play will refund the unused part of your last payment."
+    const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
     const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
