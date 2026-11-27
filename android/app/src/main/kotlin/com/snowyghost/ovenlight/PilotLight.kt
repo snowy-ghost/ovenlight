@@ -539,7 +539,10 @@ class PilotLightStore(
     /** When Play was last asked for this account's subscription, so a look asks only every four hours (see [look]). */
     private var lastRestore: Long? = null
 
-    /** The last look found a computer refusing the purchase Play last returned here, which it asked Play about (see [pass]). */
+    /** When a restore Play answered last began (see [pass]). */
+    private var lastFound: Long? = null
+
+    /** The last look found a computer refusing the purchase Play last returned here, and Play answered since it did (see [pass]). */
     private var refusalAsked = false
 
     /** Play's last answer this launch had no purchase of ours: one in its next is handed at once (see [take]). */
@@ -692,11 +695,13 @@ class PilotLightStore(
                 if (asking && restoreProblem == null) testPurchase(asking)
                 return@withLock restoreProblem
             }
-            lastRestore = now()
+            val asked = now()
+            lastRestore = asked
             val heard = updates
             restoreProblem = when (val purchases = billing().purchases()) {
                 is PlayPurchases.Failed -> purchases.problem
                 is PlayPurchases.Found -> {
+                    lastFound = asked
                     // Play's listener spoke while the question was out: its answer is the newer.
                     if (updates == heard) take(purchases.purchases)
                     // Asked for by the person, what Play found shows at once and the computers hear
@@ -954,14 +959,16 @@ class PilotLightStore(
         // A computer refusing the very purchase that covers here, refunded or lapsed say, which
         // Play last called current: Play is asked at once, so an open screen follows it, and
         // once per refusal, so a refusal Play doesn't share isn't asked about at every look. Play
-        // asked in the last minute, by the opening's own restore say, is that ask.
+        // answering in the last minute, to the opening's own restore say, is that ask; an ask Play
+        // didn't answer is tried again at the next look.
         val ours = mutablePurchase.value?.takeIf { it.state == PlayPurchase.State.Purchased }?.let { "play:${it.token}" }
         val refused = ours != null && mutableComputers.value.values.any { computer ->
             (computer as? PilotLightComputer.Status)?.status?.let { it.refused && it.proof == ours } == true
         }
-        val askRefusal = refused && !refusalAsked && lastRestore?.let { now() - it < LOOK_EVERY } != true
-        refusalAsked = refused
+        fun answered() = lastFound?.let { now() - it < LOOK_EVERY } == true
+        val askRefusal = refused && !refusalAsked && !answered()
         if (askRefusal || hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
+        refusalAsked = refused && (refusalAsked || answered())
     }
 
     /**

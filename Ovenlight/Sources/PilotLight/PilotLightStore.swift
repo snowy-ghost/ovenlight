@@ -488,7 +488,7 @@ final class PilotLightStore: ObservableObject {
     private var refusalRead = false
 
     /// Whether a computer refuses the purchase `own` signs, or a renewal of it.
-    static func refuses(_ computers: [String: Computer], own: String?) -> Bool {
+    private static func refuses(_ computers: [String: Computer], own: String?) -> Bool {
         guard let original = own.flatMap(originalTransaction(of:)) else { return false }
         return computers.values.contains {
             if case .status(let status) = $0 { status.refused && purchase(of: status.proof) == original } else { false }

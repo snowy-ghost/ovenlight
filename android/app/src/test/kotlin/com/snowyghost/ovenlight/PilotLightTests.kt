@@ -1364,10 +1364,15 @@ class PilotLightTests {
         refuse(false)
         look()
         assertEquals(restores + 1, billing!!.restores)
+        // Play out of reach at that refusal: asked again at the next look, until it answers.
         refuse(true)
-        owned = emptyList()
+        owned = null
         look()
         assertEquals(restores + 2, billing!!.restores)
+        assertEquals(Coverage.Own, store.coverage())
+        owned = emptyList()
+        look()
+        assertEquals("asked again once Play was out of reach", restores + 3, billing!!.restores)
         assertEquals(Coverage.None, store.coverage())
     }
 
