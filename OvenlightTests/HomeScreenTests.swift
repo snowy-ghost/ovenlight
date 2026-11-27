@@ -866,10 +866,10 @@ final class FitTests: XCTestCase {
     }
 
     /// What VoiceOver finds in `window`: each element's words and where it is on the screen.
-    private func elements(in window: UIWindow) -> [(label: String, frame: CGRect)] {
-        var found: [(label: String, frame: CGRect)] = []
+    private func elements(in window: UIWindow) -> [(label: String, frame: CGRect, element: NSObject)] {
+        var found: [(label: String, frame: CGRect, element: NSObject)] = []
         func walk(_ element: NSObject) {
-            if element.isAccessibilityElement, let label = element.accessibilityLabel { found.append((label, element.accessibilityFrame)) }
+            if element.isAccessibilityElement, let label = element.accessibilityLabel { found.append((label, element.accessibilityFrame, element)) }
             let count = element.accessibilityElementCount()
             let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
                 : (0..<count).compactMap { element.accessibilityElement(at: $0) }
@@ -917,7 +917,7 @@ final class FitTests: XCTestCase {
     /// Who pays and the free month's end show above the plans' hard edge, as the page opens in
     /// its sheet: a real sheet on the test phone, and on a 390 x 844 phone a window where that
     /// sheet would sit, the same gap under its 47-point status bar. The fit's own 62 points of
-    /// slack (`show`) would leave them no room.
+    /// slack (`show`) would leave them no room. Ask to Buy's wait hides what the free month says.
     func testWhoPaysAndTheFreeMonthShowAboveThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -962,6 +962,27 @@ final class FitTests: XCTestCase {
         let screen = host.view.safeAreaInsets
         host.additionalSafeAreaInsets = UIEdgeInsets(top: -screen.top, left: 0, bottom: 34 - screen.bottom, right: 0)
         try await assertAbove(small, "390x844")
+
+        // While Ask to Buy waits for approval, neither the free month's line nor How It Works'
+        // way to avoid its charge shows, and both come back once it no longer waits.
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in store.pretend(awaitingApproval: false, looking: false) }
+        func settles(_ words: String, showing: Bool) async throws {
+            func shows() -> Bool { elements(in: small).contains { $0.label.contains(words) } }
+            for _ in 0..<50 where shows() != showing { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(shows(), showing, "\(words) while approval \(showing ? "isn’t" : "is") awaited")
+        }
+        for waiting in [true, false] {
+            store.pretend(awaitingApproval: waiting, looking: false)
+            try await settles(PilotLightCopy.freeMonth(ends: free), showing: !waiting)
+        }
+        _ = try await frames(PilotLightHowItWorks.title, in: small)
+        XCTAssertTrue(try XCTUnwrap(elements(in: small).first { $0.label == PilotLightHowItWorks.title }).element.accessibilityActivate())
+        _ = try await frames("When am I charged?", in: small)
+        for waiting in [false, true, false] {
+            store.pretend(awaitingApproval: waiting, looking: false)
+            try await settles("To avoid a charge", showing: !waiting)
+        }
     }
 
     /// This iPhone's subscription in billing retry, with no computer covering: the line that
