@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -82,6 +83,10 @@ class PilotLightScreenTests {
 
     private fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
 
+    /** The free month's line as drawn, ending a month from [before] or from now: a run can cross midnight. */
+    private fun freeMonthLine(before: java.time.LocalDate) = listOf(before, java.time.LocalDate.now()).map { PilotLightCopy.freeMonth(it.plusMonths(1)) }
+        .let { lines -> lines.firstOrNull { composeRule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } ?: lines.first() }
+
     /**
      * How it works opens from its row, with Pilot Light off or on, and shows the line for the
      * owner's agent in full above the button that copies it, which says Copied, announced, for
@@ -123,26 +128,33 @@ class PilotLightScreenTests {
      * The offer's scroll: the headline and what Pilot Light does, who pays, the free month, the
      * Missed this week row with its fact, How it works, then the small print. Under it, pinned,
      * the plans, Monthly first, Try it free and the line that it renews. With nothing missed the
-     * row goes and How it works stays.
+     * row goes and How it works stays. A computer that stopped says so after the reasons, before
+     * who pays.
      */
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
         val counts = mutableStateOf(PilotLightStatus.AppCounts("recipes", missing = 2))
+        val today = java.time.LocalDate.now()
         composeRule.setContent {
             Looked(look.value) {
-                val computers = mapOf("recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(counts.value))))
-                PilotLightScreen(PilotLightScreenState(plans = listOf(monthly, yearly), computers = computers), onBack = {})
+                val computers = mapOf(
+                    "recipes.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(counts.value))),
+                    "budget.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:earlier")),
+                )
+                val apps = mapOf("recipes.tail1.ts.net" to listOf("Recipes"), "budget.tail1.ts.net" to listOf("Budget"))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(monthly, yearly), computers = computers, appsOn = { apps.getValue(it) }), onBack = {})
             }
         }
         val fact = "recipes opened 2 times with no saved copy."
-        val freeMonth = PilotLightCopy.freeMonth(java.time.LocalDate.now().plusMonths(1))
+        val freeMonth = freeMonthLine(today)
+        val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.STILL_SUBSCRIBED}"
         inEveryLook {
             assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.HEADLINE, PilotLightCopy.YOU_PAY, freeMonth, fact, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES)
         }
         assertLacks(PilotLightCopy.ON, "Who pays?")
         composeRule.onNodeWithText(PilotLightCopy.HEADLINE).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         val order = listOf(
-            PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, PilotLightCopy.pitch.last().second, PilotLightCopy.YOU_PAY, freeMonth,
+            PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, PilotLightCopy.pitch.last().second, stopped, PilotLightCopy.YOU_PAY, freeMonth,
             PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES,
         )
         order.zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
@@ -156,15 +168,17 @@ class PilotLightScreenTests {
 
     /**
      * The free month's line, with the day it would end, only while a plan Play offers carries a
-     * trial: not for a plan without one, beside Play's problem, on hold or for a subscriber. How
-     * it works says how to avoid a charge only while it shows.
+     * trial: not for a plan without one, for one only the plan picked away from Monthly carries,
+     * beside Play's problem, on hold, while a purchase is pending or for a subscriber. How it
+     * works says how to avoid a charge only while it shows.
      */
     @Test
     fun testTheFreeMonthLineShowsOnlyWhileAPlanCarriesATrial() {
         val offered = PilotLightScreenState(plans = listOf(monthly, yearly))
         var state by mutableStateOf(offered)
+        val today = java.time.LocalDate.now()
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        val freeMonth = PilotLightCopy.freeMonth(java.time.LocalDate.now().plusMonths(1))
+        val freeMonth = freeMonthLine(today)
         val avoid = PilotLightCopy.howItWorks(freeMonth = true).toMap().getValue("When am I charged?")
         val charged = PilotLightCopy.howItWorks(freeMonth = false).toMap().getValue("When am I charged?")
         inEveryLook { assertShows(freeMonth) }
@@ -174,8 +188,10 @@ class PilotLightScreenTests {
         closeSheet()
         for (other in listOf(
             PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly.copy(trial = null))),
+            PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly)),
             offered.copy(plansProblem = BillingProblem.Offline),
             offered.copy(onHold = true),
+            offered.copy(pending = true),
             offered.copy(active = true, boughtHere = true),
         )) {
             state = other
@@ -271,6 +287,57 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.HOW_IT_WORKS)
     }
 
+    /**
+     * Missed this week names each computer above its apps only when more than one missed
+     * something. The owner's computers are counted as their apps list them too, so one that
+     * hasn't answered still makes the counts and the stopped line speak of computers.
+     */
+    @Test
+    fun testMissedThisWeekNamesEachComputerWhenTwoMissedSomething() {
+        val mac = "riley-mac.tail1.ts.net"
+        val pc = "riley-pc.tail1.ts.net"
+        val counts = mapOf(
+            mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", old = 2))),
+            pc to PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("chores", missing = 1))),
+        )
+        val answered = mutableStateOf(setOf(mac, pc))
+        val refusing = mutableStateOf(false)
+        composeRule.setContent {
+            Looked(look.value) {
+                val computers = answered.value.associateWith { host ->
+                    PilotLightComputer.Status(counts.getValue(host).let { if (host == pc && refusing.value) it.copy(refused = true, proof = "play:earlier") else it })
+                }
+                val apps = mapOf(mac to listOf("Budget"), pc to listOf("Chores"))
+                PilotLightScreen(PilotLightScreenState(plans = listOf(monthly, yearly), computers = computers, owned = setOf(mac, pc), appsOn = { apps.getValue(it) }), onBack = {})
+            }
+        }
+        reach(PilotLightCopy.MISSED).performClick()
+        inEveryLook { for (text in listOf("Riley’s MacBook", "The computer with Chores")) inSheet(text).performScrollTo().assertIsDisplayed() }
+        fun sheetTop(text: String) = inSheet(text).getUnclippedBoundsInRoot().top
+        val order = listOf(PilotLightCopy.MISSED_OPENING, "Riley’s MacBook", "budget", "The computer with Chores", "chores", PilotLightCopy.missedClosing(many = true))
+        assertEquals(order, order.sortedBy { sheetTop(it) })
+        for (name in listOf("Riley’s MacBook", "The computer with Chores")) inSheet(name).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        closeSheet()
+
+        // Only the Mac answered: one computer's counts, no name over them, yet the owner has two.
+        answered.value = setOf(mac)
+        composeRule.waitForIdle()
+        reach(PilotLightCopy.MISSED).performClick()
+        inSheet(PilotLightCopy.missedClosing(many = true)).performScrollTo().assertIsDisplayed()
+        inSheet("Riley’s MacBook").assertDoesNotExist()
+        closeSheet()
+        composeRule.onNodeWithText("Pilot Light is off for the computer with Budget.", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(PilotLightCopy.stopped(listOf("Budget"), only = true), substring = true).assertDoesNotExist()
+
+        // Both stopped: each is named, and what to do is said once for the two.
+        refusing.value = true
+        answered.value = setOf(mac, pc)
+        composeRule.waitForIdle()
+        val both = "Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores. ${PilotLightCopy.STILL_SUBSCRIBED}"
+        inEveryLook { assertShows(both) }
+        composeRule.onAllNodesWithText(PilotLightCopy.STILL_SUBSCRIBED, substring = true).assertCountEquals(1)
+    }
+
     /** A subscriber sees that Pilot Light is on and their computers before what was missed; anyone else sees what it does first. */
     @Test
     fun testASubscriberSeesStatusBeforeThePitch() {
@@ -348,7 +415,9 @@ class PilotLightScreenTests {
         var said: String? = null
         var refunds = 0
         var helps = 0
-        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, refund = { refunds++; it(said) }, refundHelp = { helps++; null })
+        var holding = false
+        var answer: ((String?) -> Unit)? = null
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, refund = { refunds++; if (holding) answer = it else it(said) }, refundHelp = { helps++; null })
         var state by mutableStateOf(here)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
@@ -386,6 +455,14 @@ class PilotLightScreenTests {
         }
         assertEquals("Contact us drafts the message", 1, helps)
         assertEquals(lines.size + 2, refunds)
+        // While a request is out the row stays a button, read as disabled, until its answer.
+        holding = true
+        ask()
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).assertHasClickAction().assertIsNotEnabled()
+        holding = false
+        answer?.invoke(PilotLightCopy.REFUND_DONE)
+        composeRule.onNodeWithText("OK").performClick()
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsEnabled()
         // A refund turns the screen to the plans: its answer stays over them until OK.
         val plans = listOf(yearly, monthly)
         said = PilotLightCopy.REFUND_DONE
@@ -886,8 +963,9 @@ class PilotLightScreenTests {
 
     /**
      * An owner whose computer reached the phone limit reads the line once: the small print's
-     * line about it leaves while a computer's warning says it, and is back in every other state,
-     * the warnings ahead of it too. Only the plans page has the small print.
+     * phones sentence leaves while a computer's warning says it, keeping the one about computers,
+     * and is back in every other state, the warnings ahead of it too. Only the plans page has the
+     * small print.
      */
     @Test
     fun testTheLimitFootnoteHidesWhileTheLimitWarningShows() {
@@ -895,7 +973,7 @@ class PilotLightScreenTests {
         fun plansPage(json: String) = decoded(json).copy(active = false, plans = listOf(monthly, yearly))
         var state by mutableStateOf(plansPage("""{"active": true, "apps": [{"slug": "chores", "phoneLimit": 2}]}"""))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        inEveryLook { assertShows(fullLine, PilotLightCopy.FOOTNOTE) }
+        inEveryLook { assertShows(fullLine, PilotLightCopy.FOOTNOTE, PilotLightCopy.COVERS) }
         assertLacks(PilotLightCopy.PHONES)
         state = plansPage("""{"active": true, "apps": [{"slug": "chores"}]}""")
         assertShows(PilotLightCopy.PHONES)
@@ -909,7 +987,7 @@ class PilotLightScreenTests {
         // A subscriber reads the warning in its computer's place, with no small print.
         state = plansPage("""{"active": true, "apps": [{"slug": "chores", "phoneLimit": 2}]}""").copy(active = true)
         assertShows(fullLine)
-        assertLacks(PilotLightCopy.PHONES, PilotLightCopy.FOOTNOTE)
+        assertLacks(PilotLightCopy.PHONES, PilotLightCopy.COVERS, PilotLightCopy.FOOTNOTE)
     }
 
     /** The relay's phone line held an app's notifications back: the computer's warning says why and how to make room, ahead of the sleep alert's. */

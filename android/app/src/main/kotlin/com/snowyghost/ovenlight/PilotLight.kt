@@ -1433,7 +1433,7 @@ object PilotLightCopy {
     const val HOW_IT_WORKS = "How it works"
     const val HOW_NOTIFY = "How do my apps send notifications?"
 
-    /** How it works's questions and answers, in order. [freeMonth]: Play offers one, as [freeMonth] says. [AGENT_LINE] and its button follow [HOW_NOTIFY]'s answer. */
+    /** How it works's questions and answers, in order, saying how to avoid a charge while Play offers a [freeMonth]. [AGENT_LINE] and its button follow [HOW_NOTIFY]'s answer. */
     fun howItWorks(freeMonth: Boolean) = listOf(
         "Who pays?" to "You do. The people you share with never pay.",
         "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, invites wait for it, and there’s no server to deliver notifications or offline alerts.",
@@ -1458,7 +1458,9 @@ object PilotLightCopy {
 
     /** The plans page's small print, then [PHONES]. */
     const val FOOTNOTE = "Your apps’ copies, notifications and alerts are encrypted on your computer, so no one in between can read them, us included."
-    const val PHONES = "One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."
+    /** The small print's [PHONES] without the phones, beside a computer's warning that says them. */
+    const val COVERS = "One subscription covers up to 10 computers."
+    const val PHONES = "$COVERS Each computer’s notifications reach up to 15 different phones in any 30 days."
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore subscription"
