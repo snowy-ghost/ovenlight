@@ -464,8 +464,12 @@ private fun countedApps(state: PilotLightScreenState) = state.computers.keys.sor
 private fun countedOn(state: PilotLightScreenState, host: String) =
     (state.computers[host] as? PilotLightComputer.Status)?.status?.apps.orEmpty().map { state.name(it.slug, host) to it }
 
-/** Whether the owner has one computer, which the page then calls "your computer": as their apps list them, and as Pilot Light read them. */
-private fun ownsOne(state: PilotLightScreenState) = (state.owned + state.computers.keys).size == 1
+/**
+ * Whether the owner has one computer, which the page then calls "your computer": as their apps
+ * list them, or until that listing is read, as Pilot Light read them. A remembered answer no
+ * listing names counts only for coverage, so it's no computer here.
+ */
+private fun ownsOne(state: PilotLightScreenState) = state.owned.ifEmpty { state.computers.keys }.size == 1
 
 /** By what Pilot Light does: what it encrypts, and how many computers and phones it covers. */
 @Composable

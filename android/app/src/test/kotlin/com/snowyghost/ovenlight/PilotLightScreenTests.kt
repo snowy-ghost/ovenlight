@@ -290,17 +290,22 @@ class PilotLightScreenTests {
     /**
      * Missed this week names each computer above its apps only when more than one missed
      * something. The owner's computers are counted as their apps list them too, so one that
-     * hasn't answered still makes the counts and the stopped line speak of computers.
+     * hasn't answered still makes the counts and the stopped line speak of computers, while a
+     * remembered answer no listing names makes none.
      */
     @Test
     fun testMissedThisWeekNamesEachComputerWhenTwoMissedSomething() {
         val mac = "riley-mac.tail1.ts.net"
         val pc = "riley-pc.tail1.ts.net"
+        val gone = "old-app.tail1.ts.net"
         val counts = mapOf(
             mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", old = 2))),
             pc to PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("chores", missing = 1))),
+            // As the store keeps one no listing names: for coverage only.
+            gone to PilotLightStatus(active = true, proof = "apple:other"),
         )
         val answered = mutableStateOf(setOf(mac, pc))
+        val owned = mutableStateOf(setOf(mac, pc))
         val refusing = mutableStateOf(false)
         composeRule.setContent {
             Looked(look.value) {
@@ -308,7 +313,7 @@ class PilotLightScreenTests {
                     PilotLightComputer.Status(counts.getValue(host).let { if (host == pc && refusing.value) it.copy(refused = true, proof = "play:earlier") else it })
                 }
                 val apps = mapOf(mac to listOf("Budget"), pc to listOf("Chores"))
-                PilotLightScreen(PilotLightScreenState(plans = listOf(monthly, yearly), computers = computers, owned = setOf(mac, pc), appsOn = { apps.getValue(it) }), onBack = {})
+                PilotLightScreen(PilotLightScreenState(plans = listOf(monthly, yearly), computers = computers, owned = owned.value, appsOn = { apps[it].orEmpty() }), onBack = {})
             }
         }
         reach(PilotLightCopy.MISSED).performClick()
@@ -328,6 +333,16 @@ class PilotLightScreenTests {
         closeSheet()
         composeRule.onNodeWithText("Pilot Light is off for the computer with Budget.", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(PilotLightCopy.stopped(listOf("Budget"), only = true), substring = true).assertDoesNotExist()
+
+        // One computer listed, beside a remembered answer from an app since unpublished: that is no computer of theirs.
+        owned.value = setOf(mac)
+        answered.value = setOf(mac, gone)
+        composeRule.waitForIdle()
+        reach(PilotLightCopy.MISSED).performClick()
+        inSheet(PilotLightCopy.missedClosing(many = false)).performScrollTo().assertIsDisplayed()
+        closeSheet()
+        composeRule.onNodeWithText(PilotLightCopy.stopped(listOf("Budget"), only = true), substring = true).performScrollTo().assertIsDisplayed()
+        owned.value = setOf(mac, pc)
 
         // Both stopped: each is named, and what to do is said once for the two.
         refusing.value = true
