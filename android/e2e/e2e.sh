@@ -1452,9 +1452,12 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     # the phone keeps its registration, as it does after a lapse.
     say "refund: Ovenlight back to the front, and the phone keeps its registration"
     return_to_front
-    sleep 120
-    absent "the phone deleted its Firebase registration after the refund, while the connector still answers push" \
-      -F "notifications: Firebase's registration deleted" -- log_since "$since_refund"
+    # Read every 20 s, so the deletion line is seen before logcat's ring buffer can rotate it out.
+    for _ in 1 2 3 4 5 6; do
+      sleep 20
+      absent "the phone deleted its Firebase registration after the refund, while the connector still answers push" \
+        -F "notifications: Firebase's registration deleted" -- log_since "$since_refund"
+    done
     say "the phone kept its Firebase registration 2 minutes after coming back to the front"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
@@ -1531,7 +1534,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     since_drop=$(phone_now)
     a shell "am start -n $PKG/.MainActivity --ez playPurchaseGone true" >/dev/null
     # Coming back to the front asks Play Billing again, which holds none now: the open screen still raises no warning.
-    sleep 3
+    until_ok 30 logged "$since_drop" "debugBilling: holds none" OvenlightLab || fail "coming back to the front never asked Play Billing's stand-in"
     absent "the open screen warns after the drop" -F "$refusal" -- page_text
 
     say "refundrow: back to Settings, and Pilot Light opened again asks Play Billing, which holds none"
