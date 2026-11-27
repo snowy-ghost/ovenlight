@@ -198,6 +198,8 @@ class PilotLightTests {
     private val preferences = MemoryStore()
     private val sealing = FakeSealing()
     private var billing: FakeBilling? = null
+    /** Holds the purchases answers of each Play connection from its start. */
+    private var purchasesHeld: CompletableDeferred<Unit>? = null
     private var owned: List<PlayPurchase>? = emptyList()
     private var billingsMade = 0
     private val tests = mutableListOf<String>()
@@ -224,7 +226,7 @@ class PilotLightTests {
         preferences, computers,
         makeBilling = { updated ->
             billingsMade++
-            FakeBilling(preferences, { owned }, updated, { plansProblem }).also { billing = it }
+            FakeBilling(preferences, { owned }, updated, { plansProblem }).also { it.purchasesGate = purchasesHeld; billing = it }
         },
         scope = this, sendTest = { proof ->
             // As sendIfDue: once the relay takes it, it doesn't go again.
@@ -1052,6 +1054,26 @@ class PilotLightTests {
         assertEquals("read while Play is asked", reads + 1, computers.reads)
         plans.complete(Unit)
         opening.join()
+    }
+
+    /**
+     * The screen opens while Play's purchases answer is out and a computer's covering answer
+     * lands first: Play has answered nothing yet, so the purchase the computer holds may be this
+     * phone's. Play then holding none is its answer.
+     */
+    @Test
+    fun testACoveringComputerLandsBeforePlaysFirstPurchasesAnswer() = runTest {
+        val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1", expires = wall.plusSeconds(86_400)))
+        val store = store(computers)
+        purchasesHeld = CompletableDeferred()
+        val opening = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertEquals(Coverage.Elsewhere, store.coverage())
+        assertEquals("no answer from Play yet", 0, store.restoreAnswers.value)
+        owned = emptyList()
+        purchasesHeld!!.complete(Unit)
+        opening.join()
+        assertEquals("Play holds none", 1, store.restoreAnswers.value)
     }
 
     /** Restore subscription finds the account's subscription and hands it on; one acknowledged already isn't again. */
