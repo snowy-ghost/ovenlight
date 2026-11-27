@@ -313,6 +313,56 @@ class PilotLightScreenTests {
         assertEquals(1, managed)
     }
 
+    /**
+     * Request a refund shows right under Manage subscription, with no scroll before it, for this
+     * account's purchase once Play named its order, and asks first: Cancel changes nothing, the
+     * free month's line or a failure shows in a dialog and nothing else changes, and a refund says
+     * nothing. Never for another store's purchase, one Play named no order for, a pending one, one
+     * on hold or beside the plans.
+     */
+    @Test
+    fun testARefundIsOfferedOnlyForAPurchaseHereAndAsksFirst() {
+        var said: String? = null
+        var refunds = 0
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, refund = { refunds++; it(said) })
+        var state by mutableStateOf(here)
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
+        fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+        assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
+        val confirm = composeRule.onNode(hasText(PilotLightCopy.REFUND) and hasAnyAncestor(isDialog()))
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        inEveryLook { assertShows(PilotLightCopy.REFUND_CONFIRM, "Cancel") }
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertLacks(PilotLightCopy.REFUND_CONFIRM)
+        assertEquals(0, refunds)
+        for (line in listOf(PilotLightCopy.REFUND_TRIAL, PilotLightCopy.REFUND_FAILED)) {
+            said = line
+            composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+            confirm.performClick()
+            assertLacks(PilotLightCopy.REFUND_CONFIRM)
+            assertShows(line)
+            composeRule.onNodeWithText("OK").performClick()
+            assertLacks(line)
+            assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+        }
+        said = null
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        confirm.performClick()
+        assertEquals(3, refunds)
+        assertLacks(PilotLightCopy.REFUND_CONFIRM, PilotLightCopy.REFUND_TRIAL, PilotLightCopy.REFUND_FAILED)
+        val plans = listOf(yearly, monthly)
+        for (other in listOf(
+            here.copy(boughtHere = false), here.copy(hasOrder = false), here.copy(pending = true, plans = plans),
+            here.copy(onHold = true), PilotLightScreenState(boughtOnPlay = true, plans = plans),
+        )) {
+            state = other
+            composeRule.waitForIdle()
+            assertLacks(PilotLightCopy.REFUND)
+        }
+    }
+
     /** A phone that bought on Play here keeps Manage subscription while Play no longer returns the purchase, on account hold, beside the plans. */
     @Test
     fun testManageShowsForAPhoneThatBoughtHere() {

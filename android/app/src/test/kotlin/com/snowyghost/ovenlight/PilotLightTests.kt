@@ -211,6 +211,9 @@ class PilotLightTests {
     private var managesOpened = 0
     private var plansProblem: BillingProblem? = null
     private var settlesScheduled = 0
+    /** What the relay answers a refund request, and each request's purchase and order. */
+    private var refundAnswer: String? = "refunded"
+    private val refundRequests = mutableListOf<Pair<String, String>>()
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -228,6 +231,7 @@ class PilotLightTests {
             preferences.getString(PilotLightTest.SENT_KEY) == proof ||
                 run { tests += proof; testHeld?.await(); testsGo }.also { if (it) preferences.putString(PilotLightTest.SENT_KEY, proof) }
         }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
+        requestRefund = { proof, order -> refundAnswer.also { refundRequests += proof to order } },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -535,6 +539,27 @@ class PilotLightTests {
         signedIn.ownerForgotten()
         assertEquals(Coverage.None, signedIn.coverage())
         assertNull(preferences.getString(PilotLightStore.ACTIVE_KEY))
+    }
+
+    /**
+     * A refund request goes to the relay's `/v1/refund` with the purchase and its order, and only
+     * a 200 naming one of its three results is an answer: a 403 for an order that isn't the
+     * purchase's, a relay with no such route and no network are failures.
+     */
+    @Test
+    fun testARefundRequestReadsOnlyTheRelaysThreeResults() = runTest {
+        var sent: Request? = null
+        suspend fun post(status: Int, body: String) =
+            PilotLightRefund.post("https://relay.example/", { sent = it; FetchResponse(status, body.toByteArray()) }, "play:t1", "GPA.1")
+        for (result in listOf("refunded", "trial", "ended")) assertEquals(result, post(200, """{"result":"$result"}"""))
+        val request = sent!!
+        assertEquals("https://relay.example/v1/refund", request.url.toString())
+        assertEquals("POST", request.method)
+        assertEquals("""{"order":"GPA.1","proof":"play:t1"}""", okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+        assertNull(post(200, """{"result":"sent"}"""))
+        assertNull(post(200, "{}"))
+        for (status in listOf(400, 403, 404, 429, 503)) assertNull("$status", post(status, """{"result":"refunded"}"""))
+        assertNull("no network", PilotLightRefund.post("https://relay.example/", { null }, "play:t1", "GPA.1"))
     }
 
     /**
@@ -1660,6 +1685,44 @@ class PilotLightTests {
         assertEquals(PilotLightCopy.RESTORE_NONE, store.restoreStarted())
         owned = listOf(purchase("t1"))
         assertNull("the screen says it's on", store.restoreStarted())
+    }
+
+    /**
+     * Request a refund carries this account's purchase and its order, which no computer is
+     * handed. The free month and a failure each have their line and change nothing else; a
+     * refund, or a purchase the relay finds ended, asks Play again, and the plans follow it.
+     */
+    @Test
+    fun testARefundRequestCarriesTheOrderAndAsksPlayAgainOnceDone() = runTest {
+        // The computer refuses it, as it does once the relay hears of the refund, so only Play's word covers.
+        val computers = FakeComputers("a.ts.net" to off).apply { refusedProofs += "play:t1" }
+        val store = store(computers)
+        owned = listOf(purchase("t1").copy(order = "GPA.1"))
+        store.opened(emptyList())
+        runCurrent()
+        assertEquals(Coverage.Own, store.coverage())
+        assertTrue("the computer was handed the purchase", computers.puts.isNotEmpty())
+
+        for ((answer, line) in listOf("trial" to PilotLightCopy.REFUND_TRIAL, null to PilotLightCopy.REFUND_FAILED)) {
+            refundAnswer = answer
+            val restores = billing!!.restores
+            assertEquals(line, store.refund())
+            assertEquals("Play isn't asked again", restores, billing!!.restores)
+            assertEquals(Coverage.Own, store.coverage())
+        }
+        for (answer in listOf("ended", "refunded")) {
+            refundAnswer = answer
+            owned = listOf(purchase("t1").copy(order = "GPA.1"))
+            store.restoreStarted()
+            val restores = billing!!.restores
+            owned = emptyList()
+            assertNull(store.refund())
+            assertEquals(restores + 1, billing!!.restores)
+            assertEquals(Coverage.None, store.coverage())
+            assertNull("nothing left to refund", store.refund())
+        }
+        assertEquals(List(4) { "play:t1" to "GPA.1" }, refundRequests)
+        assertTrue("no computer is handed the order", computers.puts.none { "GPA.1" in it.second })
     }
 
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */

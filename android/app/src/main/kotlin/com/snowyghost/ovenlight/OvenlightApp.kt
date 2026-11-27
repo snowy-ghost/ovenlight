@@ -208,6 +208,7 @@ class AppModel(context: Context) {
         settleLater = { BackgroundJobs.settle(context) },
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
+        requestRefund = { proof, order -> PilotLightRefund.post(relay, relaySession, proof, order) },
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
@@ -361,6 +362,11 @@ class AppModel(context: Context) {
     /** Restore subscription, then [found] with what it found to say, if anything. */
     fun pilotLightRestore(found: (String?) -> Unit) {
         scope.launch { found(pilotLight.restoreStarted()) }
+    }
+
+    /** Request a refund, confirmed, then [said] with the line to show, if any (see [PilotLightStore.refund]). */
+    fun pilotLightRefund(said: (String?) -> Unit) {
+        scope.launch { said(pilotLight.refund()) }
     }
 
     /**

@@ -352,6 +352,8 @@ data class PlayPurchase(
     val state: State,
     val acknowledged: Boolean,
     val autoRenewing: Boolean,
+    /** Play's order ID, which a refund request carries: null for a pending purchase. Held in memory only, never saved, handed to a computer or logged. */
+    val order: String? = null,
 ) {
     /** [OnHold]: Play suspended it for a payment it couldn't take (account hold) or a pause, which the relay doesn't count. */
     enum class State { Purchased, Pending, OnHold, Other }
@@ -443,6 +445,8 @@ class PilotLightStore(
     /** The time of day, for a remembered computer's expiry and the month after a lapse, which a reboot doesn't restart. */
     private val clock: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
+    /** Request a refund: the relay's answer (see [PilotLightRefund.post]). */
+    private val requestRefund: suspend (proof: String, order: String) -> String? = { _, _ -> null },
 ) {
     private var billing: Billing? = null
 
@@ -728,6 +732,21 @@ class PilotLightStore(
             }
         }
         return PilotLightCopy.RESTORE_NONE.takeIf { mutablePurchase.value == null && !mutablePending.value && !mutableOnHold.value }
+    }
+
+    /**
+     * Request a refund, confirmed, for this account's purchase: once the relay refunded it, or
+     * finds it ended, Play is asked again, as a restore does, and the plans follow what it says.
+     * The line to show, if any: the free month's, or that the request failed.
+     */
+    suspend fun refund(): String? {
+        val bought = mutablePurchase.value ?: return null
+        val order = bought.order ?: return null
+        return when (requestRefund("play:${bought.token}", order)) {
+            "refunded", "ended" -> null.also { restore(asking = true) }
+            "trial" -> PilotLightCopy.REFUND_TRIAL
+            else -> PilotLightCopy.REFUND_FAILED
+        }
     }
 
     /** Shows Play's purchase sheet. */
@@ -1288,6 +1307,21 @@ object PilotLightTest {
     private fun newID(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
 }
 
+/** Request a refund: the relay asks Google Play to refund the unused part of the latest payment, under one rule with no person in the loop. */
+object PilotLightRefund {
+    /**
+     * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial` or
+     * `ended`, or null for anything else (403, 429, 503, no network, a relay with no such route).
+     */
+    suspend fun post(relay: String, session: Send, proof: String, order: String): String? {
+        val body = JsonObject(sortedMapOf("order" to JsonPrimitive(order), "proof" to JsonPrimitive(proof))).toString()
+        val request = Request.Builder().url("${relay}v1/refund").post(body.toRequestBody("application/json".toMediaType())).build()
+        val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return null
+        val result = runCatching { parseJSON(response.body).jsonObject["result"] as? JsonPrimitive }.getOrNull()?.content
+        return result?.takeIf { it in setOf("refunded", "trial", "ended") }
+    }
+}
+
 /**
  * The card on the owner's launcher, once, the first time Pilot Light would have helped: only
  * while the owner has no Pilot Light ([PilotLightStore.cardDue]).
@@ -1310,6 +1344,10 @@ object PilotLightCard {
 object PilotLightCopy {
     const val TELL_US = "Leaving Pilot Light? Tell us why"
     const val MANAGE = "Manage subscription"
+    const val REFUND = "Request a refund"
+    const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds the unused part of your last payment."
+    const val REFUND_TRIAL = "Nothing has been charged yet. To stop before the first charge, cancel in Manage subscription."
+    const val REFUND_FAILED = "Your refund couldn’t be requested. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
