@@ -2395,7 +2395,7 @@ struct PilotLightHowItWorks: View {
                    answer: "Usually not, even with Pilot\u{00A0}Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later."),
             Answer(question: "When am I charged?", answer: charged),
             Answer(question: notificationsQuestion,
-                   answer: "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:"),
+                   answer: "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:"),
             Answer(question: "When do I get an offline alert?",
                    answer: "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on."),
             Answer(question: "Do two computers cost twice?",

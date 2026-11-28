@@ -3526,9 +3526,11 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// How It Works, the same page with Pilot Light off or on, shows the agent's line in full,
-    /// once, and its one button copies exactly it.
+    /// once, under the answer that ends by introducing it, and its one button copies exactly it.
     @MainActor
     func testHowItWorksShowsTheAgentLineToEveryoneAndCopiesIt() throws {
+        XCTAssertEqual(PilotLightHowItWorks.answers(freeMonth: false, cancelInSettings: true).first { $0.question == PilotLightHowItWorks.notificationsQuestion }?.answer,
+                       "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:")
         XCTAssertEqual(PilotLightCopy.agentLine,
                        "Add Ovenlight notifications to my apps for the moments someone should hear about, like a chore assigned to them.")
         let (shown, window) = try elements(PilotLightCopy.agentLine, in: PilotLightHowItWorks())
