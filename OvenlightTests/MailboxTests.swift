@@ -4844,6 +4844,14 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertNil(used, "no second free month")
     }
 
+    /// The trial reminder comes at its instant, wherever the phone is by then.
+    func testTrialReminderCarriesInstant() throws {
+        let date = Date(timeIntervalSince1970: 1_801_000_000)
+        let when = TrialReminder.trigger(at: date).dateComponents
+        XCTAssertNotNil(when.timeZone, "a clock time, not an instant")
+        XCTAssertEqual(when.date, date)
+    }
+
     /// The plan line says when this iPhone's free month ends, and the reminder comes two days
     /// before it while the plan renews.
     @MainActor

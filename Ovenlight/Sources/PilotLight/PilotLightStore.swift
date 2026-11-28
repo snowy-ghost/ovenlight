@@ -789,9 +789,14 @@ enum TrialReminder {
             center.removePendingNotificationRequests(withIdentifiers: [id])
             return
         }
-        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-        try? await center.add(UNNotificationRequest(identifier: id, content: Self.content,
-                                                    trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        try? await center.add(UNNotificationRequest(identifier: id, content: Self.content, trigger: trigger(at: date)))
+    }
+
+    /// At the instant, with its calendar and time zone: without them, the reminder would come at
+    /// the same clock time wherever the phone is, hours off the trial's end after a flight.
+    static func trigger(at date: Date) -> UNCalendarNotificationTrigger {
+        let when = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
+        return UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
     }
 }
 
