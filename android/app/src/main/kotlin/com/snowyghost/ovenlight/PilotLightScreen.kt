@@ -141,22 +141,22 @@ data class PilotLightScreenState(
     val notificationsOff: Boolean = false,
     /** Ovenlight's notification settings in the phone's Settings. */
     val openNotificationSettings: () -> Unit = {},
-    /** Android shows the sleep alert: not blocked with the rest, nor its channel alone. */
+    /** Android shows the Offline Alert: not blocked with the rest, nor its channel alone. */
     val sleepAlertShows: Boolean = true,
-    /** The sleep alert's channel in the phone's Settings. */
+    /** The Offline Alert's channel in the phone's Settings. */
     val openSleepAlertSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The owner's computers as their apps list them, by admin host, answered or not. */
     val owned: Set<String> = emptySet(),
-    /** The computers that didn't answer: their sleep alert shows read-only, since the connector holds it. */
+    /** The computers that didn't answer: their Offline Alert shows read-only, since the connector holds it. */
     val away: Set<String> = emptySet(),
-    /** Changes a computer's sleep alert to the settings wanted. */
+    /** Changes a computer's Offline Alert to the settings wanted. */
     val changeAlert: (host: String, wanted: SleepAlert) -> Unit = { _, _ -> },
-    /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
+    /** Offline Alerts as changed here, by host, ahead of the computer's answer. */
     val alertsWanted: Map<String, SleepAlert> = emptyMap(),
     /** The connector's words for a change it refused, by host. */
     val alertProblems: Map<String, AlertProblem> = emptyMap(),
-    /** A computer's sleep alert sheet closed: the connector's words for a change it refused go with it. */
+    /** A computer's Offline Alert sheet closed: the connector's words for a change it refused go with it. */
     val alertSheetClosed: (host: String) -> Unit = {},
     /** The phone's offset from UTC now, in minutes, so quiet hours say when the computer's time differs. */
     val phoneOffset: Int = ZoneId.systemDefault().rules.getOffset(Instant.now()).totalSeconds / 60,
@@ -897,7 +897,7 @@ private fun blocked(state: PilotLightScreenState, alertOn: Boolean): Pair<String
 }
 
 /**
- * A computer's sleep alert: the switch, with why it's on or off while the owner never set it,
+ * A computer's Offline Alert: the switch, with why it's on or off while the owner never set it,
  * and while it's on, quiet hours, in the computer's own time. [shown]: as changed here, ahead
  * of the computer's answer, and [problem]: why the last change didn't take. Read-only while
  * the computer can't be reached, since its connector holds them, though [blocked], notifications

@@ -95,7 +95,7 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
 
     /**
      * The app's key, which the app makes and keeps on first use ([create]). [owner]: the owner's
-     * own app, whose connector's sleep alert opens with it. Null while one can't be kept, as
+     * own app, whose connector's Offline Alert opens with it. Null while one can't be kept, as
      * while Keystore refuses or the file can't be written, and while the saved one won't open
      * just now: what needs it waits for the next try. Only a key that's broken is replaced: one
      * its key never sealed, a Keystore key that's gone or invalid for good, or one Keystore

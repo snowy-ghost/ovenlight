@@ -56,15 +56,15 @@ data class PilotLightStatus(
     val apps: List<AppCounts> = emptyList(),
     /** When the purchase stops counting, as the relay last told the connector: none before its first answer. */
     val expires: Instant? = null,
-    /** The computer's sleep alert: none for a computer remembered from an earlier launch, which hasn't answered in this one. */
+    /** The computer's Offline Alert: none for a computer remembered from an earlier launch, which hasn't answered in this one. */
     val sleepAlert: SleepAlert? = null,
-    /** The computer's name, as its sleep alert names it. */
+    /** The computer's name, as its Offline Alert names it. */
     val computer: String? = null,
-    /** When the relay last took a check-in that watches the computer for the sleep alert: none while it isn't watching, as `ovenlight status` says. */
+    /** When the relay last took a check-in that watches the computer for the Offline Alert: none while it isn't watching, as `ovenlight status` says. */
     val checkedIn: Instant? = null,
     /** Whether another purchase's watch covers the computer instead, as `ovenlight status` says. */
     val watchedElsewhere: Boolean = false,
-    /** How many of the owner's phones the sleep alert can't reach, past the relay's line, as of the last check-in. */
+    /** How many of the owner's phones the Offline Alert can't reach, past the relay's line, as of the last check-in. */
     val sleepPhoneLimit: Int = 0,
     /** Until when the mailbox holds copies back, and the relay's code for why: none while it doesn't. */
     val mailboxHeldUntil: Instant? = null,
@@ -77,7 +77,7 @@ data class PilotLightStatus(
      */
     val purchase: String? = null,
 ) {
-    /** Whether the relay is watching the computer for the sleep alert, through this purchase or another. */
+    /** Whether the relay is watching the computer for the Offline Alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
 
     /** What one published app missed for want of Pilot Light, over 7 days. */
@@ -165,10 +165,12 @@ data class PilotLightStatus(
 }
 
 /**
- * A computer's sleep alert, as `GET /v1/pilot-light` shows it: [on] now, and [byDefault] when
+ * A computer's Offline Alert, as `GET /v1/pilot-light` shows it: [on] now, and [byDefault] when
  * the owner never set it, so it follows the battery rule (off on a laptop that sleeps with its
  * lid). [quiet]: the daily window it never sounds in, in the computer's own time, whose offset
- * from UTC is [utcOffset] minutes.
+ * from UTC is [utcOffset] minutes. Named before its rename, it's `sleep` on the wire (a
+ * registration's field, and the connector's `sleep…` fields) and `SleepAlert` or `sleepAlert` in
+ * identifiers.
  */
 data class SleepAlert(
     val on: Boolean,
@@ -210,14 +212,14 @@ data class QuietHours(val from: LocalTime, val to: LocalTime) {
     }
 }
 
-/** Why a sleep alert change didn't take: the connector's words, or no answer. */
+/** Why an Offline Alert change didn't take: the connector's words, or no answer. */
 sealed interface AlertProblem {
     data class Refused(val message: String) : AlertProblem
     data object Unanswered : AlertProblem
 }
 
 /**
- * A change to a computer's sleep alert, which `PUT /v1/pilot-light/alerts` takes: what differs
+ * A change to a computer's Offline Alert, which `PUT /v1/pilot-light/alerts` takes: what differs
  * between [from], its last answer, and [to], the settings wanted. The rest stays as it is there.
  */
 data class SleepAlertChange(val from: SleepAlert, val to: SleepAlert) {
@@ -451,7 +453,7 @@ class PilotLightStore(
     private val notificationsAllowed: () -> Boolean = { true },
     /**
      * A purchase this phone handed on turned a computer's Pilot Light on, or the sheet turned its
-     * sleep alert on: this phone registers again, so the connectors that now have something to
+     * Offline Alert on: this phone registers again, so the connectors that now have something to
      * send say so, and push starts.
      */
     private val turnedOn: () -> Unit = {},
@@ -756,7 +758,7 @@ class PilotLightStore(
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
     }
 
-    /** A sleep alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
     private fun awaitsWatch(): Boolean {
         if (!isActive) return false
         val online = computers.online()
@@ -1135,7 +1137,7 @@ class PilotLightStore(
 
     private val mutableAlertsWanted = MutableStateFlow<Map<String, SleepAlert>>(emptyMap())
 
-    /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
+    /** Offline Alerts as changed here, by host, ahead of the computer's answer. */
     val alertsWanted: StateFlow<Map<String, SleepAlert>> = mutableAlertsWanted
 
     private val mutableAlertProblems = MutableStateFlow<Map<String, AlertProblem>>(emptyMap())
@@ -1143,10 +1145,10 @@ class PilotLightStore(
     /** The connector's words for the last change it refused, by host, until the next change or its sheet closes. */
     val alertProblems: StateFlow<Map<String, AlertProblem>> = mutableAlertProblems
 
-    /** Each computer's sleep alert changes go one at a time. */
+    /** Each computer's Offline Alert changes go one at a time. */
     private val alertSending = mutableMapOf<String, Mutex>()
 
-    /** A computer's sleep alert sheet closed: the words for a change it refused go with it. */
+    /** A computer's Offline Alert sheet closed: the words for a change it refused go with it. */
     fun alertSheetClosed(host: String) {
         mutableAlertProblems.value -= host
     }
@@ -1155,7 +1157,7 @@ class PilotLightStore(
     private val alertAnswers = mutableMapOf<String, Int>()
 
     /**
-     * Changes a computer's sleep alert to [wanted], which shows at once. Its changes go one after
+     * Changes a computer's Offline Alert to [wanted], which shows at once. Its changes go one after
      * another, each sending only what differs from its last answer by then. One it
      * refuses puts its last answer back and shows its words, and one it doesn't answer does the
      * same with words of its own, leaving the sheet editable.
@@ -1194,7 +1196,7 @@ class PilotLightStore(
         }
     }
 
-    /** [status], answered to a request sent before a sleep alert change's answer, with that answer's newer settings. */
+    /** [status], answered to a request sent before an Offline Alert change's answer, with that answer's newer settings. */
     private fun newer(host: String, status: PilotLightStatus, asked: Map<String, Int>): PilotLightStatus {
         val row = computers.admin(host) ?: host
         if (alertAnswers[row] == asked[row]) return status
@@ -1541,7 +1543,7 @@ object PilotLightCopy {
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     /** "Pilot Light" never breaks across lines. */
     const val HEADLINE = "When your computer sleeps or goes offline, Pilot\u00A0Light stays lit."
-    /** Pitch row 4's title, where the sleep alert is named. */
+    /** Pitch row 4's title, where the Offline Alert is named. */
     const val OFFLINE_ALERT = "Know when your computer is offline"
     /** What Pilot Light does, each a title and its one line. */
     val pitch = listOf(
@@ -1859,13 +1861,13 @@ object PilotLightCopy {
     const val FROM = "From"
     const val TO = "To"
 
-    /** Under the sleep alert's switch while the owner never set it: why it's on or off. */
+    /** Under the Offline Alert's switch while the owner never set it: why it's on or off. */
     const val DEFAULT_OFF = "Off, since it’s a laptop that sleeps when closed."
     const val DEFAULT_ON = "On, since it isn’t a laptop that sleeps when closed."
     const val QUIET_SAME_TIME = "Quiet hours can’t start and end at the same time."
     const val QUIET_TOO_LONG = "Quiet hours can’t be longer than 23 hours."
 
-    /** The computer the sleep alert's sheet speaks of: its [name], as the sleep alert gives it, or by its apps. */
+    /** The computer the Offline Alert's sheet speaks of: its [name], as the Offline Alert gives it, or by its apps. */
     fun computer(name: String?, apps: List<String>) = name?.takeIf { it.isNotBlank() } ?: byApps(apps)
 
     /** [computer] at a sentence's start: a name as it is, the words by its apps capitalized. */
@@ -1882,7 +1884,7 @@ object PilotLightCopy {
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
 
     /**
-     * The Sleep alert row's value: while it's on, that Android doesn't [shows] it, that the
+     * The Offline Alert row's value: while it's on, that Android doesn't [shows] it, that the
      * computer isn't [reachable], as the alert itself says, or that the relay isn't [watched]
      * yet, which it won't be while Android doesn't. Off by the connector's default is for a laptop.
      */

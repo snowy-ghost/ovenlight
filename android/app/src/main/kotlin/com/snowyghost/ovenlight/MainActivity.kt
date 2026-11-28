@@ -263,7 +263,7 @@ class MainActivity : ComponentActivity() {
     /** A link: an App Link to an invite, `ovenlight://join` or `ovenlight://open`, held while locked. */
     private fun receive(intent: Intent) {
         DebugLaunch.receive(this, intent)
-        // A tapped notification: Ovenlight, and the app it names, or for a sleep alert Pilot Light, when a key opens it.
+        // A tapped notification: Ovenlight, and the app it names, or for an Offline Alert Pilot Light, when a key opens it.
         if (intent.action == AndroidNotices.OPEN_NOTIFICATION) {
             AndroidNotices.sealed(intent)?.let { model.openNotification(it, AndroidNotices.node(intent)) }
             return

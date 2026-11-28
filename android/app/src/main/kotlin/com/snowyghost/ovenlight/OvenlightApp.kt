@@ -354,7 +354,7 @@ class AppModel(context: Context) {
         },
     ) { registry.apps }
 
-    /** A change to a computer's sleep alert, from the Pilot Light screen. */
+    /** A change to a computer's Offline Alert, from the Pilot Light screen. */
     fun changeSleepAlert(host: String, wanted: SleepAlert) {
         scope.launch { pilotLight.changeAlert(host, wanted) }
     }
@@ -371,7 +371,7 @@ class AppModel(context: Context) {
 
     /**
      * A tapped notification: the app its sealed message names, at its page from the app node [node]
-     * it was posted for, once a key opens it, and as a link waits for Send feedback. A sleep alert
+     * it was posted for, once a key opens it, and as a link waits for Send feedback. An Offline Alert
      * or its all-clear: Pilot Light's screen.
      */
     fun openNotification(sealed: String, node: String?) {
@@ -977,7 +977,7 @@ class Router(
     }
 
     /**
-     * A tapped sleep alert or all-clear: Pilot Light's screen, shown once Ovenlight is unlocked,
+     * A tapped Offline Alert or all-clear: Pilot Light's screen, shown once Ovenlight is unlocked,
      * as the lock covers every sheet.
      */
     fun openPilotLight() {

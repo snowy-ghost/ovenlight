@@ -111,7 +111,7 @@ class PushRegistration(
 
     private val sleepShows = MutableStateFlow(sleep())
 
-    /** Android shows the sleep alert ([sleep]), as it said at the last return or change. */
+    /** Android shows the Offline Alert ([sleep]), as it said at the last return or change. */
     val sleepAlertShows: StateFlow<Boolean> = sleepShows
 
     /** The channels made, by ID, with their names, so a look makes none again. */
@@ -349,7 +349,7 @@ class PushRegistration(
     /** The app's notifications show: not turned off in its menu, and Android shows them, on its channel too. */
     fun alerts(app: WebApp): Boolean = isOn(app) && notices.enabled && notices.allows(PushChannels.app(app.host))
 
-    /** The sleep alert shows: Android shows notifications, on its channel too. Sent only to the phone's own apps, since only an owner has it. */
+    /** The Offline Alert shows: Android shows notifications, on its channel too. Sent only to the phone's own apps, since only an owner has it. */
     fun sleep(): Boolean = notices.enabled && notices.allows(PushChannels.COMPUTERS)
 
     fun isOn(app: WebApp): Boolean = isOn(app.host)
@@ -701,7 +701,7 @@ class PushRegistration(
         relaySession(Request.Builder().url("$relay$path").method(method, body.toString().toRequestBody("application/json".toMediaType())).build())
     }
 
-    /** One channel for each app with a connector, named after it, and one for the sleep alert on an owner's phone; the rest go. */
+    /** One channel for each app with a connector, named after it, and one for the Offline Alert on an owner's phone; the rest go. */
     private fun makeChannels(apps: List<WebApp>) {
         val wantedChannels = PushChannels.of(apps)
         if (wantedChannels == channels) return
@@ -914,7 +914,7 @@ class PushRegistration(
      * it was posted for ([node], the host's pin then), still the host's pin, with no change of the
      * host's node under way, and once the message still opens ([target], with the keys of that
      * moment). Its page then loads only from that node (AppPage.open). Else at its start page, and
-     * not at all once a later tap came. A sleep alert or its all-clear opens [pilotLight] instead.
+     * not at all once a later tap came. An Offline Alert or its all-clear opens [pilotLight] instead.
      */
     suspend fun openTap(
         target: suspend () -> PushRendering.TapTarget?,
@@ -1260,7 +1260,7 @@ class PushRegistration(
         /**
          * A registration: the app's key, with this phone's FCM [address] and the app's grant when
          * there is one, the address as `fid` or `token` by its shape, and its switches. `alerts` sends the app's notifications, `wakes` the relay's wakes, which need
-         * no permission, and `sleep` the computer's sleep alert (read only from the owner). With
+         * no permission, and `sleep` the computer's Offline Alert (read only from the owner). With
          * no address, its connector seals copies for this phone and sends it nothing. Keys in
          * order, so the same registration is the same bytes.
          */

@@ -786,7 +786,7 @@ class AdminClient(val host: String, private val session: Send) {
     suspend fun pilotLight(proof: String? = null): PilotLightAnswer =
         pilotLight(AdminAPI.request(host, if (proof == null) "GET" else "PUT", "/v1/pilot-light", proof?.let { mapOf("proof" to it) }))
 
-    /** `PUT /v1/pilot-light/alerts`: one change to the computer's sleep alert, answered with its Pilot Light as `GET` does. */
+    /** `PUT /v1/pilot-light/alerts`: one change to the computer's Offline Alert, answered with its Pilot Light as `GET` does. */
     suspend fun pilotLightAlerts(change: SleepAlertChange): PilotLightAnswer = pilotLight(change.body?.let { AdminAPI.request(host, "PUT", "/v1/pilot-light/alerts", it) })
 
     private suspend fun pilotLight(request: Request?): PilotLightAnswer {
