@@ -1109,13 +1109,17 @@ func cmdUnpublish(args []string) error {
 	stuck := reloadErr != nil && !errors.Is(reloadErr, errDaemonDown)
 	others := len(cfg.Apps) > 1
 	if !app.Shareable {
-		phone := unpublishedOnPhone(app.Name, others, true)
+		// No device of its name ever joined, so no phone made a tile of it.
+		loggedIn := nodeLoggedIn(nodeDir(p.state, slug))
+		phone := ""
+		if loggedIn {
+			phone = " " + unpublishedOnPhone(app.Name, others, true)
+		}
 		if stuck {
-			fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts. %s\n", slug, reloadErr, phone)
+			fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts.%s\n", slug, reloadErr, phone)
 			return nil
 		}
-		if !nodeLoggedIn(nodeDir(p.state, slug)) {
-			// No device of its name ever joined, so no phone made a tile of it.
+		if !loggedIn {
 			fmt.Printf("Unpublished %s.\n", slug)
 			return nil
 		}
@@ -1123,7 +1127,7 @@ func cmdUnpublish(args []string) error {
 		if !others {
 			forget = " To forget it, delete it in the Tailscale admin console."
 		}
-		fmt.Printf("Unpublished %s. Its node stays in your tailnet, offline, so publishing it again needs no new login.%s %s\n", slug, forget, phone)
+		fmt.Printf("Unpublished %s. Its node stays in your tailnet, offline, so publishing it again needs no new login.%s%s\n", slug, forget, phone)
 		return nil
 	}
 	later := fmt.Sprintf("Its tags and guest rule stay in your tailnet policy; `ovenlight setup-sharing --remove %s` takes them out later.", slug)

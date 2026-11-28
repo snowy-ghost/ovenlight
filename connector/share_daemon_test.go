@@ -2422,6 +2422,30 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 		"If they want its node gone from the Tailscale admin console, they delete it only after that, or the app stays on their phone until they remove it there." {
 		t.Errorf("MCP: %v, %v", out, err)
 	}
+	// A connector that doesn't confirm the reload: the same, after the sentence that says so.
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+			if json.NewDecoder(conn).Decode(&controlRequest{}) == nil {
+				json.NewEncoder(conn).Encode(controlReply{Error: "a node is still starting"})
+			}
+			conn.Close()
+		}
+	}()
+	unconfirmed := "The connector didn't confirm it (a node is still starting); it stops serving the app once it does, or when it next starts."
+	list := App{Name: "List", Slug: "list", Port: 4319}
+	save(coach, list)
+	if out, want := unpublish("list"), "Unpublished list. "+unconfirmed+"\n"; out != want {
+		t.Errorf("never logged in, unconfirmed:\n%s\nwant\n%s", out, want)
+	}
+	save(coach, notes)
+	if out, want := unpublish("notes"), "Unpublished notes. "+unconfirmed+" "+unpublishedOnPhone("Interview Notes", true, true)+"\n"; out != want {
+		t.Errorf("a logged-in node, unconfirmed:\n%s\nwant\n%s", out, want)
+	}
 }
 
 // The phone takes an unpublished app off only while the app's node is still in the
