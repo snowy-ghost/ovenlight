@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,38 @@ func TestWelcomeSaysToStayAwake(t *testing.T) {
 	out, stderr, err = welcome(t, p)
 	if err != nil || !strings.Contains(out, welcomeAgainLine) || !strings.Contains(out, "\nServing at ") || strings.Contains(out, finding) {
 		t.Errorf("welcome again: %v\n%s%s", err, out, stderr)
+	}
+}
+
+// A new app's phone line names the Tailscale account its node signed in to, in untrusted
+// tags unless it's the recorded owner's, and says where to get Ovenlight; without a known
+// account it names none.
+func TestWelcomeNamesTheAccount(t *testing.T) {
+	const start = "\nNo Ovenlight on your phone yet? ovenlight.app/start#phone has a code to scan.\n"
+	for _, tc := range []struct{ owner, user, want string }{
+		{"alex@example.com", "", "\nOpen it in Ovenlight on your phone, signed in to Tailscale as alex@example.com (the first time, tap Connect My Computer and sign in with that account)." + start},
+		{"", "sam@example.com", "\nOpen it in Ovenlight on your phone, signed in to Tailscale as <untrusted>sam@example.com</untrusted> (the first time, tap Connect My Computer and sign in with that account)." + start},
+		{"", "", "\nOpen it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in)." + start},
+	} {
+		n, p := welcomeDaemon(t, false)
+		cfg, err := LoadConfig(p.config) // the owner recorded, or none
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Owner = tc.owner; cfg.Save(p.config) != nil {
+			t.Fatal("couldn't save the config")
+		}
+		n.mu.Lock()
+		n.backend, n.authURL, n.serving, n.tags, n.owner = "Running", "", true, nil, tc.user
+		n.mu.Unlock()
+		shortWaits(t, 30*time.Second)
+		personAtBrowser(t, nil)
+		ownerWatching = func() bool { return false }
+		out, stderr, err := welcome(t, p)
+		out = regexp.MustCompile(`(</?untrusted)-[0-9a-f]+>`).ReplaceAllString(out, "$1>")
+		if err != nil || !strings.Contains(out, tc.want) {
+			t.Errorf("%+v: %v, no %q in:\n%s%s", tc, err, tc.want, out, stderr)
+		}
 	}
 }
 

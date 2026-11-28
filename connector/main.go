@@ -1026,12 +1026,15 @@ func publish(args []string, askKeepWarm bool) error {
 	return nil
 }
 
-// openOnPhoneLine is a new app's line on opening it on the phone, which names login, the
+// openOnPhoneLine is a new app's lines on opening it on the phone, which name login, the
 // Tailscale account its node signed in to, fenced unless it's the recorded owner (see
-// fence.login), or "" when that isn't known. Its words come from app review (words.md
-// section 15).
+// fence.login), or "" when that isn't known, and say where to get Ovenlight.
 func openOnPhoneLine(login string) string {
-	return "Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in)."
+	line := "Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in)."
+	if login != "" {
+		line = "Open it in Ovenlight on your phone, signed in to Tailscale as " + login + " (the first time, tap Connect My Computer and sign in with that account)."
+	}
+	return line + "\nNo Ovenlight on your phone yet? ovenlight.app/start#phone has a code to scan."
 }
 
 // startedWith says what the connector starts on the app's port, for the line that tells
