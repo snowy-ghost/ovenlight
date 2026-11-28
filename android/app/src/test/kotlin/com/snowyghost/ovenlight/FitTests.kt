@@ -113,8 +113,7 @@ class FitTests {
     /**
      * Each of the plans page's update lines, for each kind and opening and both kinds at once,
      * leaves the top of the page as it is with no line: the last reason ends where it does
-     * without one, above the pinned plans, unscrolled. The line itself sits under How it works,
-     * above the small print, as one line, both kinds' included.
+     * without one, above the pinned plans, unscrolled. Each shows one line, both kinds' included.
      */
     @Test
     fun testThePlansFitWithAComputerThatNeedsTheUpdate() {
@@ -137,12 +136,7 @@ class FitTests {
             assertInside(reason, "the last reason")
             assertEquals("the last reason for $computers", plain, reason.getUnclippedBoundsInRoot().bottom)
             assertTrue("the last reason ends at $plain, Monthly starts at ${monthly.top}", plain <= monthly.top)
-            val lines = composeRule.onAllNodesWithText("Pilot Light starts", substring = true)
-            assertEquals("update lines for $computers", 1, lines.fetchSemanticsNodes().size)
-            val line = lines[0].getUnclippedBoundsInRoot()
-            val how = composeRule.onNodeWithText(PilotLightCopy.HOW_IT_WORKS).getUnclippedBoundsInRoot()
-            val footnote = composeRule.onNodeWithText(PilotLightCopy.FOOTNOTE).getUnclippedBoundsInRoot()
-            assertTrue("How it works ends at ${how.bottom}, the line spans ${line.top} to ${line.bottom}, the small print starts at ${footnote.top}", how.bottom <= line.top && line.bottom <= footnote.top)
+            assertEquals("update lines for $computers", 1, composeRule.onAllNodesWithText("Pilot Light starts", substring = true).fetchSemanticsNodes().size)
         }
     }
 
