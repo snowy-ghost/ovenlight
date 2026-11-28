@@ -647,14 +647,13 @@ final class TapAndVoiceOverTests: XCTestCase {
         store.pretend(awaitingApproval: false, looking: false)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let host = try show(settings(dir))
-        func row() -> NSObject? {
-            settle()
-            return elements(in: host.view).first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }
+        // Each state on a Settings of its own: a row the list removed can linger in its views.
+        func row() throws -> NSObject? {
+            elements(in: try show(settings(dir)).view).first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }
         }
         XCTAssertEqual(try said(XCTUnwrap(row(), "signed out, its payment failing")), "Pilot Light, Payment Problem")
         store.pretend(purchase: nil, lapsing: false)
-        XCTAssertNil(row(), "signed out, nothing to manage")
+        XCTAssertNil(try row(), "signed out, nothing to manage")
     }
 
     /// The Your Computers page, top to bottom: the connection's details, Approve while the
