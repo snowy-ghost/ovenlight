@@ -1101,7 +1101,8 @@ func cmdUnpublish(args []string) error {
 			return nil
 		}
 		if !nodeLoggedIn(nodeDir(p.state, slug)) {
-			fmt.Printf("Unpublished %s. %s\n", slug, phone)
+			// No device of its name ever joined, so no phone made a tile of it.
+			fmt.Printf("Unpublished %s.\n", slug)
 			return nil
 		}
 		forget := "" // with other apps left, the phone sentence says when to

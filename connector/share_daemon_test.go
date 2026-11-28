@@ -2386,24 +2386,22 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	}
 	coach, notes := App{Name: "Coach", Slug: "coach", Port: 4317}, App{Name: "Interview Notes", Slug: "notes", Port: 4318}
 	save(coach, notes)
-	if out, want := unpublish("notes"), "Unpublished notes. Ovenlight on your phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer, usually when you next open Ovenlight. Published again, it comes back without what it stored on the phone. "+
-		"Delete its node in the Tailscale admin console only after that, or Interview Notes stays on your phone until you remove it there.\n"; out != want {
-		t.Errorf("with another app:\n%s\nwant\n%s", out, want)
-	}
-	if out, want := unpublish("coach"), "Unpublished coach. Ovenlight on your phone keeps Coach until you remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.\n"; out != want {
-		t.Errorf("the only app:\n%s\nwant\n%s", out, want)
+	// An app whose node never logged in made no tile on any phone, so nothing is said of one.
+	if out, want := unpublish("notes"), "Unpublished notes.\n"; out != want {
+		t.Errorf("never logged in:\n%s\nwant\n%s", out, want)
 	}
 	// A node that logged in stays in the tailnet. The phone needs it there to remove the
 	// app, so with other apps left, the phone sentence says when it may go.
 	writeNodeID(t, state, "notes", "nNotes")
 	save(coach, notes)
-	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. "+unpublishedOnPhone("Interview Notes", true, true)+"\n"; out != want {
+	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. Ovenlight on your phone removes Interview Notes "+
+		"and everything it stored there, its copy included, once it next hears from another app on this computer, usually when you next open Ovenlight. Published again, it comes back "+
+		"without what it stored on the phone. Delete its node in the Tailscale admin console only after that, or Interview Notes stays on your phone until you remove it there.\n"; out != want {
 		t.Errorf("a logged-in node, with another app:\n%s\nwant\n%s", out, want)
 	}
 	save(notes)
 	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. To forget it, delete it in the Tailscale admin console. "+
-		unpublishedOnPhone("Interview Notes", false, true)+"\n"; out != want {
+		"Ovenlight on your phone keeps Interview Notes until you remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.\n"; out != want {
 		t.Errorf("a logged-in node, the only app:\n%s\nwant\n%s", out, want)
 	}
 	coach.Shareable = true
