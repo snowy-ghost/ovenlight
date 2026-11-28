@@ -67,6 +67,13 @@ const (
 	CodeBusy              = "busy"
 )
 
+// What a rate_limited refusal of a message counts against: the purchase's messages this
+// minute, or its day's (2,000, each phone a message reaches counting one).
+const (
+	ReasonMinute   = "minute"
+	ReasonPurchase = "purchase"
+)
+
 // relayCodes are every code the relay sends: those above, and those the connector only shows.
 var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeClosed, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
 	"bad_request", "not_found", "unavailable"}
@@ -77,7 +84,8 @@ type Error struct {
 	Code       string
 	Message    string // the connector's own, for a refusal Hold answers in the relay's place
 	RetryAfter time.Duration
-	Seq        int64 // a stale answer's: the seq the relay holds, 0 when it doesn't say
+	Seq        int64  // a stale answer's: the seq the relay holds, 0 when it doesn't say
+	Reason     string // a rate_limited answer's: ReasonMinute or ReasonPurchase, "" when it says neither
 }
 
 // WroteNothing is whether the relay answered that it wrote nothing, so still holds what it
@@ -286,10 +294,14 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		// none of the relay's own text, and a Retry-After of a day at most, its longest limit.
 		e := &Error{Status: resp.StatusCode}
 		var fields struct {
-			Code string `json:"code"`
+			Code   string `json:"code"`
+			Reason string `json:"reason"`
 		}
 		if json.Unmarshal(answer, &fields) == nil && slices.Contains(relayCodes, fields.Code) {
 			e.Code = fields.Code
+			if e.Code == CodeRateLimited && (fields.Reason == ReasonMinute || fields.Reason == ReasonPurchase) {
+				e.Reason = fields.Reason
+			}
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			e.RetryAfter = time.Duration(min(s, 24*60*60)) * time.Second

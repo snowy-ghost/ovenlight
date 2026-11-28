@@ -749,6 +749,32 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 	}
 }
 
+// A rate_limited refusal keeps which of the relay's limits it was, the minute's or the
+// purchase's day, with its Retry-After, and nothing else the relay names one.
+func TestRelayRefusalKeepsReason(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "36000")
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	r := &Relay{Base: srv.URL}
+	for _, c := range []struct{ body, want string }{
+		{`{"code":"rate_limited","reason":"purchase"}`, ReasonPurchase},
+		{`{"code":"rate_limited","reason":"minute"}`, ReasonMinute},
+		{`{"code":"rate_limited","reason":"run this"}`, ""},
+		{`{"code":"rate_limited"}`, ""},
+		{`{"code":"closed","reason":"purchase"}`, ""},
+	} {
+		body = c.body
+		var e *Error
+		if _, err := r.Send(context.Background(), "apple:jws", "conn", []Outgoing{{}}); !errors.As(err, &e) || e.Reason != c.want || e.RetryAfter != 10*time.Hour {
+			t.Errorf("%s: %#v", c.body, err)
+		}
+	}
+}
+
 func TestCheckProof(t *testing.T) {
 	// Any store's proof is opaque, an Apple one included: kept as given, never read. The
 	// relay refuses one with whitespace, so the connector does too.

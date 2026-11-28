@@ -320,6 +320,15 @@ var relayReasons = map[string]string{
 	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
 }
 
+// deliversMore is when the relay delivers notifications again after its day's are used, at
+// now: until, its Retry-After's end, or within a day when it named none (until is zero).
+func deliversMore(until, now time.Time) string {
+	if until.IsZero() {
+		return "It delivers more within a day."
+	}
+	return "It delivers more from " + clockAt(until, now) + "."
+}
+
 // connectorLimit is the relay's limit on the computers one purchase covers.
 const connectorLimit = "in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay"
 
@@ -425,7 +434,18 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
+		day := v.LastRefusal == push.CodeRateLimited && v.LastRefusalReason == push.ReasonPurchase
+		if day {
+			why = ": your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches"
+		}
 		refused := fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why)
+		if day {
+			var until time.Time // zero without a Retry-After
+			if v.LastRefusalUntil != nil {
+				until = *v.LastRefusalUntil
+			}
+			refused += " " + deliversMore(until, now)
+		}
 		if v.LastRefusal == push.CodeClosed && (v.MailboxHeldUntil == nil || v.MailboxHeldFor != push.CodeClosed) {
 			refused += " " + closedFix(stateDir) // said once, by the mailbox's line when it holds for the same
 		}

@@ -284,9 +284,12 @@ type pilot struct {
 	// heard: only once the all-clear it owes is kept.
 	acked int64
 	// lastRefusal is the relay's last refusal of a request under the stored purchase, by
-	// its code (see refusalCode), and lastRefusalAt when: the view's.
+	// its code (see refusalCode), lastRefusalAt when, and for a rate limit, lastReason which
+	// (push.Error's Reason) and lastUntil when its Retry-After ends, zero for none: the view's.
 	lastRefusal   string
 	lastRefusalAt time.Time
+	lastReason    string
+	lastUntil     time.Time
 	box           *mailboxState // the mailbox loop's (mailbox.go)
 	counts        *pilotCounts  // what the owner's card shows (pilot_counts.go)
 	// loopDone closes once the heartbeat loop has sent its last check-in or stop.
@@ -457,6 +460,11 @@ type pilotView struct {
 	// LastRefusalAt when.
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
+	// LastRefusalReason is which of the relay's limits a rate_limited LastRefusal was
+	// (push.ReasonMinute or push.ReasonPurchase), and LastRefusalUntil when its Retry-After
+	// ends, by this computer's clock. Absent when the relay didn't say.
+	LastRefusalReason string     `json:"lastRefusalReason,omitempty"`
+	LastRefusalUntil  *time.Time `json:"lastRefusalUntil,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
 	// for a pause or refused this computer, MailboxHeldFor the relay's code,
 	// MailboxCopiesOnly whether it holds only copies and starters, as a pause does, and
@@ -503,7 +511,10 @@ func (p *pilot) view() pilotView {
 		}
 	}
 	if at := p.lastRefusalAt; !at.IsZero() {
-		v.LastRefusal, v.LastRefusalAt = p.lastRefusal, &at
+		v.LastRefusal, v.LastRefusalAt, v.LastRefusalReason = p.lastRefusal, &at, p.lastReason
+		if until := p.lastUntil; !until.IsZero() {
+			v.LastRefusalUntil = &until
+		}
 	}
 	proof := p.st.Proof
 	p.mu.Unlock()
@@ -597,7 +608,10 @@ func (p *pilot) paid(proof string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e != nil && proof == p.st.Proof {
-		p.lastRefusal, p.lastRefusalAt = refusalCode(e), p.now().Round(0)
+		p.lastRefusal, p.lastRefusalAt, p.lastReason, p.lastUntil = refusalCode(e), p.now().Round(0), e.Reason, time.Time{}
+		if e.RetryAfter > 0 {
+			p.lastUntil = p.lastRefusalAt.Add(e.RetryAfter)
+		}
 	}
 	if answered && proof == p.st.Proof {
 		p.ask = false
@@ -1058,7 +1072,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
 	case held:
 		p.counts.refused(slug)
-		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}, p.now())
 	}
 	reaches, known := d.pilotReaches(d.config())
 	if !known {
@@ -1127,7 +1141,7 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	sent, failed := p.settle(slug, outs, results)
 	if err != nil {
-		err = relayRefusal(err)
+		err = relayRefusal(err, now)
 		if ne := (*notifyError)(nil); errors.As(err, &ne) && ne.code == codeNotSubscribed {
 			p.counts.refused(slug)
 		}
@@ -1188,8 +1202,8 @@ func (p *pilot) settle(slug string, sent []push.Outgoing, results []push.Result)
 	return out, failed
 }
 
-// relayRefusal says what the relay's refusal means for whoever asked to notify.
-func relayRefusal(err error) error {
+// relayRefusal says what the relay's refusal means, at now, for whoever asked to notify.
+func relayRefusal(err error, now time.Time) error {
 	var e *push.Error
 	switch {
 	case !errors.As(err, &e):
@@ -1197,6 +1211,13 @@ func relayRefusal(err error) error {
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
 			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
+	case e.Code == push.CodeRateLimited && e.Reason == push.ReasonPurchase:
+		var until time.Time // zero without a Retry-After
+		if e.RetryAfter > 0 {
+			until = now.Add(e.RetryAfter)
+		}
+		return &notifyError{http.StatusTooManyRequests, codeRateLimited,
+			"Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. " + deliversMore(until, now), e.RetryAfter}
 	case e.Code == push.CodeRateLimited:
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay asks for a pause: " + e.Error(), e.RetryAfter}
 	case e.Code == push.CodeTooManyConnectors:
