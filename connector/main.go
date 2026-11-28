@@ -982,7 +982,7 @@ func publish(args []string, askKeepWarm bool) error {
 		printChecks([]Check{*c}, true)
 	case res.State == "needs-login" && res.LoginURL != "":
 		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\n", res.LoginURL)
-		if !res.Replaced && phoneStepLine != "" { // nothing waits for the sign-in, so the phone step comes now
+		if !res.Replaced { // nothing waits for the sign-in, so the phone step comes now
 			fmt.Println(phoneStepLine)
 		}
 	case res.State == "needs-approval":

@@ -109,9 +109,9 @@ func TestWelcomeSaysToStayAwake(t *testing.T) {
 }
 
 // Not at a terminal, as a coding agent runs it, welcome prints the login link and returns,
-// as before publish waited for a person: nothing waits or opens, and the line on removing
-// it follows the link, with nothing on key expiry between them though no API credential
-// is stored.
+// as before publish waited for a person: nothing waits or opens, and the phone step and
+// the line on removing it follow the link, with nothing on key expiry between them though
+// no API credential is stored.
 func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	_, p := welcomeDaemon(t, false)
 	os.Remove(credentialsPath(p.config))
@@ -122,7 +122,7 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	out, stderr, err := welcome(t, p)
 	took := time.Since(began)
 	end := "\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\n" +
-		welcomeRemove(p)
+		phoneStepLine + "\n" + welcomeRemove(p)
 	if err != nil || took > 15*time.Second || len(*opened) != 0 || !strings.HasSuffix(out, end) || strings.Count(out, welcomeLogin) != 1 || strings.Contains(out, "Waiting") {
 		t.Errorf("welcome: %v after %v, opened %q\n%s%s", err, took, *opened, out, stderr)
 	}
@@ -136,12 +136,9 @@ func TestWelcomeWithoutATerminalGivesThePhoneStep(t *testing.T) {
 	shortWaits(t, 30*time.Second)
 	personAtBrowser(t, nil)
 	ownerWatching = func() bool { return false }
-	wasLine := phoneStepLine
-	t.Cleanup(func() { phoneStepLine = wasLine })
-	phoneStepLine = "<phone step>"
 	login := "\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\n"
 	out, stderr, err := welcome(t, p)
-	if err != nil || !strings.HasSuffix(out, login+phoneStepLine+"\n"+welcomeRemove(p)) {
+	if err != nil || !strings.HasSuffix(out, login+"Once you've signed in, open Ovenlight on your phone. Your app is waiting there.\n"+welcomeRemove(p)) {
 		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
 	}
 	out, stderr, err = welcome(t, p)

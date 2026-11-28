@@ -1027,10 +1027,7 @@ func TestMCPPublishSaysWhereTheAddressOpens(t *testing.T) {
 	}
 	// Until the address works, there is nothing to pass on, but a new app's phone step while
 	// it needs its login.
-	wasNote := phoneStepNote
-	t.Cleanup(func() { phoneStepNote = wasNote })
-	phoneStepNote = "<phone step>"
-	if note := addressNote(&publishResult{State: "needs-login"}); note != phoneStepNote {
+	if note := addressNote(&publishResult{State: "needs-login"}); note != "Give the person the sign-in link. Once they've signed in, tell them to open Ovenlight on their phone, where the app is waiting (the first time, they tap Connect My Computer and sign in with the same Tailscale account)." {
 		t.Errorf("a new app that needs its login: %q", note)
 	}
 	for _, res := range []*publishResult{

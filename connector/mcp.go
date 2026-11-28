@@ -227,8 +227,11 @@ func agentRunNote(p *paths, slug string) string {
 
 // The phone step a new app's needs-login answer gives an agent, which doesn't wait for the
 // sign-in: phoneStepLine in the CLI's publish, after the login link, and phoneStepNote in
-// the publish tool's note. Their words come from app review (words.md section 15).
-var phoneStepLine, phoneStepNote string
+// the publish tool's note.
+const (
+	phoneStepLine = "Once you've signed in, open Ovenlight on your phone. Your app is waiting there."
+	phoneStepNote = "Give the person the sign-in link. Once they've signed in, tell them to open Ovenlight on their phone, where the app is waiting (the first time, they tap Connect My Computer and sign in with the same Tailscale account)."
+)
 
 // addressNote tells the agent where the app's address opens, for it to pass on, once
 // the app is served as the CLI's publish would say, and before then, for a new app that
