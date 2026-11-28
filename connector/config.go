@@ -585,6 +585,9 @@ func validName(name, was string) error {
 	return nil
 }
 
+// slugRule is what an app's slug must be.
+const slugRule = "must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)"
+
 // Validate checks the name isn't blank, the slug is a usable DNS label (it becomes the
 // node's MagicDNS name), the port is a real TCP port, and a command comes with an
 // absolute directory.
@@ -597,7 +600,7 @@ func (a App) Validate() error {
 		if a.Slug == "" { // a name with no letters a to z or digits
 			hint = ": pass --slug <hostname> to choose one"
 		}
-		return fmt.Errorf("slug %q must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)%s", a.Slug, hint)
+		return fmt.Errorf("slug %q %s%s", a.Slug, slugRule, hint)
 	}
 	if a.Port < 1 || a.Port > 65535 {
 		return fmt.Errorf("port %d is out of range", a.Port)

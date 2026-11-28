@@ -687,6 +687,9 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		if slug == "" {
 			slug = Slugify(args.Name)
 		}
+		if slug == "" && strings.TrimSpace(args.Name) != "" { // Validate's hint names the CLI's flag
+			return nil, fmt.Errorf(`slug "" %s: set slug to choose one`, slugRule)
+		}
 		cfg, err := LoadConfig(p.config)
 		if err != nil {
 			return nil, err

@@ -1637,6 +1637,12 @@ func TestSlugAndValidation(t *testing.T) {
 	if err := (App{Name: "记账本", Port: 80}).Validate(); err == nil || err.Error() != `slug "" must be lowercase letters, digits and dashes (a DNS label, at most 63 characters): pass --slug <hostname> to choose one` {
 		t.Errorf("an empty slug: %v", err)
 	}
+	// MCP's publish has no --slug flag, so its hint names the tool's own argument.
+	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: t.TempDir()}
+	if _, err := callTool("publish", json.RawMessage(`{"name": "记账本", "port": 4317}`), p); err == nil ||
+		err.Error() != `slug "" must be lowercase letters, digits and dashes (a DNS label, at most 63 characters): set slug to choose one` {
+		t.Errorf("an empty slug through MCP: %v", err)
+	}
 	for _, name := range []string{"Recipes\x1b[2K", "Two\nlines", strings.Repeat("é", 101)} {
 		if validName(name, "") == nil {
 			t.Errorf("%q should be refused", name)
