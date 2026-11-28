@@ -1253,6 +1253,15 @@ them, and the steps take no index with a lower one. They trust this repository's
 `allowed_signers`, so a change pushed to master changes what they accept: the connector
 itself trusts only the keys built into it.
 
+The Claude Code and Codex plugins aren't releases. Added from this repository's
+marketplace, as the docs show, each plugin update brings what `master` holds, the skill's
+text and the script that starts the MCP server included. So the plugins trust whoever can
+push to `master`, with no release signature in between. GitHub refuses deleting `master`
+or force pushing to it, but doesn't require signed or reviewed commits there. Installed
+from Claude's plugin directory instead, the Claude Code plugin brings a version only once
+we publish it there by hand. The connector's release tags, `connector-v*`, can't be
+deleted, moved or force pushed.
+
 The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 [install.ps1](https://ovenlight.app/install.ps1), take those steps for you, with the keys
 in `allowed_signers` written into them (a test keeps them the same). They compare no
