@@ -1156,6 +1156,9 @@ final class FitTests: XCTestCase {
             "active": false, "refused": true, "proof": "apple:2000000123456789", "computer": "Riley’s MacBook",
             "apps": [["slug": "budget", "old": 2], ["slug": "chores", "waits": [["name": "Sam", "seconds": 720]]], ["slug": "recipes", "refused": 3]],
         ] as [String: Any]))
+        // A phone that never bought: the stopped line at its longest, with the other-phone question.
+        await store.refresh(handingOff: false)
+        XCTAssertEqual(store.everBought, false)
         for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
             let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
             // Once the screen's own look is over, so the read doesn't replace the computer.
@@ -1163,7 +1166,7 @@ final class FitTests: XCTestCase {
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
             store.took([host: .status(status)], proof: "apple:2000000123456789", asked: store.alertAnswers)
             // Four lines at 358 points, all of them in view.
-            try await assertPlansFit(paid, computerLine: PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false))
+            try await assertPlansFit(paid, computerLine: PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false))
             let missed = try await frames("Sam waited 12 minutes to join Chores.", in: paid)
             let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
             print("FIT \(Int(size.width))x\(Int(size.height)) stopped: Missed row \(missed), bar \(bar)")

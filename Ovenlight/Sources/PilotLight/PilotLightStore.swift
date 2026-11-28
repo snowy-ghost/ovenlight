@@ -26,6 +26,9 @@ final class PilotLightStore: ObservableObject {
     }
     /// StoreKit's purchases have been read this launch: until then, nil `transaction` says nothing.
     @Published private(set) var readOnce = false
+    /// This App Store account has bought Pilot Light: any verified purchase in its history,
+    /// expired or refunded ones included. Nil until StoreKit's purchases are read this launch.
+    @Published private(set) var everBought: Bool?
     /// The purchase as connectors and the relay take it.
     var proof: String? { transaction.map { "apple:" + $0 } }
     /// The covering transaction Request a Refund names: none in the free month, where nothing
@@ -128,10 +131,10 @@ final class PilotLightStore: ObservableObject {
     /// The Pilot Light screen's read is under way (`look`).
     @Published private(set) var looking = false
     private var looks = 0
-    /// The purchase (its original transaction) whose hand-off has ended for an owner
-    /// (`forgotten`) after their computers were read. Set as each `forward` ends; cleared at
-    /// Sign Out and as the purchase leaves.
-    @Published private var tried: (purchase: String, owner: Int)?
+    /// The purchase (its original transaction) whose hand-off has ended for this owner after
+    /// their computers were read. Set as a `forward` ends; cleared at Sign Out and as the
+    /// purchase leaves.
+    @Published private var tried: String?
     /// A read of the computers has ended since launch or the last Sign Out, whether or not it
     /// reached any.
     private var readEnded = false
@@ -139,8 +142,7 @@ final class PilotLightStore: ObservableObject {
     /// the hand-off ended, whatever it reached: the computers have said all they will for now.
     /// Never anything in flight, so a later look or hand-off never takes it back.
     var lookFinished: Bool {
-        guard let tried, let purchase = transaction.flatMap(Self.originalTransaction(of:)) else { return false }
-        return tried.purchase == purchase && tried.owner == forgotten
+        tried != nil && tried == transaction.flatMap(Self.originalTransaction(of:))
     }
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
@@ -446,6 +448,7 @@ final class PilotLightStore: ObservableObject {
         }
         let ended = Self.ended(bought, live: live)
         if ended != self.ended { self.ended = ended }
+        everBought = bought.contains(where: \.verified)
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
@@ -684,13 +687,14 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Hands each computer what `handOffs` says, and takes their answers (`took`). Each end, one
-    /// with nothing to hand included, marks this iPhone's purchase `tried` for the owner, once
-    /// their computers have been read and if both are still current.
+    /// with nothing to hand included, marks this iPhone's purchase `tried`: if a read of the
+    /// computers had ended as it began, the owner and purchase are still those it began with,
+    /// and it wasn't cancelled (a closed page's look), which would end it without trying.
     func forward() async {
-        let forgotten = forgotten, purchase = transaction.flatMap(Self.originalTransaction(of:))
+        let forgotten = forgotten, read = readEnded, purchase = transaction.flatMap(Self.originalTransaction(of:))
         defer {
-            if readEnded, let purchase, forgotten == self.forgotten,
-               purchase == transaction.flatMap(Self.originalTransaction(of:)) { tried = (purchase, forgotten) }
+            if read, !Task.isCancelled, let purchase, forgotten == self.forgotten,
+               purchase == transaction.flatMap(Self.originalTransaction(of:)) { tried = purchase }
         }
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
@@ -1351,7 +1355,7 @@ struct PilotLightView: View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
-            let lines = PilotLightComputers.warnings(store.computers)
+            let lines = PilotLightComputers.warnings(store.computers, bought: store.everBought)
             VStack(spacing: 24) {
                 // Closer together, so who pays and the free month show above the plans.
                 VStack(spacing: 14) {
@@ -1641,15 +1645,17 @@ struct PilotLightComputers: View {
     /// The plans page's lines, the plain ones first: the computers that turned the owner's
     /// purchase down, together (the stopped line), with why and what to do said once after the
     /// last; then the computers too old for Pilot Light, in one line however they get the
-    /// update; then each other computer's `warning`.
-    static func warnings(_ computers: [String: PilotLightStore.Computer]) -> [Line] {
+    /// update; then each other computer's `warning`. The stopped line waits until it's known
+    /// whether this phone `bought` Pilot Light (`PilotLightStore.everBought`), so it shows
+    /// once, at its length.
+    static func warnings(_ computers: [String: PilotLightStore.Computer], bought: Bool?) -> [Line] {
         let only = ownsOne(computers)
         let found = computers.keys.sorted().compactMap { host -> Line? in
             guard case .status(let status) = computers[host], let warning = warning(status, apps: names(on: host), only: only) else { return nil }
             return Line(id: host, text: warning, plain: status.refused)
         }
-        var lines = found.filter(\.plain)
-        if !lines.isEmpty { lines[lines.count - 1].text += " " + PilotLightCopy.stoppedRest(several: lines.count > 1) }
+        var lines = bought == nil ? [] : found.filter(\.plain)
+        if let bought, !lines.isEmpty { lines[lines.count - 1].text += " " + PilotLightCopy.stoppedRest(several: lines.count > 1, bought: bought) }
         let owned = owned(computers)
         let counts = [PilotLightStore.Update.itself, .install].map { update in (update, computers.values.filter { $0 == .tooOld(update) }.count) }
         if counts.allSatisfy({ $0.1 > 0 }) {
@@ -2110,9 +2116,10 @@ enum PilotLightCopy {
     static func stopped(apps: [String], only: Bool) -> String {
         "Pilot Light is off for \(only ? "your computer" : which(apps).prefix(1).lowercased() + which(apps).dropFirst())."
     }
-    /// The rest of the stopped line, on the plans, said once after the last stopped computer.
-    static func stoppedRest(several: Bool) -> String {
-        "\(several ? "Their" : "Its") subscription ended. Subscribed again on another phone? Open Ovenlight there."
+    /// The rest of the stopped line, on the plans, said once after the last stopped computer. Only
+    /// a phone that never `bought` Pilot Light is asked whether the owner subscribed on another.
+    static func stoppedRest(several: Bool, bought: Bool) -> String {
+        "\(several ? "Their" : "Its") subscription ended." + (bought ? "" : " Subscribed again on another phone? Open Ovenlight there.")
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
