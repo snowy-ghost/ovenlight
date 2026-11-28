@@ -1278,7 +1278,10 @@ final class FitTests: XCTestCase {
                             size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
-        store.pretend(purchase: "2000000123456789", lapsing: false)
+        // A purchase as the App Store signs it, as far as its original transaction, handed on
+        // (with nothing to hand) as a purchase is.
+        store.pretend(purchase: "eyJhbGciOiJFUzI1NiJ9.eyJvcmlnaW5hbFRyYW5zYWN0aW9uSWQiOiIyMDAwMDAwMTIzNDU2Nzg5In0.c2ln", lapsing: false)
+        await store.forward()
         store.took([mac: .tooOld(.itself), pc: .tooOld(.install)], proof: "apple:2000000123456789", asked: store.alertAnswers)
         func top(_ words: String) async throws -> CGFloat { try await frames(words, in: page).map(\.minY).min() ?? .infinity }
         let budget = "Pilot Light starts on the computer with Budget and Chores after Ovenlight updates there"

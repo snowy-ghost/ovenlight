@@ -17,7 +17,12 @@ final class PilotLightStore: ObservableObject {
 
     /// The purchase that covers now, as the App Store signed it.
     @Published private(set) var transaction: String? {
-        didSet { coverageChanged() }
+        didSet {
+            // A subscription that lapses and comes back keeps its original transaction: its
+            // hand-off is tried again before the line under "You’re Subscribed" returns.
+            if transaction == nil { tried = nil }
+            coverageChanged()
+        }
     }
     /// StoreKit's purchases have been read this launch: until then, nil `transaction` says nothing.
     @Published private(set) var readOnce = false
@@ -123,16 +128,20 @@ final class PilotLightStore: ObservableObject {
     /// The Pilot Light screen's read is under way (`look`).
     @Published private(set) var looking = false
     private var looks = 0
-    /// Hand-offs under way: each `forward`, and a purchase's or a restore's from its StoreKit
-    /// read on, as a refresh's for a purchase it finds anew, so the page never shows a gap
-    /// between the two.
-    @Published private(set) var handing = 0
-    /// The Pilot Light screen's first look has read the computers, since launch or the last
-    /// Sign Out. It stays set, so a later look never takes back what the first one showed.
-    @Published private var looked = false
-    /// The first look has read the computers and no hand-off is under way: the computers have
-    /// said all they will for now.
-    var lookFinished: Bool { looked && handing == 0 }
+    /// The purchase (its original transaction) whose hand-off has ended for an owner
+    /// (`forgotten`) after their computers were read. Set as each `forward` ends; cleared at
+    /// Sign Out and as the purchase leaves.
+    @Published private var tried: (purchase: String, owner: Int)?
+    /// A read of the computers has ended since launch or the last Sign Out, whether or not it
+    /// reached any.
+    private var readEnded = false
+    /// This iPhone's purchase has been handed to this owner's computers after they were read, and
+    /// the hand-off ended, whatever it reached: the computers have said all they will for now.
+    /// Never anything in flight, so a later look or hand-off never takes it back.
+    var lookFinished: Bool {
+        guard let tried, let purchase = transaction.flatMap(Self.originalTransaction(of:)) else { return false }
+        return tried.purchase == purchase && tried.owner == forgotten
+    }
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
     /// holds that the relay takes, bought through another store.
@@ -275,7 +284,8 @@ final class PilotLightStore: ObservableObject {
     func ownerForgotten() {
         forgotten += 1
         reading = [:]
-        looked = false
+        readEnded = false
+        tried = nil
         computers = [:]
         remembered = [:]
         Self.rememberedFile.write(nil)
@@ -344,10 +354,9 @@ final class PilotLightStore: ObservableObject {
             await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
             // On as soon as StoreKit says so. The computers hear of it after, without holding
             // the screen: one that's slow to answer would leave it on the plans.
-            handing += 1
             await refresh(handingOff: false)
             Task {
-                await handOn(held: true)
+                await handOn()
                 await loadComputers(apps: apps)
             }
         case .success(.success(.unverified(_, let error))):
@@ -376,10 +385,9 @@ final class PilotLightStore: ObservableObject {
         } catch {
             problem = error.localizedDescription
         }
-        handing += 1
         await refresh(handingOff: false)
         // As after a purchase: what was found shows at once, and the computers hear after.
-        Task { await handOn(held: true) }
+        Task { await handOn() }
         return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
@@ -398,20 +406,17 @@ final class PilotLightStore: ObservableObject {
         // never waits on one left partway.
         let section = Task { [previous = refreshing] in
             await previous?.value
-            return await readAndApply(holding: handingOff)
+            await readAndApply()
         }
         refreshing = section
-        let held = await section.value
+        await section.value
         coverageChanged()
-        if handingOff { await handOn(held: held) }
+        if handingOff { await handOn() }
     }
 
-    /// The purchase sent on to the computers, then this phone's test. `held`: the caller raised
-    /// `handing` for a purchase the computers haven't heard of yet, and it falls once they
-    /// have, not waiting on the relay.
-    private func handOn(held: Bool) async {
+    /// The purchase sent on to the computers, then this phone's test.
+    private func handOn() async {
         await forward()
-        if held { handing -= 1 }
         // Owed until the relay says it reached this phone: tried at each refresh, which every
         // return to the front brings, once the question has been asked (else after it).
         if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
@@ -419,12 +424,10 @@ final class PilotLightStore: ObservableObject {
 
     /// The latest refresh's reads and applies, which the next refresh waits for: reads never
     /// overlap, and an older read can't land after a newer one.
-    private var refreshing: Task<Bool, Never>?
+    private var refreshing: Task<Void, Never>?
 
-    /// What `refresh` reads from StoreKit, and the state it applies from it. A purchase found
-    /// anew while `holding` (one that came through StoreKit's updates, say) raises `handing`
-    /// as it shows, for `handOn` to lower: true when it did.
-    private func readAndApply(holding: Bool) async -> Bool {
+    /// What `refresh` reads from StoreKit, and the state it applies from it.
+    private func readAndApply() async {
         if remembered.isEmpty { remembered = Self.saved() }
         var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
         var live: Set<String> = [], bought: [Bought] = []
@@ -444,9 +447,7 @@ final class PilotLightStore: ObservableObject {
         let ended = Self.ended(bought, live: live)
         if ended != self.ended { self.ended = ended }
         // A purchase found again, as a restore finds one, goes to every computer again.
-        let anew = latest != nil && transaction == nil
-        if anew { sent = [:] }
-        if anew, holding { handing += 1 }
+        if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
         readOnce = true
         refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
@@ -462,7 +463,6 @@ final class PilotLightStore: ObservableObject {
         isLapsing = await Self.isLapsing()
         #endif
         await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
-        return anew && holding
     }
 
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
@@ -557,12 +557,12 @@ final class PilotLightStore: ObservableObject {
     /// It lists the computers afresh, so one found since the last listing is read too.
     func look(apps: [WebApp]) async {
         looks += 1
-        let look = looks
+        let look = looks, owner = forgotten
         looking = true
-        let read = await readComputers(apps: apps, fresh: true)
-        looked = true
+        _ = await readComputers(apps: apps, fresh: true)
         if look == looks { looking = false }
-        if read { await forward() }
+        // Tried even when nothing could be asked, since its end is what `lookFinished` waits for.
+        if owner == forgotten { await forward() }
         // A computer refusing the purchase that covers here, lapsed say, which StoreKit may
         // announce no change for: StoreKit is read again, so an open screen follows it, and once
         // per refusal, so a refusal StoreKit doesn't share isn't read again at every look.
@@ -609,6 +609,7 @@ final class PilotLightStore: ObservableObject {
     /// when nothing could be asked or a Sign Out came meanwhile.
     private func readComputers(apps: [WebApp], fresh: Bool) async -> Bool {
         let forgotten = forgotten, asked = alertAnswers
+        defer { if forgotten == self.forgotten { readEnded = true } }
         let sharing = OwnerSharing.shared
         if fresh { await sharing.refresh(apps: apps) } else { await sharing.refreshIfStale(apps: apps) }
         guard forgotten == self.forgotten, let session = NodeManager.shared.owner.makeSession(timeout: 20) else { return false }
@@ -682,16 +683,19 @@ final class PilotLightStore: ObservableObject {
         return .status(status)
     }
 
-    /// Hands each computer what `handOffs` says, and takes their answers (`took`).
+    /// Hands each computer what `handOffs` says, and takes their answers (`took`). Each end, one
+    /// with nothing to hand included, marks this iPhone's purchase `tried` for the owner, once
+    /// their computers have been read and if both are still current.
     func forward() async {
+        let forgotten = forgotten, purchase = transaction.flatMap(Self.originalTransaction(of:))
+        defer {
+            if readEnded, let purchase, forgotten == self.forgotten,
+               purchase == transaction.flatMap(Self.originalTransaction(of:)) { tried = (purchase, forgotten) }
+        }
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
-        handing += 1
-        defer {
-            session.finishTasksAndInvalidate()
-            handing -= 1
-        }
-        let asked = alertAnswers, forgotten = forgotten
+        defer { session.finishTasksAndInvalidate() }
+        let asked = alertAnswers
         var answers: [String: Computer] = [:]
         for host in hosts {
             do {
@@ -2338,7 +2342,7 @@ struct PilotLightHowItWorks: View {
             Answer(question: "What if I don’t subscribe?",
                    answer: "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. Either way, there’s no server to deliver your apps’ notifications or offline alerts."),
             Answer(question: "Can people change things while my computer sleeps?",
-                   answer: "Usually not. Your apps can show a copy to look at, and changes there aren’t saved unless the app shows them as waiting to send. Make the rest again once your computer is awake."),
+                   answer: "Usually not, even with Pilot\u{00A0}Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later."),
             Answer(question: "When am I charged?", answer: charged),
             Answer(question: notificationsQuestion,
                    answer: "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:"),
@@ -2347,10 +2351,10 @@ struct PilotLightHowItWorks: View {
             Answer(question: "Do two computers cost twice?",
                    answer: "No. One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."),
             Answer(question: "What do invites show?",
-                   answer: "With Pilot\u{00A0}Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake."),
+                   answer: "With Pilot\u{00A0}Light, someone you invite by name sees a copy until they can join. Someone using a group link waits for your computer to wake."),
             Answer(question: "Do guests keep a copy?", answer: "Only for apps where you turn that on, from your computer or with your agent."),
             Answer(question: "What’s kept on our servers?",
-                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest."),
+                   answer: "Copies of your apps for when your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest."),
         ]
     }
 

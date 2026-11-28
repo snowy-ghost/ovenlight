@@ -3769,7 +3769,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(coming(only: false), several)
         XCTAssertNil(coming(own: false), "covered by a computer's purchase, which is on")
         XCTAssertNil(coming(computerHasIt: true), "under Pilot Light Is On")
-        XCTAssertNil(coming(lookFinished: false), "still looking or handing it on")
+        XCTAssertNil(coming(lookFinished: false), "its hand-off not yet ended")
         XCTAssertNil(coming(refused: true), "this phone reached the computer that refuses it, whose stopped line says so")
     }
 
@@ -4376,6 +4376,18 @@ fileprivate extension XCTestCase {
         node.pretend(.reachable)
     }
 
+    /// This iPhone holds `purchase` until the test ends, once the reads of StoreKit at launch and
+    /// at the first return to the front, which would find none, have ended.
+    @MainActor
+    func holding(_ purchase: String) async throws {
+        let store = PilotLightStore.shared
+        try await until(5) { LauncherRefresh.shared.started > 0 }
+        await LauncherRefresh.shared.run {}
+        await store.refresh(handingOff: false)
+        store.pretend(purchase: purchase, lapsing: false)
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
+    }
+
     /// Waits until `done`, for at most `seconds`.
     @MainActor
     func until(_ seconds: Double = 10, _ done: () -> Bool) async throws {
@@ -4460,7 +4472,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         // The hand-off still goes, and lands when the computer answers. The read after it ends
         // the purchase's requests, so none lands after the test.
         try await until { ComputersProtocol.progress().holding > 0 }
-        XCTAssertGreaterThan(store.handing, 0, "the look isn't finished while the hand-off goes")
+        XCTAssertFalse(store.lookFinished, "the line under You’re Subscribed waits while the hand-off goes")
         ComputersProtocol.set(host, slow: false)
         var served: [ComputersProtocol.Served] = []
         func readAfterHandOff() -> Bool {
@@ -4473,14 +4485,15 @@ final class PilotLightStoreKitTests: XCTestCase {
             return readAfterHandOff()
         }
         XCTAssertTrue(readAfterHandOff(), "\(served)")
-        try await until { store.handing == 0 }
+        try await until { store.lookFinished }
+        XCTAssertTrue(store.lookFinished, "read, and handed on")
     }
 
-    /// A purchase that comes through StoreKit's updates (Ask to Buy approved, or bought on
-    /// another iPhone) is still being handed on from the moment it shows, as one bought here
-    /// is, so the line under "You’re Subscribed" waits for the computers.
+    /// A purchase that comes through the store's updates (Ask to Buy approved, or bought on
+    /// another phone) shows the line under "You’re Subscribed" only once its hand-off to the
+    /// computers has ended, as one bought here does.
     @MainActor
-    func testAPurchaseFromStoreKitsUpdatesIsHandedOnFromTheMomentItShows() async throws {
+    func testAPurchaseFromTheStoresUpdatesShowsTheLineOnlyOnceHandedOn() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
@@ -4495,11 +4508,14 @@ final class PilotLightStoreKitTests: XCTestCase {
         let host = "mac.tailabc123.ts.net"
         try computersOnline([host])
         ComputersProtocol.set(host, .notCovered)
+        // The open page's look has read the computer, before any purchase.
+        await store.look(apps: [])
+        XCTAssertFalse(store.lookFinished, "no purchase yet")
         ComputersProtocol.set(host, slow: true)
-        // Each read that finds the purchase, at the moment it shows: whether a hand-off covers it.
-        var covered: [Bool] = []
+        // Each read that finds the purchase: whether the line shows then.
+        var shown: [Bool] = []
         store.readsRenewal = { @MainActor transaction in
-            if store.transaction != nil { covered.append(store.handing > 0) }
+            if store.transaction != nil { shown.append(store.lookFinished) }
             return await PilotLightStore.renews(transaction)
         }
         _ = try await session.buyProduct(identifier: PilotLightStore.monthly)
@@ -4508,16 +4524,18 @@ final class PilotLightStoreKitTests: XCTestCase {
         let refreshes = Task { @MainActor in
             while store.transaction == nil { await store.refresh(); try? await Task.sleep(for: .milliseconds(100)) }
         }
-        try await until(20) { !covered.isEmpty && store.handing > 0 }
-        XCTAssertFalse(covered.isEmpty, "the purchase never showed")
-        XCTAssertFalse(covered.contains(false), "the purchase showed with nothing handing it on: \(covered)")
+        try await until(20) { !shown.isEmpty && ComputersProtocol.progress().holding > ComputersProtocol.progress().reads }
+        let beforeHandOff = shown
+        XCTAssertFalse(beforeHandOff.isEmpty, "the purchase never showed")
+        XCTAssertFalse(beforeHandOff.contains(true), "the line showed before the hand-off ended: \(beforeHandOff)")
+        XCTAssertFalse(store.lookFinished, "the line shows while the hand-off goes")
         ComputersProtocol.set(host, slow: false)
-        try await until { while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }; return store.handing == 0 }
+        try await until { while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }; return store.lookFinished }
         await refreshes.value
-        XCTAssertEqual(store.handing, 0, "handed on")
+        XCTAssertTrue(store.lookFinished, "handed on")
     }
 
-    /// Once the first look has read the computers, a later one (each minute while Pilot Light is
+    /// Once a hand-off of the purchase has ended, a later look (each minute while Pilot Light is
     /// on, or as a computer comes online) never hides the line under "You’re Subscribed" while
     /// it reads, so nothing under it jumps.
     @MainActor
@@ -4525,17 +4543,84 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         let host = "mac.tailabc123.ts.net"
         try computersOnline([host])
+        try await holding(signedTransaction("2000000123456789"))
         ComputersProtocol.set(host, .notCovered)
         XCTAssertFalse(store.lookFinished, "a Sign Out's computers are read afresh")
         await store.look(apps: [])
-        XCTAssertTrue(store.lookFinished)
+        XCTAssertTrue(store.lookFinished, "read, and handed the purchase")
         ComputersProtocol.set(host, slow: true)
         let later = Task { await store.look(apps: []) }
-        try await until { store.looking && ComputersProtocol.progress().holding > 0 }
+        try await until { store.looking && ComputersProtocol.progress().reads > 0 }
         XCTAssertTrue(store.lookFinished, "the line went while a later look read")
         ComputersProtocol.set(host, slow: false)
         while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
         await later.value
+        XCTAssertTrue(store.lookFinished)
+    }
+
+    /// A computer whose every hand-off fails is handed the purchase again at each look. The line
+    /// under "You’re Subscribed" shows once the first has ended, and stays through the rest.
+    @MainActor
+    func testAHandOffThatFailsAtEachLookKeepsTheLine() async throws {
+        let store = PilotLightStore.shared
+        let host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        try await holding(signedTransaction("2000000123456789"))
+        ComputersProtocol.set(host, slow: true)
+        for look in 1...3 {
+            ComputersProtocol.set(host, .notCovered)
+            let looking = Task { await store.look(apps: []) }
+            // The reads land as the computer answers them, until the hand-off is held.
+            try await until {
+                let now = ComputersProtocol.progress()
+                if now.holding > 0, now.reads == now.holding { while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) } }
+                return ComputersProtocol.progress().holding > ComputersProtocol.progress().reads
+            }
+            XCTAssertEqual(store.lookFinished, look > 1, "look \(look), its hand-off under way")
+            ComputersProtocol.set(host, .fails)
+            while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
+            await looking.value
+            XCTAssertTrue(store.lookFinished, "look \(look), its hand-off failed")
+        }
+    }
+
+    /// A look the last owner started, still reading at Sign Out, never shows the line under
+    /// "You’re Subscribed" for the next owner, whose computers it never read.
+    @MainActor
+    func testALookAcrossASignOutLeavesTheNextOwnersLineHidden() async throws {
+        let store = PilotLightStore.shared
+        let host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        try await holding(signedTransaction("2000000123456789"))
+        ComputersProtocol.set(host, .notCovered)
+        ComputersProtocol.set(host, slow: true)
+        let look = Task { await store.look(apps: []) }
+        try await until { ComputersProtocol.progress().reads > 0 }
+        store.ownerForgotten()
+        ComputersProtocol.set(host, slow: false)
+        try await until { while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }; return !store.looking }
+        await look.value
+        XCTAssertFalse(store.lookFinished, "the last owner's look showed the next owner's line")
+    }
+
+    /// A subscription that lapses and comes back keeps its original transaction, as a renewal
+    /// does. A renewal keeps the line under "You’re Subscribed"; a return waits for its hand-off.
+    @MainActor
+    func testAPurchaseThatLapsesAndComesBackIsHandedOnAgainBeforeTheLine() async throws {
+        let store = PilotLightStore.shared
+        let host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        let purchase = signedTransaction("2000000123456789")
+        try await holding(purchase)
+        ComputersProtocol.set(host, .notCovered)
+        await store.look(apps: [])
+        XCTAssertTrue(store.lookFinished)
+        store.pretend(purchase: purchase.replacingOccurrences(of: ".c2ln", with: ".cmVuZXdlZA"), lapsing: false)
+        XCTAssertTrue(store.lookFinished, "a renewal, under the same original transaction")
+        store.pretend(purchase: nil, lapsing: false)
+        store.pretend(purchase: purchase, lapsing: false)
+        XCTAssertFalse(store.lookFinished, "back under the same original transaction, before its hand-off")
+        await store.look(apps: [])
         XCTAssertTrue(store.lookFinished)
     }
 
