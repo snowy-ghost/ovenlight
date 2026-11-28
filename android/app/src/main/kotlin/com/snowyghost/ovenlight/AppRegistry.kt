@@ -260,13 +260,15 @@ class AppRegistry(
         if (gone.isEmpty()) return
         val ids = gone.map { it.id }.toSet()
         apps = apps.filter { it.id !in ids }
-        save()
+        val saved = save()
         for (app in gone) {
             webData.discard(app.id)
             DownloadShelf.drop(app.id)
             iconFile(app)?.delete()
             webData.forget(app)
-            removeDataStore(app.dataStoreID)
+            // Unsaved, the list still names the app at the next launch, so its data stays for it
+            // until a save drops it and the launch sweep deletes the store ([sweepUnusedDataStores]).
+            if (saved) removeDataStore(app.dataStoreID)
         }
     }
 

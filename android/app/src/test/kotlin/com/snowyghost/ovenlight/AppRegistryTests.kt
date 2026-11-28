@@ -185,6 +185,46 @@ class AppRegistryTests {
         assertEquals(listOf("notes.tailabc123.ts.net"), dismissed)
     }
 
+    /**
+     * A removal whose list didn't save keeps the app's data store, since the next launch lists the
+     * app again; once a later save drops it, the launch sweep deletes the store. A removal that
+     * saved deletes it at once.
+     */
+    @Test
+    fun testRemoveKeepsTheStoreWhenTheListDidNotSave() = runTest {
+        val wiped = mutableListOf<UUID>()
+        val stores = mutableListOf<UUID>()
+        fun registry() = AppRegistry(
+            dir, session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) { wiped += store }
+                override suspend fun delete(store: UUID) { wiped += store; stores -= store }
+                override suspend fun stores() = stores.toList()
+            },
+            iconPNG = { null }, scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        val registry = registry()
+        val notes = registry.add(URI("https://notes.tailabc123.ts.net/"))
+        stores += notes.dataStoreID
+        val file = File(dir, "apps.json")
+        assertTrue(file.delete())
+        assertTrue(file.mkdir()) // nothing can be written there
+        registry.remove(notes.id)
+        assertEquals("the list didn't save", emptyList<UUID>(), wiped)
+
+        assertTrue(file.delete())
+        val chores = registry.add(URI("https://chores.tailabc123.ts.net/"))
+        val relaunched = registry()
+        assertEquals(listOf("chores.tailabc123.ts.net"), relaunched.apps.map { it.host })
+        relaunched.sweepUnusedDataStores()
+        assertEquals("the sweep after a save that dropped it", listOf(notes.dataStoreID), wiped)
+
+        wiped.clear()
+        relaunched.remove(chores.id)
+        assertEquals("a removal that saved", listOf(chores.dataStoreID, chores.dataStoreID), wiped)
+    }
+
     @Test
     fun testRemovingAnAppOrClearingItsDataDeletesItsWaitingDownloads() = runTest {
         val registry = offlineRegistry(dir)
