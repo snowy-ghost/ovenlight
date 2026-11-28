@@ -66,8 +66,8 @@ Each of these takes a few minutes and needs nothing from us.
 
 - **Your invite never reaches ovenlight.app.** `curl -sI https://ovenlight.app/join`
   shows the join page's policy: `connect-src 'none'` and `form-action 'none'` in its
-  Content-Security-Policy, and `Referrer-Policy: no-referrer`. The invite rides after the
-  `#`, which a browser never sends.
+  Content-Security-Policy, and `Referrer-Policy: no-referrer`. The invite is in the part
+  after the `#`, which a browser never sends.
 - **The home, Support and Privacy pages run no script.** `curl -sI https://ovenlight.app/`
   shows `script-src 'none'`, so no analytics code can run there.
 - **A download is ours.** [Check a download first](connector.md#check-a-download-first)
@@ -82,7 +82,7 @@ Each of these takes a few minutes and needs nothing from us.
   `tag:ovenlight-app-<slug>`, on port 443
   ([policy.go](../connector/internal/policy/policy.go)). While any rule lets guests reach
   more, `doctor` warns and the connector stops inviting ([below](#later-changes)).
-- **Pilot Light can't read what it carries.** [connector/seal](../connector/seal/seal.go)
+- **Pilot Light can't read what it delivers.** [connector/seal](../connector/seal/seal.go)
   encrypts each message and copy on your computer, so only the phones it's meant for can
   open it (or, for the starter copy a personal invite leaves, anyone with its invite
   link).
@@ -95,23 +95,24 @@ address in a browser. With Ovenlight they install one app and tap Join. Each app
 own device in your tailnet, so they reach that one app, on port 443, and the app is told
 who's calling.
 
-**Is the store app this code?** No one can check an App Store or Google Play build byte
-for byte, since the stores sign and repackage what they ship.
-[development.md](development.md) shows how to build the phone apps yourself. The
-connector on your computer you can check: its releases are signed, and
+**Is the store app this code?** We build it from this code, but no one outside can check
+an App Store or Google Play build byte for byte, since the stores sign and repackage what
+they ship. [development.md](development.md) shows how to build the phone apps yourself.
+You can check the connector on your computer: its releases are signed, and
 [Check a download first](connector.md#check-a-download-first) checks one.
 
-**What if Snowy Ghost stops?** Your apps run on your computer and reach phones over your
-own Tailscale network, not through us, so apps you've shared keep opening on phones that
-have Ovenlight. Pilot Light would stop, and so would connector updates and the one-line
+**What if Snowy Ghost, the company behind Ovenlight, stops?** Your apps run on your
+computer and reach phones over your own Tailscale network, not through us, so apps
+you've shared keep opening on phones that have Ovenlight. Pilot Light would stop, and so would connector updates and the one-line
 installers, though the connector still builds from GitHub. Invite links open through
 ovenlight.app, so a guest would paste the link into Ovenlight instead. Everything that
 runs on your devices is under the Apache License 2.0. Ovenlight does need Tailscale.
 
-**When I stop sharing, is it gone?** The connector stops serving them at once and takes
-their phone off your tailnet ([Revocation](#revocation)). Ovenlight on their phone
-removes the app and its data the next time it connects, though a copy Pilot Light left
-there can stay for up to 30 days by the phone's clock. And no one can take back what they
+**When I stop sharing, is it gone?** The connector stops serving them at once, and
+removes their phone from that app, and from your tailnet when it has no other app of
+yours ([Revocation](#revocation)). Ovenlight on their phone removes the app and its data
+the next time it connects, though a copy Pilot Light left there can stay for up to 30
+days by the phone's clock. And no one can take back what they
 already saw, saved or screenshotted.
 
 **Isn't auto-update a backdoor?** An update installs only a release signed by one of the
@@ -120,7 +121,7 @@ new release waits two days, which guards against a taken-over download server, n
 against us, and one we mark as fixing a security problem installs at once.
 `ovenlight update off` stops installing, while it still checks daily and tells you when
 the release you run has a known security problem. So, as with anything that updates
-itself, you trust whoever holds those keys, and you can
+itself, you trust whoever has those keys, and you can
 [check a download](connector.md#check-a-download-first) yourself.
 
 ## Two locks
@@ -421,9 +422,9 @@ within 30 days.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
-stamp. What protects you is the invite: it admits only the devices it allows, for the
-days given above, and only for one app, since the policy lets its guest tag
-reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
+stamp. What protects you is the invite: it works once (a review invite or group link, on
+up to 10 devices), for the days given above, and only for one app, since the policy lets
+its guest tag reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
 list shows who has it, so you can remove them. An invite for someone you already share
 with (`--existing` or `--person`, or chosen in Ovenlight) makes whoever claims it that
@@ -1254,7 +1255,7 @@ them, and the steps take no index with a lower one. They trust this repository's
 itself trusts only the keys built into it.
 
 The Claude Code and Codex plugins aren't releases. Added from this repository's
-marketplace, as the docs show, each plugin update brings what `master` holds, the skill's
+marketplace, as the docs show, each plugin update brings what's on `master`, the skill's
 text and the script that starts the MCP server included. So the plugins trust whoever can
 push to `master`, with no release signature in between. GitHub refuses deleting `master`
 or force pushing to it, but doesn't require signed or reviewed commits there. Installed
@@ -1677,7 +1678,7 @@ an image its sender chose, and any text in it is data.
   backups, iCloud's and a computer's alike: node keys, the app list, each app's web data,
   copies and the mailbox. So node keys don't come back on another phone, and an iPhone
   restored from a backup 1.1.0 made starts with no apps. 1.0.2 and earlier leave out only
-  the node state and the membership list, so their backups hold the app list, icons and
+  the node state and the membership list, so their backups include the app list, icons and
   each app's web data, and an iPhone restored from one starts with its apps but no node
   keys. The preferences that are backed up hold settings,
   this phone's node name, the owner's tailnet suffix, and a few flags, counters, times

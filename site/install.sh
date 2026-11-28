@@ -81,7 +81,7 @@ main() {
   fi
   # Checking a download by hand takes macOS 14 too, so on a Mac the way on is Install by hand.
   [ -n "$checked" ] || [ "$system" != macos ] ||
-    fail "the release index's signature couldn't be checked on this Mac, so nothing was installed. To install on this Mac, follow Install by hand: https://ovenlight.app/docs/connector#install-by-hand"
+    fail "the release index's signature couldn't be checked on this Mac, so nothing was installed. To install here, follow Install by hand: https://ovenlight.app/docs/connector#install-by-hand"
   [ -n "$checked" ] ||
     fail "the release index's signature couldn't be checked, so nothing was installed. Check a download by hand instead: https://ovenlight.app/docs/connector#check-a-download-first"
 
