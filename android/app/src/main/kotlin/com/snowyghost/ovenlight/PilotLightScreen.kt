@@ -412,7 +412,7 @@ private fun Subscribed(
         }
         if (waiting) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                for ((_, line) in warnings) Linked(line, state.openDocs)
+                for ((_, line) in warnings) Linked(line, state.openDocs, Modifier.padding(horizontal = 16.dp))
             }
         }
         // The offline alerts' channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
@@ -447,10 +447,10 @@ private fun Subscribed(
             val alert = status?.sleepAlert
             val warning = warnings[host]
             if (status == null || alert == null) {
-                warning?.takeUnless { waiting }?.let { "warning $host" to @Composable { Linked(it, state.openDocs) } }
+                warning?.takeUnless { waiting }?.let { "warning $host" to @Composable { Linked(it, state.openDocs, Modifier.padding(horizontal = 16.dp)) } }
             } else {
                 "alert $host" to @Composable {
-                    SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Linked(it, state.openDocs) } }) {
+                    SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Linked(it, state.openDocs, Modifier.padding(horizontal = 16.dp)) } }) {
                         row { shape ->
                             SettingsRow(
                                 shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows, reachable = host !in state.away),
@@ -494,7 +494,7 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
                 val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1, boughtHere = state.boughtOnPlay)).joinToString(" ")
                 add("stopped" to { Text(line, style = MaterialTheme.typography.bodyMedium) })
             }
-            for ((kind, line) in updateLines(state)) add("update $kind" to { Linked(line, state.openDocs, MaterialTheme.typography.bodyMedium, Color.Unspecified, Modifier) })
+            for ((kind, line) in updateLines(state)) add("update $kind" to { Linked(line, state.openDocs, style = MaterialTheme.typography.bodyMedium, color = Color.Unspecified) })
             for (warning in others) add("warning ${warning.key}" to { Warning(warning.value) })
         }
         val atOpen = remember { lines.map { it.first }.toSet() }
@@ -664,9 +664,9 @@ private fun Offer(
 private fun Small(text: String, modifier: Modifier = Modifier, textAlign: TextAlign? = null) =
     Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = textAlign)
 
-/** [text] as [Footer] sets it, unless [style] says otherwise, with its [PilotLightCopy.DOCS] a link that [open]s it as the page's other links open. */
+/** [text] in [Footer]'s type, unless [style] says otherwise, with its [PilotLightCopy.DOCS] a link that [open]s it as the page's other links open. */
 @Composable
-private fun Linked(text: String, open: () -> Unit, style: TextStyle = MaterialTheme.typography.bodySmall, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, modifier: Modifier = Modifier.padding(horizontal = 16.dp)) {
+private fun Linked(text: String, open: () -> Unit, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.bodySmall, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     val primary = MaterialTheme.colorScheme.primary
     val at = text.indexOf(PilotLightCopy.DOCS)
     val annotated = buildAnnotatedString {
