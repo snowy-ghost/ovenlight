@@ -1154,8 +1154,9 @@ class OwnerSharing(
          * added by its address ([WebApp.addedByAddress]).
          *
          * A listing is replaced by its computer's answer when the answer continues it, or is its
-         * first, and kept as it was otherwise: no answer, two stating one code, an unread entry,
-         * or an answer that continues nothing (a copy of the computer's state elsewhere). An app
+         * first (a listing stating no node counts as none), and kept as it was otherwise: no
+         * answer, two stating one code, an unread entry, or an answer that continues nothing (a
+         * copy of the computer's state elsewhere). An app
          * it no longer lists stays in it while that can't be told yet: no loaded map, or an answer
          * stating no code lists it. A listing goes once another code states one of its nodes. An
          * answer stating no code stores nothing. [ownersHosts] vouches for what's kept ([vouched]).
@@ -1171,7 +1172,8 @@ class OwnerSharing(
             val listings = before.toMutableMap()
             for ((code, stating) in byCode) {
                 val answer = stating.singleOrNull() ?: continue
-                val last = before[code]
+                // A listing that states no node can't be continued, so the answer after it is a first.
+                val last = before[code]?.takeIf { it.nodes.isNotEmpty() }
                 val now = answer.apps.elements
                 if (last != null && now.none { it.node != null && it.node in last.nodes }) continue
                 val hosts = now.mapNotNull { it.host }.toSet()

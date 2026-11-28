@@ -466,8 +466,12 @@ class AdminAPITests {
             Row(
                 "listed stopped keeps its host and node", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
                 map(at("notes", "n1", online = false)), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1"))))),
+            Row(
+                "a listing whose apps were all stopped", mapOf(chores), map(at("notes", "n1")), emptyList(), mapOf(k1 to choresOnly, k2 to pc),
+                before = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores"), kept("notes"))), k2 to pc),
+            ),
         )
-        assertEquals("every row of the table", 16, rows.size)
+        assertEquals("every row of the table", 17, rows.size)
         for (row in rows) {
             val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, owners)
             assertEquals("${row.name}: gone", row.gone, result.gone)
