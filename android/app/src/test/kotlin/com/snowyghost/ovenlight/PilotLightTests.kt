@@ -440,7 +440,9 @@ class PilotLightTests {
     /**
      * The test notification is titled as it goes: on, once a computer awake took the purchase,
      * which a purchase's hand-off finishes before the test. The screen counts this opening's look
-     * finished only while no look and no hand-off is under way.
+     * finished once its first look ends, through later looks, and not while a purchase is handed
+     * on; at each opening it starts over, and closing the screen leaves nothing for the next one's
+     * first frame.
      */
     @Test
     fun testTheTestSaysPilotLightIsOnOnceAComputerHasThePurchase() = runTest {
@@ -454,6 +456,13 @@ class PilotLightTests {
         computers.gate!!.complete(Unit)
         opening.join()
         assertTrue(store.looked.value)
+        computers.gate = CompletableDeferred()
+        val later = launch { store.look(emptyList()) }
+        runCurrent()
+        assertTrue("through a later look", store.looked.value)
+        computers.gate!!.complete(Unit)
+        later.join()
+        assertTrue(store.looked.value)
         computers.putGate = CompletableDeferred()
         val update = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
         runCurrent()
@@ -464,6 +473,15 @@ class PilotLightTests {
         runCurrent()
         assertTrue(store.looked.value)
         assertEquals(listOf("play:t1") to listOf(true), tests to testsOn)
+        store.closed()
+        assertFalse("once the screen closes", store.looked.value)
+        computers.gate = CompletableDeferred()
+        val again = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertFalse("at the next opening, until its own look ends", store.looked.value)
+        computers.gate!!.complete(Unit)
+        again.join()
+        assertTrue(store.looked.value)
     }
 
     /** While the one computer is asleep, the test notification says only that the owner is subscribed. */
@@ -2611,7 +2629,7 @@ class PilotLightTests {
         assertEquals("$charged$avoid$cancel", answer(freeMonth = true, cancelInPlay = true))
         assertEquals(
             listOf(
-                "What if I don’t subscribe?", "When am I charged?", "How do my apps send notifications?", "When do I get an offline alert?", "Do two computers cost twice?",
+                "What if I don’t subscribe?", "Can people change things while my computer sleeps?", "When am I charged?", "How do my apps send notifications?", "When do I get an offline alert?", "Do two computers cost twice?",
                 "What do invites show?", "Do guests keep a copy?", "What’s kept on our servers?",
             ),
             PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).map { it.first },
@@ -2628,17 +2646,21 @@ class PilotLightTests {
             answers["What if I don’t subscribe?"],
         )
         assertEquals(
+            "Usually not. Your apps can show a copy to look at, and changes there aren’t saved unless the app shows them as waiting to send. Make the rest again once your computer is awake.",
+            answers["Can people change things while my computer sleeps?"],
+        )
+        assertEquals(
             "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
             answers["When do I get an offline alert?"],
         )
         assertEquals(
-            "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and the notifications and alerts we pass on, so no one in between can read them, us included. " +
+            "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. " +
                 "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
             answers["What’s kept on our servers?"],
         )
     }
 
-    /** Section 7's lines, word for word: Missed this week's opening, the subscriber's title and its line once the look is over, and the test notification's titles. */
+    /** Section 7's lines, word for word: Missed this week's opening, the subscriber's title and its line once the look is over, the test notification's titles, and where the install command's link opens. */
     @Test
     fun testTheRoundTwoLines() {
         assertEquals("The last 7 days. An open counts only when a phone couldn’t reach your computer.", PilotLightCopy.MISSED_OPENING)
@@ -2653,26 +2675,10 @@ class PilotLightTests {
             PilotLightCopy.startsOnceReached(only = false),
         )
         assertEquals(
-            "On 2 of your computers, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each.",
-            PilotLightCopy.updateLineBothKinds(2, all = false),
-        )
-        assertEquals(
-            "On your computers, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each.",
-            PilotLightCopy.updateLineBothKinds(2, all = true),
-        )
-        assertEquals(
             "Pilot Light starts on your computer after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.",
             PilotLightCopy.updateLine(false, 1, only = true, all = true),
         )
-        assertEquals(
-            "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.",
-            PilotLightCopy.updateDetail(true, listOf("Budget"), only = true),
-        )
-        assertEquals(
-            "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.",
-            PilotLightCopy.updateDetail(true, listOf("Budget"), only = false),
-        )
-        assertEquals("https://ovenlight.app/docs/connector", AppLinks.connectorDocs.toString())
+        assertEquals("https://ovenlight.app/docs/connector#install", AppLinks.connectorDocs.toString())
     }
 
     /** A refused purchase warns ahead of a full phone line, and a pause warns only for a rate limit that ends more than 5 minutes from now. */

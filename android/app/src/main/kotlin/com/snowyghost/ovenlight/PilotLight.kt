@@ -661,32 +661,38 @@ class PilotLightStore(
     private val mutableLooked = MutableStateFlow(false)
 
     /**
-     * A look this opening of the purchase screen started has finished, with no look and no
-     * hand-off of a purchase still under way: what the computers said is all they say for now.
+     * The first look this opening of the purchase screen started has finished, and no purchase is
+     * being handed on from Play's word on it: what the computers said is all they say for now.
+     * Later looks leave it be, so what waits on it holds still while the screen stays open.
      */
     val looked: StateFlow<Boolean> = mutableLooked
 
-    /** Looks and hand-offs under way, a purchase's from Play's word on it ([busy]). */
-    private var busy = 0
+    /** This opening's first look finished ([looked]), until the screen opens again or closes. */
+    private var firstLookDone = false
 
-    /** Counts a look or a hand-off under way ([looked]) from now until the returned call, which counts once. */
-    private fun busy(): () -> Unit {
-        busy++
+    /** Purchases being handed on from Play's word on them ([handing]). */
+    private var handOffs = 0
+
+    /** Counts a purchase's hand-off under way ([looked]) from now until the returned call. */
+    private fun handing(): () -> Unit {
+        handOffs++
         lookingChanged()
-        var done = false
         return {
-            if (!done) {
-                done = true
-                busy--
-                lookingChanged()
-            }
+            handOffs--
+            lookingChanged()
         }
     }
 
     private fun lookingChanged() {
-        val thisOpening = openedAt?.let { lookStarted >= it } == true
-        mutableLooking.value = reading > 0 && thisOpening
-        mutableLooked.value = busy == 0 && thisOpening
+        mutableLooking.value = reading > 0 && openedAt?.let { lookStarted >= it } == true
+        mutableLooked.value = firstLookDone && handOffs == 0
+    }
+
+    /** The purchase screen closed: the next opening's first frame waits for its own look. */
+    fun closed() {
+        openedAt = null
+        firstLookDone = false
+        lookingChanged()
     }
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
@@ -694,6 +700,7 @@ class PilotLightStore(
         // A restore that finishes while the plans are out is this opening's answer.
         val since = mutableRestoreAnswers.value
         openedAt = now()
+        firstLookDone = false
         lookingChanged()
         // The computers are read while Play is asked: neither waits for the other.
         val reads = scope.launch { look(apps) }
@@ -757,7 +764,7 @@ class PilotLightStore(
                     lastFound = asked
                     // Play's listener spoke while the question was out: its answer is the newer.
                     // Under way from Play's word, so the screen never counts the look finished in between.
-                    val done = busy()
+                    val done = handing()
                     try {
                         if (updates == heard) take(purchases.purchases)
                     } catch (e: Throwable) {
@@ -766,7 +773,7 @@ class PilotLightStore(
                     }
                     // Asked for by the person, what Play found shows at once and the computers hear
                     // after. A turn of the background job waits for them, so it ends with them told.
-                    if (asking) scope.launch { try { forward() } finally { done() } } else try { forward() } finally { done() }
+                    if (asking) scope.launch { forward() }.invokeOnCompletion { done() } else try { forward() } finally { done() }
                     testPurchase(asking)
                     null
                 }
@@ -858,7 +865,7 @@ class PilotLightStore(
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
-                val done = busy()
+                val done = handing()
                 try {
                     take(update.purchases)
                     forward()
@@ -1024,19 +1031,11 @@ class PilotLightStore(
 
     private suspend fun pass(apps: List<WebApp>) {
         val hosts = computers.hosts(apps) ?: return
-        lookStarted = now()
-        val done = busy()
-        try {
-            read(hosts)
-        } finally {
-            done()
-        }
-    }
-
-    /** [pass]'s reads of [hosts], then what each lacks. */
-    private suspend fun read(hosts: List<String>) {
         val asked = alertAnswers.toMap()
         val me = coroutineContext.job
+        lookStarted = now()
+        // The opening this look started in, if it did: one still out when the screen closes never answers the next.
+        val opening = openedAt?.takeIf { lookStarted >= it }
         reading = hosts.size
         lookingChanged()
         val read = coroutineScope {
@@ -1089,6 +1088,10 @@ class PilotLightStore(
         val askRefusal = refused && !refusalAsked && !answered()
         if (askRefusal || hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
         refusalAsked = refused && (refusalAsked || answered())
+        if (opening != null && opening == openedAt && !firstLookDone) {
+            firstLookDone = true
+            lookingChanged()
+        }
     }
 
     /**
@@ -1346,6 +1349,9 @@ class PilotLightStore(
             else -> Coverage.None
         }
 
+        /** Subscribed here with no computer on yet, which Settings' row says as "Subscribed" and the page's title as [PilotLightCopy.SUBSCRIBED]. */
+        fun onlySubscribed(coverage: Coverage, computers: Map<String, PilotLightComputer>) = coverage == Coverage.Own && computers.values.none(::isOn)
+
         /**
          * This phone's purchase renews while a computer read this launch holds another store's
          * active subscription: a remembered computer carries no proof. Two `play:` proofs say
@@ -1522,6 +1528,8 @@ object PilotLightCopy {
     fun howItWorks(freeMonth: Boolean, cancelInPlay: Boolean) = listOf(
         "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. " +
             "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
+        "Can people change things while my computer sleeps?" to "Usually not. Your apps can show a copy to look at, and changes there aren’t saved unless the app shows them as waiting to send. " +
+            "Make the rest again once your computer is awake.",
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
             (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
@@ -1530,7 +1538,7 @@ object PilotLightCopy {
         "Do two computers cost twice?" to "No. $PHONES",
         "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
         "Do guests keep a copy?" to "Only for apps where you turn that on, from your computer or with your agent.",
-        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and the notifications and alerts we pass on, so no one in between can read them, us included. " +
+        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. " +
             "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
     )
 
@@ -1666,7 +1674,7 @@ object PilotLightCopy {
         }
         val start = "Pilot Light starts on $on after ${afterUpdate(updatesItself)}"
         return if (updatesItself) {
-            "$start, usually within a few days. If it takes longer, run the install command from $DOCS there, or ask your agent to."
+            "$start, usually within a few days. If it takes longer, you or your agent can run the install command at $DOCS" + if (only) "." else " on that computer."
         } else {
             "$start. $INSTALL_COMMAND"
         }

@@ -432,7 +432,7 @@ class PilotLightScreenTests {
         composeRule.setContent {
             Looked(look.value) { PilotLightScreen(owning("a" to tooOld(kind), "b" to working, apps = mapOf("a" to apps), subscribed = true), onBack = {}) }
         }
-        val waits = "after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
+        val waits = "after Ovenlight updates there, usually within a few days. If it takes longer, you or your agent can run the install command at ovenlight.app/docs/connector on that computer."
         for ((names, named) in listOf(
             listOf("Budget") to "the computer with Budget",
             listOf("Budget", "Chores") to "the computer with Budget and Chores",
@@ -533,12 +533,12 @@ class PilotLightScreenTests {
     fun testUpdateLinesSitUnderTheHeaderWhenEveryComputerNeedsOne() {
         var state by mutableStateOf(owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")), subscribed = true).copy(notificationsOff = true))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        val only = "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
+        val only = "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, you or your agent can run the install command at ovenlight.app/docs/connector."
         inEveryLook { assertShows(only) }
         listOf(PilotLightCopy.SUBSCRIBED, only, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(1)
 
-        val budget = "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
+        val budget = "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, you or your agent can run the install command at ovenlight.app/docs/connector on that computer."
         val chores = "Pilot Light starts on the computer with Chores after you install the latest Ovenlight there. $installing"
         val apps = mapOf("a" to listOf("Budget"), "b" to listOf("Chores"))
         state = owning("a" to tooOld(true), "b" to tooOld(false), apps = apps, subscribed = true)
@@ -1647,7 +1647,7 @@ class PilotLightScreenTests {
 }
 
 /** [text] as a person reads it, without the word joiners that keep an address on one line. */
-private fun read(text: String) = text.replace("⁠", "")
+private fun read(text: String) = text.replace("\u2060", "")
 
 /** A node that shows [text] as a person reads it ([read]), the whole of it unless [substring]. */
 private fun shows(text: String, substring: Boolean = false) = SemanticsMatcher("shows \"$text\"") { node ->

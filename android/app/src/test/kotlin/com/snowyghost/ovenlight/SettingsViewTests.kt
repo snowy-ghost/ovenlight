@@ -700,7 +700,14 @@ class SettingsViewTests {
      */
     @Test
     fun testTheSettingsRowSaysSubscribedUntilAComputerHasThePurchase() {
-        var state by mutableStateOf(SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"), pilotLightOn = true, pilotLightSubscribed = true))
+        val on = PilotLightComputer.Status(PilotLightStatus(active = true))
+        val off = PilotLightComputer.Status(PilotLightStatus())
+        assertTrue("bought here, no computer read yet", PilotLightStore.onlySubscribed(Coverage.Own, emptyMap()))
+        assertTrue("bought here, none on", PilotLightStore.onlySubscribed(Coverage.Own, mapOf("a" to off, "b" to PilotLightComputer.TooOld(updatesItself = true))))
+        assertFalse("one on", PilotLightStore.onlySubscribed(Coverage.Own, mapOf("a" to off, "b" to on)))
+        assertFalse("covered by another store", PilotLightStore.onlySubscribed(Coverage.Elsewhere, mapOf("b" to on)))
+        assertFalse("not covered", PilotLightStore.onlySubscribed(Coverage.None, emptyMap()))
+        var state by mutableStateOf(SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"), pilotLightOn = true, pilotLightSubscribed = PilotLightStore.onlySubscribed(Coverage.Own, emptyMap())))
         show { state }
         inEveryLook { assertShows("Pilot Light", "Subscribed") }
         assertLacks("On")

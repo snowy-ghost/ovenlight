@@ -218,7 +218,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
     val pilotLightOnHold by model.pilotLight.onHold.collectAsState()
     val coverage = model.pilotLight.coverage()
     val pilotLightOn = coverage != Coverage.None
-    val pilotLightSubscribed = coverage == Coverage.Own && model.pilotLight.computerStates.value.values.none { PilotLightStore.isOn(it) }
+    val pilotLightSubscribed = PilotLightStore.onlySubscribed(coverage, model.pilotLight.computerStates.value)
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }

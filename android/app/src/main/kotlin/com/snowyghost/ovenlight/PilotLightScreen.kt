@@ -206,6 +206,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         model.pilotLightOpened()
         model.pilotLightOpen()
     }
+    DisposableEffect(Unit) { onDispose { store.closed() } }
     val coverage = store.coverage()
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
@@ -376,33 +377,37 @@ private fun Subscribed(
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         // On once some computer has taken the purchase, or is remembered on from an earlier launch: never back to subscribed after a read.
         val on = state.computers.values.any { PilotLightStore.isOn(it) }
-        Column(free) {
-            // From subscribed to on, the flame lights and the title crossfades rather than snapping.
-            val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.onSurfaceVariant, tween(300), label = "flame")
-            Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = flame, modifier = Modifier.size(32.dp))
-            Spacer(Modifier.height(8.dp))
-            // Play's purchase never says which base plan it's on, so no plan line follows.
-            Crossfade(on, animationSpec = tween(300), label = "title") { lit ->
-                Text(if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
-            }
-            // Held here, the held purchase is the one to manage, in Google Play: not the store that covers.
-            val lines = listOfNotNull(
-                PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
-                PilotLightCopy.MANAGED_ELSEWHERE.takeIf { managedElsewhere(state) && !state.onHold },
-            )
-            for (line in lines) Small(line, Modifier.padding(top = 8.dp))
-        }
         // Each computer's warning, in its place below, or under the header when no computer can use Pilot Light yet.
         val warnings = computerWarnings(state)
         val waiting = allTooOld(state)
+        Column {
+            Column(free) {
+                // From subscribed to on, the flame lights and the title crossfades rather than snapping.
+                val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.onSurfaceVariant, tween(300), label = "flame")
+                Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = flame, modifier = Modifier.size(32.dp))
+                Spacer(Modifier.height(8.dp))
+                // Play's purchase never says which base plan it's on, so no plan line follows.
+                Crossfade(on, animationSpec = tween(300), label = "title") { lit ->
+                    Text(if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+                }
+                // Held here, the held purchase is the one to manage, in Google Play: not the store that covers.
+                val lines = listOfNotNull(
+                    PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
+                    PilotLightCopy.MANAGED_ELSEWHERE.takeIf { managedElsewhere(state) && !state.onHold },
+                )
+                for (line in lines) Small(line, Modifier.padding(top = 8.dp))
+            }
+            // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
+            // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
+            val coming = !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
+            // Eased in as the page's other late lines are, unless it was there when the page opened.
+            val comingAtOpen = remember { coming }
+            if (coming) Arriving(comingAtOpen, top = 24.dp) { Footer(PilotLightCopy.startsOnceReached(ownsOne(state))) }
+        }
         if (waiting) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((_, line) in warnings) Linked(line, state.openDocs)
             }
-        } else if (!on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }) {
-            // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
-            // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
-            Footer(PilotLightCopy.startsOnceReached(ownsOne(state)))
         }
         // The offline alerts' channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
         val alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }
