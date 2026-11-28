@@ -157,7 +157,7 @@ final class AppRegistry: ObservableObject {
                 WebViewPool.shared.discard(apps[index].id)
                 WebViewPool.shared.dropWaitingDownloads(of: apps[index].id)
                 apps[index].dataStoreID = UUID()
-                Task { await Self.removeDataStore(starterStore) }
+                Task { await Self.removeDataStores([starterStore]) }
             }
             return save() ? apps[index] : nil
         }
@@ -252,10 +252,10 @@ final class AppRegistry: ObservableObject {
             if !apps.contains(where: { Discovery.normalizedHost($0.host) == Discovery.normalizedHost(app.host) }) {
                 PushRegistration.shared.forget(app)
             }
-            // Unsaved, the list still names the app at the next launch, so its data stays for it
-            // until a save drops it and the launch sweep deletes the store (`sweepUnusedDataStores`).
-            if saved { await Self.removeDataStore(app.dataStoreID) }
         }
+        // Unsaved, the list still names the apps at the next launch, so their data stays for them
+        // until a save drops them and the launch sweep deletes the stores (`sweepUnusedDataStores`).
+        if saved { await Self.removeDataStores(gone.map(\.dataStoreID)) }
         await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
     }
 
@@ -264,22 +264,33 @@ final class AppRegistry: ObservableObject {
     /// anything else has used it crashes the app when the removal completes.
     ///
     /// A web view that is still closing keeps its store in use, and removing a store in
-    /// use fails. So the data is cleared at once, and the store itself is removed once
-    /// it's free: retried here, and swept at the next launch.
-    private static func removeDataStore(_ id: UUID) async {
+    /// use fails. So every store's data is cleared at once, and only then is each store
+    /// itself removed once it's free: retried here, and swept at the next launch. One store's
+    /// retries never keep another's data on disk.
+    private static func removeDataStores(_ ids: [UUID]) async {
+        guard !ids.isEmpty else { return }
         // A Keep Warm copy is part of what the store keeps, and so is what the mailbox staged
         // for it: a fetch under way ends first.
-        await KeepWarmSession.removing([id]) {
-            CopyStore.shared.remove(id)
-            // Its record goes with the app, though the copy's own removal keeps it.
-            CopyStore.shared.removePerson(of: id)
-            Mailbox.shared.removeStaged(id)
+        await KeepWarmSession.removing(ids) {
+            for id in ids {
+                CopyStore.shared.remove(id)
+                // Its record goes with the app, though the copy's own removal keeps it.
+                CopyStore.shared.removePerson(of: id)
+                Mailbox.shared.removeStaged(id)
+            }
         }
         _ = WKWebsiteDataStore.default()
-        await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        for delay in [0.0, 1, 2, 4, 8] {
+        for id in ids {
+            await WKWebsiteDataStore(forIdentifier: id).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }
+        var left = ids
+        for delay in [0.0, 1, 2, 4, 8] where !left.isEmpty {
             try? await Task.sleep(for: .seconds(delay))
-            if (try? await WKWebsiteDataStore.remove(forIdentifier: id)) != nil { return }
+            var inUse: [UUID] = []
+            for id in left {
+                if (try? await WKWebsiteDataStore.remove(forIdentifier: id)) == nil { inUse.append(id) }
+            }
+            left = inUse
         }
     }
 
@@ -325,7 +336,7 @@ final class AppRegistry: ObservableObject {
         CopyStore.shared.carryPerson(from: old, to: new)
         apps[index].dataStoreID = new
         save()
-        await Self.removeDataStore(old)
+        await Self.removeDataStores([old])
     }
 
     /// Adds apps found on the tailnet and updates the ones already listed.

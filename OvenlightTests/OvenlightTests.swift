@@ -3609,7 +3609,7 @@ final class AppRegistryTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = makeRegistry(dir)
-        // A store's person record goes only with the store, at once (`removeDataStore`), so it
+        // A store's person record goes only with the store, at once (`removeDataStores`), so it
         // shows whether the store went. The launch's sweep takes any record no app of the host's
         // own uses, so the records come after it.
         try await waitOutTheLaunchSweep()
@@ -3638,6 +3638,54 @@ final class AppRegistryTests: XCTestCase {
 
         await relaunched.remove(chores.id)
         XCTAssertNil(CopyStore.shared.person(of: chores.dataStoreID), "a removal that saved")
+    }
+
+    /// Removing several apps at once clears every one's data before any store's removal is
+    /// retried: a store still in use holds back no other app's data, and its removal is retried
+    /// once it comes free.
+    func testRemovingSeveralAppsClearsEachBeforeRetryingAny() async throws {
+        // The launch's sweep takes any store or record no app of the host's own uses.
+        try await waitOutTheLaunchSweep()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = makeRegistry(dir)
+        await registry.mergeDiscovered([
+            DiscoveredApp(host: "recipe-box.tailabc123.ts.net", manifest: OvenlightManifest(name: "Recipe Box", version: 1)),
+            DiscoveredApp(host: "interview-coach.tailabc123.ts.net", manifest: OvenlightManifest(name: "Interview Coach", version: 1)),
+        ])
+        let found = registry.apps.filter(\.discovered)
+        XCTAssertEqual(found.count, 2)
+        let (first, second) = (try XCTUnwrap(found.first), try XCTUnwrap(found.last))
+        for app in found { CopyStore.shared.see("guest:p-sam", for: app.dataStoreID) }
+        defer { for app in found { CopyStore.shared.removePerson(of: app.dataStoreID) } }
+        // The first app's store stays in use, as behind a page still closing, so its removal fails
+        // and is retried.
+        var held: WKWebsiteDataStore? = WKWebsiteDataStore(forIdentifier: first.dataStoreID)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: first.host, .path: "/", .name: "session", .value: "1"]))
+        await held?.httpCookieStore.setCookie(cookie)
+        let removal = Task { await registry.removeDiscovered() }
+        // The second app's data goes before the first store's retries end: they can't end while
+        // the store is held, so its removal comes free only once the second app's data is gone.
+        for _ in 0..<3000 where CopyStore.shared.person(of: second.dataStoreID) != nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(CopyStore.shared.person(of: second.dataStoreID), "the second app's data stayed")
+        held = nil
+        await removal.value
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
+        }
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
+        var after = await stores()
+        while after.contains(first.dataStoreID), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(first.dataStoreID), "the first store's retries ended before the second app's data went")
     }
 
     func testAnUnreadableFileIsNeverSavedOverOrSwept() throws {
