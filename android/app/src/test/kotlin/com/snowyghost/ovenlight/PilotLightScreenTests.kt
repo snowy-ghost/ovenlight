@@ -90,11 +90,17 @@ class PilotLightScreenTests {
 
     /**
      * How it works opens from its row, with Pilot Light off or on, and shows the line for the
-     * owner's agent in full above the button that copies it, which says Copied, announced, for
-     * two seconds. Nowhere else on the page offers the line.
+     * owner's agent in full, under the answer that ends by introducing it, above the button that
+     * copies it, which says Copied, announced, for two seconds. Nowhere else on the page offers
+     * the line.
      */
     @Test
     fun testHowItWorksShowsTheAgentLineToEveryoneAndCopiesIt() {
+        assertEquals(
+            "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
+                "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",
+            PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).toMap()[PilotLightCopy.HOW_NOTIFY],
+        )
         var active by mutableStateOf(false)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = active, plans = listOf(monthly, yearly)), onBack = {}) } }
         for (on in listOf(false, true)) {
