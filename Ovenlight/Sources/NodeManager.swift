@@ -1849,7 +1849,7 @@ final class NodeManager: ObservableObject {
         try? FileManager.default.removeItem(at: directory)
         defaults.removeObject(forKey: ownerEnabledKey)
         // A restored backup's, or a lost state folder's: this phone isn't signed in to it.
-        defaults.removeObject(forKey: ownerSuffixKey)
+        defaults.removeObject(forKey: MembershipNode.ownerSuffixKey)
         return false
     }
 
