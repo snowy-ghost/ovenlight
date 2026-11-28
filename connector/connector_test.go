@@ -1623,6 +1623,9 @@ func TestSlugAndValidation(t *testing.T) {
 			t.Errorf("%+v should be invalid", app)
 		}
 	}
+	if err := (App{Name: "记账本", Port: 80}).Validate(); err == nil || err.Error() != `slug "" must be lowercase letters, digits and dashes (a DNS label, at most 63 characters): pass --slug <hostname> to choose one` {
+		t.Errorf("an empty slug: %v", err)
+	}
 	for _, name := range []string{"Recipes\x1b[2K", "Two\nlines", strings.Repeat("é", 101)} {
 		if validName(name, "") == nil {
 			t.Errorf("%q should be refused", name)

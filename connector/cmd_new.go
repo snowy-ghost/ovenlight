@@ -62,6 +62,7 @@ func cmdNew(args []string) error {
 	flags, p := newFlags("new")
 	parent := flags.String("dir", ".", "folder to create the app's folder in")
 	port := flags.Int("port", 0, "port the app listens on (default: a free one from 20000 to 29999, chosen by the name)")
+	slug := flags.String("slug", "", "tailnet hostname (default: derived from the name)") // publish's own words
 	pos, at := parseInterspersed(flags, args)
 	if len(pos) == 0 {
 		return errors.New(`usage: ovenlight new "<App Name>" [--dir <parent>] [--port <n>]`)
@@ -81,9 +82,9 @@ func cmdNew(args []string) error {
 		}
 	}
 	app := starterApp{Name: strings.TrimSpace(strings.Join(pos, " "))}
-	app.Slug = Slugify(app.Name)
+	app.Slug = cmp.Or(*slug, Slugify(app.Name)) // Validate below checks it as publish does
 	if app.Slug == "" {
-		return fmt.Errorf("%q has no letters a to z or digits to make its hostname from; name it with some", app.Name)
+		return fmt.Errorf("%q has no letters a to z or digits to make its hostname from: pass --slug <hostname>, such as --slug ledger", app.Name)
 	}
 	cfg, cfgErr := LoadConfig(p.config)
 	if cfgErr == nil {
@@ -167,8 +168,11 @@ func isDir(path string) bool {
 
 // publishCommand is the command that publishes a starter app and has the connector run
 // it, with ovenlight as the binary, such as ovenlightCommand. flags are publish's first,
-// such as pathFlags.
+// such as pathFlags. It names the slug when publish wouldn't derive it from the name.
 func publishCommand(ovenlight string, app starterApp, flags string) string {
+	if app.Slug != Slugify(app.Name) {
+		flags += " --slug " + app.Slug
+	}
 	return fmt.Sprintf(`%s publish%s --port %d --name %s --run 'npm start'`, ovenlight, flags, app.Port, shellQuote(app.Name))
 }
 

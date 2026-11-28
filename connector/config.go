@@ -589,7 +589,11 @@ func (a App) Validate() error {
 		return errors.New("app name is empty")
 	}
 	if !slugPattern.MatchString(a.Slug) {
-		return fmt.Errorf("slug %q must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)", a.Slug)
+		hint := ""
+		if a.Slug == "" { // a name with no letters a to z or digits
+			hint = ": pass --slug <hostname> to choose one"
+		}
+		return fmt.Errorf("slug %q must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)%s", a.Slug, hint)
 	}
 	if a.Port < 1 || a.Port > 65535 {
 		return fmt.Errorf("port %d is out of range", a.Port)

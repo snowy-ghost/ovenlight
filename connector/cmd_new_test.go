@@ -70,7 +70,7 @@ func TestWriteStarterFillsInTheApp(t *testing.T) {
 		t.Errorf("server.js lacks the port")
 	}
 	// The name is quoted for this OS's shell, as quoteFor's own test checks.
-	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --port 23456 --name `+shellQuote(app.Name)+` --run 'npm start'`) {
+	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --slug zoes-list --port 23456 --name `+shellQuote(app.Name)+` --run 'npm start'`) {
 		t.Errorf("README lacks the publish command:\n%s", got)
 	}
 
@@ -467,6 +467,41 @@ func TestNewTakesTheNameAfterAFolder(t *testing.T) {
 		if out, _ := os.ReadFile(f.Name()); !strings.Contains(string(out), ovenlightCommand()+" publish"+flags+"--port ") || !strings.Contains(string(out), ovenlightCommand()+" check"+flags+slug+"\n") {
 			t.Errorf("%q printed:\n%s", name, out)
 		}
+	}
+}
+
+// A name with no letters a to z takes its hostname from --slug, checked as publish checks
+// one, and keeps its own words. The publish line new prints names the slug only when
+// publish wouldn't derive it from the name.
+func TestNewNonLatinName(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fakeNode(t, "v22.13.0")
+	dir := t.TempDir()
+	flags := []string{"--config", filepath.Join(dir, "config.json"), "--state", filepath.Join(dir, "state"), "--dir", dir}
+	for name, slug := range map[string]string{"记账本": "ledger", "Family Notes": "family-notes"} {
+		out, _, err := captureOutput(t, func() error { return cmdNew(append([]string{name, "--slug", slug}, flags...)) })
+		if err != nil {
+			t.Fatalf("new %q --slug %s: %v", name, slug, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, slug, "package.json")); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+		named := slug != Slugify(name)
+		if !strings.Contains(out, "Created "+name+" in ") || !strings.Contains(out, " --name "+shellQuote(name)+" --run ") ||
+			strings.Contains(out, " --slug "+slug+" --port ") != named || strings.Contains(out, "--slug") != named {
+			t.Errorf("%q printed:\n%s", name, out)
+		}
+	}
+	err := cmdNew(append([]string{"记账本"}, flags...))
+	if err == nil || err.Error() != `"记账本" has no letters a to z or digits to make its hostname from: pass --slug <hostname>, such as --slug ledger` {
+		t.Errorf("no --slug: %v", err)
+	}
+	err = cmdNew(append([]string{"Notes", "--slug", "Bad_Slug"}, flags...))
+	if err == nil || err.Error() != `slug "Bad_Slug" must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)` {
+		t.Errorf("--slug Bad_Slug: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Bad_Slug")); err == nil {
+		t.Error("new wrote the app at a bad slug")
 	}
 }
 
