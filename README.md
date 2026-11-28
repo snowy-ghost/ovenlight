@@ -498,6 +498,8 @@ reach an app on `127.0.0.1` directly too, so they must belong to people you trus
 a lost phone, a stolen computer or a compromised app. To report a vulnerability, see
 [SECURITY.md](SECURITY.md).
 
+[How Ovenlight keeps apps private](docs/security.md#questions-people-ask)
+
 ## Build apps for Ovenlight
 
 Any web app that serves plain HTTP on `127.0.0.1` works, whatever it's written in, and it

@@ -87,6 +87,42 @@ Each of these takes a few minutes and needs nothing from us.
   open it (or, for the starter copy a personal invite leaves, anyone with its invite
   link).
 
+## Questions people ask
+
+**Why not `tailscale serve` and share the device?** That works when your friend uses
+Tailscale: they make an account, install Tailscale, accept your share and open the
+address in a browser. With Ovenlight they install one app and tap Join. Each app is its
+own device in your tailnet, so they reach that one app, on port 443, and the app is told
+who's calling.
+
+**Is the store app this code?** No one can check an App Store or Google Play build byte
+for byte, since the stores sign and repackage what they ship.
+[development.md](development.md) shows how to build the phone apps yourself. The
+connector on your computer you can check: its releases are signed, and
+[Check a download first](connector.md#check-a-download-first) checks one.
+
+**What if Snowy Ghost stops?** Your apps run on your computer and reach phones over your
+own Tailscale network, not through us, so apps you've shared keep opening on phones that
+have Ovenlight. Pilot Light would stop, and so would connector updates and the one-line
+installers, though the connector still builds from GitHub. Invite links open through
+ovenlight.app, so a guest would paste the link into Ovenlight instead. Everything that
+runs on your devices is under the Apache License 2.0. Ovenlight does need Tailscale.
+
+**When I stop sharing, is it gone?** The connector stops serving them at once and takes
+their phone off your tailnet ([Revocation](#revocation)). Ovenlight on their phone
+removes the app and its data the next time it connects, though a copy Pilot Light left
+there can stay for up to 30 days by the phone's clock. And no one can take back what they
+already saw, saved or screenshotted.
+
+**Isn't auto-update a backdoor?** An update installs only a release signed by one of the
+two release keys built into the connector, one behind Touch ID and one kept on paper. A
+new release waits two days, which guards against a taken-over download server, not
+against us, and one we mark as fixing a security problem installs at once.
+`ovenlight update off` stops installing, while it still checks daily and tells you when
+the release you run has a known security problem. So, as with anything that updates
+itself, you trust whoever holds those keys, and you can
+[check a download](connector.md#check-a-download-first) yourself.
+
 ## Two locks
 
 Every guest request passes two independent checks:
