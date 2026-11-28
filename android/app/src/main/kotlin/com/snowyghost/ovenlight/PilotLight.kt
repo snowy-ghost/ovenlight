@@ -1318,7 +1318,8 @@ class PilotLightStore(
         private fun lapsed(computer: PilotLightComputer, now: Instant) =
             (computer as? PilotLightComputer.Status)?.status?.let { it.expires ?: it.answered }?.let { now.isAfter(it.plus(GRACE)) } == true
 
-        private fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
+        /** [computer] has taken a purchase, or is remembered on from an earlier launch: what turns "You’re subscribed" to on, on the page, its Settings row and the test. */
+        fun isOn(computer: PilotLightComputer) = (computer as? PilotLightComputer.Status)?.status?.active == true
         private const val LOOK_EVERY = 60_000L
         private const val WATCH_LOOK_FIRST = 15_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
@@ -1665,7 +1666,7 @@ object PilotLightCopy {
         }
         val start = "Pilot Light starts on $on after ${afterUpdate(updatesItself)}"
         return if (updatesItself) {
-            "$start, usually within a few days. If it takes longer, run the install command from $DOCS there."
+            "$start, usually within a few days. If it takes longer, run the install command from $DOCS there, or ask your agent to."
         } else {
             "$start. $INSTALL_COMMAND"
         }

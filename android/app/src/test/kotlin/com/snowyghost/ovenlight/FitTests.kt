@@ -116,7 +116,7 @@ class FitTests {
      * included. How many lines of text it wraps to is judged from the device screenshots, not here.
      */
     @Test
-    fun testTheUpdateLinesFitUnderTheHeadline() {
+    fun testThePlansFitWithAComputerThatNeedsTheUpdate() {
         val working = PilotLightComputer.Status(PilotLightStatus(active = true, answered = Instant.now()))
         val updates = PilotLightComputer.TooOld(updatesItself = true)
         val installs = PilotLightComputer.TooOld(updatesItself = false)

@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -373,12 +375,16 @@ private fun Subscribed(
     val manages = canManage || askRefund != null || asksWhyLeaving
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         // On once some computer has taken the purchase, or is remembered on from an earlier launch: never back to subscribed after a read.
-        val on = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.active == true }
+        val on = state.computers.values.any { PilotLightStore.isOn(it) }
         Column(free) {
-            Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = if (on) primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
+            // From subscribed to on, the flame lights and the title crossfades rather than snapping.
+            val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.onSurfaceVariant, tween(300), label = "flame")
+            Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = flame, modifier = Modifier.size(32.dp))
             Spacer(Modifier.height(8.dp))
             // Play's purchase never says which base plan it's on, so no plan line follows.
-            Text(if (on) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+            Crossfade(on, animationSpec = tween(300), label = "title") { lit ->
+                Text(if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+            }
             // Held here, the held purchase is the one to manage, in Google Play: not the store that covers.
             val lines = listOfNotNull(
                 PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
@@ -393,8 +399,9 @@ private fun Subscribed(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((_, line) in warnings) Linked(line, state.openDocs)
             }
-        } else if (!on && state.looked && state.owned.ifEmpty { state.computers.keys }.isNotEmpty()) {
-            // Asleep or out of reach at the look: only once it's over, so a purchase a computer takes at once never shows it.
+        } else if (!on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }) {
+            // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
+            // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
             Footer(PilotLightCopy.startsOnceReached(ownsOne(state)))
         }
         // The offline alerts' channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
@@ -421,22 +428,33 @@ private fun Subscribed(
         }
         // Each computer's offline alert, which opens its sheet, under its name when there's more
         // than one, with what it warns of; one with a warning and no alert says it in the same place.
+        // One that arrives while the page is open, as a computer takes the purchase, moves in as the plans page's lines do.
         val hosts = state.computers.keys.sorted()
         val alerting = hosts.filter { (state.computers[it] as? PilotLightComputer.Status)?.status?.sleepAlert != null }
-        for (host in hosts) {
+        val blocks = hosts.mapNotNull { host ->
             val status = (state.computers[host] as? PilotLightComputer.Status)?.status
             val alert = status?.sleepAlert
             val warning = warnings[host]
             if (status == null || alert == null) {
-                if (!waiting) warning?.let { Linked(it, state.openDocs) }
-                continue
+                warning?.takeUnless { waiting }?.let { "warning $host" to @Composable { Linked(it, state.openDocs) } }
+            } else {
+                "alert $host" to @Composable {
+                    SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Linked(it, state.openDocs) } }) {
+                        row { shape ->
+                            SettingsRow(
+                                shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows, reachable = host !in state.away),
+                                icon = R.drawable.ic_notifications, onClick = { open(PilotLightSheet.Alert(host)) },
+                            )
+                        }
+                    }
+                }
             }
-            SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Linked(it, state.openDocs) } }) {
-                row { shape ->
-                    SettingsRow(
-                        shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows, reachable = host !in state.away),
-                        icon = R.drawable.ic_notifications, onClick = { open(PilotLightSheet.Alert(host)) },
-                    )
+        }
+        val atOpen = remember { blocks.map { it.first }.toSet() }
+        if (blocks.isNotEmpty()) {
+            Column {
+                blocks.forEachIndexed { index, (id, block) ->
+                    key(id) { Arriving(id in atOpen, top = if (index == 0) 0.dp else 24.dp, block) }
                 }
             }
         }
@@ -645,7 +663,10 @@ private fun Linked(text: String, open: () -> Unit, style: TextStyle = MaterialTh
             append(text)
         } else {
             append(text.substring(0, at))
-            withLink(LinkAnnotation.Url(AppLinks.connectorDocs.toString(), TextLinkStyles(SpanStyle(color = primary, textDecoration = TextDecoration.Underline))) { open() }) { append(PilotLightCopy.DOCS) }
+            // Whole on one line: a word joiner after each slash, where a line could otherwise break.
+            withLink(LinkAnnotation.Url(AppLinks.connectorDocs.toString(), TextLinkStyles(SpanStyle(color = primary, textDecoration = TextDecoration.Underline))) { open() }) {
+                append(PilotLightCopy.DOCS.replace("/", "/\u2060"))
+            }
             append(text.substring(at + PilotLightCopy.DOCS.length))
         }
     }

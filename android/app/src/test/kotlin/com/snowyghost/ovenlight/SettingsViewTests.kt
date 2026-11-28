@@ -693,6 +693,28 @@ class SettingsViewTests {
         assertShows("On")
     }
 
+    /**
+     * As the page's title does, the row says Subscribed while this phone's purchase covers and no
+     * computer has taken it, and On once one has. What's wrong comes first: paused or on hold, then
+     * notifications off.
+     */
+    @Test
+    fun testTheSettingsRowSaysSubscribedUntilAComputerHasThePurchase() {
+        var state by mutableStateOf(SettingsState(owner = OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"), pilotLightOn = true, pilotLightSubscribed = true))
+        show { state }
+        inEveryLook { assertShows("Pilot Light", "Subscribed") }
+        assertLacks("On")
+        state = state.copy(notificationsOff = true)
+        assertShows("Notifications off")
+        assertLacks("Subscribed")
+        state = state.copy(pilotLightOn = false, pilotLightOnHold = true, notificationsOff = false)
+        assertShows("Paused or on hold")
+        assertLacks("Subscribed")
+        state = state.copy(pilotLightOn = true, pilotLightOnHold = false, pilotLightSubscribed = false)
+        assertShows("On")
+        assertLacks("Subscribed")
+    }
+
     /** Opened alone, from the launcher's card, Pilot Light's back goes to the launcher. */
     @Test
     fun testPilotLightFromTheCardClosesOnBack() {

@@ -188,6 +188,8 @@ data class SettingsState(
     val notificationsOff: Boolean = false,
     /** This account's subscription is paused or on hold, which its row says when nothing else covers the owner. */
     val pilotLightOnHold: Boolean = false,
+    /** This phone's purchase covers and no computer has taken it yet, nor is remembered on: the row says Subscribed, as the page's title does, unless something's wrong. */
+    val pilotLightSubscribed: Boolean = false,
     /** The Pilot Light page, which Back returns from. */
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
@@ -214,7 +216,9 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
     // Reading what coverage takes in recomposes this screen when Play or a computer answers.
     for (input in listOf(model.pilotLight.purchase, model.pilotLight.computerStates)) input.collectAsState().value
     val pilotLightOnHold by model.pilotLight.onHold.collectAsState()
-    val pilotLightOn = model.pilotLight.coverage() != Coverage.None
+    val coverage = model.pilotLight.coverage()
+    val pilotLightOn = coverage != Coverage.None
+    val pilotLightSubscribed = coverage == Coverage.Own && model.pilotLight.computerStates.value.values.none { PilotLightStore.isOn(it) }
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
@@ -268,6 +272,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
         pilotLightOn = pilotLightOn,
         notificationsOff = !notificationsEnabled,
         pilotLightOnHold = pilotLightOnHold,
+        pilotLightSubscribed = pilotLightSubscribed,
         pilotLight ={ onBack -> PilotLightPage(model, pilotLightSheet, onBack) },
     )
     SettingsScreen(state, onClose, pages)
@@ -516,6 +521,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
                 supporting = when {
                     !state.pilotLightOn -> if (state.pilotLightOnHold) stringResource(R.string.settings_pilot_light_on_hold) else null
                     state.notificationsOff -> stringResource(R.string.settings_pilot_light_notifications_off)
+                    state.pilotLightSubscribed -> stringResource(R.string.settings_pilot_light_subscribed)
                     else -> stringResource(R.string.settings_pilot_light_on)
                 },
                 onClick = onPilotLight,

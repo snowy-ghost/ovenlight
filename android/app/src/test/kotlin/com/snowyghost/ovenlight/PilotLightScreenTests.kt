@@ -61,13 +61,13 @@ class PilotLightScreenTests {
     private fun show(state: PilotLightScreenState) = composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
 
     /** [text], scrolled to where it's in the scroll: the pinned offer has nothing to scroll. */
-    private fun reach(text: String) = composeRule.onNodeWithText(text).apply {
+    private fun reach(text: String) = composeRule.onNode(shows(text)).apply {
         if (hasAnyAncestor(hasScrollAction()).matches(fetchSemanticsNode())) performScrollTo()
     }
 
     private fun assertShows(vararg texts: String) = texts.forEach { reach(it).assertIsDisplayed() }
 
-    private fun assertLacks(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).assertDoesNotExist() }
+    private fun assertLacks(vararg texts: String) = texts.forEach { composeRule.onNode(shows(it)).assertDoesNotExist() }
 
     private fun inEveryLook(check: () -> Unit) = composeRule.inEveryLook(look) { check(); composeRule.checkAccessibility() }
 
@@ -81,7 +81,7 @@ class PilotLightScreenTests {
         composeRule.waitForIdle()
     }
 
-    private fun top(text: String) = composeRule.onNodeWithText(text).getUnclippedBoundsInRoot().top
+    private fun top(text: String) = composeRule.onNode(shows(text)).getUnclippedBoundsInRoot().top
 
     /** The free month's line as drawn, ending a month from [before] or from now: a run can cross midnight. */
     private fun freeMonthLine(before: java.time.LocalDate) = listOf(before, java.time.LocalDate.now()).map { PilotLightCopy.freeMonth(it.plusMonths(1)) }
@@ -398,7 +398,7 @@ class PilotLightScreenTests {
             composeRule.waitForIdle()
             for (name in listOf("Budget", "Chores", "Recipes")) composeRule.onNodeWithText(name, substring = true).assertDoesNotExist()
             return composeRule.onAllNodesWithText("Pilot Light starts", substring = true).fetchSemanticsNodes()
-                .sortedBy { it.boundsInRoot.top }.map { it.config[SemanticsProperties.Text].joinToString("") }
+                .sortedBy { it.boundsInRoot.top }.map { read(it.config[SemanticsProperties.Text].joinToString("")) }
         }
         val updates = "Ovenlight updates there. $updating"
         val installs = "you install the latest Ovenlight there. $installing"
@@ -432,7 +432,7 @@ class PilotLightScreenTests {
         composeRule.setContent {
             Looked(look.value) { PilotLightScreen(owning("a" to tooOld(kind), "b" to working, apps = mapOf("a" to apps), subscribed = true), onBack = {}) }
         }
-        val waits = "after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there."
+        val waits = "after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
         for ((names, named) in listOf(
             listOf("Budget") to "the computer with Budget",
             listOf("Budget", "Chores") to "the computer with Budget and Chores",
@@ -459,12 +459,13 @@ class PilotLightScreenTests {
     /**
      * The subscriber's title is on once some computer has taken the purchase or is remembered on,
      * under its lit flame, and else only that they're subscribed, under it unlit, which TalkBack
-     * reads as the heading. Under that title, once the look is over and some computer can use
-     * Pilot Light, when it starts: never while still looking, nor when every computer needs the
-     * update, whose lines show there instead.
+     * reads as the heading. Under that title, once the look is over, when it starts: never while
+     * still looking, nor when every computer needs the update, whose lines show there instead, nor
+     * beside a computer that refused the purchase, whose line says what happened. With no computer
+     * known, it speaks of each.
      */
     @Test
-    fun testTheSubscribersTitleAndWhenItStarts() {
+    fun testTheLineUnderYoureSubscribedWaitsForTheLook() {
         val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
         var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looking = true))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
@@ -483,6 +484,15 @@ class PilotLightScreenTests {
         state = owning("a" to asleep, "b" to tooOld(true), subscribed = true).copy(looked = true)
         composeRule.waitForIdle()
         assertShows(each)
+        state = owning(subscribed = true).copy(looked = true)
+        composeRule.waitForIdle()
+        assertShows(each)
+        // It reached a computer, which refused the purchase.
+        val refused = PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:t1", answered = java.time.Instant.now()))
+        state = owning("a" to refused, "b" to asleep, subscribed = true).copy(looked = true)
+        composeRule.waitForIdle()
+        assertShows(PilotLightCopy.SUBSCRIBED)
+        assertLacks(one, each)
         // Every computer needs the update: its line in that place.
         state = owning("a" to tooOld(true), subscribed = true).copy(looked = true)
         composeRule.waitForIdle()
@@ -504,9 +514,10 @@ class PilotLightScreenTests {
     fun testTheInstallCommandsAddressOpens() {
         var opened = 0
         show(owning("a" to tooOld(false)).copy(openDocs = { opened++ }))
-        val text = composeRule.onNodeWithText(installing, substring = true).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val text = composeRule.onNode(shows(installing, substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].single()
         val link = text.getLinkAnnotations(0, text.length).single()
-        assertEquals(PilotLightCopy.DOCS, text.substring(link.start, link.end))
+        assertEquals(PilotLightCopy.DOCS, read(text.substring(link.start, link.end)))
+        assertEquals("kept whole on one line", "ovenlight.app/\u2060docs/\u2060connector", text.substring(link.start, link.end))
         val url = link.item as androidx.compose.ui.text.LinkAnnotation.Url
         assertEquals(AppLinks.connectorDocs.toString(), url.url)
         url.linkInteractionListener!!.onClick(url)
@@ -522,12 +533,12 @@ class PilotLightScreenTests {
     fun testUpdateLinesSitUnderTheHeaderWhenEveryComputerNeedsOne() {
         var state by mutableStateOf(owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")), subscribed = true).copy(notificationsOff = true))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        val only = "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there."
+        val only = "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
         inEveryLook { assertShows(only) }
         listOf(PilotLightCopy.SUBSCRIBED, only, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(1)
 
-        val budget = "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there."
+        val budget = "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
         val chores = "Pilot Light starts on the computer with Chores after you install the latest Ovenlight there. $installing"
         val apps = mapOf("a" to listOf("Budget"), "b" to listOf("Chores"))
         state = owning("a" to tooOld(true), "b" to tooOld(false), apps = apps, subscribed = true)
@@ -1633,4 +1644,12 @@ class PilotLightScreenTests {
         composeRule.onNodeWithText("OK").performClick()
         assertEquals(listOf(SleepAlert(on = true, quiet = QuietHours(at("07:30"), at("06:00")))), wanted)
     }
+}
+
+/** [text] as a person reads it, without the word joiners that keep an address on one line. */
+private fun read(text: String) = text.replace("⁠", "")
+
+/** A node that shows [text] as a person reads it ([read]), the whole of it unless [substring]. */
+private fun shows(text: String, substring: Boolean = false) = SemanticsMatcher("shows \"$text\"") { node ->
+    node.config.getOrElseNullable(SemanticsProperties.Text) { null }.orEmpty().any { read(it.text).let { shown -> if (substring) text in shown else shown == text } }
 }

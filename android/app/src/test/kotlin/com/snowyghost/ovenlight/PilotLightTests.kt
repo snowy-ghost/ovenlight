@@ -439,12 +439,11 @@ class PilotLightTests {
 
     /**
      * The test notification is titled as it goes: on, once a computer awake took the purchase,
-     * which a purchase's hand-off finishes before the test; only subscribed while the one
-     * computer is asleep. The screen counts this opening's look finished only while no look and
-     * no hand-off is under way.
+     * which a purchase's hand-off finishes before the test. The screen counts this opening's look
+     * finished only while no look and no hand-off is under way.
      */
     @Test
-    fun testTheTestsTitleAndTheFinishedLookFollowTheHandOff() = runTest {
+    fun testTheTestSaysPilotLightIsOnOnceAComputerHasThePurchase() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
         val store = store(computers)
         assertFalse("not before the screen opened", store.looked.value)
@@ -465,12 +464,13 @@ class PilotLightTests {
         runCurrent()
         assertTrue(store.looked.value)
         assertEquals(listOf("play:t1") to listOf(true), tests to testsOn)
+    }
 
-        preferences.remove(PilotLightTest.SENT_KEY)
-        tests.clear()
-        testsOn.clear()
+    /** While the one computer is asleep, the test notification says only that the owner is subscribed. */
+    @Test
+    fun testTheTestSaysYoureSubscribedWhileNoComputerHasThePurchase() = runTest {
         val asleep = FakeComputers("b.ts.net" to off).apply { onlineHosts = emptySet() }
-        val other = store(asleep, preferences = MemoryStore())
+        val other = store(asleep)
         other.opened(emptyList())
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t2"))))
         runCurrent()
@@ -2665,11 +2665,11 @@ class PilotLightTests {
             PilotLightCopy.updateLine(false, 1, only = true, all = true),
         )
         assertEquals(
-            "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there.",
+            "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.",
             PilotLightCopy.updateDetail(true, listOf("Budget"), only = true),
         )
         assertEquals(
-            "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there.",
+            "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.",
             PilotLightCopy.updateDetail(true, listOf("Budget"), only = false),
         )
         assertEquals("https://ovenlight.app/docs/connector", AppLinks.connectorDocs.toString())
