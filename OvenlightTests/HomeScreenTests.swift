@@ -1233,24 +1233,36 @@ final class FitTests: XCTestCase {
 
     /// The plans for computers that need an Ovenlight update: each of the eight lines, and the
     /// second of two that opens with another, holds three lines at 358 and 343 points (a 390 and
-    /// a 375 phone's text width). With the longest, the page's top fits at both sizes as with no
-    /// line (`assertPlansFit`).
+    /// a 375 phone's text width). While a free month is offered and every computer is too old,
+    /// the free month's sentence ends the line in two lines more at most. With the longest, the
+    /// page's top fits at both sizes as with no line (`assertPlansFit`).
     func testThePlansFitWithAComputerThatNeedsTheUpdate() async throws {
         let three = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 3.5
         let four = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 4.5
+        let five = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 5.5
+        let six = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 6.5
         let lines = [PilotLightStore.Update.itself, .install].flatMap { update in
             [(1, 1), (1, 3), (2, 3), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) }
         }
         // Both kinds at once take a line more, in place of two lines' paragraphs.
         let bothKinds = [(2, 3), (3, 3)].map { PilotLightCopy.updateBothKinds(computers: $0, owned: $1) }
-        for line in lines + bothKinds {
-            for width: CGFloat in [358, 343] {
-                let height = UIHostingController(rootView: Text(PilotLightCopy.linkingDocs(line)).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
-                XCTAssertLessThanOrEqual(height, lines.contains(line) ? three : four, "a line too many at \(width): \(line)")
+        // The free month's sentence, where every computer is too old (`PilotLightComputers.warnings`).
+        let starts = " " + PilotLightCopy.freeMonthStarts
+        let free = [PilotLightStore.Update.itself, .install].flatMap { update in
+            [(1, 1), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) + starts }
+        }
+        let freeBothKinds = [PilotLightCopy.updateBothKinds(computers: 3, owned: 3) + starts]
+        let limits = [(lines, three), (bothKinds, four), (free, five), (freeBothKinds, six)]
+        for (forms, limit) in limits {
+            for line in forms {
+                for width: CGFloat in [358, 343] {
+                    let height = UIHostingController(rootView: Text(PilotLightCopy.linkingDocs(line)).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                    XCTAssertLessThanOrEqual(height, limit, "a line too many at \(width): \(line)")
+                }
             }
         }
-        let longest = bothKinds[0]
-        XCTAssertEqual(longest.count, (lines + bothKinds).map(\.count).max())
+        let longest = freeBothKinds[0]
+        XCTAssertEqual(longest.count, limits.flatMap { $0.0 }.map(\.count).max())
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1269,10 +1281,12 @@ final class FitTests: XCTestCase {
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
-            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself), "riley-pc.tail1.ts.net": .tooOld(.install)],
+            // Every computer too old, of both kinds, with the session's free month offered.
+            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself), "riley-pc.tail1.ts.net": .tooOld(.install),
+                        "riley-mini.tail1.ts.net": .tooOld(.itself)],
                        proof: "apple:2000000123456789", asked: store.alertAnswers)
             let line = try await frames(longest, in: paid)
-            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, four, "the line in four lines at \(size)")
+            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, six, "the line in six lines at \(size)")
             // Where the line eases in to.
             try await Task.sleep(for: .milliseconds(600))
             try await assertPlansFit(paid)
