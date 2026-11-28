@@ -2253,8 +2253,11 @@ final class TypingTests: XCTestCase {
             ("hiddenStepText", true, [#"put('<div style="display: none"><input value="milk"></div><input id="b">'); return focused(byId('b'));"#]),
             ("pageFilledFocused", true, [#"put('<input id="a" value="Sam">'); return focused(byId('a'));"#]),
             ("pageFocusedBesidePageFilled", true, [#"put('<input value="Sam"><textarea id="b"></textarea>'); return focused(byId('b'));"#]),
-            // Week is left out: an iPhone may show it as a plain text field, which counts.
-            ("pageFocusedBesideDefaultDate", false, [("date", "2026-11-28"), ("time", "09:30"), ("datetime-local", "2026-11-28T09:30"), ("month", "2026-11")]
+            // Week too: the iPhone's WebKit has week fields (InputTypeWeekEnabled is on for iOS in
+            // WebKit's UnifiedWebPreferences.yaml), so one reads back as "week", not "text", which
+            // the row checks.
+            ("pageFocusedBesideDefaultDate", false, [("date", "2026-11-28"), ("time", "09:30"), ("datetime-local", "2026-11-28T09:30"),
+                                                      ("month", "2026-11"), ("week", "2026-W48")]
                 .map { #"put('<input id="d" type="\#($0.0)" value="\#($0.1)"><input id="b">'); return byId('d').type === '\#($0.0)' && focused(byId('b'));"# }),
         ]
         for row in rows {
