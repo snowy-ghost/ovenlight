@@ -328,6 +328,12 @@ class AppPage(
     private var liveAgainDue = false
 
     /**
+     * Whether the first live page says Live again for the copy the page before showed (see
+     * [runGate]), whatever [returnTo] is.
+     */
+    private var liveAgainCarried = false
+
+    /**
      * The page the next live load opens: one a tapped notification names (see [open]), or where
      * a page lost to a failed load picks up (see [failed]).
      */
@@ -669,8 +675,6 @@ class AppPage(
         // The page before this one showed its copy, and this one goes on from there.
         if (copyBefore != null) {
             returnTo = copyBefore.returnTo
-            // The copy showed in the page before, if its page had loaded, when this one's copy doesn't open.
-            liveAgainDue = copyBefore.seen
             pinnedTap = copyBefore.tap
             if (showCopy(lookingForLive = copyBefore.looksForLive)) {
                 // A page on screen came on before its copy opened, when appeared() had nothing to
@@ -679,6 +683,8 @@ class AppPage(
                 if (shown) appeared() else if (copyBefore.looksForLive) retryQuietly()
                 return
             }
+            // The copy showed in the page before, if its page had loaded, when this one's copy doesn't open.
+            liveAgainCarried = copyBefore.seen
         }
         // An invite still being claimed opens as its starter copy at once: until the claim lands,
         // its computer answers only that this phone isn't invited.
@@ -1780,8 +1786,9 @@ class AppPage(
                     // A POST's own answer is no page to load again, nor the share's.
                     if (byGet && landed == null) livePage = url
                     if (lostLoads > 0 && cameBack == null) cameBack = SystemClock.elapsedRealtime()
-                    if (returnTo != null && liveAgainDue) mutableBackLive.value += 1
+                    if (returnTo != null && liveAgainDue || liveAgainCarried) mutableBackLive.value += 1
                     returnTo = null
+                    liveAgainCarried = false
                     firstPage = null
                     // Its redirects included.
                     if (item?.originalUrl?.let(::withoutFragment) == pinnedTap?.page) endTap()
