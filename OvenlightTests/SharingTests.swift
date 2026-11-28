@@ -3517,8 +3517,8 @@ final class AdminAPITests: XCTestCase {
         row("listed stopped, stating a new node", [answer(k1, chores, stopped("notes", node: "n7"))], map: try ownerMap(["notes": "n1"]),
             stored: [last(k1, chores, listed("notes", "n7")), pc])
         row("the stated node online", [answer(k1, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"]), stored: [mac, pc])
-        row("the stated node offline", [answer(k1, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"], offline: ["notes"]),
-            gone: ["notes.t.ts.net"], stored: [last(k1, chores), pc])
+        row("answered from the unpublished app's own node", [OwnerSharing.Listing(adminHost: "notes.t.ts.net", computer: k1, apps: [chores])],
+            map: try ownerMap(["chores": "c1", "notes": "n1"]), stored: [mac, pc])
         row("listed stopped, its last address no longer vouched for", [answer(k1, chores, stopped("notes"))], map: try ownerMap(["chores": "c1"]),
             owners: owners.subtracting(["notes.t.ts.net"]), stored: [last(k1, chores), pc])
         // Off the table: a stored app with a host and no node never goes.

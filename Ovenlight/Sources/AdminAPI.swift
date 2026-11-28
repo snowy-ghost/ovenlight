@@ -980,7 +980,7 @@ final class OwnerSharing: ObservableObject {
                                         owners: Set<String>) -> (gone: Set<String>, listed: [LastListing]) {
         guard answers.allSatisfy(\.complete) else { return ([], previous) }
         func hosts(_ answers: [Listing]) -> Set<String> { Set(answers.flatMap { [$0.adminHost] + $0.apps.compactMap(\.host) }) }
-        let named = hosts(answers), uncoded = hosts(answers.filter { $0.computer == nil })
+        let uncoded = hosts(answers.filter { $0.computer == nil })
         let codes = answers.compactMap(\.computer)
         let alone: [(code: String, answer: Listing)] = answers.compactMap { answer in
             answer.computer.flatMap { code in codes.filter { $0 == code }.count == 1 ? (code: code, answer: answer) : nil }
@@ -991,6 +991,9 @@ final class OwnerSharing: ObservableObject {
         var gone = Set<String>()
         var listed: [LastListing] = []
         for (code, answer) in alone {
+            // Only the other answers name H: C may answer from H's own node, between dropping
+            // it from its config and closing it.
+            let named = hosts(answers.filter { $0.computer != code })
             // An answer that states none of its code's last nodes (all rebuilt, or none stated
             // last time) continues nothing: it's a first answer, kept in place of that listing.
             let stated = Set(answer.apps.compactMap(\.node))
