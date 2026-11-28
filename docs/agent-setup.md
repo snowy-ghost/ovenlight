@@ -19,6 +19,10 @@ launchd agent on a Mac or a systemd user service on Linux, and links
 `~/ovenlight-connector`, so leave that folder in place. On Linux, if it prints a
 `sudo loginctl enable-linger` command, give it to the person to run.
 
+If it stops on a Mac because the release index's signature couldn't be checked, tell the
+person, and with their OK run the Mac steps of
+[Install by hand](https://ovenlight.app/docs/connector#install-by-hand) instead.
+
 The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wherever
 `ovenlight` or `node` isn't found below, start the command with
 `PATH="$HOME/.local/bin:$PATH"`.

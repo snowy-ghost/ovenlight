@@ -1013,7 +1013,10 @@ into, and the connector refuses such a folder for the app list too
 ## Install by hand
 
 Without the one-line installer, download your computer's archive, unpack it and run its
-install script.
+install script. Unlike the one-line installer, these steps check no signature. To check a
+download yourself first, follow [Check a download first](#check-a-download-first), which
+needs macOS 14 or later on a Mac, or OpenSSH 8.2 or later on Linux and 8.9 or later on
+Windows.
 
 On a Mac, in Terminal:
 
