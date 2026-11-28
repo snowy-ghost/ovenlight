@@ -3839,7 +3839,7 @@ final class PilotLightActivationTests: XCTestCase {
     /// purchase this phone doesn't hold.
     @MainActor
     func testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
-        let signedOut = "This phone is signed out of your computers. Sign in again to see them here."
+        let signedOut = "This phone is signed out of your computers. To see them here, tap Use My Own Computers in Settings and sign in again."
         func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false) -> String? {
             PilotLightComputers.coming(own: own, signedIn: false, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: true)
         }

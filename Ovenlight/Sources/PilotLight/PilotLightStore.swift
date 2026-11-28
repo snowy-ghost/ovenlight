@@ -2141,7 +2141,7 @@ enum PilotLightCopy {
     }
 
     /// Under "You’re Subscribed" while this phone is signed out of its computers (`PilotLightComputers.coming`).
-    static let signedOut = "This phone is signed out of your computers. Sign in again to see them here."
+    static let signedOut = "This phone is signed out of your computers. To see them here, tap Use My Own Computers in Settings and sign in again."
 
     /// Where the update lines say the install command is.
     static let docsAddress = "ovenlight.app/docs/connector"
