@@ -594,22 +594,23 @@ check-ins go missing (the computer asleep or offline, or every app signed out: i
 sign-in expired, or it lost its login or its device approval), your phone gets an alert.
 An app still waiting for its first approval counts as signed out after the connector
 restarts, since its saved login can't tell that wait from a lost approval. An app whose
-node can't start counts as signed out too, so when none of this computer's apps can
-start, your phone gets the alert. Once the computer is back, your phone gets an all-clear
-that takes the alert's place, even if you turned the alert off meanwhile. After a sleep,
-while the alert is on, that waits until the computer has been awake for 10 minutes, so a
-Mac's short wakes while it sleeps (Power Nap) bring no more alerts. When the connector
-stops for a restart or an update, its last check-in has the relay hold the alert for 15
-minutes, or until quiet hours end, and then wait for two check-ins and a minute, so a
-restart that comes back brings none. One that doesn't, such as a Mac waiting at its login
-window, brings the alert about 26 minutes after it stopped. On Windows, a computer
-restart or shutdown sends that last check-in too, but a Stop ends the connector with
-none, so after a Stop the alert comes on the usual schedule. Uninstalling the connector
-ends the watch, so no alert follows, and so does an update that fails its trial and goes
-back, until a release with Pilot Light checks in again. `ovenlight pilot-light` says when
-the relay turns this computer away, and `ovenlight doctor` warns when this computer's
-clock is more than a day behind the relay's, since the alert can then reach your phone
-with no sound or banner.
+node can't start counts as signed out too, so when no app here has a node that can start,
+your phone gets the alert. The alert watches the apps' nodes, not their programs: an app
+that crashes or stops while its node runs brings no alert. Once the computer is back,
+your phone gets an all-clear that takes the alert's place, even if you turned the alert
+off meanwhile. After a sleep, while the alert is on, that waits until the computer has
+been awake for 10 minutes, so a Mac's short wakes while it sleeps (Power Nap) bring no
+more alerts. When the connector stops for a restart or an update, its last check-in has
+the relay hold the alert for 15 minutes, or until quiet hours end, and then wait for two
+check-ins and a minute, so a restart that comes back brings none. One that doesn't, such
+as a Mac waiting at its login window, brings the alert about 26 minutes after it stopped.
+On Windows, a computer restart or shutdown sends that last check-in too, but a Stop ends
+the connector with none, so after a Stop the alert comes on the usual schedule.
+Uninstalling the connector ends the watch, so no alert follows, and so does an update
+that fails its trial and goes back, until a release with Pilot Light checks in again.
+`ovenlight pilot-light` says when the relay turns this computer away, and
+`ovenlight doctor` warns when this computer's clock is more than a day behind the
+relay's, since the alert can then reach your phone with no sound or banner.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
