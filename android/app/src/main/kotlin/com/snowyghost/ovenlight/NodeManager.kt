@@ -1109,6 +1109,8 @@ class NodeManager(
         if (preferences.getBoolean(SIGN_OUT_PENDING_KEY) || !hasNoLogin(directory)) return true
         directory.deleteRecursively()
         preferences.remove(OWNER_ENABLED_KEY)
+        // A lost state folder's: this phone isn't signed in to it.
+        preferences.remove(OWNER_SUFFIX_KEY)
         return false
     }
 

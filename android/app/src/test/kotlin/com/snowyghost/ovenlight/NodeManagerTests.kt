@@ -2609,6 +2609,22 @@ class NodeManagerTests {
         }
     }
 
+    /** A state folder lost on its own leaves the switch and the tailnet's name: both go, so the phone doesn't read as signed in before. */
+    @Test
+    fun testALaunchWithNoSavedLoginForgetsTheSavedTailnet() = runTest {
+        val directory = File(folder, "lost").apply { mkdirs() }
+        val saved = MemoryStore().apply {
+            putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
+            putString(NodeManager.OWNER_SUFFIX_KEY, "tail1234.ts.net")
+        }
+        val after = NodeManager(
+            FakeClients(), saved, MembershipStore(File(directory, "Ovenlight").apply { mkdirs() }), directory,
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        assertFalse(after.ownerEnabled.value)
+        assertNull("the lost tailnet stayed", saved.getString(NodeManager.OWNER_SUFFIX_KEY))
+    }
+
     /**
      * The person's own Sign Out, during an attempt, after one, and after a back-out: it signs out,
      * and the login the node held, heard during the Sign Out too, never turns owner mode back on.
