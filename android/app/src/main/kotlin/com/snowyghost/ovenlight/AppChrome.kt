@@ -626,7 +626,17 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * is none. WebView copies the answer into Ovenlight's own process, where a page's endless
          * "color" ran it out of memory.
          */
-        const val script = """(() => {
+        val script: String = lookScript(textCheck = true)
+
+        /**
+         * [script] without the text check, for the wait for a page to show ([readyToShow]), which
+         * reads it every 50 ms and asks only whether the background is the remembered one, so a
+         * long page's text walk never runs in it. What is remembered comes from [script].
+         */
+        val revealScript: String = lookScript(textCheck = false)
+
+        /** The look script, which looks for the text on a claimed canvas only with [textCheck]. */
+        private fun lookScript(textCheck: Boolean): String = """(() => {
   const ctx = document.createElement("canvas").getContext("2d");
   const srgb = c => {
     if (typeof c !== "string" || c.length > 128 || /^(#|rgba?\()/.test(c)) return c;
@@ -727,7 +737,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   }
   const background = stack(innerHeight / 2, big).map(layer).find(p => p) ?? null;
   // Where nothing painted was found, the canvas is claimed, and only then is the text checked.
-  const claimed = (!header && !band && !passed) || !background;
+  const claimed = ${if (textCheck) "(!header && !band && !passed) || !background" else "false"};
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
@@ -752,13 +762,6 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     painted: document.contentType !== "text/html" || performance.getEntriesByName("first-contentful-paint").length > 0 || contentful(),
     waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
 })()"""
-
-        /**
-         * [script] without the text check, for the wait for a page to show ([readyToShow]), which
-         * reads it every 50 ms and asks only whether the background is the remembered one, so a
-         * long page's text walk never runs in it. What is remembered comes from [script].
-         */
-        val revealScript: String = script.replace("const claimed = ", "const claimed = false && ").also { check(it != script) }
 
         /**
          * Whether the page the script read has content on screen: its first contentful paint,
