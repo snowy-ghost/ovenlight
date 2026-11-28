@@ -32,7 +32,7 @@ type daemon struct {
 	dev        devOptions
 	sh         *sharing
 	procs      *supervisors // the apps' own processes, for apps published with --run
-	pilot      *pilot       // Pilot Light: notifications and the sleep alert (pilot.go)
+	pilot      *pilot       // Pilot Light: notifications and the Offline Alert (pilot.go)
 
 	opMu  sync.Mutex // serializes reloads and node conversions
 	tagMu sync.Mutex // serializes guest device tag changes; see retag
@@ -685,7 +685,7 @@ type controlRequest struct {
 	Group  string `json:"group,omitempty"`
 	// Notify is the notify command's message (cmd_pilot.go).
 	Notify *notifyRequest `json:"notify,omitempty"`
-	// Alerts changes this computer's sleep alert, for pilot-light, as `PUT
+	// Alerts changes this computer's Offline Alert, for pilot-light, as `PUT
 	// /v1/pilot-light/alerts` takes it; nil only reads.
 	Alerts json.RawMessage `json:"alerts,omitempty"`
 	// Index and Sig are the canary index update-now applies, and its signature.

@@ -44,7 +44,7 @@ type updateTrial struct {
 	// Started is To's last counted start: a Windows boot or sign-in after it stands in for
 	// a clean stop.
 	Started time.Time `json:"started,omitzero"`
-	// Watched is whether the relay's watch for the sleep alert was armed at the swap: To's
+	// Watched is whether the relay's watch for the Offline Alert was armed at the swap: To's
 	// heartbeat loop must then try a check-in within the trial.
 	Watched bool `json:"watched,omitempty"`
 }
@@ -63,7 +63,7 @@ var serviceTrial *trial
 // as the service. It runs quietFor of time awake from the start, before flag parsing, so
 // a release that hangs while starting is caught too. It passes when the daemon is up,
 // every app recorded at the swap has served again with its node logged in, the binary
-// has verified the index that brought it, its updater polls, and, when the sleep alert's
+// has verified the index that brought it, its updater polls, and, when the Offline Alert's
 // watch was armed at the swap, its heartbeat loop has tried a check-in. Otherwise .prev
 // comes back: at the deadline, or by backstop when the trial can't end there, as when
 // the daemon deadlocks or the updater doesn't poll.
@@ -467,7 +467,7 @@ var errNoCheckIn = errors.New("the relay's watch would have sent the offline ale
 // the trial waits, as for the updater's.
 var errHeartbeatHeld = errors.New("the heartbeat loop holds Pilot Light's lock")
 
-// sleepWatchArmed reports whether the relay's watch for the sleep alert is armed, as the
+// sleepWatchArmed reports whether the relay's watch for the Offline Alert is armed, as the
 // swap records it: the alert is on and armedLocked.
 func (d *daemon) sleepWatchArmed(now time.Time) bool {
 	on, _ := d.pilot.alertsOn()
@@ -555,7 +555,7 @@ func (t *trial) restore(loop *daemon) {
 // back starts after. An answer that fails gets stopRetries more.
 var stopRetries, stopRetryAfter = 2, 10 * time.Second
 
-// stopWatch stops the relay's watches for the sleep alert that the state names, since the
+// stopWatch stops the relay's watches for the Offline Alert that the state names, since the
 // release put back may have no Pilot Light to check in again or end it, and its alert
 // would go while the computer serves. It reads the state without its lock, which a daemon
 // that hung may hold, and is for a rollback, after any heartbeat loop's own stop.

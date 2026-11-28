@@ -1054,7 +1054,7 @@ func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 // made on this computer's clock and a phone keeps it its app's limit from then (see
 // App.keepFor), so behind it leaves that much early, or comes too old to keep for an app
 // whose limit it's behind by, and ahead it can stay that much late.
-// Behind, with the sleep alert on, a stamp also goes no further than relayAhead past the
+// Behind, with the Offline Alert on, a stamp also goes no further than relayAhead past the
 // computer's clock (see stampLocked), so it is that much older than it should be, on top
 // of the minutes the relay waits before it sends the alert, and the phones show an alert
 // older than alertNews quietly.

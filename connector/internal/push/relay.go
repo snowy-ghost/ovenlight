@@ -24,7 +24,7 @@ type Outgoing struct {
 	To     Address `json:"to"`
 	Grant  string  `json:"grant"` // the registration's: the relay sends only if To allows it
 	Sealed string  `json:"sealed"`
-	// Collapse is the computer's alert key on its sleep alert and its all-clear, which the
+	// Collapse is the computer's alert key on its Offline Alert and its all-clear, which the
 	// relay gives APNs as apns-collapse-id, so the all-clear replaces the alert in place.
 	Collapse string `json:"collapse,omitempty"`
 }
@@ -148,8 +148,8 @@ func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field
 }
 
 // The relay's line for one computer: it sends the computer's notifications to at most
-// LinePhones phones in 30 days, with SleepPlaces more kept for its sleep alerts, so the
-// sleep alert reaches SleepLinePhones. A phone's place frees up 30 days after its last.
+// LinePhones phones in 30 days, with SleepPlaces more kept for its Offline Alerts, so the
+// Offline Alert reaches SleepLinePhones. A phone's place frees up 30 days after its last.
 const (
 	LinePhones      = 15
 	SleepPlaces     = 5
@@ -165,7 +165,7 @@ type Beat struct {
 	// NotAllowed is the down messages, by index, whose phone doesn't allow their grant:
 	// the relay neither sends nor watches them, and they take no place in its line.
 	NotAllowed []int `json:"notAllowed"`
-	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
+	// AlertedAt is when the relay delivered this computer's Offline Alert, in Unix seconds,
 	// on every check-in and stop after that until one echoes it as heard: none otherwise.
 	AlertedAt int64 `json:"alertedAt"`
 	// Pass is what the relay answers a Play purchase's check-ins with for the later
@@ -175,7 +175,7 @@ type Beat struct {
 	Proof string `json:"proof"`
 }
 
-// Heartbeat checks in for the next every, with the sleep alert the relay sends if no
+// Heartbeat checks in for the next every, with the Offline Alert the relay sends if no
 // check-in follows in time. With no down messages the relay stops watching. A quietUntil
 // that isn't zero holds the alert until every twice and a minute after it. A heard that
 // isn't zero is the AlertedAt the connector last heard and keeps, which the relay then

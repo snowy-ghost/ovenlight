@@ -80,7 +80,7 @@ type AppMessage struct {
 	At    int64  `json:"at"` // when it was sealed, in Unix seconds
 }
 
-// DownMessage is the sleep alert, sealed ahead of time and sent by the relay when the
+// DownMessage is the Offline Alert, sealed ahead of time and sent by the relay when the
 // connector stops checking in. It names at most MaxDownApps apps and counts the rest, so
 // it always fits MaxSealed.
 type DownMessage struct {
@@ -99,7 +99,7 @@ type DownMessage struct {
 	Until int64 `json:"until,omitempty"`
 }
 
-// UpMessage is the all-clear: the computer is back after its sleep alert went, which
+// UpMessage is the all-clear: the computer is back after its Offline Alert went, which
 // this replaces on the phone, quietly.
 type UpMessage struct {
 	V        int    `json:"v"`
@@ -110,7 +110,7 @@ type UpMessage struct {
 	At       int64  `json:"at"`
 }
 
-// MaxDownApps is how many apps the sleep alert names, as many as the phone shows.
+// MaxDownApps is how many apps the Offline Alert names, as many as the phone shows.
 const MaxDownApps = 3
 
 // NewID is a message's ID, which lets the device drop one it has already shown.

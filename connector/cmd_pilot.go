@@ -224,7 +224,7 @@ func cmdPilotLight(args []string) error {
 }
 
 // stopWatchHere stops the relay's watch for a connector that isn't running, as its own
-// stop would, so uninstalling one that stopped or broke brings no sleep alert.
+// stop would, so uninstalling one that stopped or broke brings no Offline Alert.
 func stopWatchHere(stateDir string) error {
 	lock, err := lockStateDir(stateDir)
 	if err != nil {
@@ -244,7 +244,7 @@ func stopWatchHere(stateDir string) error {
 }
 
 // savedWatch is the purchases the Pilot Light state saved in stateDir may have the relay
-// watching for the sleep alert under (see mayWatch), each to be stopped, the connector
+// watching for the Offline Alert under (see mayWatch), each to be stopped, the connector
 // it's for, and the relay to stop them at, with the stored purchase's pass as pilot.pass
 // gives it: the one it took a watch under, and another's check-in with no answer. It
 // reads the state and writes none, and takes no lock: openPilot would make a state where
@@ -285,7 +285,7 @@ func pilotLightRequest(pos []string) (controlRequest, error) {
 		return req, nil
 	case len(pos) == 1 && pos[0] == "uninstalling":
 		// What the uninstall scripts run before they remove the service, so the relay stops
-		// watching this computer and no sleep alert follows. It isn't in the usage.
+		// watching this computer and no Offline Alert follows. It isn't in the usage.
 		return controlRequest{Cmd: "uninstalling"}, nil
 	case len(pos) == 2 && pos[0] == "alerts" && (pos[1] == "on" || pos[1] == "off"):
 		change = map[string]bool{"on": pos[1] == "on"}
@@ -410,7 +410,7 @@ func mailboxLine(v *pilotView, now time.Time, stateDir string) (line, fix string
 
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
 // paused mailbox, or copies waiting or thinned (see mailboxLine), the last refusal and
-// the last sleep-alert check-in. None for a field that isn't set.
+// the last Offline Alert check-in. None for a field that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 	if v == nil {
 		return nil

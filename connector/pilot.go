@@ -33,7 +33,7 @@ import (
 )
 
 // Pilot Light: notifications from apps, sealed for each device and carried by Pilot
-// Light's relay (see internal/push), and the sleep alert. Ovenlight registers each
+// Light's relay (see internal/push), and the Offline Alert. Ovenlight registers each
 // phone with each app's connector:
 //
 //	POST /__ovenlight/push  {"key", "to", "grant", "alerts", "wakes", "sleep"} -> {"push", "notifies"}
@@ -44,10 +44,10 @@ import (
 const (
 	pushPath = "/__ovenlight/push"
 	// heartbeatEvery is how often the connector checks in with the relay while the
-	// sleep alert is on. The relay sends the alert after two missed check-ins.
+	// Offline Alert is on. The relay sends the alert after two missed check-ins.
 	heartbeatEvery = 5 * time.Minute
 	// wakeQuiet is how long the computer is awake after a sleep before a check-in arms
-	// the sleep alert again, once the relay's watch from before it has sent its alert. A
+	// the Offline Alert again, once the relay's watch from before it has sent its alert. A
 	// Mac's short wakes in its sleep (Power Nap, maintenance) end sooner, so after one
 	// sleep's alert they bring no other.
 	wakeQuiet = 10 * time.Minute
@@ -73,7 +73,7 @@ const (
 	// one kept: the phones count a message more than that ahead as sent then (quietSlack).
 	relayAhead = 24 * time.Hour
 	stampAhead = 5 * time.Minute
-	// alertNews is how long after its stamp the phones sound a sleep alert
+	// alertNews is how long after its stamp the phones sound a Offline Alert
 	// (PushPresentation.alertNews on both): the latest the relay can send one that sounds.
 	alertNews = 53 * time.Minute
 	// copyMaxAge is the longest a phone keeps a copy, from when it was made, whatever the
@@ -102,29 +102,29 @@ type pilotState struct {
 	// Sign is the seed of this connector's Ed25519 key, made once, which signs the
 	// starter copies its invite links open (see mailbox.go).
 	Sign string `json:"sign"`
-	// Alerts is the sleep alert's setting, nil for its default: on, unless the computer has
+	// Alerts is the Offline Alert's setting, nil for its default: on, unless the computer has
 	// a battery and sleeps when its lid closes (see alertsOn).
 	Alerts *bool `json:"alerts,omitempty"`
-	// Quiet is the owner's quiet hours, in which the sleep alert waits (see quietHours).
+	// Quiet is the owner's quiet hours, in which the Offline Alert waits (see quietHours).
 	Quiet *quietHours `json:"quiet,omitempty"`
-	// AlertKey is this computer's key for its sleep alert and its all-clear, made on first
+	// AlertKey is this computer's key for its Offline Alert and its all-clear, made on first
 	// need: the phones match the two by it, and APNs replaces the one with the other.
 	AlertKey string `json:"alertKey,omitempty"`
 	// AlertedAt is the relay's alertedAt the connector last sent an all-clear for, in Unix
 	// seconds: one each (see allClear).
 	AlertedAt int64 `json:"alertedAt,omitempty"`
-	// LastAt is the last stamp a sleep alert or all-clear took, in Unix seconds: the next
+	// LastAt is the last stamp a Offline Alert or all-clear took, in Unix seconds: the next
 	// goes on from it (see stampLocked).
 	LastAt int64 `json:"lastAt,omitempty"`
 	// AllClear is the all-clear still owed to the owner's phones, if any, so a restart
 	// resumes it (see allClear).
 	AllClear *owedAllClear `json:"allClear,omitempty"`
-	// AlertTo is the phones, by address, the relay took the sleep alert for in the last
+	// AlertTo is the phones, by address, the relay took the Offline Alert for in the last
 	// check-in it took with any: the ones an alert from it reaches, and its all-clear goes
 	// to, even one an empty check-in or stop hears of after it. Empty is none, the line
 	// having refused each, and absent all of them, as before any was recorded.
 	AlertTo []string `json:"alertTo"`
-	// Watched is the purchase the relay last took a watch for the sleep alert under, until
+	// Watched is the purchase the relay last took a watch for the Offline Alert under, until
 	// it stops watching: a stop must name the same purchase, even after the stored one is
 	// forgotten or replaced, and one a crash left watching is stopped at the next start.
 	Watched string `json:"watched,omitempty"`
@@ -229,7 +229,7 @@ type pilot struct {
 	notifyURL string
 	lastBeat  time.Time // the last check-in tried, on the wall clock
 	malformed bool      // whether the relay answered it 400, refused before it touches any watch
-	// lid is whether the computer sleeps when its lid closes, for the sleep alert's
+	// lid is whether the computer sleeps when its lid closes, for the Offline Alert's
 	// default, and loc the zone quiet hours are in: time.Local, but for tests.
 	lid lidWatch
 	loc *time.Location
@@ -271,7 +271,7 @@ type pilot struct {
 	// answered about yet: askRenewal asks at once, and hold lets requests under it go.
 	heard time.Time
 	ask   bool
-	// sleepHeld is how many of the owner's phones the sleep alert can't reach, past the
+	// sleepHeld is how many of the owner's phones the Offline Alert can't reach, past the
 	// relay's push.SleepLinePhones, as of the last check-in.
 	sleepHeld int
 	// watchedElsewhere is whether the relay answered the last check-in 403 not_yours:
@@ -397,7 +397,7 @@ func relayURL() string {
 }
 
 // checkInEvery is heartbeatEvery, or with OVENLIGHT_DEV=1 OVENLIGHT_HEARTBEAT_SECONDS (60
-// to 600, the relay's range), so a test sees the sleep alert in minutes.
+// to 600, the relay's range), so a test sees the Offline Alert in minutes.
 func checkInEvery() time.Duration {
 	if s, err := strconv.Atoi(os.Getenv("OVENLIGHT_HEARTBEAT_SECONDS")); err == nil && os.Getenv("OVENLIGHT_DEV") == "1" {
 		return time.Duration(min(max(s, 60), 600)) * time.Second
@@ -428,29 +428,29 @@ type pilotView struct {
 	// Expires is when the stored purchase stops counting, as the relay last said, for any
 	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
-	// Alerts is whether this computer's sleep alert is on, and AlertsDefault whether that's
+	// Alerts is whether this computer's Offline Alert is on, and AlertsDefault whether that's
 	// its default, which a battery and a lid that sleeps turn off.
 	Alerts        bool        `json:"alerts"`
 	AlertsDefault bool        `json:"alertsDefault"`
-	Quiet         *quietHours `json:"quiet,omitempty"` // the sleep alert's quiet hours
+	Quiet         *quietHours `json:"quiet,omitempty"` // the Offline Alert's quiet hours
 	// UTCOffset is this computer's offset from UTC now, in minutes, so a phone elsewhere
 	// shows quiet hours as this computer's time.
 	UTCOffset int `json:"utcOffset"`
-	// Computer is this computer's name, as its sleep alert names it.
+	// Computer is this computer's name, as its Offline Alert names it.
 	Computer string `json:"computer"`
 	Devices  int    `json:"devices"` // devices registered for any app's notifications or copies
-	// SleepPhoneLimit is how many of the owner's phones the sleep alert can't reach, past
+	// SleepPhoneLimit is how many of the owner's phones the Offline Alert can't reach, past
 	// the relay's push.SleepLinePhones, as of the last check-in.
 	SleepPhoneLimit int `json:"sleepPhoneLimit,omitempty"`
 	// SleepWatchedElsewhere is set while another purchase is watching this computer for
-	// the sleep alert, so the relay takes no check-in under this one (asked again hourly).
+	// the Offline Alert, so the relay takes no check-in under this one (asked again hourly).
 	SleepWatchedElsewhere bool `json:"sleepWatchedElsewhere,omitempty"`
-	// SleepNoPhone is set while Pilot Light is on and the sleep alert is on, but none of
+	// SleepNoPhone is set while Pilot Light is on and the Offline Alert is on, but none of
 	// the owner's phones takes it (registered for it with an address), so the relay
 	// watches nothing for it.
 	SleepNoPhone bool `json:"sleepNoPhone,omitempty"`
 	// CheckedIn is when the relay last took a check-in that watches this computer for the
-	// sleep alert, while it watches.
+	// Offline Alert, while it watches.
 	CheckedIn *time.Time `json:"checkedIn,omitempty"`
 	// LastRefusal is the relay's last refusal of a request from this computer under the
 	// stored purchase, since the connector started, by its code (see refusalCode), and
@@ -478,7 +478,7 @@ type pilotView struct {
 	// Apps are each app's counts over the last week (see pilot_counts.go).
 	Apps []appCounts `json:"apps"`
 	// TwoOwners is set while two people's nodes leave this computer no owner, so its
-	// notifications and sleep alert reach no phone (see oneOwnerLocked).
+	// notifications and Offline Alert reach no phone (see oneOwnerLocked).
 	TwoOwners *twoOwners `json:"twoOwners,omitempty"`
 }
 
@@ -831,9 +831,9 @@ func (p *pilot) pokeHeartbeat() {
 //
 // A registration's answer is {"push": bool, "notifies": bool}. notifies: this computer has
 // Pilot Light, so the app can notify the phone. push: it has, and the registration would
-// get an alert (its own, or the owner's sleep alert while it's on) or a wake, so an
+// get an alert (its own, or the owner's Offline Alert while it's on) or a wake, so an
 // address would be used now. An Android phone starts Firebase only once one says push. A
-// change after it (Pilot Light starting or lapsing, the sleep alert, the app's Keep Warm)
+// change after it (Pilot Light starting or lapsing, the Offline Alert, the app's Keep Warm)
 // reaches the phone at its next registration, which comes at each launch of Ovenlight and
 // each time it comes back to the front, on either phone.
 func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
@@ -872,7 +872,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	}
 	p, slug := n.host.pilot, n.App().Slug
 	// The app was removed from Ovenlight on this phone, which deleted its key: nothing
-	// sealed for that key, the sleep alert included, would open. A change the registry
+	// sealed for that key, the Offline Alert included, would open. A change the registry
 	// can't save is made all the same (see push.Registry), a registration's too, so what
 	// follows from it goes, though the answer is 500. A removal's stays 500 until it's
 	// saved, so the phone sends it again until then.
@@ -931,7 +931,7 @@ func (n *appNode) handlePush(w http.ResponseWriter, r *http.Request, c caller) {
 	copies := n.App().keepsCopiesFor(c.Role)
 	p.counts.missed(slug, c.DeviceID, body.Misses.None, body.Misses.Old, copies)
 	sleepOn := false
-	if reg.Sleep { // only a phone that takes the sleep alert waits on the lid check
+	if reg.Sleep { // only a phone that takes the Offline Alert waits on the lid check
 		sleepOn, _ = p.alertsOn()
 	}
 	notifies := p.notifies()
@@ -1285,7 +1285,7 @@ func (d *daemon) sweepPush(inTailnet func(push.Registration) bool) {
 	if len(gone) > 0 {
 		d.pilot.pokeMailbox()
 	}
-	// The relay's armed sleep alert, sealed for the owner's phones, leaves a phone gone at
+	// The relay's armed Offline Alert, sealed for the owner's phones, leaves a phone gone at
 	// the next check-in it takes.
 	if slices.ContainsFunc(gone, func(reg push.Registration) bool { return reg.Owner && reg.Sleep && reg.To != nil }) {
 		d.pilot.pokeHeartbeat()
@@ -1336,7 +1336,7 @@ func (d *daemon) leftMaps() func(push.Registration) bool {
 	if !read {
 		return func(push.Registration) bool { return false }
 	}
-	// Every owner registration, not only the sleep alert's (see Owners): app notifications
+	// Every owner registration, not only the Offline Alert's (see Owners): app notifications
 	// and copies go to the rest too. One written since the reads began, which may have
 	// missed its device, starts every owner device's count again, and one written after
 	// this pass keeps every registration at Keep.
@@ -1373,7 +1373,7 @@ func (d *daemon) startHeartbeat() {
 	}()
 }
 
-// heartbeatLoop keeps the relay watching for the sleep alert while Pilot Light covers
+// heartbeatLoop keeps the relay watching for the Offline Alert while Pilot Light covers
 // it, the alert is on and an owner's device takes it. It checks every 30 seconds on the
 // wall clock, so after the computer wakes it checks in within half a minute, or once
 // awake wakeQuiet if the watch sent its alert meanwhile. As the connector stops, it cuts
@@ -1644,7 +1644,7 @@ func (p *pilot) relayReading(now time.Time) (mailbox.RelayTime, bool) {
 	return p.relayNowLocked(now)
 }
 
-// stampLocked is the at of a sleep alert or all-clear, in Unix seconds: the relay's time,
+// stampLocked is the at of a Offline Alert or all-clear, in Unix seconds: the relay's time,
 // at most relayAhead ahead of the computer's clock, as further the stamps would make old
 // messages news on the phones for that long, and after the last stamp kept unless that
 // one is more than stampAhead ahead of it, as a lying relay would leave it (relayAhead
@@ -1673,7 +1673,7 @@ func (p *pilot) stamp(now time.Time) (int64, mailbox.RelayTime) {
 	return p.stampLocked(&p.st, now)
 }
 
-// alertKey is this computer's key for its sleep alert and its all-clear, made on first
+// alertKey is this computer's key for its Offline Alert and its all-clear, made on first
 // need.
 func (p *pilot) alertKey() (string, error) {
 	p.mu.Lock()
@@ -1810,7 +1810,7 @@ func (p *pilot) checkIn(ctx context.Context, proof string, down []push.Outgoing,
 				st.QuietUntil = quietEnds
 			}
 		}
-		// The relay delivered the sleep alert since, as it answers until a check-in or stop
+		// The relay delivered the Offline Alert since, as it answers until a check-in or stop
 		// echoes it: an all-clear follows, once each, to the phones the alert went to,
 		// owed in the state before the echo goes. allClear drops it with the purchase gone.
 		p.oweAllClearLocked(&st, beat.AlertedAt, at, now, prior)
@@ -1908,7 +1908,7 @@ func refusedForGood(err error) bool {
 }
 
 // endHeartbeat is the heartbeat loop's last request. An uninstall, which a person does
-// on purpose, stops the relay's watch, so no sleep alert follows, and so does a rollback,
+// on purpose, stops the relay's watch, so no Offline Alert follows, and so does a rollback,
 // to a release that may have no Pilot Light: either sends the all-clear owed once more
 // too, as no connector may send it after. Any other stop, as the computer restarts or
 // shuts down or an update swaps the binary, can't tell whether the connector comes back,
@@ -1949,7 +1949,7 @@ func (d *daemon) uninstalling() {
 // end has the heartbeat loop stop the relay's watch as it ends, rather than hold it.
 func (p *pilot) end() { p.endOnce.Do(func() { close(p.ending) }) }
 
-// stopWatch tells the relay to stop watching this computer, so no sleep alert follows.
+// stopWatch tells the relay to stop watching this computer, so no Offline Alert follows.
 // With nothing watched it does nothing. A stop refused for good under one purchase settles
 // only what's under it, so the check-in with no answer under another, which may have
 // armed the watch, is stopped next: two stops at most.
@@ -2020,7 +2020,7 @@ func (d *daemon) awaitHeartbeatEnd() {
 	}
 }
 
-// ownerDevices is the owner's phones that take the sleep alert, from any app here, and
+// ownerDevices is the owner's phones that take the Offline Alert, from any app here, and
 // whether they're known yet (see oneOwnerLocked).
 func (d *daemon) ownerDevices() (devices []push.Registration, known bool) {
 	reaches, known := d.pilotReaches(d.config())
@@ -2043,7 +2043,7 @@ func (o oneOwner) is(userID string) bool {
 }
 
 // oneOwnerLocked is the computer's one owner, the one rule for whose apps, guests,
-// feedback and Pilot Light the admin API answers for, and whom notify, the sleep alert
+// feedback and Pilot Light the admin API answers for, and whom notify, the Offline Alert
 // and the mailbox serve as the owner. It's the recorded owner, or with none the one
 // person behind the untagged nodes. With two people's nodes on one connector it's no
 // one, for both. It isn't known before the config is read. d.mu is held.
@@ -2066,7 +2066,7 @@ func (d *daemon) oneOwner() oneOwner {
 // owner is known yet: an owner's registration counts only as that owner's. The others
 // stay registered, and sweepPush, which forgets what reachesApp rejects, keeps them: a
 // second person's node would otherwise leave the owner's phones
-// without the sleep alert and notifications until each opened Ovenlight again.
+// without the Offline Alert and notifications until each opened Ovenlight again.
 func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool, known bool) {
 	owner, inApp := d.oneOwner(), d.reachesApp(cfg)
 	return func(reg push.Registration) bool {
@@ -2074,7 +2074,7 @@ func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool,
 	}, owner.known
 }
 
-// publishedNames is the names of up to max published apps, for the sleep alert, and how
+// publishedNames is the names of up to max published apps, for the Offline Alert, and how
 // many more there are.
 func (d *daemon) publishedNames(max int) (names []string, more int) {
 	for _, app := range d.config().Apps {
@@ -2092,7 +2092,7 @@ func wholeMinutes(d time.Duration) time.Duration {
 	return max(time.Minute, (d + time.Minute - 1).Truncate(time.Minute))
 }
 
-// computerName is what the sleep alert calls this computer: its name in macOS's
+// computerName is what the Offline Alert calls this computer: its name in macOS's
 // Sharing settings, else its host name.
 var computerName = sync.OnceValue(func() string {
 	if runtime.GOOS == "darwin" {
