@@ -51,28 +51,37 @@ func sleepsAs(t *testing.T, pmset, batt string) {
 }
 
 // Publish and share give doctor's sleep finding when the computer sleeps on its own, and
-// when it is a laptop whose lid puts it to sleep, which doctor counts as ok; not for one
-// that never sleeps, lid closed or not.
+// one line for a laptop whose lid puts it to sleep, which doctor counts as ok; nothing for
+// one that never sleeps, lid closed or not, for a setting that can't be read, or on Linux.
 func TestAwakeChecks(t *testing.T) {
 	const laptop, desktop = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t90%\n", "Now drawing from 'AC Power'\n"
 	for _, tc := range []struct {
 		name, pmset, batt string
-		shown             bool
+		finding, lid      bool
 	}{
-		{"sleeps", " sleep                10\n", desktop, true},
-		{"laptop lid", " sleep                0\n", laptop, true},
-		{"never sleeps", " sleep                0\n", desktop, false},
-		{"sleep off on a laptop", " SleepDisabled\t\t1\n sleep                10\n", laptop, false},
+		{"sleeps", " sleep                10\n", desktop, true, false},
+		{"laptop that sleeps", " sleep                10\n", laptop, true, false},
+		{"laptop lid", " sleep                0\n", laptop, false, true},
+		{"never sleeps", " sleep                0\n", desktop, false, false},
+		{"sleep off on a laptop", " SleepDisabled\t\t1\n sleep                10\n", laptop, false, false},
 	} {
 		sleepsAs(t, tc.pmset, tc.batt)
-		got := awakeChecks()
-		if want := sleepCheck(tc.pmset, tc.batt); tc.shown != (len(got) == 1) || tc.shown && got[0] != want {
-			t.Errorf("%s: %+v, want shown %v as %+v", tc.name, got, tc.shown, want)
+		got, lid := awakeChecks()
+		if want := sleepCheck(tc.pmset, tc.batt); tc.finding != (len(got) == 1) || tc.finding && got[0] != want || lid != tc.lid {
+			t.Errorf("%s: %+v, lid %v", tc.name, got, lid)
+		}
+		out, _, _ := captureOutput(t, func() error { printAwake("\n"); return nil })
+		if want := map[bool]string{true: "\nClosing this Mac's lid puts it to sleep, and your apps are offline while it sleeps.\n"}[tc.lid]; !tc.finding && out != want {
+			t.Errorf("%s: %q", tc.name, out)
 		}
 	}
+	doctorOutput = func(string, ...string) ([]byte, error) { return nil, errors.New("no pmset") }
+	if got, lid := awakeChecks(); got != nil || lid {
+		t.Errorf("unread: %+v, lid %v", got, lid)
+	}
 	doctorGOOS = "linux"
-	if got := awakeChecks(); got != nil {
-		t.Errorf("linux: %+v", got)
+	if got, lid := awakeChecks(); got != nil || lid {
+		t.Errorf("linux: %+v, lid %v", got, lid)
 	}
 }
 

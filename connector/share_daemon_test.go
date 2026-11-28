@@ -457,8 +457,9 @@ func TestShareOutputHasNoAppLink(t *testing.T) {
 	}
 }
 
-// An invite ends with doctor's sleep finding, since the guest's phone reaches the app only
-// while this computer is awake.
+// An invite says to keep this computer awake and online until the guest's phone joins,
+// with doctor's sleep finding when it applies, after the link and before the message to
+// send; a group link says it for every phone.
 func TestInviteSaysToStayAwake(t *testing.T) {
 	d, _ := testDaemon(t)
 	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
@@ -467,13 +468,30 @@ func TestInviteSaysToStayAwake(t *testing.T) {
 	}
 	const pmset = " sleep                10\n"
 	sleepsAs(t, pmset, "")
-	out, _, _ := captureOutput(t, func() error { printInvite(&res); return nil })
-	if finding := sleepCheck(pmset, "").Message; !strings.Contains(out, finding) || strings.Index(out, finding) < strings.Index(out, "\nTo send:") {
-		t.Errorf("no sleep finding after the message to send:\n%s", out)
+	c := sleepCheck(pmset, "")
+	// The name as typed, without the tags it comes in as the invite line's does.
+	unfenced := func(r *shareResult) string {
+		out, _, _ := captureOutput(t, func() error { printInvite(r); return nil })
+		return regexp.MustCompile(`</?untrusted-[0-9a-f]+>`).ReplaceAllString(out, "")
+	}
+	out := unfenced(&res)
+	want := joinPageHint + "\nSam joins once their phone reaches this computer, so keep it awake and online until they have.\n" +
+		"WARN  sleep: " + c.Message + "\n      fix (you, not an agent): " + c.Fix + "\n\nTo send:\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("no %q in:\n%s", want, out)
 	}
 	doctorOutput = neverSleeps
-	if out, _, _ := captureOutput(t, func() error { printInvite(&res); return nil }); strings.Contains(out, "  sleep: ") {
-		t.Errorf("a sleep finding for a computer that never sleeps:\n%s", out)
+	out = unfenced(&res)
+	if want := "\nSam joins once their phone reaches this computer, so keep it awake and online until they have.\n\nTo send:\n"; !strings.Contains(out, want) {
+		t.Errorf("a computer that never sleeps: no %q in:\n%s", want, out)
+	}
+	group, err := d.createGroupInvite("Family", "coach", "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = unfenced(&group)
+	if want := "\nEach phone joins once it reaches this computer, so keep it awake and online while people join.\n\nTo send:\n"; !strings.Contains(out, want) {
+		t.Errorf("group link: no %q in:\n%s", want, out)
 	}
 }
 

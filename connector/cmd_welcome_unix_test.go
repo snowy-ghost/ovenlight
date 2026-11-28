@@ -95,7 +95,8 @@ func TestWelcomeSaysToStayAwake(t *testing.T) {
 	ownerWatching = func() bool { return false }
 	const pmset = " sleep                10\n"
 	sleepsAs(t, pmset, "")
-	finding := sleepCheck(pmset, "").Message
+	c := sleepCheck(pmset, "")
+	finding := "\n\nWARN  sleep: " + c.Message + "\n      fix (you, not an agent): " + c.Fix + "\n"
 	out, stderr, err := welcome(t, p)
 	serving, remove := strings.Index(out, "\nServing at "), strings.Index(out, welcomeRemove(p))
 	if at := strings.Index(out, finding); err != nil || serving < 0 || at < serving || remove < at {

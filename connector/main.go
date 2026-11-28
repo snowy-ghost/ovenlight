@@ -1006,7 +1006,7 @@ func publish(args []string, askKeepWarm bool) error {
 			}
 			fmt.Println("This address opens in a browser only on a device running the Tailscale app signed in to your own Tailscale account. A browser on this computer can't open it unless the Tailscale app runs here too.")
 			if !res.Replaced {
-				printAwake()
+				printAwake("\n")
 			}
 		}
 	default:

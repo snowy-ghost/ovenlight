@@ -388,8 +388,13 @@ func printInvite(res *shareResult) {
 		fmt.Printf("\nLink (it's a credential until it's used, so send it privately):\n  %s\n", res.Link)
 	}
 	fmt.Println(joinPageHint)
+	if inv.Group {
+		fmt.Println("Each phone joins once it reaches this computer, so keep it awake and online while people join.")
+	} else {
+		fmt.Printf("%s joins once their phone reaches this computer, so keep it awake and online until they have.\n", fence.invitee(inv))
+	}
+	printAwake("")
 	fmt.Printf("\nTo send:\n  %s\n", inviteMessage(res))
-	printAwake()
 }
 
 // joinPageHint is for a phone where the link opens the join page instead of Ovenlight.

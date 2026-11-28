@@ -670,23 +670,34 @@ func sleepFinding() (c Check, lid, ok bool) {
 	return Check{}, false, false
 }
 
-// awakeChecks are doctor's sleep finding where it matters to someone who just published an
-// app or invited a guest, whose phones reach the app only while the computer is awake: the
-// computer sleeps on its own, or it is a laptop that sleeps when its lid closes.
-func awakeChecks() []Check {
+// awakeChecks is doctor's sleep finding where it matters to someone who just published an
+// app or made an invite: when it warns with a fix, as for a computer that sleeps on its
+// own. lid is for a laptop whose lid puts it to sleep, which doctor counts as ok. Neither
+// comes for a setting it can't read, or on Linux, where doctor has no sleep check.
+func awakeChecks() (checks []Check, lid bool) {
 	c, lid, ok := sleepFinding()
-	if !ok || c.Fix == "" && !(lid && c.Status == statusOK) {
-		return nil
+	if !ok {
+		return nil, false
 	}
-	return []Check{c}
+	if c.Fix != "" {
+		return []Check{c}, false
+	}
+	return nil, lid && c.Status == statusOK
 }
 
-// printAwake says, after a new app's address and after an invite, what awakeChecks found.
-// Its lead-in line comes from app review (words.md section 15).
-func printAwake() {
-	if checks := awakeChecks(); len(checks) > 0 {
-		fmt.Println()
+// lidLine is what publish and share say of a laptop whose lid puts it to sleep.
+const lidLine = "Closing this Mac's lid puts it to sleep, and your apps are offline while it sleeps."
+
+// printAwake says, after a new app's address and in an invite, what awakeChecks found:
+// doctor's finding as doctor prints it, or lidLine, with before printed first.
+func printAwake(before string) {
+	switch checks, lid := awakeChecks(); {
+	case len(checks) > 0:
+		fmt.Print(before)
 		printChecks(checks, false)
+	case lid:
+		fmt.Print(before)
+		fmt.Println(lidLine)
 	}
 }
 
