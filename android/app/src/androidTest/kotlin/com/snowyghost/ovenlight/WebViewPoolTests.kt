@@ -2777,7 +2777,8 @@ class WebViewPoolTests {
     /**
      * A copy the person is using stays when its computer answers, since going live would clear
      * what they typed: it goes live at the first probe after their touch is past the window. Past
-     * the window, a field they filled holds it while it has focus.
+     * the window, a field they filled holds it while it has focus, and so does an empty one
+     * focused beside it.
      */
     @Test
     fun testCopyWaitsWhileTypingBeforeGoingLive() {
@@ -2815,6 +2816,11 @@ class WebViewPoolTests {
         Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
         assertNotNull("went live while a filled field had focus", onMain { typed.copyMade.value })
         assertEquals("a live load while a filled field had focus", typedLoads, liveLoads.get())
+        // The caret in an empty field beside the filled one.
+        assertEquals("true", evaluate(typed.view, focusField("")))
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("went live while the caret waited beside typed text", onMain { typed.copyMade.value })
+        assertEquals("a live load while the caret waited beside typed text", typedLoads, liveLoads.get())
         evaluate(typed.view, "document.activeElement.blur()")
         waitFor("the live app, once the field lost focus", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) {
             onMain { typed.copyMade.value == null && typed.hasLoadedOnce.value }

@@ -800,8 +800,15 @@ class AppPage(
                 // computer is down stays while it's still down.
                 if (reach == Reach.Reached && copyMade.value != null && !copyLooksForLive && !node.appAnswers(app)) reach = Reach.Unreachable
                 // Nor while the person is using it, since going live clears what they typed: the
-                // first probe after they stop goes live. A focused field holds it only once it
-                // holds text, since a page can focus its own. Try again and Reload go live at once.
+                // first probe after they stop goes live. Typing holds only while text is at stake
+                // ([typingScript]), so an empty field the page focused itself doesn't hold the
+                // copy for good. Try again and Reload go live at once. Accepted: a field the page
+                // focuses itself, beside or inside text it filled itself, holds the copy until
+                // the person taps elsewhere, leaves the field or chooses Try again (most often a
+                // remembered name beside a message box focused on load). Nothing in a page's
+                // fields tells that from a person; the soft keyboard being up could, which is
+                // another design and needs a run. Lost: text in a closed shadow root, and a
+                // select picker left open past the touch's 10 seconds.
                 if (reach == Reach.Reached && copyMade.value != null && !mutableLookingForLive.value && personIsUsing(typed = true)) reach = Reach.Unreachable
                 when (reach) {
                     Reach.Reached -> {
@@ -1920,7 +1927,41 @@ class AppPage(
          * that takes text has focus, in the page, a web component or a frame of its own. A frame
          * from elsewhere with focus may hold one too.
          */
-        val actingScript = """
+        val actingScript = focusedField(holding = "true")
+
+        /**
+         * As [actingScript], while text is at stake: the focused field's own, if the person can
+         * edit it, or any other text field's in its document, down into open shadow roots but not
+         * other frames, hidden ones included. Text is a character besides spaces, or a number
+         * field's partial entry, such as "-". Fields a picker fills ([PICKED_TYPES]) never count
+         * as another field, nor readonly or disabled ones.
+         */
+        val typingScript = focusedField(
+            holding = """
+                ((own) => {
+                    const text = f => f.tagName === 'INPUT' || f.tagName === 'TEXTAREA'
+                        ? f.value.trim() !== '' || !!f.validity?.badInput
+                        : (f.textContent ?? '').trim() !== '';
+                    const editable = f => !f.readOnly && !f.disabled;
+                    if (editable(own) && text(own)) return true;
+                    const field = f => f.tagName === 'TEXTAREA' ||
+                        f.tagName === 'INPUT' && !$TAKES_NO_TEXT.includes(f.type) && !$PICKED_TYPES.includes(f.type) ||
+                        f.tagName !== 'INPUT' && f.isContentEditable && !f.parentElement?.isContentEditable;
+                    const holds = root => [...root.querySelectorAll('*')].some(f =>
+                        f !== own && editable(f) && field(f) && text(f) || !!f.shadowRoot && holds(f.shadowRoot));
+                    return holds(own.ownerDocument);
+                })(e)
+            """.trimIndent(),
+        )
+
+        /** Input types that take no text. */
+        private const val TAKES_NO_TEXT = "['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']"
+
+        /** Date and time types, which a picker fills and a page often sets to today. */
+        private const val PICKED_TYPES = "['date', 'time', 'datetime-local', 'month', 'week']"
+
+        /** The walk both scripts share, to the focused field, which counts while [holding] holds of it, `e`. */
+        private fun focusedField(holding: String) = """
             (() => {
                 if (navigator.userActivation?.isActive) return true;
                 let e = document.activeElement;
@@ -1932,29 +1973,8 @@ class AppPage(
                     e = inner;
                 }
                 return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
-                    !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
-            })()
-        """.trimIndent()
-
-        /**
-         * [actingScript], with a focused field counted only while it holds text, for the copy's
-         * wait to go live: a page can focus its own field with nobody there.
-         */
-        val typingScript = """
-            (() => {
-                if (navigator.userActivation?.isActive) return true;
-                let e = document.activeElement;
-                while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
-                    if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
-                    let inner = null;
-                    try { inner = e.contentDocument?.activeElement; } catch {}
-                    if (!inner) return true;
-                    e = inner;
-                }
-                if (!e) return false;
-                if (e.isContentEditable) return /\S/.test(e.textContent);
-                return (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
-                    !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type)) && e.value !== '';
+                    !$TAKES_NO_TEXT.includes(e.type)) &&
+                    $holding;
             })()
         """.trimIndent()
 
