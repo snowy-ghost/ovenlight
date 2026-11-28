@@ -814,8 +814,9 @@ class AppPage(
                 // remembered name beside a message box focused on load). Nothing in a page's
                 // fields tells that from a person; the soft keyboard being up could, which is
                 // another design and needs a run. Lost: text in a closed shadow root, and a
-                // select picker left open past the touch's 10 seconds.
-                if (reach == Reach.Reached && copyMade.value != null && !mutableLookingForLive.value && personIsUsing(typed = true)) reach = Reach.Unreachable
+                // select picker left open past the touch's 10 seconds. A copy whose page hasn't
+                // loaded goes live at once: no one has typed into it.
+                if (reach == Reach.Reached && copyMade.value != null && loaded.value && !mutableLookingForLive.value && personIsUsing(typed = true)) reach = Reach.Unreachable
                 when (reach) {
                     Reach.Reached -> {
                         if (mutableGate.value != AppLoadGate.Unreachable && mutableGate.value != AppLoadGate.Copy) return
