@@ -5765,9 +5765,27 @@ final class SignInIntentTests: XCTestCase {
     func testAFailedNodeOrNoNetworkGivesUpAtOnce() {
         var intent = SignInIntent()
         _ = intent.start(ownerEnabled: false, state: .idle, now: start)
-        XCTAssertEqual(SignInShown.of(intent, offline: true), .failed)
         intent.follow(.failed(ConnectionCopy.stuck))
         XCTAssertEqual(intent.phase, .failed)
+    }
+
+    /// Offline while the sign-in starts, the button keeps working with the failure's line under
+    /// it, since a tap would start nothing. Try Again comes once the attempt fails, offline or not.
+    func testOfflineWhileStartingKeepsTheButtonWorking() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        let starting = SignInShown.of(intent, offline: true)
+        XCTAssertTrue(starting.isWorking, "Try Again while a tap would start nothing")
+        XCTAssertEqual(starting.working, SignInCopy.starting)
+        XCTAssertEqual(starting.line, SignInCopy.failed)
+        XCTAssertEqual(SignInShown.of(intent, offline: false).line, nil, "online, no line")
+        intent.follow(.failed(ConnectionCopy.stuck))
+        for offline in [true, false] {
+            let failed = SignInShown.of(intent, offline: offline)
+            XCTAssertEqual(failed, .failed, "offline: \(offline)")
+            XCTAssertFalse(failed.isWorking, "Try Again takes the tap, offline: \(offline)")
+            XCTAssertEqual(failed.line, SignInCopy.failed)
+        }
     }
 
     /// The manager hands the node's first page to the screen once, and never one the node

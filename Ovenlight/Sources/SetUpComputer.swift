@@ -362,16 +362,20 @@ enum SignInCopy {
     static let cancel = "Cancel"
 }
 
-/// What the sign-in button shows of `SignInIntent`: the phone offline is a failure at once.
+/// What the sign-in button shows of `SignInIntent`.
 enum SignInShown: Equatable {
     case idle, starting, slow, failed
     /// A login that landed (`SignInIntent.landing`): Tailscale's part is done, and the node
     /// connects as any other does, so it reads as connecting.
     case landing(slow: Bool)
+    /// The phone offline while the attempt still works: the button keeps working, since a tap
+    /// would start nothing, and the failure's line says why. Try Again waits for `.failed`.
+    case offline(landing: Bool)
 
     static func of(_ intent: SignInIntent, offline: Bool) -> SignInShown {
         guard let phase = intent.phase else { return .idle }
-        if offline || phase == .failed { return .failed }
+        if phase == .failed { return .failed }
+        if offline { return .offline(landing: intent.landing) }
         if intent.landing { return .landing(slow: phase == .slow) }
         return phase == .slow ? .slow : .starting
     }
@@ -380,7 +384,7 @@ enum SignInShown: Equatable {
     var line: String? {
         switch self {
         case .slow, .landing(slow: true): SignInCopy.slow
-        case .failed: SignInCopy.failed
+        case .failed, .offline: SignInCopy.failed
         case .idle, .starting, .landing(slow: false): nil
         }
     }
@@ -389,7 +393,13 @@ enum SignInShown: Equatable {
 
     var isLanding: Bool {
         if case .landing = self { return true }
-        return false
+        return self == .offline(landing: true)
+    }
+
+    /// The failure's line, said as a problem.
+    var isProblem: Bool {
+        if case .offline = self { return true }
+        return self == .failed
     }
 
     /// The working button's words.
@@ -470,7 +480,7 @@ struct SignInLine: View {
 
     var body: some View {
         Group {
-            if shown == .failed { ProblemLabel(line) } else { Text(line).foregroundStyle(color) }
+            if shown.isProblem { ProblemLabel(line) } else { Text(line).foregroundStyle(color) }
         }
         .font(.footnote)
         .fixedSize(horizontal: false, vertical: true)
