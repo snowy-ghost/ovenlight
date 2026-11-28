@@ -809,8 +809,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // connector answers the probe itself, the app up or not.
                     if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
                     // Not under the person's hands, unless they asked for live (Try Again or
-                    // Reload): the first probe after they stop typing and touching goes live.
-                    if copyMade != nil, !lookingForLive, await personIsUsing(since: Date.now - Self.touchHolds) { break }
+                    // Reload): the first probe after they stop typing and touching goes live. A
+                    // field counts only with text in it, so one the page focused itself, empty,
+                    // doesn't hold the copy for good.
+                    if copyMade != nil, !lookingForLive,
+                       await personIsUsing(since: Date.now - Self.touchHolds, typing: Self.typingTextScript) { break }
                     // The copy may have gone off screen while the probe was out.
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
@@ -1557,19 +1560,19 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Whether the person is using the page, which neither switch between live and copy takes
     /// from them: typing in it, or touching it at `since` or later. The touch is read again
-    /// last, so one that comes while the page answers counts.
-    private func personIsUsing(since: Date) async -> Bool {
+    /// last, so one that comes while the page answers counts. `typing` is the page's question.
+    private func personIsUsing(since: Date, typing script: String = typingScript) async -> Bool {
         if lastTouch >= since { return true }
-        let typing = await Self.isTyping(in: webView)
+        let typing = await Self.isTyping(in: webView, script: script)
         return typing || lastTouch >= since
     }
 
     /// Whether the person is typing in the page (see `typingScript`). A page that doesn't answer
     /// within 2 seconds, held by a long task or a dialog, counts as not typing.
-    static func isTyping(in webView: WKWebView?) async -> Bool {
+    static func isTyping(in webView: WKWebView?, script: String = typingScript) async -> Bool {
         guard let webView else { return false }
         let first = FirstResult<Bool>()
-        Task { first.offer((try? await webView.callAsyncJavaScript(typingScript, contentWorld: .defaultClient)) as? Bool ?? false) }
+        Task { first.offer((try? await webView.callAsyncJavaScript(script, contentWorld: .defaultClient)) as? Bool ?? false) }
         let timer = Task {
             try? await Task.sleep(for: .seconds(2))
             first.offer(false)
@@ -1580,18 +1583,26 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Whether a field that takes text has focus, in the page, a web component or a frame
     /// of its own. A frame from elsewhere with focus may hold one too.
-    static let typingScript = """
-            let e = document.activeElement;
-            while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
-                if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
-                let inner = null;
-                try { inner = e.contentDocument?.activeElement; } catch {}
-                if (!inner) return true;
-                e = inner;
-            }
-            return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
-                !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
-            """
+    nonisolated static let typingScript = focusedField(holding: "true")
+
+    /// As `typingScript`, for a field with text in it.
+    nonisolated static let typingTextScript = focusedField(holding: "(e.isContentEditable ? e.textContent : e.value).trim() !== ''")
+
+    nonisolated private static func focusedField(holding: String) -> String {
+        """
+        let e = document.activeElement;
+        while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
+            if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
+            let inner = null;
+            try { inner = e.contentDocument?.activeElement; } catch {}
+            if (!inner) return true;
+            e = inner;
+        }
+        return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
+            !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type)) &&
+            \(holding);
+        """
+    }
 
     /// Try Again or Reload over a copy: looks for the computer at once and for a while, as the
     /// copy's label says, and goes live once it answers. If it doesn't, the copy stays as it

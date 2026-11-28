@@ -5935,9 +5935,10 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy the person is using stays while its computer and app answer, probe after probe,
     /// and goes live at the first probe after they stop: what they typed isn't cleared under
-    /// their hands.
+    /// their hands. Touching holds it, and so does typing, which touches nothing: a field with
+    /// text in it, focused.
     func testCopyWaitsWhileTypingBeforeGoingLive() async throws {
-        let (copy, _, node) = try await downAppsCopy()
+        let (copy, webView, node) = try await downAppsCopy()
         XCTAssertEqual(copy.gate, .copy)
         copy.lastTouch = .now
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
@@ -5946,11 +5947,43 @@ final class KeepWarmSessionTests: XCTestCase {
         copy.pageAppeared()
         // The first probe at once and the next one a retry later, both answered.
         try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
-        XCTAssertNotNil(copy.copyMade, "the copy went live while the person used it")
-        XCTAssertEqual(copy.gate, .copy, "a live load started while the person used the copy")
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the person touched it")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the person touched the copy")
+
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="note" value="Buy milk">');
+            document.getElementById('note').focus();
+            """, contentWorld: .page)
         copy.lastTouch = .now - WebCoordinator.touchHolds - 1
+        // A new look, as a return to the page starts, with two probes in it.
+        copy.pageAppeared()
+        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the person typed in it")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the person typed in the copy")
+
+        _ = try await webView.callAsyncJavaScript("document.getElementById('note').blur()", contentWorld: .page)
         for _ in 0..<150 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
+    }
+
+    /// A copy whose page focuses its own empty field, as a chat box or a search box does on
+    /// load, goes live once its computer and app answer: nobody is typing.
+    func testACopyWhosePageFocusesItsOwnFieldGoesLive() async throws {
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="ask" autofocus>');
+            document.getElementById('ask').focus();
+            """, contentWorld: .page)
+        let focused = await WebCoordinator.isTyping(in: webView)
+        XCTAssertTrue(focused, "the field didn't take focus")
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        // Within two retries.
+        for _ in 0..<130 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "an empty field the page focused held the copy")
     }
 
     /// Try Again over a copy the person is using goes live at once: they asked for it.
