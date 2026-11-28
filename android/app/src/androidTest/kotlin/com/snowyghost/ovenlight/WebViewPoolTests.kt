@@ -750,7 +750,7 @@ class WebViewPoolTests {
         val first = open(app, answers = answers)
         waitFor("the live page") { onMain { first.hasLoadedOnce.value } }
         val new = onMain {
-            pool.replace(first, AppPage.ShownCopy(looksForLive = true, returnTo = null))
+            pool.replace(first, AppPage.ShownCopy(looksForLive = true, returnTo = null, seen = true))
             pool.share(shareTo(app), app)
             pool.page(app).also { it.testAnswers = { request -> answers(it, request) } }
         }
@@ -2803,6 +2803,52 @@ class WebViewPoolTests {
             waitFor("the live app", 20_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
             held.countDown()
             assertEquals(if (shown) "no Live again after a copy that showed" else "Live again after a copy that never showed", back + if (shown) 1 else 0, onMain { page.backLive.value })
+            onMain {
+                pool.onScreen = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
+     * Android only: Live again after a renderer's end comes only where the copy could have shown.
+     * The renderer goes while the copy's page is loading, or after it loaded, and the page that
+     * replaces its own has no copy to open, so it goes live: Live again only after the copy that loaded.
+     */
+    @Test
+    fun testLiveAgainNeedsACopyTheRendererLetShow() {
+        val app = recipes()
+        for (shown in listOf(false, true)) {
+            if (!CopyStore.shared.exists(app.dataStoreID)) saveCopy(recipeBox, CopyStore.shared, app.dataStoreID)
+            val reachable = AtomicBoolean(false)
+            // The copy's first page gets no answer until the renderer has gone, so it never loads.
+            val hold = AtomicBoolean(!shown)
+            val held = CountDownLatch(1)
+            val answers: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+                when {
+                    copyMade.value == null -> live()
+                    request.isForMainFrame && hold.compareAndSet(true, false) -> null.also { held.await(30, TimeUnit.SECONDS) }
+                    else -> null
+                }
+            }
+            // Listed offline, so the copy shows at once.
+            val first = open(app, online = false, reachable = reachable::get, answers = answers)
+            onMain { pool.onScreen = app.id }
+            waitFor("the copy") { onMain { first.copyMade.value != null && if (shown) first.hasLoadedOnce.value else !hold.get() } }
+            assertEquals(shown, onMain { first.hasLoadedOnce.value })
+            // The next page's copy doesn't open, and the computer answers.
+            CopyStore.shared.remove(app.dataStoreID)
+            reachable.set(true)
+            onMain { assertTrue(first.view.webViewRenderProcess!!.terminate()) }
+            waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
+            // As the app's screen takes the replacement.
+            val second = onMain {
+                pool.onScreen = null
+                pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id }
+            }
+            waitFor("the live app", 30_000) { onMain { second.copyMade.value == null && second.hasLoadedOnce.value } }
+            held.countDown()
+            assertEquals(if (shown) "Live again after a copy that loaded" else "no Live again after a copy that never loaded", if (shown) 1 else 0, onMain { second.backLive.value })
             onMain {
                 pool.onScreen = null
                 pool.discard(app.id)

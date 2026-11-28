@@ -97,8 +97,11 @@ class AppPage(
     /** The copy the page this one replaces showed: this one opens it at once as it was, when it has one. */
     private val copyBefore: ShownCopy? = null,
 ) {
-    /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
-    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?, val tap: PinnedTap? = null)
+    /**
+     * What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]):
+     * [seen], whether its page had loaded, so it could have shown.
+     */
+    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?, val seen: Boolean, val tap: PinnedTap? = null)
 
     /** A tapped notification's page (its address without the fragment) and the app node it may load from alone (see [open]). */
     data class PinnedTap(val page: String, val node: String)
@@ -666,8 +669,8 @@ class AppPage(
         // The page before this one showed its copy, and this one goes on from there.
         if (copyBefore != null) {
             returnTo = copyBefore.returnTo
-            // The copy showed in the page before, if this one's copy doesn't open.
-            liveAgainDue = true
+            // The copy showed in the page before, if its page had loaded, when this one's copy doesn't open.
+            liveAgainDue = copyBefore.seen
             pinnedTap = copyBefore.tap
             if (showCopy(lookingForLive = copyBefore.looksForLive)) {
                 // A page on screen came on before its copy opened, when appeared() had nothing to
@@ -1829,7 +1832,7 @@ class AppPage(
             failShare()
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
-            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo, pinnedTap) }
+            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo, seen = loaded.value, tap = pinnedTap) }
             // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
             pool.rendererEnds.ended(app.id, seen = edges.visible)
             if (isDownloading && !shown) {
