@@ -633,9 +633,12 @@ class GuestManager(
      * Takes the owner's apps off this phone that their computer no longer publishes
      * ([OwnerSharing.unpublished]), as [accessEnded] takes a guest's: closes them, wipes their
      * data and says so once. Their hosts stay undismissed, so publishing one again brings it back.
+     * Each is read from the list as it is now: one shared, or added by its address
+     * ([WebApp.addedByAddress]) since the pass began, stays.
      */
     fun unpublished(apps: List<WebApp>) {
-        val gone = apps.filter { app -> app.id !in unpublishing && registry.apps.any { it.id == app.id } }
+        val ids = apps.map { it.id }.toSet()
+        val gone = registry.apps.filter { it.id in ids && it.id !in unpublishing && !it.isShared && it.discovered && !it.addedByAddress }
         if (gone.isEmpty()) return
         log("unpublished ${gone.joinToString(", ") { it.host }}")
         unpublishing += gone.map { it.id }
