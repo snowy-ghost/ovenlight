@@ -803,8 +803,9 @@ func TestPublishKeepWarm(t *testing.T) {
 	}
 }
 
-// Republishing keeps the limit, 30 stores the default, and keeping guests' copies longer
-// takes a terminal, while keeping them shorter, or the owner's longer, doesn't.
+// Republishing keeps the limit, 30 stores the default, and keeping copies longer takes a
+// terminal unless Keep Warm is off, since under owner an invite's starter goes to a
+// guest's phone, while keeping them shorter doesn't.
 func TestPublishKeepWarmDays(t *testing.T) {
 	dir := t.TempDir()
 	p := &paths{config: filepath.Join(dir, "config.json"), state: filepath.Join(dir, "state")}
@@ -830,19 +831,26 @@ func TestPublishKeepWarmDays(t *testing.T) {
 	if err := publish("", 0); err != nil || days() != 7 {
 		t.Errorf("republished: %v, %d", err, days())
 	}
+	refused := func(err error, d int) bool {
+		return err != nil && err.Error() == fmt.Sprintf("copies on your guests' phones can only be kept longer in a terminal: ovenlight publish --slug coach --keep-warm-days %d", d)
+	}
+	// Under owner, an invite's starter carries the limit to a guest's phone.
+	if err := publish(keepWarmOwner, 20); !refused(err, 20) || days() != 7 {
+		t.Errorf("the owner's longer without a terminal: %v, %d", err, days())
+	}
+	terminal = true
 	if err := publish("", 20); err != nil || days() != 20 {
 		t.Errorf("the owner's longer: %v, %d", err, days())
 	}
 	if err := publish("", 30); err != nil || days() != 0 || exists(keepWarmPath(p.config)) {
 		t.Errorf("30 days: %v, %d", err, days())
 	}
-	terminal = true
 	if err := publish(keepWarmEveryone, 7); err != nil || days() != 7 {
 		t.Fatalf("everyone for 7 days: %v, %d", err, days())
 	}
 	terminal = false
 	for _, d := range []int{8, 30} {
-		if err := publish("", d); err == nil || err.Error() != fmt.Sprintf("copies on your guests' phones can only be kept longer in a terminal: ovenlight publish --slug coach --keep-warm-days %d", d) || days() != 7 {
+		if err := publish("", d); !refused(err, d) || days() != 7 {
 			t.Errorf("guests' for %d days without a terminal: %v, %d", d, err, days())
 		}
 	}
@@ -852,9 +860,9 @@ func TestPublishKeepWarmDays(t *testing.T) {
 	if err := publish("", 3); err != nil || days() != 3 {
 		t.Errorf("guests' the same: %v, %d", err, days())
 	}
-	// Guests' copies turned off along the way, a longer limit keeps only the owner's.
-	if err := publish(keepWarmOwner, 14); err != nil || days() != 14 {
-		t.Errorf("the owner's alone for longer: %v, %d", err, days())
+	// Keep Warm turned off along the way, a longer limit puts nothing on a guest's phone.
+	if err := publish(keepWarmOff, 14); err != nil || days() != 14 {
+		t.Errorf("off for longer: %v, %d", err, days())
 	}
 	if err := publish("", 1); err == nil || days() != 14 {
 		t.Errorf("1 day was saved: %v, %d", err, days())

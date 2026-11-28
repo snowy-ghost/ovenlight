@@ -384,8 +384,12 @@ func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) 
 }
 
 // startsWarm reports whether an invite gets a starter copy while Pilot Light is active:
-// a personal invite to an app whose Keep Warm isn't off.
-func startsWarm(inv Invite, app App) bool { return !inv.Group && app.KeepWarm != keepWarmOff }
+// a personal invite to an app whose Keep Warm puts copies on guests' phones.
+func startsWarm(inv Invite, app App) bool { return !inv.Group && app.warmsGuests() }
+
+// warmsGuests reports whether the app's Keep Warm puts copies on guests' phones: a
+// starter for each personal invite unless it's off, and under everyone their own too.
+func (a App) warmsGuests() bool { return a.KeepWarm != keepWarmOff }
 
 // inviteSign is the signing key the invite's link carries, or "" for none. It tells the
 // phone to look for a starter copy signed with this key, at a name derived from the link

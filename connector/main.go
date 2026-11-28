@@ -490,8 +490,9 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		switch days := app.KeepWarmDays; {
 		case days == 0:
 			app.KeepWarmDays = existing.KeepWarmDays // republishing keeps it
-		case days > existing.keepWarmDays() && app.KeepWarm == keepWarmEveryone && !fromTerminal():
-			// Longer on a guest's phone is the owner's call too.
+		case days > existing.keepWarmDays() && app.warmsGuests() && !fromTerminal():
+			// Longer on a guest's phone is the owner's call too, under owner as well, since
+			// an invite's starter carries the app's limit.
 			return fmt.Errorf("copies on your guests' phones can only be kept longer in a terminal: ovenlight publish --slug %s --keep-warm-days %d", app.Slug, days)
 		case days == keepWarmMaxDays:
 			app.KeepWarmDays = 0 // the default
