@@ -115,8 +115,7 @@
           </ol>
           <p class="ask-reply"><span class="visually-hidden">Your agent: </span>Chore Chart is ready. It will show up in Ovenlight on your phone once you sign in with your Tailscale account at this link: <code>https://login.tailscale.com/a/&hellip;</code></p>
           <p class="ask-you"><span class="visually-hidden">You: </span>Can Sam have it too?</p>
-          <p class="ask-reply"><span class="visually-hidden">Your agent: </span>That part's yours. Run these in a terminal and answer what they ask: <code>ovenlight auth set</code>
-            <code>ovenlight publish --slug chore-chart --shareable</code> Then touch and hold Chore Chart in Ovenlight and choose Share.</p>
+          <p class="ask-reply"><span class="visually-hidden">Your agent: </span>That part's yours. In a terminal, run <code>ovenlight share chore-chart</code> and answer its questions. It gives you a link to send Sam.</p>
         </div>
         <figcaption>In your coding agent</figcaption>
       </figure>
@@ -128,7 +127,7 @@
       <div>
         <h2 class="section-title" id="sharing">Share an app in four steps</h2>
         <ol class="steps">
-          <li><p>You make an app shareable once, on the computer that runs it.</p></li>
+          <li><p>The first time, you run <code>ovenlight share</code> on the computer that runs the app, and it walks you through setting sharing up.</p></li>
           <li><p>You send an invite from Ovenlight or from that computer: a link or a QR code that works once and expires after 7 days. A group link works for up to 10 phones for 3 days.</p></li>
           <li><p>Your friend installs Ovenlight on their iPhone or Android phone, opens the invite and taps Join. That's all they do. They don't need a computer or an account.</p></li>
           <li><p>The app shows up in their Ovenlight marked with your name, and they can send you feedback from inside it. Your coding agent can read that feedback, screenshot included, and fix the app.</p></li>
