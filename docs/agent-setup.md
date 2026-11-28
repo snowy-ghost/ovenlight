@@ -67,7 +67,9 @@ never `~`):
   `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash
 
 In Claude Code, run `claude mcp add --scope user ovenlight -- <path> mcp`. In Codex, run
-`codex mcp add ovenlight -- <path> mcp`.
+`codex mcp add ovenlight -- <path> mcp`. Ovenlight's Codex plugin adds its skill too
+([connector.md](connector.md#connect-a-coding-agent)). Tell the person, who can install
+it later.
 
 The tools appear in a new session. Until then, use the `ovenlight` command.
 

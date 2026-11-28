@@ -354,7 +354,15 @@ then:
 If you install the connector after the plugin, reconnect the `ovenlight` server in
 `/mcp`.
 
-In Codex, on a Mac:
+In Codex, Ovenlight's plugin adds the same skill, which runs the connector's commands in
+your shell. In a terminal, run:
+
+```sh
+codex plugin marketplace add snowy-ghost/ovenlight
+codex plugin add ovenlight@snowy-ghost
+```
+
+To give Codex the MCP server too, on a Mac:
 
 ```sh
 codex mcp add ovenlight -- \

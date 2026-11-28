@@ -100,7 +100,7 @@ then:
 /plugin install ovenlight@snowy-ghost
 ```
 
-For Codex on a Mac (on Linux, use the binary path above):
+For Codex, Ovenlight's plugin adds the skill. In a terminal, run `codex plugin marketplace add snowy-ghost/ovenlight`, then `codex plugin add ovenlight@snowy-ghost`. Then add the MCP server, on a Mac (on Linux, use the binary path above):
 
 ```sh
 codex mcp add ovenlight -- ~/Library/Application\ Support/ovenlight/bin/ovenlight mcp
