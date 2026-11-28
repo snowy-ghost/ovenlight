@@ -496,7 +496,7 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
         }
         for (warning in others) add("warning ${warning.key}" to { Warning(warning.value) })
     }
-    val updates = updateLines(state).map { (kind, line) -> "update $kind" to line }
+    val updates = updateLines(state, freeMonth = trial != null).map { (kind, line) -> "update $kind" to line }
     val atOpen = remember { (lines.map { it.first } + updates.map { it.first }).toSet() }
     Column(free) {
         Text(PilotLightCopy.HEADLINE, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
@@ -569,14 +569,14 @@ private fun ownsOne(state: PilotLightScreenState) = state.owned.ifEmpty { state.
  */
 private fun managedElsewhere(state: PilotLightScreenState) = state.active && !state.boughtHere && state.purchasesAnswered
 
-/** The plans page's lines for the computers too old for Pilot Light, naming no apps: those that update themselves, then those that need installing. */
-private fun updateLines(state: PilotLightScreenState): List<Pair<String, String>> {
+/** The plans page's lines for the computers too old for Pilot Light, naming no apps, saying when a [freeMonth] Play offers starts. */
+private fun updateLines(state: PilotLightScreenState, freeMonth: Boolean): List<Pair<String, String>> {
     val kinds = state.computers.values.filterIsInstance<PilotLightComputer.TooOld>().groupingBy { it.updatesItself }.eachCount()
     val only = ownsOne(state)
     val all = state.owned.ifEmpty { state.computers.keys }.size
     val count = kinds.values.sum()
-    if (kinds.size == 2) return listOf("both" to PilotLightCopy.updateLineBothKinds(count, all = count == all))
-    return kinds.map { (updatesItself, n) -> "$updatesItself" to PilotLightCopy.updateLine(updatesItself, n, only, all = n == all) }
+    if (kinds.size == 2) return listOf("both" to PilotLightCopy.updateLineBothKinds(count, all = count == all, freeMonth))
+    return kinds.map { (updatesItself, n) -> "$updatesItself" to PilotLightCopy.updateLine(updatesItself, n, only, all = n == all, freeMonth) }
 }
 
 /**

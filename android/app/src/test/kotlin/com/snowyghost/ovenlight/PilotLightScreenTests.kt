@@ -376,6 +376,7 @@ class PilotLightScreenTests {
 
     private val updating = "It usually updates itself within a few days, with nothing for you to do."
     private val installing = "The install command is at ovenlight.app/docs/connector."
+    private val freeMonthStarts = "Your free month starts when you subscribe, not when Pilot Light does."
 
     /** The owner's computers by host, with the apps on each, as the plans page or the subscriber's gets them. */
     private fun owning(vararg computers: Pair<String, PilotLightComputer>, apps: Map<String, List<String>> = emptyMap(), subscribed: Boolean = false) = PilotLightScreenState(
@@ -394,6 +395,7 @@ class PilotLightScreenTests {
      * Each kind of computer too old for Pilot Light gets one plain line on the plans page, naming
      * no apps, opened by how many of the owner's computers it is: their only one, one of several,
      * a count, or all of them. Both kinds at once share one line, counting every computer too old.
+     * Here Play offers no free month, so no line says when one starts.
      */
     @Test
     fun testThePlansPageUpdateLines() {
@@ -401,7 +403,7 @@ class PilotLightScreenTests {
         var state by mutableStateOf(owning("a" to tooOld(true), apps = apps))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         fun lines(vararg computers: Pair<String, PilotLightComputer>): List<String> {
-            state = owning(*computers, apps = apps)
+            state = owning(*computers, apps = apps).copy(plans = listOf(monthly, yearly).map { it.copy(trial = null) })
             composeRule.waitForIdle()
             for (name in listOf("Budget", "Chores", "Recipes")) composeRule.onNodeWithText(name, substring = true).assertDoesNotExist()
             return composeRule.onAllNodesWithText("Pilot Light starts", substring = true).fetchSemanticsNodes()
@@ -425,6 +427,37 @@ class PilotLightScreenTests {
         assertEquals(listOf("On your computers, $both"), lines("a" to tooOld(true), "b" to tooOld(true), "c" to tooOld(false)))
         assertEquals(listOf("On 3 of your computers, $both"), lines("a" to tooOld(false), "b" to tooOld(true), "c" to tooOld(false), "d" to working))
         inEveryLook { assertShows("On 3 of your computers, $both") }
+    }
+
+    /**
+     * While Play offers a free month and none of the owner's computers can take Pilot Light yet,
+     * the plans page's update line ends by saying the free month starts with the subscription:
+     * for their only computer and for all of several, in each kind and both at once. Not with no
+     * free month, and not while another computer could take it.
+     */
+    @Test
+    fun testTheUpdateLineSaysWhenTheFreeMonthStarts() {
+        var state by mutableStateOf(owning("a" to tooOld(true)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val noFreeMonth = listOf(monthly, yearly).map { it.copy(trial = null) }
+        fun line(computers: List<Pair<String, PilotLightComputer>>, plans: List<PilotLightPlan> = listOf(monthly, yearly)): String {
+            state = owning(*computers.toTypedArray()).copy(plans = plans)
+            composeRule.waitForIdle()
+            return read(composeRule.onNode(shows("Pilot Light starts", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString(""))
+        }
+        val none = listOf(
+            listOf("a" to tooOld(true)), listOf("a" to tooOld(false)),
+            listOf("a" to tooOld(true), "b" to tooOld(true)), listOf("a" to tooOld(false), "b" to tooOld(false)),
+            listOf("a" to tooOld(true), "b" to tooOld(false)),
+        )
+        for (computers in none) {
+            val text = line(computers)
+            assertTrue("\"$text\" ends with the free month", text.endsWith(". $freeMonthStarts"))
+            assertTrue("no free month: ${line(computers, noFreeMonth)}", freeMonthStarts !in line(computers, noFreeMonth))
+        }
+        for (computers in listOf(listOf("a" to tooOld(true), "b" to working), listOf("a" to tooOld(false), "b" to working), listOf("a" to tooOld(true), "b" to tooOld(false), "c" to working))) {
+            assertTrue("one that can: ${line(computers)}", freeMonthStarts !in line(computers))
+        }
     }
 
     /**
@@ -611,7 +644,7 @@ class PilotLightScreenTests {
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         val above = listOf(PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, PilotLightCopy.YOU_PAY)
         val plain = above.map { top(it) }
-        val update = "Pilot Light starts on your computer after Ovenlight updates there. $updating"
+        val update = "Pilot Light starts on your computer after Ovenlight updates there. $updating $freeMonthStarts"
         state = owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")))
         composeRule.waitForIdle()
         assertEquals("nothing above the card moves", plain, above.map { top(it) })
