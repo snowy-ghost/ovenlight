@@ -99,17 +99,18 @@ goes. When it's done, open a new terminal window for the next steps it lists.
 
 ### Let your coding agent do it
 
-Claude Code or Codex can set up Ovenlight for you and put a starter app on your phone.
-Open your agent on the computer that will run your apps. In Codex, first choose Ask for
-approval or Approve for me in `/permissions`, since it starts in a mode that can't reach
-the internet unless you open it in a project folder you've trusted. Then paste in this
-prompt:
+Claude Code or Codex can set up Ovenlight for you and put an app on your phone: one of
+yours, or a starter. Open your agent on the computer that will run your apps. In Codex,
+first choose Ask for approval or Approve for me in `/permissions`, since it starts in a
+mode that can't reach the internet unless you open it in a project folder you've
+trusted. Then paste in this prompt:
 
 ```text
-Set up Ovenlight on this computer and put its starter app on my phone,
-following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
-apps that run on my own computer, full screen on my phone, through my
-own Tailscale network.
+Set up Ovenlight on this computer and put an app on my phone, following
+https://ovenlight.app/docs/agent-setup.md: an app of mine if I point you
+to one, or else Ovenlight's starter app. Ovenlight opens web apps that
+run on my own computer, full screen on my phone, through my own
+Tailscale network.
 
 You have my OK to:
 - install the Ovenlight connector with
@@ -119,7 +120,9 @@ You have my OK to:
 - install Node without sudo if the starter app needs it, adding
   ~/.local/bin to my login shell's profile too
 - connect the connector's MCP server to you
-- create and publish the starter app in ~/src
+- publish the app I point you to, or create and publish the starter app
+  in ~/src, or, if Node can't be installed, publish Ovenlight's Welcome
+  app with `ovenlight welcome`
 
 Some steps only I can do, so ask me for each one when it comes up:
 signing in to Tailscale and agreeing to turn on HTTPS at the links

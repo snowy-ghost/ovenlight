@@ -77,6 +77,10 @@ If the person asked for an app of their own on their phone rather than the start
 `ovenlight new`: read `ovenlight guide`, publish their app as it says, and use its name
 and slug wherever Family List and `family-list` appear below.
 
+If Node can't be installed, run `ovenlight welcome` in place of `ovenlight new` and the
+`publish` line, and use Welcome and `ovenlight-welcome` wherever Family List and
+`family-list` appear below. It needs no Node.
+
 ```sh
 ovenlight new "Family List" --dir ~/src
 ```
@@ -86,8 +90,8 @@ Run the `ovenlight publish` line it prints, and give the person the login link t
 `ovenlight doctor` gives (step 2). Then run `ovenlight doctor` and
 `ovenlight check family-list` and fix what they report, leaving each fix marked
 `(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
-The installer's last lines also offer `ovenlight welcome`. Skip it: the app you published
-shows the same, and it's what the person agreed to.
+The installer's last lines also offer `ovenlight welcome`. Skip it when you've published
+another app: that one shows the same.
 
 ## Steps only the person can do
 
