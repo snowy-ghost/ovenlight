@@ -848,6 +848,7 @@ struct InviteComposer: View {
                 .accessibilityLabel("Name")
                 .textContentType(.name)
                 .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
                 .submitLabel(.done)
                 .focused($focused)
                 .onChange(of: name) { if failure?.group == false { failure = nil } }

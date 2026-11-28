@@ -405,6 +405,7 @@ private struct JoinInviteView: View {
                 .accessibilityLabel(ConnectionCopy.yourName)
                 .textContentType(.name)
                 .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
                 .submitLabel(.join)
                 .onSubmit(join)
                 .padding(.horizontal, 16)
