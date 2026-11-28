@@ -628,6 +628,35 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(try row(), "Pilot Light, On")
     }
 
+    /// Signed out, Settings keeps Pilot Light while Apple still tries to charge (billing retry,
+    /// which StoreKit lists with no purchase), saying Payment Problem, so the page that fixes it
+    /// is a tap away. With no purchase and no payment failing, the row goes.
+    func testASignedOutOwnerKeepsPilotLightWhileItsPaymentFails() throws {
+        let store = PilotLightStore.shared, push = PushRegistration.shared, nodes = NodeManager.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        let enabled = nodes.ownerEnabled, denied = push.denied
+        addTeardownBlock { @MainActor in
+            store.pretend(purchase: nil, lapsing: false)
+            store.pretend(awaitingApproval: false, looking: false)
+            nodes.pretend(ownerEnabled: enabled)
+            push.authorizationRead(denied ? .denied : .authorized)
+        }
+        nodes.pretend(ownerEnabled: false)
+        push.authorizationRead(.authorized)
+        store.pretend(purchase: nil, lapsing: true)
+        store.pretend(awaitingApproval: false, looking: false)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(settings(dir))
+        func row() -> NSObject? {
+            settle()
+            return elements(in: host.view).first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }
+        }
+        XCTAssertEqual(try said(XCTUnwrap(row(), "signed out, its payment failing")), "Pilot Light, Payment Problem")
+        store.pretend(purchase: nil, lapsing: false)
+        XCTAssertNil(row(), "signed out, nothing to manage")
+    }
+
     /// The Your Computers page, top to bottom: the connection's details, Approve while the
     /// iPhone waits for it, Reconnect with what it's for, and Sign Out last. Signed out, it
     /// goes back by itself.

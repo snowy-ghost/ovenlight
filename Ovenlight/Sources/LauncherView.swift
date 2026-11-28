@@ -1154,7 +1154,8 @@ struct SettingsView: View {
                     .ovenlightRows()
                     .ownerRemovalConfirmation($confirming, signedIn: false) { stopUsingMyOwnComputers() }
                 }
-                if Self.showsPilotLight(ownerEnabled: node.ownerEnabled, subscribed: pilotLight.transaction != nil) {
+                // Kept while Apple still tries to charge, which StoreKit lists with no purchase.
+                if Self.showsPilotLight(ownerEnabled: node.ownerEnabled, subscribed: pilotLight.transaction != nil || pilotLight.isLapsing) {
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
