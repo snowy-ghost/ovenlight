@@ -476,7 +476,7 @@ class AdminAPITests {
             ),
             Row(
                 "claimed by another computer's answer at the same node", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n1"))),
-                map(at("notes", "n1")), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n1")))),
+                map(at("notes", "n1", online = false)), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n1")))),
             ),
             Row(
                 "claimed by another computer's answer, map not loaded", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n2"))),
@@ -494,8 +494,13 @@ class AdminAPITests {
                 map(at("chores", "c1"), at("notes", "n1"), at("blog", "b9")), emptyList(),
                 before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))), vouching = owners - "blog.t.ts.net",
             ),
+            Row(
+                "the stated node online", mapOf(chores), map(at("chores", "c1"), at("notes", "n1")), emptyList(),
+                before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
+            Row("the stated node offline", mapOf(chores), map(at("chores", "c1"), at("notes", "n1", online = false)), listOf(notes), before + (k1 to choresOnly)),
         )
-        assertEquals("every row of the table", 22, rows.size)
+        assertEquals("every row of the table", 24, rows.size)
         for (row in rows) {
             val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, row.vouching)
             assertEquals("${row.name}: gone", row.gone, result.gone)
@@ -625,8 +630,8 @@ class AdminAPITests {
      */
     private val ownerSelf = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},"""
 
-    private fun TestScope.connectedOwner(clients: FakeClients = FakeClients(), respond: (okhttp3.Request) -> FetchResponse?): NodeManager {
-        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = appNodes)
+    private fun TestScope.connectedOwner(clients: FakeClients = FakeClients(), peers: String = appNodes, respond: (okhttp3.Request) -> FetchResponse?): NodeManager {
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = peers)
         clients.respond = { if (it.url.port == AdminAPI.port) respond(it) else FetchResponse(404) }
         val nodes = NodeManager(
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
@@ -642,6 +647,13 @@ class AdminAPITests {
     private fun macLists(vararg slugs: String = arrayOf("coach", "notes")) =
         slugs.joinToString(",", "[", "]") { """{"slug":"$it","name":"${it.replaceFirstChar(Char::uppercase)}","url":"https://$it.tailabc123.ts.net/","node":"node-$it"}""" }
 
+    /** The app nodes with [slug]'s offline, as its connector closes it on unpublishing. */
+    private fun closing(slug: String) =
+        appNodes.replace(""""$slug","DNSName":"$slug.tailabc123.ts.net.","OS":"linux","Online":true""", """"$slug","DNSName":"$slug.tailabc123.ts.net.","OS":"linux","Online":false""")
+
+    /** The owner's map with [slug]'s app node closed. */
+    private fun offline(slug: String) = status("Running", self = ownerSelf, peers = closing(slug))
+
     /** An answer from the Mac, which states K1. */
     private fun fromTheMac(body: String) = FetchResponse(200, body.toByteArray(), mapOf(OwnerSharing.COMPUTER_HEADER to k1))
 
@@ -652,9 +664,10 @@ class AdminAPITests {
      */
     @Test
     fun testTheLastListingOutlivesARelaunch() = runTest {
+        val clients = FakeClients()
         var listed = macLists()
         // An app taken off its computer no longer answers on its own node.
-        val nodes = connectedOwner { request ->
+        val nodes = connectedOwner(clients) { request ->
             when {
                 request.url.host.substringBefore('.') !in listed -> null
                 request.url.encodedPath == "/v1/apps" -> fromTheMac(listed)
@@ -668,6 +681,7 @@ class AdminAPITests {
         assertEquals("a first answer ever removes nothing", emptyList<String>(), gone)
 
         listed = macLists("notes")
+        clients.status[Membership.ownerID] = offline("coach")
         val restarted = OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
         restarted.refresh(ownApps)
         assertEquals(listOf("coach"), gone)
@@ -681,14 +695,14 @@ class AdminAPITests {
 
     /**
      * Whether an app moved is read from the node after the answers, not from the status last
-     * polled: polled, Notes is still at its node, but the read after the Mac answers without it
-     * shows no Notes, so nothing goes.
+     * polled: polled, Notes is still at its node and closed, which would remove it, but the read
+     * after the Mac answers without it shows no Notes, so nothing goes.
      */
     @Test
     fun testTheMapIsReadAfterTheAnswers() = runTest {
         val clients = FakeClients()
         var listed = macLists()
-        val nodes = connectedOwner(clients) { request ->
+        val nodes = connectedOwner(clients, peers = closing("notes")) { request ->
             when {
                 request.url.host.substringBefore('.') !in listed -> null
                 request.url.encodedPath == "/v1/apps" -> {
@@ -703,7 +717,7 @@ class AdminAPITests {
         sharing.refresh(ownApps)
         listed = macLists("coach")
         sharing.refresh(ownApps)
-        assertTrue("the polled status still shows Notes", nodes.owner.status.value?.peers.orEmpty().any { it.id == "node-notes" })
+        assertTrue("the polled status still shows Notes, closed", nodes.owner.status.value?.peers.orEmpty().any { it.id == "node-notes" && !it.online })
         assertEquals(emptyList<String>(), gone)
     }
 
@@ -713,9 +727,10 @@ class AdminAPITests {
      */
     @Test
     fun testAComputerSilentAfterARelaunchStillLosesWhatItStopsListing() = runTest {
+        val clients = FakeClients()
         var listed = macLists()
         var reachable = true
-        val nodes = connectedOwner { request ->
+        val nodes = connectedOwner(clients) { request ->
             when {
                 !reachable || request.url.host.substringBefore('.') !in listed -> null
                 request.url.encodedPath == "/v1/apps" -> fromTheMac(listed)
@@ -731,6 +746,7 @@ class AdminAPITests {
         assertEquals(emptyList<String>(), gone)
         reachable = true
         listed = macLists("notes")
+        clients.status[Membership.ownerID] = offline("coach")
         restarted.refresh(ownApps)
         assertEquals(listOf("coach"), gone)
     }

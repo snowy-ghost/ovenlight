@@ -1148,10 +1148,11 @@ class OwnerSharing(
          * goes only when C answered once this pass, continuing its listing in [before] (it states
          * a node that listing states), every entry of every answer read, C's answer no longer
          * lists H by host or slug, no answer lists H (one stating no code included), and
-         * [status], read after the answers and loaded, shows H's name at the node C stated for H.
-         * Another node at the name means it moved, and none (a shareable app's, deleted) can't
-         * tell. Only apps found on the owner's computers, never one shared with this phone or
-         * added by its address ([WebApp.addedByAddress]).
+         * [status], read after the answers and loaded, shows H's name at the node C stated for H,
+         * offline: an unpublished app's node is closed. Online, the map may predate a move, so H
+         * is carried. Another node at the name means it moved, and none (a shareable app's,
+         * deleted) can't tell. Only apps found on the owner's computers, never one shared with
+         * this phone or added by its address ([WebApp.addedByAddress]).
          *
          * A listing is replaced by its computer's answer, and kept as it was only with no answer,
          * two stating one code or an unread entry. An answer that continues nothing (a copy of
@@ -1166,7 +1167,7 @@ class OwnerSharing(
             fun hostsIn(answers: Map<String, Answer>) = answers.flatMap { (host, answer) -> answer.apps.elements.mapNotNull { it.host } + host }.toSet()
             val listed = hostsIn(answers)
             val unstated = hostsIn(answers.filterValues { it.computer == null })
-            val nodeAt = status?.takeIf { NodePins.isLoaded(it) }?.peers?.associate { Discovery.normalizedHost(it.dnsName) to it.id }
+            val peerAt = status?.takeIf { NodePins.isLoaded(it) }?.peers?.associateBy { Discovery.normalizedHost(it.dnsName) }
             val byCode = answers.values.mapNotNull { answer -> answer.computer?.let { it to answer } }.groupBy({ it.first }, { it.second })
             val gone = mutableSetOf<String>()
             val listings = before.toMutableMap()
@@ -1184,9 +1185,11 @@ class OwnerSharing(
                         app.slug in slugs || host in hosts -> false
                         host in unstated -> true
                         host in listed -> false
-                        nodeAt == null -> true
+                        peerAt == null -> true
+                        app.node == null || peerAt[host]?.id != app.node -> false
+                        peerAt[host]?.online == true -> true
                         else -> {
-                            if (app.node != null && nodeAt[host] == app.node) gone += host
+                            gone += host
                             false
                         }
                     }

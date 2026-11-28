@@ -61,12 +61,12 @@ class AppRegistryTests {
         val slugs = listOf("notes", "chores", "desk")
         val before = mapOf(code to OwnerSharing.LastListing(slugs.map { OwnerSharing.LastListing.ListedApp(it, "$it.tail0000.ts.net", "node-$it") }))
         val answers = mapOf("desk.tail0000.ts.net" to OwnerSharing.Answer(code, EachDecoded(listOf(AdminApp(slug = "desk", name = "desk", url = "https://desk.tail0000.ts.net/", online = true, node = "node-desk")))))
-        // Each still at the node its computer stated, as it would be for an app that went.
+        // Each still at the node its computer stated, closed, as it would be for an app that went.
         val map = TailnetStatus.decode(
             status(
                 "Running",
                 self = """"Self":{"HostName":"phone","DNSName":"phone.tail0000.ts.net.","OS":"android","Online":true,"UserID":1},""",
-                peers = slugs.joinToString(",") { """"$it":{"HostName":"$it","DNSName":"$it.tail0000.ts.net.","OS":"linux","Online":true,"ID":"node-$it"}""" },
+                peers = slugs.joinToString(",") { """"$it":{"HostName":"$it","DNSName":"$it.tail0000.ts.net.","OS":"linux","Online":${it == "desk"},"ID":"node-$it"}""" },
                 suffix = "tail0000.ts.net",
             ),
         )
