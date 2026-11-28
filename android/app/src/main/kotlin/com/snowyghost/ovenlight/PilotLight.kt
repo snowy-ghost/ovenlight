@@ -1534,7 +1534,7 @@ object PilotLightCopy {
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
     const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing left to refund. If you asked for a refund here before, Google Play is sending it."
     /** Shown in a dialog of its own, with Contact us. */
-    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Because you subscribed again or changed plans, Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
+    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
