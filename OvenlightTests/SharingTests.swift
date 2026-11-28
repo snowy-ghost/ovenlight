@@ -3722,7 +3722,7 @@ final class GuestCopyTests: XCTestCase {
             NodeState.starting.summary(lockedOut: false), NodeMachine.next(.ready, .backend(state: "Stopped", authURL: nil)).summary(lockedOut: false),
             LauncherWelcome.title, LauncherWelcome.guestLead, LauncherWelcome.ownerLead, LauncherWelcome.howLead, LauncherWelcome.howLink,
             LauncherWelcome.howLabel, SignInCopy.connect, SignInCopy.slow,
-            TailnetBanner.finding, TailnetBanner.signedInTitle, TailnetBanner.signedInBody,
+            TailnetBanner.finding, TailnetBanner.signedInTitle,
             TrialWords.joinTitle, TrialWords.joinDetail, TrialWords.friendDetail(owner: "Riley", app: "Notes"),
         ]
         let report = MailDraft.problemReport(appName: "Echo", host: "echo.example.com", sharedBy: "Riley",

@@ -381,7 +381,7 @@ struct TailnetBanner: View {
     static let couldNotConnect = (title: "Couldn’t Connect", button: "Try Again")
     static var couldNotConnectBody: String { "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale." }
     static let signedInTitle = "You’re Signed In"
-    static let signedInBody = "Apps you publish on your computer show up here on their own."
+    static let signedInBody = "Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account."
     static let signedInAs = "Signed in as"
     static func signedInAs(_ account: String) -> String { "\(signedInAs) \(account)" }
 

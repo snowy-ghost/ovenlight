@@ -6711,7 +6711,7 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertEqual(TailnetBanner.couldNotConnectBody, "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale.")
         XCTAssertEqual(TailnetBanner.couldNotConnect.button, "Try Again")
         XCTAssertEqual(TailnetBanner.signedInTitle, "You’re Signed In")
-        XCTAssertEqual(TailnetBanner.signedInBody, "Apps you publish on your computer show up here on their own.")
+        XCTAssertEqual(TailnetBanner.signedInBody, "Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account.")
         XCTAssertEqual(TailnetBanner.signedInAs("riley@example.com"), "Signed in as riley@example.com")
         XCTAssertEqual(SetUpComputerSheet.signedIn("riley@example.com"), "Signed in as riley@example.com")
         XCTAssertEqual(SetUpComputerSheet.signedIn(nil), "Signed in")
