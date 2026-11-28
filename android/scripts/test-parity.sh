@@ -172,6 +172,7 @@ testNoTextTakesTheSystemsSecondaryStyle  # SwiftUI only: a source guard on the s
 testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Buddhist. Android's free month adds its Period to a LocalDate, which is always ISO (PilotLightScreen)
 testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)
+testThePitchRowsReadTitleFirst  # iPhone only: Android hides the pitch rows' icons (PilotLightScreen), so a row reads its title first already
 testStatusLineIsWireText  # iPhone only: the copy server writes its own status line. Android's copy answers through WebResourceResponse, which needs a reason, from a fixed table (CopyServer.reason)
 testOvenlightAsksForNoBadge  # iPhone only: APNs's badge, which iOS shows only with its authorization. Android draws each notification itself, with no number, and drops one Firebase would draw (testFirebaseDrawsNoNotificationItself)
 testOnlyAnAncestorsRecognizersMayPull  # iPhone only: which UIKit recognizers may start the pull back to the launcher. Android's pull is the handle's and All apps' own pointer input (pullsHome), which the page never sees
