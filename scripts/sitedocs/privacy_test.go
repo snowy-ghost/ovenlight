@@ -84,3 +84,19 @@ func TestNoBareNoAnalyticsClaim(t *testing.T) {
 		}
 	}
 }
+
+// No page calls Pilot Light a paid feature: it is a subscription that pays for our servers,
+// which also deliver notifications, and guideline 4.10 is about selling those as a feature.
+func TestPilotLightIsNeverAPaidFeature(t *testing.T) {
+	paidFeature := regexp.MustCompile(`(?i)paid feature`)
+	for _, page := range []string{"../../site/support.html", "../../site/index.html", "../../site/privacy.html",
+		"../../site/privacy/android.html", "../../site/llms.txt", "../../README.md", "../../docs/connector.md"} {
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, claim := range paidFeature.FindAllString(readable(string(b)), -1) {
+			t.Errorf("%s says %q", page, claim)
+		}
+	}
+}
