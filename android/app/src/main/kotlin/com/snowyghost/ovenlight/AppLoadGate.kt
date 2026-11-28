@@ -368,7 +368,7 @@ object ConnectionCopy {
     fun moved(app: String, owner: String, name: String?) =
         "$owner moved this phone to ${name ?: "another person"}, so Ovenlight closed $app. Open it again to use it as ${name ?: "that person"}."
     const val joinWithInvite = "Join with invite"
-    const val invitePrompt = "Paste the invite link you were sent, or scan its code."
+    const val invitePrompt = "Go back to your message and tap the invite link again. Or paste it here, or scan its code."
     const val feedbackSent = "Feedback sent"
     fun feedbackSentDetail(to: String?) = to?.let { "$it will see it." } ?: "It’s in your feedback in People & sharing."
     const val feedbackFailed = "Couldn’t send feedback"
