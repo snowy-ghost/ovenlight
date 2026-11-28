@@ -6,6 +6,7 @@ import android.provider.Settings as SystemSettings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -42,6 +43,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -102,6 +104,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.net.URI
 import java.util.UUID
@@ -185,6 +188,8 @@ data class SettingsState(
     val notificationsOff: Boolean = false,
     /** This account's subscription is paused or on hold, which its row says when nothing else covers the owner. */
     val pilotLightOnHold: Boolean = false,
+    /** This phone's purchase covers and no computer has taken it yet, nor is remembered on: the row says Subscribed, as the page's title does, unless something's wrong. */
+    val pilotLightSubscribed: Boolean = false,
     /** The Pilot Light page, which Back returns from. */
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
@@ -211,7 +216,9 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
     // Reading what coverage takes in recomposes this screen when Play or a computer answers.
     for (input in listOf(model.pilotLight.purchase, model.pilotLight.computerStates)) input.collectAsState().value
     val pilotLightOnHold by model.pilotLight.onHold.collectAsState()
-    val pilotLightOn = model.pilotLight.coverage() != Coverage.None
+    val coverage = model.pilotLight.coverage()
+    val pilotLightOn = coverage != Coverage.None
+    val pilotLightSubscribed = PilotLightStore.onlySubscribed(coverage, model.pilotLight.computerStates.value)
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
@@ -265,6 +272,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
         pilotLightOn = pilotLightOn,
         notificationsOff = !notificationsEnabled,
         pilotLightOnHold = pilotLightOnHold,
+        pilotLightSubscribed = pilotLightSubscribed,
         pilotLight ={ onBack -> PilotLightPage(model, pilotLightSheet, onBack) },
     )
     SettingsScreen(state, onClose, pages)
@@ -513,6 +521,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
                 supporting = when {
                     !state.pilotLightOn -> if (state.pilotLightOnHold) stringResource(R.string.settings_pilot_light_on_hold) else null
                     state.notificationsOff -> stringResource(R.string.settings_pilot_light_notifications_off)
+                    state.pilotLightSubscribed -> stringResource(R.string.settings_pilot_light_subscribed)
                     else -> stringResource(R.string.settings_pilot_light_on)
                 },
                 onClick = onPilotLight,
@@ -636,6 +645,8 @@ internal fun GroupedScreen(
     refresh: (suspend () -> Unit)? = null,
     paneTitle: String = title,
     bottomBar: (@Composable ColumnScope.() -> Unit)? = null,
+    /** The pinned [bottomBar] has [PinnedBar]'s hairline edge. */
+    pinnedEdge: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val background = LocalOvenColors.current.groupedBackground
@@ -678,7 +689,7 @@ internal fun GroupedScreen(
                 scrollBehavior = bar,
             )
         },
-        bottomBar = { if (pinned != null && scroll != null) PinnedBar(scroll, background, pinned) },
+        bottomBar = { if (pinned != null && scroll != null) PinnedBar(scroll, background, edge = pinnedEdge, pinned) },
     ) { bars ->
         // Clear of a navigation bar or cutout at the side, in landscape.
         val start = bars.calculateStartPadding(direction)
@@ -711,13 +722,16 @@ internal fun GroupedScreen(
 /**
  * A screen's purchase or "done, open it" action, pinned under its scrolling content, above the
  * navigation bar: on the page's [background], a step deeper while content passes beneath, as the
- * top bar does ([scrollingBarColors]). [content] sets its own padding.
+ * top bar does ([scrollingBarColors]), and with an [edge], a hairline then, so text it cuts reads
+ * as passing under it. [content] sets its own padding.
  */
 @Composable
-internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composable ColumnScope.() -> Unit) {
+internal fun PinnedBar(scroll: ScrollState, background: Color, edge: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val color by animateColorAsState(if (scroll.canScrollForward) MaterialTheme.colorScheme.surfaceContainerHigh else background, label = "bar")
+    val hairline by animateFloatAsState(if (edge && scroll.canScrollForward) 1f else 0f, label = "edge")
     Box(Modifier.fillMaxWidth().background(color).navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+        if (edge) HorizontalDivider(Modifier.fillMaxWidth(), thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = hairline))
     }
 }
 

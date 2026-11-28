@@ -195,9 +195,9 @@ class AppModel(context: Context) {
         OwnerComputers(nodes, sharing),
         makeBilling = { updated -> PlayBillingStandIn.billing(context, PlayBilling(context, updated)) },
         scope = scope,
-        sendTest = { proof ->
+        sendTest = { proof, on ->
             PilotLightTest.sendIfDue(
-                proof, push.fcmAddress, pushKeys, Sealing.GoCore, preferences, shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) },
+                proof, on, push.fcmAddress, pushKeys, Sealing.GoCore, preferences, shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) },
                 confirmed = push::confirmed,
             ) { PilotLightTest.post(relay, relaySession, it) }
         },

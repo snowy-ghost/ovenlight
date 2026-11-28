@@ -29,6 +29,9 @@ object AppLinks {
     /** What Tailscale's plans include, tagged devices among them. */
     val tailscalePricing = URI("https://tailscale.com/pricing")
 
+    /** The connector page's install section, with the command a computer too old for Pilot Light needs. */
+    val connectorDocs = URI("https://${PilotLightCopy.DOCS}#install")
+
     /** Where setting up a computer starts, which Set up my computer hands across. */
     const val setUp = "https://ovenlight.app/start"
 }

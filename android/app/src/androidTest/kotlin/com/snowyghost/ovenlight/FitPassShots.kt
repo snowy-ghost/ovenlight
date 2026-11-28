@@ -329,7 +329,7 @@ class FitPassShots {
     fun testLauncherTiles() {
         val chores = WebApp(name = "Chores", startURL = URI("https://chores.tail1.ts.net/"), discovered = true)
         val shared = WebApp(name = "House Guide", startURL = URI("https://house-guide.tail2.ts.net/"), membershipID = "m1", sharedBy = "Riley")
-        var state by mutableStateOf(ready.copy(apps = listOf(recipes, chores, shared), pilotLightCard = PilotLightCopy.cardWaited("Sam", "Recipe Box")))
+        var state by mutableStateOf(ready.copy(apps = listOf(recipes, chores, shared), pilotLightCard = PilotLightCopy.cardWaited("Sam", 720, "Recipe Box")))
         show { LauncherView(state) }
         shot("launcher")
         state = state.copy(phoneOffline = true, offline = setOf(chores.id), copies = mapOf(recipes.id to Instant.now().minusSeconds(3_600)), pilotLightCard = null)
@@ -496,7 +496,7 @@ class FitPassShots {
         shot("pilot-light-on-hold")
         state = PilotLightScreenState(plansProblem = BillingProblem.Offline)
         shot("pilot-light-plans-problem")
-        state = PilotLightScreenState(plans = plans, computers = mapOf("old-mac.tail1.ts.net" to PilotLightComputer.TooOld), appsOn = { listOf("Recipe Box") })
+        state = PilotLightScreenState(plans = plans, computers = mapOf("old-mac.tail1.ts.net" to PilotLightComputer.TooOld(updatesItself = true)), appsOn = { listOf("Recipe Box") })
         shot("pilot-light-too-old")
     }
 
