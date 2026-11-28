@@ -464,6 +464,8 @@ extension AdminFeedback {
 enum AdminAPI {
     static let port = 8443
     static let header = "X-Ovenlight-Request"
+    /// The connector's version, on each of its answers.
+    static let versionHeader = "Ovenlight-Connector-Version"
 
     /// Go's time.Time JSON: RFC 3339 with up to nine fractional digits.
     static func parseDate(_ text: String) -> Date? {
@@ -587,14 +589,14 @@ enum AdminError: Error, Equatable {
     case unreachable
     case failed(String)
     /// The connector's 404 `not_found`: for a route it doesn't have, its version is older
-    /// than the route.
-    case notFound(String)
+    /// than the route. `connector` is the version it says it is (`AdminAPI.versionHeader`).
+    case notFound(String, connector: String? = nil)
 
     var message: String {
         switch self {
         case .notOwner: return "The Ovenlight connector on this computer is set up for another owner. To make it yours, run ovenlight setup-sharing --owner with your login there."
         case .unreachable: return "Couldn’t reach the computer. It may be asleep or offline."
-        case .failed(let message), .notFound(let message): return message.prefix(1).uppercased() + message.dropFirst()
+        case .failed(let message), .notFound(let message, _): return message.prefix(1).uppercased() + message.dropFirst()
         }
     }
 
@@ -650,7 +652,8 @@ struct AdminClient {
                 case 403 where ConnectorError(response, body: data) == .ownerOnly:
                     throw AdminError.notOwner
                 case 404 where ConnectorError(response, body: data) == .notFound:
-                    throw AdminError.notFound(AdminAPI.errorMessage(data) ?? "The Ovenlight connector on this computer doesn’t have this yet. Update it there.")
+                    throw AdminError.notFound(AdminAPI.errorMessage(data) ?? "The Ovenlight connector on this computer doesn’t have this yet. Update it there.",
+                                              connector: (response as? HTTPURLResponse)?.value(forHTTPHeaderField: AdminAPI.versionHeader))
                 default: throw AdminError.failed(AdminAPI.errorMessage(data) ?? "The Ovenlight connector on this computer returned an error (\(status)). Run ovenlight doctor there.")
                 }
             } catch let error as URLError where retryable.contains(error.code.rawValue) && attempt < 3 {

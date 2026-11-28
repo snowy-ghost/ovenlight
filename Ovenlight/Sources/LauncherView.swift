@@ -1159,7 +1159,8 @@ struct SettingsView: View {
                                 // A payment problem waits for the computers' read, as the screen's does.
                                 if let value = PilotLightCopy.settingsRow(active: pilotLight.isActive,
                                                                           lapsing: pilotLight.isLapsing && !pilotLight.looking,
-                                                                          notificationsOff: push.denied) {
+                                                                          notificationsOff: push.denied,
+                                                                          computerHasIt: pilotLight.computerHasIt) {
                                     Text(value)
                                 }
                             } label: {

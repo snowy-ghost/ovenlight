@@ -4474,7 +4474,7 @@ final class AppMenuPlanTests: XCTestCase {
         }
         XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": try status("Riley’s Mac")]), "Riley’s Mac")
         XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": try status(nil)]), "The computer with Coach and Notes")
-        XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": .tooOld]), "The computer with Coach and Notes")
+        XCTAssertEqual(machine.title(computers: ["coach.t.ts.net": .tooOld(.install)]), "The computer with Coach and Notes")
         XCTAssertEqual(machine.title(computers: [:]), "The computer with Coach and Notes")
     }
 

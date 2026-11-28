@@ -356,8 +356,9 @@ final class TapAndVoiceOverTests: XCTestCase {
             (ConnectionCopy.signIn(toOpen: "Book Club"),
              AnyView(NodeActionOverlay(appName: "Book Club", action: .signIn, connect: {}, retry: {}, close: {}))),
             (PilotLightPitch.headline, AnyView(PilotLightPitch())),
-            ("Who pays?", AnyView(PilotLightHowItWorks())),
+            ("What if I don’t subscribe?", AnyView(PilotLightHowItWorks())),
             ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
+            ("You’re Subscribed", AnyView(PilotLightOnTitle(on: false))),
         ]
         for (title, screen) in titles {
             XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
@@ -518,7 +519,8 @@ final class TapAndVoiceOverTests: XCTestCase {
             (true, false, true, "Notifications Off"), (true, true, true, "Notifications Off"),
         ]
         for row in rows {
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff),
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+                                                      computerHasIt: true),
                            row.value, "\(row)")
         }
 
@@ -555,9 +557,48 @@ final class TapAndVoiceOverTests: XCTestCase {
         store.pretend(awaitingApproval: false, looking: false)
         XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
         store.pretend(purchase: "apple:test", lapsing: false)
-        XCTAssertEqual(try row("on"), "Pilot Light, On")
         push.authorizationRead(.denied)
         XCTAssertEqual(try row("notifications-off"), "Pilot Light, Notifications Off")
+    }
+
+    /// Settings' Pilot Light row says Subscribed while this iPhone's purchase covers and no
+    /// computer has Pilot Light, as the page's title one tap away does, and On once one has it.
+    /// What's wrong still comes first.
+    func testTheSettingsRowSaysSubscribedUntilAComputerHasThePurchase() throws {
+        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool, value: String?)
+        let rows: [Row] = [
+            (true, false, false, false, "Subscribed"), (true, false, false, true, "On"),
+            (true, false, true, false, "Notifications Off"), (false, true, false, false, "Payment Problem"),
+        ]
+        for row in rows {
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+                                                      computerHasIt: row.computerHasIt), row.value, "\(row)")
+        }
+
+        // On Settings itself, as a computer takes the purchase.
+        let store = PilotLightStore.shared, push = PushRegistration.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        _ = try pretendOwner()
+        let denied = push.denied
+        addTeardownBlock { @MainActor in
+            store.pretend(purchase: nil, lapsing: false)
+            store.ownerForgotten()
+            push.authorizationRead(denied ? .denied : .authorized)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(settings(dir))
+        func row() throws -> String {
+            settle()
+            let found = elements(in: host.view)
+            return said(try XCTUnwrap(found.first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }, "\(found.compactMap(\.accessibilityLabel))"))
+        }
+        push.authorizationRead(.authorized)
+        store.pretend(purchase: "apple:test", lapsing: false)
+        XCTAssertEqual(try row(), "Pilot Light, Subscribed")
+        let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        store.took(["mac.tail1.ts.net": .status(on)], proof: "apple:test", asked: store.alertAnswers)
+        XCTAssertEqual(try row(), "Pilot Light, On")
     }
 
     /// The Your Computers page, top to bottom: the connection's details, Approve while the
@@ -883,7 +924,8 @@ final class FitTests: XCTestCase {
     /// The frames of the elements whose words contain `words`, once one shows, up to 15 s.
     private func frames(_ words: String, in window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws -> [CGRect] {
         for _ in 0..<150 {
-            let found = elements(in: window).filter { $0.label.contains(words) }.map(\.frame)
+            // The docs address's word joiners (`linkingDocs`) aside.
+            let found = elements(in: window).filter { $0.label.replacingOccurrences(of: "\u{2060}", with: "").contains(words) }.map(\.frame)
             if !found.isEmpty { return found }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -900,13 +942,17 @@ final class FitTests: XCTestCase {
     }
 
     /// The paid screen's plans and Try It Free in view, Monthly first, the terms on one line
-    /// ending 16 above the plans.
-    private func assertPlansFit(_ paid: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+    /// ending 16 above the plans. With a computer's line under the headline, that whole line
+    /// shows instead of the terms: the news is what the owner must see first, the terms' links
+    /// are one scroll away, and the store's own sheet shows the price and renewal before anyone pays.
+    private func assertPlansFit(_ paid: UIWindow, computerLine: String? = nil, file: StaticString = #filePath, line: UInt = #line) async throws {
+        if let computerLine { try await assertInside(computerLine, paid, file: file, line: line) }
         try await assertInside("Try It Free", paid, file: file, line: line)
         try await assertInside("$39.99", paid, file: file, line: line)
         try await assertInside("$4.99", paid, file: file, line: line)
         let yearly = try await frames("$39.99", in: paid), monthly = try await frames("$4.99", in: paid)
         XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
+        guard computerLine == nil else { return }
         let picker = (yearly + monthly).map(\.minY).min() ?? 0
         let terms = try await frames(PilotLightCopy.renews, in: paid)
         XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
@@ -1089,8 +1135,8 @@ final class FitTests: XCTestCase {
     }
 
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
-    /// pitch and terms still fit above the plans at both sizes, the stopped line shows in full,
-    /// and the Missed This Week row with its fact, which the plans pick from what Pilot Light fixes.
+    /// whole stopped line, the plans and Try It Free fit at both sizes (`assertPlansFit`), and
+    /// the Missed This Week row has its fact, which the plans pick from what Pilot Light fixes.
     func testThePlansFitWithAStoppedComputerAndMisses() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1110,19 +1156,161 @@ final class FitTests: XCTestCase {
             "active": false, "refused": true, "proof": "apple:2000000123456789", "computer": "Riley’s MacBook",
             "apps": [["slug": "budget", "old": 2], ["slug": "chores", "waits": [["name": "Sam", "seconds": 720]]], ["slug": "recipes", "refused": 3]],
         ] as [String: Any]))
+        // A phone that never bought: the stopped line at its longest, with the other-phone question.
+        await store.refresh(handingOff: false)
+        XCTAssertEqual(store.everBought, false)
         for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
             let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
             store.took([host: .status(status)], proof: "apple:2000000123456789", asked: store.alertAnswers)
-            _ = try await frames("Pilot Light is off for your computer. If you’re still subscribed", in: paid)
-            try await assertPlansFit(paid)
+            // Four lines at 358 points, all of them in view.
+            try await assertPlansFit(paid, computerLine: PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false))
             let missed = try await frames("Sam waited 12 minutes to join Chores.", in: paid)
             let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
             print("FIT \(Int(size.width))x\(Int(size.height)) stopped: Missed row \(missed), bar \(bar)")
             paid.isHidden = true
         }
+    }
+
+    /// The plans for computers that need an Ovenlight update: each of the eight lines, and the
+    /// second of two that opens with another, holds three lines at 358 and 343 points (a 390 and
+    /// a 375 phone's text width), and with the longest under the headline, that whole line, the
+    /// plans and Try It Free fit at both sizes (`assertPlansFit`).
+    func testThePlansFitWithAComputerThatNeedsTheUpdate() async throws {
+        let three = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 3.5
+        let four = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 4.5
+        let lines = [PilotLightStore.Update.itself, .install].flatMap { update in
+            [(1, 1), (1, 3), (2, 3), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) }
+        }
+        // Both kinds at once take a line more, in place of two lines' paragraphs.
+        let bothKinds = [(2, 3), (3, 3)].map { PilotLightCopy.updateBothKinds(computers: $0, owned: $1) }
+        for line in lines + bothKinds {
+            for width: CGFloat in [358, 343] {
+                let height = UIHostingController(rootView: Text(PilotLightCopy.linkingDocs(line)).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                XCTAssertLessThanOrEqual(height, lines.contains(line) ? three : four, "a line too many at \(width): \(line)")
+            }
+        }
+        let longest = bothKinds[0]
+        XCTAssertEqual(longest.count, (lines + bothKinds).map(\.count).max())
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let store = PilotLightStore.shared, sharing = OwnerSharing.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.ownerForgotten(); sharing.forget() }
+        sharing.useFixture(["riley-mac", "riley-pc", "riley-mini"].map { OwnerSharing.Machine(adminHost: $0 + ".tail1.ts.net", apps: []) })
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            // Once the screen's own look is over, so the read doesn't replace the computer.
+            try await Task.sleep(for: .milliseconds(500))
+            for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself), "riley-pc.tail1.ts.net": .tooOld(.install)],
+                       proof: "apple:2000000123456789", asked: store.alertAnswers)
+            let line = try await frames(longest, in: paid)
+            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, four, "the line in four lines at \(size)")
+            try await assertPlansFit(paid, computerLine: longest)
+            paid.isHidden = true
+        }
+    }
+
+    /// On the plans, what's wrong on the owner's computers, the stopped line and an update's
+    /// alike, sits right under the headline, above the reasons, and the read under way stays
+    /// under the terms.
+    func testComputerLinesSitUnderTheHeadline() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let store = PilotLightStore.shared, sharing = OwnerSharing.shared, host = "riley-mac.tail1.ts.net"
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.pretend(awaitingApproval: false, looking: false); store.ownerForgotten(); sharing.forget() }
+        sharing.useFixture([OwnerSharing.Machine(adminHost: host, apps: [
+            AdminApp(slug: "budget", name: "Budget", url: "https://budget.tail1.ts.net", online: true, shareable: true, guests: 0),
+        ])])
+        var refused = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
+        refused.refused = true
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+                            size: CGSize(width: 402, height: 874))
+        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        func top(_ words: String) async throws -> CGFloat { try await frames(words, in: page).map(\.minY).min() ?? .infinity }
+        for (computer, words) in [(PilotLightStore.Computer.tooOld(.itself), "Pilot Light starts on your computer"),
+                                  (.status(refused), "Pilot Light is off for your computer.")] {
+            store.took([host: computer], proof: "apple:2000000123456789", asked: store.alertAnswers)
+            let line = try await top(words)
+            // Where the line eases in to.
+            try await Task.sleep(for: .milliseconds(600))
+            let headline = try await top(PilotLightPitch.headline), reason = try await top(PilotLightPitch.rows[0].title)
+            XCTAssertLessThan(headline, line, words)
+            XCTAssertLessThan(line, reason, words)
+        }
+        store.pretend(awaitingApproval: false, looking: true)
+        let looking = try await top(ConnectionCopy.lookingFor(owner: nil)), terms = try await top("Terms of Use")
+        XCTAssertGreaterThan(looking, terms)
+    }
+
+    /// When every one of the owner's computers needs an Ovenlight update, the subscriber's page
+    /// says so for each right under You’re Subscribed, before managing the subscription. Once
+    /// one no longer needs it, the other's line goes back to that computer's place, and the line
+    /// saying when Pilot Light starts takes the place under the title.
+    func testUpdateLinesSitUnderTheHeaderWhenEveryComputerNeedsOne() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let store = PilotLightStore.shared, sharing = OwnerSharing.shared
+        let mac = "riley-mac.tail1.ts.net", pc = "riley-pc.tail1.ts.net"
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false); store.ownerForgotten(); sharing.forget() }
+        func app(_ name: String) -> AdminApp {
+            AdminApp(slug: name.lowercased(), name: name, url: "https://\(name.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
+        }
+        sharing.useFixture([OwnerSharing.Machine(adminHost: mac, apps: [app("Budget"), app("Chores")]), OwnerSharing.Machine(adminHost: pc, apps: [app("Recipes")])])
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+                            size: CGSize(width: 402, height: 874))
+        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        // A purchase as the App Store signs it, as far as its original transaction, handed on
+        // (with nothing to hand) as a purchase is.
+        store.pretend(purchase: "eyJhbGciOiJFUzI1NiJ9.eyJvcmlnaW5hbFRyYW5zYWN0aW9uSWQiOiIyMDAwMDAwMTIzNDU2Nzg5In0.c2ln", lapsing: false)
+        await store.forward()
+        store.took([mac: .tooOld(.itself), pc: .tooOld(.install)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+        func top(_ words: String) async throws -> CGFloat { try await frames(words, in: page).map(\.minY).min() ?? .infinity }
+        let budget = "Pilot Light starts on the computer with Budget and Chores after Ovenlight updates there"
+        let recipes = "Pilot Light starts on the computer with Recipes after you install the latest Ovenlight there"
+        let on = try await top(PilotLightCopy.subscribed), mine = try await top(budget), other = try await top(recipes)
+        let manage = try await top(PilotLightCopy.manage)
+        XCTAssertFalse(elements(in: page).contains { $0.label.contains(PilotLightCopy.isOn) }, "no computer has Pilot Light")
+        XCTAssertLessThan(on, mine)
+        XCTAssertLessThan(mine, other)
+        XCTAssertLessThan(other, manage)
+        let off = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
+        store.took([pc: .status(off)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+        // A page opened afresh: the list's accessibility keeps a moved line's old frame.
+        page.isHidden = true
+        let after = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+                             size: CGSize(width: 402, height: 874))
+        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        store.took([mac: .tooOld(.itself), pc: .status(off)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+        let line = try await frames(budget, in: after).map(\.minY).min() ?? 0
+        let below = try await frames(PilotLightCopy.manage, in: after).map(\.minY).min() ?? .infinity
+        XCTAssertGreaterThan(line, below, "in its computer's place")
+        let title = try await frames(PilotLightCopy.subscribed, in: after).map(\.minY).min() ?? .infinity
+        let coming = try await frames(PilotLightCopy.startsOnceReached(only: false), in: after).map(\.minY).min() ?? 0
+        XCTAssertLessThan(title, coming)
+        XCTAssertLessThan(coming, below, "under the title")
     }
 
     /// Off, what Pilot Light does comes first, then the week's misses, then the small print. On,
