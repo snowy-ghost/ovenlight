@@ -133,8 +133,8 @@ type mailboxState struct {
 	hold     mailbox.RelayTime // in the relay's time, no round before this, or for a pause no copies or starters (see failed)
 	holdCode string            // the relay's code for the hold (see refusalCode)
 	holdFor  string            // the proof the relay paused or refused (see holdsLocked)
-	copyOnly bool              // the hold keeps back only copies and starters (see failed)
-	revoked  bool              // a revocation's own 429 brought it (see send)
+	copyOnly bool              // the hold is a pause, which keeps back copies and starters, not every round (see failed)
+	revoked  bool              // a revocation's own 429 brought the pause, which keeps back revocations and empty starters too (see send)
 	writes   mailbox.Writes    // the relay's last word on the day's writes (see budget and saveWrites)
 	heard    bool              // whether an answer since the start dated the relay's clock (see knowsLocked)
 	answered bool              // whether the relay has answered since the start, with a Date or none (see send)
@@ -265,10 +265,10 @@ func (p *pilot) pokeMailboxSoon(slug string) {
 	p.box.mu.Unlock()
 }
 
-// held is until when no round goes under proof at relayNow, both in the relay's time, as
-// the relay asked or refused this computer, the relay's code for it, whether it holds only
-// copies and starters, and whether it's a pause a revocation's own 429 brought (see
-// send). Nothing while none is held.
+// held is until when the relay holds this computer back under proof at relayNow, both in
+// the relay's time, as it asked or refused, the relay's code for it, whether it holds only
+// copies and starters, and whether it's a pause a revocation's own 429 brought, which holds
+// revocations and empty starters too (see send). Nothing while none is held.
 func (b *mailboxState) held(relayNow mailbox.RelayTime, proof string) (until mailbox.RelayTime, code string, copyOnly, revocations bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -756,14 +756,17 @@ func (d *daemon) mailboxRound() bool {
 
 // mailboxPlan is the round due at now, boot on the boot clock, or nil while none is: the
 // relay holds this computer back, there's no purchase or config yet, or nothing is to be
-// done (see due).
+// done (see due). A rate limit's pause plans a round with no jobs, and the pause a
+// revocation's own 429 brought one with no revocations or empty starters either, which
+// the relay would turn back past the room it keeps for them: owed wakes, on a pool of
+// their own, still go.
 func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	p, box := d.pilot, d.pilot.box
 	proof, refused := p.current()
 	relayNow := p.relayTime(now)
 	box.mu.Lock()
 	paceAt := paceOf(box.nowLocked(relayNow))
-	held, paused, gen := box.holdsLocked(relayNow, proof), box.copyOnly && !box.revoked, box.gen
+	held, paused, kept, gen := box.holdsLocked(relayNow, proof), box.copyOnly, box.copyOnly && box.revoked, box.gen
 	calls, called := box.calls, maps.Clone(box.called) // before the plan reads the registry (see noteCall)
 	if box.began.IsZero() || box.began.After(now) {
 		box.began = now // or the clock ran ahead at it
@@ -795,6 +798,9 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 	}
 	if r.paused = held; held {
 		r.jobs = nil // a rate limit holds back only copies and starters (see failed)
+		if kept {
+			r.targets = nil // the plan's revocations and empty starters, which the relay would turn back as it did one (see send)
+		}
 	}
 	// A revocation's wait ends with what it owed, so the slot's next one is a first try.
 	maps.DeleteFunc(box.waits, func(key string, w wait) bool {
@@ -1223,7 +1229,8 @@ func (r *boxRound) revoke(key string, slot mailbox.Slot, kind, person string) {
 // owed: one it held and failed waits, so a relay that's down sees a round every
 // mailboxRetry. The plan's revocations are its targets', which are what the round sends:
 // revoke leaves out one the slot holds already and one waiting out its own failure (see
-// waiting), and no step of the round drops one.
+// waiting), mailboxPlan every one while a revocation's own 429 holds them, and no later
+// step of the round drops one.
 func (r *boxRound) due() bool {
 	box := r.d.pilot.box
 	box.mu.Lock()
@@ -2178,10 +2185,11 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				p.box.waits[t.key] = wait{stamp: stamp{p.wake.bootNow(), r.gen}, wait: max(e.RetryAfter, time.Minute), kind: t.man.Kind}
 			}
 			if e := (*push.Error)(nil); t.revocation() && errors.As(err, &e) && e.Status == http.StatusTooManyRequests && e.RetryAfter > time.Minute {
-				// The purchase's room for revocations is spent until its Retry-After: no round
-				// goes before then, so none spends a request on the same 429. Wakes have a pool
-				// of their own, so this round's still go. The relay's per-IP limit answers a
-				// minute at most, and that one stays an ordinary pause.
+				// The purchase's room for revocations is spent until its Retry-After: no
+				// revocation or empty starter goes before then, so none spends a request on the
+				// same 429, and each stays owed (see mailboxPlan). Wakes have a pool of their own,
+				// so rounds go on for those owed. The relay's per-IP limit answers a minute at
+				// most, and that one stays an ordinary pause.
 				p.box.mu.Lock()
 				p.box.revoked = true
 				p.box.mu.Unlock()

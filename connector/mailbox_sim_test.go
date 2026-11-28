@@ -56,6 +56,14 @@ func TestMailboxSimulator(t *testing.T) {
 	for seed := first; seed < first+int64(runs); seed++ {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
 			m := newSim(t, seed)
+			// A quarter of the runs keep only a few writes for revocations past each relay
+			// day's, so a day spent past them answers its next revocation 429 to the relay's
+			// 00:00, a hold of every revocation to then (see keptSpent and roomHeld).
+			if kr := rand.New(rand.NewPCG(uint64(seed), 13)); kr.IntN(4) == 0 {
+				m.relay.mu.Lock()
+				m.relay.keep = 1 + kr.IntN(8)
+				m.relay.mu.Unlock()
+			}
 			// Whether any round reached the cap, without which saturated credits no wait.
 			defer func() {
 				n := 0
@@ -1507,7 +1515,7 @@ func (m *sim) quietRefusal() {
 	began := m.clock.now()
 	m.live(47 * time.Minute)
 	for _, p := range m.phones {
-		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regGone(p.key) && m.refusalFound(p, began) {
+		if kind, off := m.holdsOff(p); p.gone < 0 && p.had && !off && m.named(p) && !m.regGone(p.key) && m.refusalFound(p, began) && !m.roomHeld() {
 			m.fail("47 minutes after %s's direct fetch found the app refusing its person's start page, with no write since, %s's slot holds %q (off invariant)", g.dev.DeviceID, p.dev.DeviceID, kind)
 		}
 	}
@@ -1652,12 +1660,22 @@ func connectorPace(at, reading time.Time) time.Time {
 	return pace
 }
 
-// keptSpent is whether the relay day spent its 1,000 writes kept for revocations, so it
-// turns them back until its end too.
+// keptSpent is whether the relay day spent its writes kept for revocations, 1,000 unless
+// the run keeps fewer, so it turns them back until its end too.
 func (m *sim) keptSpent(day time.Time) bool {
 	m.relay.mu.Lock()
 	defer m.relay.mu.Unlock()
-	return m.relay.kept[day] >= 1_000
+	return m.relay.kept[day] >= cmp.Or(m.relay.keep, 1_000)
+}
+
+// roomHeld is whether the relay turned a revocation or empty starter back for the room it
+// keeps for them, on a relay day not yet a retry past its end: the connector holds every
+// one until that day's 00:00 (see mailboxPlan), so none is owed before.
+func (m *sim) roomHeld() bool {
+	now := m.relayNow()
+	return slices.ContainsFunc(m.puts, func(w simPut) bool {
+		return w.refused && revoking(w.kind) && now.Before(w.at.UTC().Truncate(24*time.Hour).Add(24*time.Hour+mailboxRetry))
+	})
 }
 
 // left is the day's writes the relay has left at now.
@@ -2034,8 +2052,23 @@ func (m *sim) remove() {
 			left, spent = max(left, w.left), spent+1
 		}
 	}
-	// Past the room kept for them, a revocation's own 429 holds the whole mailbox to the day's end.
+	// Past the room kept for them, a revocation's own 429 holds every revocation to the day's
+	// end, this removal too, but no wake: on a pool of their own, the wakes landed revocations
+	// owe go in the round, as the hour allows, unless the relay fails them.
 	if m.keptSpent(now.UTC().Truncate(24 * time.Hour)) {
+		proof, refused := m.d.pilot.current()
+		if refused || m.mode != "" && m.mode != "full" && m.mode != "spent" {
+			return
+		}
+		if until, _, copyOnly, revocations := m.d.pilot.box.held(m.d.pilot.relayTime(m.clock.now()), proof); !until.IsZero() && !copyOnly && !revocations {
+			return // a refusal holds every round
+		}
+		m.live(time.Minute)
+		for key, slot := range m.d.pilot.box.ledger.Read().Slots {
+			if w := slot.Wake; w != nil && m.askedBefore(w.To) < 2 {
+				m.fail("pace %s, slot %s: with the room kept for revocations spent, a landed revocation's record went in no wake a round after the removal (invariant 6)", paceName(now), key)
+			}
+		}
 		return
 	}
 	if !(m.ahead && m.mode == "") && m.mode != "spent" && (m.mode != "" && m.mode != "full" || m.left(now) > 0 && spent < share(now, left)) {
@@ -3081,7 +3114,7 @@ func (m *sim) live(d time.Duration) {
 			m.fail("rounds %v apart while failing", m.clock.now().Sub(last))
 		}
 		last, poke = m.clock.now(), false
-		if m.mode == "" || m.mode == "full" || m.mode == "spent" {
+		if (m.mode == "" || m.mode == "full" || m.mode == "spent") && !m.roomHeld() {
 			m.answered(from)
 		}
 	}
@@ -5113,7 +5146,7 @@ func (m *sim) settle() {
 	m.live(time.Hour)
 	for _, p := range m.phones {
 		switch kind, off := m.holdsOff(p); {
-		case p.gone >= 0 || !p.had || off:
+		case p.gone >= 0 || !p.had || off || m.roomHeld():
 		case m.keepsNone(p):
 			m.fail("an hour after failures stopped, the app keeps %s's person no copy (Keep Warm %s), but its slot holds %q (off invariant)", p.dev.DeviceID, m.keep, kind)
 		case m.named(p) && !m.regGone(p.key) && m.refusalFound(p, began):
@@ -5530,7 +5563,7 @@ func (m *sim) watch() {
 			delete(m.dropped, slot)
 			continue
 		}
-		if m.mode == "" || m.mode == "full" || m.mode == "lose" {
+		if (m.mode == "" || m.mode == "full" || m.mode == "lose") && !m.roomHeld() {
 			m.dropped[slot]++
 		}
 		if m.dropped[slot] > int(mailboxRetry/time.Minute)+1 {
@@ -5949,7 +5982,7 @@ func (m *sim) ledgerNames(name string) bool {
 // watch's free leaves out (a gap only where it keeps an owner's phone's removal, see
 // removedBack), and the time the link had no room for it (see saturated).
 func (m *sim) converge(ran time.Duration) {
-	if m.mode != "" || len(m.failing) > 0 {
+	if m.mode != "" || len(m.failing) > 0 || m.roomHeld() {
 		clear(m.behind)
 		return
 	}

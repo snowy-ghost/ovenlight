@@ -1628,9 +1628,9 @@ func TestMailboxScenarios(t *testing.T) {
 			}
 		}},
 		{"3 a revocation's own writes spent", func(t *testing.T, s *scene) {
-			// A removal the relay holds back for the day holds the whole mailbox until its
-			// Retry-After: no round after its own, so no index and no other removal, and both
-			// go after. Its round's owed wake goes, on the wakes' own pool.
+			// A removal the relay holds back for the day holds every revocation until its
+			// Retry-After, so no index and no other removal goes before then, and both go
+			// after. Its round's owed wake goes, on the wakes' own pool.
 			s.keepWarm("coach", keepWarmEveryone)
 			s.phone("coach", ownerID, "Alex", "a1", true)
 			sam := s.guest("coach", "Sam", samDev)
@@ -5191,6 +5191,84 @@ func TestMailboxScenarios(t *testing.T) {
 				s.converged()
 			}
 		})
+	}
+}
+
+// A revocation's own 429 for hours holds back the revocations, not the rounds: a removal's
+// wake held for the hour goes once the hour lets it, on the wakes' own pool, while no
+// revocation goes to the same 429 and no index goes.
+func TestMailboxRevokedHoldStillWakes(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	tablet := s.phone("coach", samDev, "Sam", "b2", true)
+	s.guest("coach", "Kim", kimDev)
+	kimPhone := s.phone("coach", kimDev, "Kim", "c3", true)
+	from := s.requests()
+	s.round(0)
+	// Sam's removal lands, and its wake, refused, stays owed, with his phone asked twice
+	// this hour: for its copy, and for the removal.
+	s.refuseFor(func(path string) *push.Error {
+		if path == "/v1/wake" {
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+		}
+		return nil
+	})
+	s.remove(sam)
+	s.round(10 * time.Second)
+	tablet.want = mailbox.KindRemoved
+	if got := s.manifest(tablet); got.Kind != mailbox.KindRemoved {
+		t.Fatalf("Sam's removal didn't land: %+v", got)
+	}
+	if wakes := s.wakesOf(tablet, from); len(wakes) != 2 {
+		t.Fatalf("setup: Sam's phone asked %d times, want 2", len(wakes))
+	}
+	owed := func() bool {
+		return slices.ContainsFunc(slices.Collect(maps.Values(s.d.pilot.box.ledger.Read().Slots)), func(slot mailbox.Slot) bool { return slot.Wake != nil })
+	}
+	// Keep Warm goes to the owner only, and the relay answers the off to Kim's phone 429
+	// for 6 hours, past the room it keeps for revocations.
+	s.refuseFor(func(path string) *push.Error {
+		if strings.HasPrefix(path, "/v1/box/"+push.BoxManifest+"/") {
+			return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 6 * time.Hour}
+		}
+		return nil
+	})
+	slot := strings.TrimPrefix(slotOf(t, kimPhone.device), "/v1/box/")
+	puts := s.putsTo(slot)
+	s.keepWarm("coach", keepWarmOwner)
+	s.round(30 * time.Minute)
+	if got := s.putsTo(slot) - puts; got != 1 {
+		t.Fatalf("setup: %d tries of Kim's off", got)
+	}
+	if v := s.d.pilotView(); !v.MailboxRemovalsHeld || !owed() {
+		t.Fatalf("setup: the off's own 429 held revocations %v, a wake owed %v", v.MailboxRemovalsHeld, owed())
+	}
+	from = s.requests()
+	s.round(31 * time.Minute)
+	if wakes := s.wakesOf(tablet, from); len(wakes) != 1 {
+		t.Errorf("Sam's owed wake within the off's hold: %q", wakes)
+	} else {
+		s.isRecord(tablet, wakes[0])
+	}
+	for range 30 {
+		s.round(10 * time.Second)
+	}
+	s.relay.mu.Lock()
+	for _, c := range s.relay.requests[from:] {
+		if c.Path != "/v1/wake" {
+			t.Errorf("%s within the off's hold", c.Path)
+		}
+	}
+	s.relay.mu.Unlock()
+	if owed() {
+		t.Error("a wake still owed after it went")
+	}
+	s.refuseFor(nil)
+	s.round(6 * time.Hour)
+	kimPhone.want = mailbox.KindOff
+	if got := s.manifest(kimPhone); got.Kind != mailbox.KindOff {
+		t.Errorf("Kim's slot after the Retry-After: %+v", got)
 	}
 }
 
