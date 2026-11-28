@@ -793,11 +793,12 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		if len(status.Away) > 0 {
 			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: awayWarning(status.Away, f.wrap), Actor: actorPerson})
 		}
-		if line := tokenExpiryWarning(status.TokenExpires, now); line != "" {
-			checks = append(checks, Check{ID: "sharing-credential-expiry", Status: statusWarn, Message: line, Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys})
-		}
 	}
-	return append(checks, sharingChecks(cfg, configPath, stateDir, reply, f.invitee)...)
+	var tokenExpires time.Time // as the connector's guest sync read it
+	if status != nil {
+		tokenExpires = status.TokenExpires
+	}
+	return append(checks, sharingChecks(cfg, configPath, stateDir, reply, tokenExpires, f.invitee)...)
 }
 
 // updateStale is how long without a verified update check doctor warns after, and
@@ -942,6 +943,21 @@ func connectorDownFix(checks []Check, app App) {
 	}
 }
 
+// credentialCheck is doctor's check of a stored credential that works: OK, with the day an
+// API access token expires when that is known, and a warning from tokenWarnDays before.
+func credentialCheck(creds tsapi.Credentials, expires, now time.Time) Check {
+	in, on, soon, ok := tokenExpiring(expires, now)
+	switch {
+	case soon:
+		return Check{ID: "sharing-credential", Status: statusWarn, Actor: actorPerson, URL: consoleKeys,
+			Message: fmt.Sprintf("the Tailscale API access token expires %s, on %s, and sharing stops working then", in, on),
+			Fix:     "make a new one at " + consoleKeys + " and run ovenlight auth set"}
+	case ok:
+		return Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + "), until " + on}
+	}
+	return Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"}
+}
+
 // nodeHost is the app node's tailnet name as the connector reports it, "" when it
 // doesn't know one.
 func nodeHost(app App, reply *controlReply) string {
@@ -953,7 +969,8 @@ func nodeHost(app App, reply *controlReply) string {
 
 // sharingChecks covers what invites need: the owner recorded, an API credential, a tailnet
 // policy that keeps guest devices to their apps, and shareable apps running as tagged nodes.
-func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply, invitee func(Invite) string) []Check {
+// tokenExpires is when the API access token expires, zero when that isn't known.
+func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply, tokenExpires time.Time, invitee func(Invite) string) []Check {
 	shareable := false
 	for _, app := range cfg.Apps {
 		shareable = shareable || app.Shareable
@@ -992,7 +1009,7 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 				Message: "the Tailscale API credential (" + creds.Type + " " + creds.Fingerprint() + ") doesn't work: " + err.Error(),
 				Fix:     "ovenlight auth set, with a new API access token if this one expired", Actor: actorPerson, URL: consoleKeys})
 		} else {
-			checks = append(checks, Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"})
+			checks = append(checks, credentialCheck(creds, tokenExpires, time.Now()))
 			checks = append(checks, policyChecks(pol.Body, devices, stateDir, cfg, invitee)...)
 		}
 	}

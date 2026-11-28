@@ -689,6 +689,36 @@ func TestSyncReadsTokenExpiry(t *testing.T) {
 	}
 }
 
+// status and doctor say how many days the API access token has left, from two weeks
+// before it expires, and doctor's OK line gives its day before then. Past its expiry, or
+// with none known, neither says anything about it.
+func TestTokenExpiryWords(t *testing.T) {
+	now := time.Date(2025, 12, 3, 9, 0, 0, 0, time.Local)
+	creds := tsapi.Credentials{Type: "api token", Token: "tskey-api-kDated-secret"}
+	works := "Tailscale API credential works (api token " + creds.Fingerprint() + ")"
+	for _, tc := range []struct {
+		expires        time.Time
+		status, doctor string
+		fix            string
+	}{
+		{now.Add(9*24*time.Hour + time.Hour), "Your Tailscale API access token expires in 9 days, on Fri 12 Dec. Sharing needs it: before then, make a new one at https://console.tailscale.com/admin/settings/keys and run `ovenlight auth set`.",
+			"the Tailscale API access token expires in 9 days, on Fri 12 Dec, and sharing stops working then", "make a new one at https://console.tailscale.com/admin/settings/keys and run ovenlight auth set"},
+		{now.Add(14*24*time.Hour + time.Hour), "Your Tailscale API access token expires in 14 days, on Wed 17 Dec. Sharing needs it: before then, make a new one at https://console.tailscale.com/admin/settings/keys and run `ovenlight auth set`.",
+			"the Tailscale API access token expires in 14 days, on Wed 17 Dec, and sharing stops working then", "make a new one at https://console.tailscale.com/admin/settings/keys and run ovenlight auth set"},
+		{now.Add(15*24*time.Hour + time.Hour), "", works + ", until Thu 18 Dec", ""},
+		{now.Add(-time.Hour), "", works, ""},
+		{time.Time{}, "", works, ""},
+	} {
+		if got := tokenExpiryWarning(tc.expires, now); got != tc.status {
+			t.Errorf("status, %v: %q", tc.expires, got)
+		}
+		c := credentialCheck(creds, tc.expires, now)
+		if want := map[bool]string{true: statusWarn, false: statusOK}[tc.fix != ""]; c.ID != "sharing-credential" || c.Status != want || c.Message != tc.doctor || c.Fix != tc.fix || tc.fix != "" && c.Actor != actorPerson {
+			t.Errorf("doctor, %v: %+v", tc.expires, c)
+		}
+	}
+}
+
 // advance moves the clock the guest sync goes by on by dur.
 func advance(d *daemon, dur time.Duration) {
 	d.sh.mu.Lock()
@@ -882,11 +912,11 @@ func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
 	f.Mu.Unlock()
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
-	if checks := sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee); slices.ContainsFunc(checks, func(c Check) bool { return c.ID == "sharing-policy" }) {
+	if checks := sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee); slices.ContainsFunc(checks, func(c Check) bool { return c.ID == "sharing-policy" }) {
 		t.Errorf("the policy Ovenlight writes: %+v", checks)
 	}
 	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"autogroup:tagged"}, "dst": []string{"tag:nas:*"}}))
-	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
 		!strings.Contains(c.Fix, "autogroup:member and autogroup:shared") {
 		t.Errorf("doctor: %+v", c)
 	}
@@ -903,7 +933,7 @@ func TestNoRulesPolicyNamesTheWayOut(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
-	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee), "sharing-policy")
+	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee), "sharing-policy")
 	_, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
 	for what, text := range map[string]string{"doctor": c.Message + "\n" + c.Fix, "invite": fmt.Sprint(err)} {
 		if !strings.Contains(text, "neither acls nor grants") || !strings.Contains(text, policy.AllowAllGrant) ||
@@ -995,7 +1025,7 @@ func TestPolicyIsJudgedAgainstTheNextInvitesGuests(t *testing.T) {
 		t.Fatal("invite made")
 	}
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
-	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "acls rule 2") {
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "acls rule 2") {
 		t.Errorf("doctor: %+v", c)
 	}
 	d.syncOnce()
@@ -1802,7 +1832,7 @@ func TestCredentialInAConfigFolderOthersCanWrite(t *testing.T) {
 		t.Errorf("%d requests went to the API: %v", n, f.Requests)
 	}
 
-	checks := sharingChecks(&d.cfg, d.configPath, d.stateDir, nil, testFence().invitee)
+	checks := sharingChecks(&d.cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee)
 	if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "sharing-credential" }); i < 0 {
 		t.Errorf("doctor: no credential check in %+v", checks)
 	} else if c := checks[i]; c.Status != statusFail || c.Message != want || c.Fix != "" {

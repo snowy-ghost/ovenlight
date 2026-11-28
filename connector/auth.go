@@ -126,10 +126,31 @@ func tokenDaysLeft(expires, now time.Time) (days int, ok bool) {
 	return int(math.Floor(expires.Sub(now).Hours() / 24)), true
 }
 
-// tokenExpiryWarning is the line status and doctor give about the API access token's
-// expiry, from tokenDaysLeft, and "" when there is nothing to say. Its words come from app
-// review (words.md section 15); until then it says nothing.
-func tokenExpiryWarning(expires, now time.Time) string { return "" }
+// tokenWarnDays is how many days before the stored API access token expires status and
+// doctor start saying so: two weeks covers a person who opens a terminal weekly.
+const tokenWarnDays = 14
+
+// tokenExpiring is what status and doctor say of the API access token's expiry: in how
+// many days, as "in 9 days", and on what day, as "Fri 12 Dec". soon is from tokenWarnDays
+// before it. ok is false when the expiry is unknown or past, as a refused token is said
+// on its own.
+func tokenExpiring(expires, now time.Time) (in, on string, soon, ok bool) {
+	days, ok := tokenDaysLeft(expires, now)
+	if !ok || days < 0 {
+		return "", "", false, false
+	}
+	return "in " + plural(days, "day"), expires.In(now.Location()).Format("Mon 2 Jan"), days <= tokenWarnDays, true
+}
+
+// tokenExpiryWarning is status's line on the API access token, from tokenWarnDays before
+// it expires, and "" before then or when its expiry is unknown.
+func tokenExpiryWarning(expires, now time.Time) string {
+	in, on, soon, _ := tokenExpiring(expires, now)
+	if !soon {
+		return ""
+	}
+	return fmt.Sprintf("Your Tailscale API access token expires %s, on %s. Sharing needs it: before then, make a new one at %s and run `ovenlight auth set`.", in, on, consoleKeys)
+}
 
 // readSecret reads one secret: hidden from a terminal, or all of a pipe.
 func readSecret(in *os.File, prompt string) (string, error) {

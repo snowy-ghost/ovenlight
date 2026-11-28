@@ -447,8 +447,9 @@ The first share sets sharing up. With no API access token stored, it asks for on
 opens the Tailscale admin console's
 [Settings, Keys](https://console.tailscale.com/admin/settings/keys) page in your browser
 when it can: create one there and paste it, with input hidden. It stays stored for later
-shares. Tokens expire after at most 90 days, and `ovenlight auth set` stores a new one.
-An OAuth client can't take its place ([why](security.md#the-api-credential)).
+shares. Tokens expire after at most 90 days. From two weeks before, `ovenlight status`
+and `ovenlight doctor` say how many days are left, and `ovenlight auth set` stores a new
+one. An OAuth client can't take its place ([why](security.md#the-api-credential)).
 
 Then, for an app that isn't shareable yet, it asks you to confirm the owner (on a tailnet
 with several users, `--owner <login>` names you), shows the exact change it will make to
