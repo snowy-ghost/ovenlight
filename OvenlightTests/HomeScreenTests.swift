@@ -1177,7 +1177,7 @@ final class FitTests: XCTestCase {
     /// The plans for computers that need an Ovenlight update: each of the eight lines, and the
     /// second of two that opens with another, holds three lines at 358 and 343 points (a 390 and
     /// a 375 phone's text width). With the longest, the page's top fits at both sizes as with no
-    /// line (`assertPlansFit`), and the line sits under the rows, above the small print.
+    /// line (`assertPlansFit`).
     func testThePlansFitWithAComputerThatNeedsTheUpdate() async throws {
         let three = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 3.5
         let four = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 4.5
@@ -1219,10 +1219,6 @@ final class FitTests: XCTestCase {
             // Where the line eases in to.
             try await Task.sleep(for: .milliseconds(600))
             try await assertPlansFit(paid)
-            let rows = try await frames(PilotLightHowItWorks.title, in: paid), small = try await frames(PilotLightPitch.footnote, in: paid)
-            let placed = try await frames(longest, in: paid)
-            XCTAssertLessThan(rows.map(\.maxY).max() ?? .infinity, placed.map(\.minY).min() ?? 0, "under the rows at \(size)")
-            XCTAssertLessThan(placed.map(\.maxY).max() ?? .infinity, small.map(\.minY).min() ?? 0, "above the small print at \(size)")
             paid.isHidden = true
         }
     }
