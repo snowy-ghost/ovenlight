@@ -819,7 +819,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // soft keyboard being up could, which is another design and needs a run.
                     // Lost: text in a closed shadow root, and a select picker left open past
                     // the touch's 10 seconds.
-                    if copyMade != nil, !lookingForLive,
+                    // A copy whose page hasn't loaded goes live at once: no one has typed into it.
+                    if copyMade != nil, hasLoadedOnce, !lookingForLive,
                        await personIsUsing(since: Date.now - Self.touchHolds, typing: Self.typingTextScript) { break }
                     // The copy may have gone off screen while the probe was out.
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }

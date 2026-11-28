@@ -6112,6 +6112,23 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(typed, "milk", "what was typed went")
     }
 
+    /// A copy whose page hasn't loaded goes live once its computer and app answer, under the
+    /// person's touch too: no one has typed into it, and its page isn't asked.
+    func testACopyWhosePageHasntLoadedGoesLiveUnderATouch() async throws {
+        let (copy, _, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        // As when the computer answers before the copy's page has loaded.
+        copy.hasLoadedOnce = false
+        // A touch that never stops holding: only the page not having loaded lets the copy go.
+        copy.lastTouch = .distantFuture
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "a copy whose page hadn't loaded waited for the person")
+    }
+
     /// A copy whose page focuses its own empty field, as a chat box or a search box does on
     /// load, goes live once its computer and app answer: nobody is typing.
     func testACopyWhosePageFocusesItsOwnFieldGoesLive() async throws {
