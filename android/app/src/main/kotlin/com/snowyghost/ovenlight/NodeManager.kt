@@ -672,12 +672,12 @@ class MembershipNode(
             return preferences.getString(NodeManager.OWNER_SUFFIX_KEY)
         }
 
-    /** For tests: what [readStatus] reads now, with no suspension, in place of the node. */
+    /** For tests: what [readStatus] reads now, with no suspension, in place of the node. Debug builds only: a release leaves it out. */
     internal var testReadsNow: (() -> TailnetStatus?)? = null
 
     /** The node's status, read from the node now. */
     suspend fun readStatus(): TailnetStatus? {
-        testReadsNow?.let { return it() }
+        if (BuildConfig.DEBUG) testReadsNow?.let { return it() }
         val node = node ?: return null
         return withContext(io) { runCatching { node.statusJSON() }.getOrNull() }?.let(TailnetStatus::decode)
     }
