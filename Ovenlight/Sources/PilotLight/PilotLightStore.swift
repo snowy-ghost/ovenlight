@@ -1209,7 +1209,8 @@ struct PilotLightView: View {
             }
             if !failing, updatesFirst {
                 PilotLightComputers(computers: store.computers, covered: store.isActive, online: online, page: $page)
-            } else if !failing, let coming = PilotLightComputers.coming(own: store.transaction != nil, computerHasIt: store.computerHasIt,
+            } else if !failing, let coming = PilotLightComputers.coming(own: store.transaction != nil, signedIn: node.ownerEnabled,
+                                                                       computerHasIt: store.computerHasIt,
                                                                        lookFinished: store.lookFinished,
                                                                        refused: PilotLightStore.refuses(store.computers, own: store.transaction),
                                                                        only: PilotLightComputers.ownsOne(store.computers)) {
@@ -1628,9 +1629,12 @@ struct PilotLightComputers: View {
     /// purchase covers and no computer has Pilot Light, once the look has finished, so a purchase
     /// whose computer takes it at once never shows it. Not while a computer refuses the purchase,
     /// which this phone did reach and whose stopped line says so. (Every computer needing the
-    /// update shows their lines in its place.) `only` when the owner has one computer.
-    static func coming(own: Bool, computerHasIt: Bool, lookFinished: Bool, refused: Bool, only: Bool) -> String? {
-        guard own, !computerHasIt, lookFinished, !refused else { return nil }
+    /// update shows their lines in its place.) `only` when the owner has one computer. While this
+    /// phone isn't `signedIn` to its computers, which nothing reaches until it is, it says so.
+    static func coming(own: Bool, signedIn: Bool, computerHasIt: Bool, lookFinished: Bool, refused: Bool, only: Bool) -> String? {
+        guard own else { return nil }
+        guard signedIn else { return PilotLightCopy.signedOut }
+        guard !computerHasIt, lookFinished, !refused else { return nil }
         return PilotLightCopy.startsOnceReached(only: only)
     }
 
@@ -2114,6 +2118,9 @@ enum PilotLightCopy {
         only ? "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
             : "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
     }
+
+    /// Under "You’re Subscribed" while this phone is signed out of its computers (`PilotLightComputers.coming`).
+    static let signedOut = "This phone is signed out of your computers. Sign in again to see them here."
 
     /// Where the update lines say the install command is.
     static let docsAddress = "ovenlight.app/docs/connector"

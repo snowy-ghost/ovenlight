@@ -1153,6 +1153,8 @@ struct SettingsView: View {
                     }
                     .ovenlightRows()
                     .ownerRemovalConfirmation($confirming, signedIn: false) { stopUsingMyOwnComputers() }
+                }
+                if Self.showsPilotLight(ownerEnabled: node.ownerEnabled, subscribed: pilotLight.transaction != nil) {
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
@@ -1269,6 +1271,10 @@ struct SettingsView: View {
     /// Your Computers opens its page while an account is signed in, node up or not, and Stop
     /// Using My Own Computers shows before one.
     private var signedIn: Bool { !node.ownerHasNoAccount }
+
+    /// Pilot Light stays in Settings while this phone holds a subscription, signed in to its
+    /// computers or not: signing out leaves the way to manage it where the tap was.
+    static func showsPilotLight(ownerEnabled: Bool, subscribed: Bool) -> Bool { ownerEnabled || subscribed }
 
     private var computersSummary: String { Self.computersSummary(node.owner) }
 

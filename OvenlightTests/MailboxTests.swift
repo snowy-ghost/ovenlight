@@ -3822,7 +3822,7 @@ final class PilotLightActivationTests: XCTestCase {
         let one = "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
         let several = "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
         func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false, only: Bool = true) -> String? {
-            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
+            PilotLightComputers.coming(own: own, signedIn: true, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
         }
         XCTAssertEqual(coming(), one)
         XCTAssertEqual(coming(only: false), several)
@@ -3830,6 +3830,49 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(coming(computerHasIt: true), "under Pilot Light Is On")
         XCTAssertNil(coming(lookFinished: false), "its hand-off not yet ended")
         XCTAssertNil(coming(refused: true), "this phone reached the computer that refuses it, whose stopped line says so")
+    }
+
+    /// Signed out of its computers, a subscriber's page says so under "You’re Subscribed", in
+    /// place of when Pilot Light starts, which nothing reaches until it signs in again. Not for a
+    /// purchase this phone doesn't hold.
+    @MainActor
+    func testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
+        let signedOut = "This phone is signed out of your computers. Sign in again to see them here."
+        func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false) -> String? {
+            PilotLightComputers.coming(own: own, signedIn: false, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: true)
+        }
+        XCTAssertEqual(coming(), signedOut)
+        XCTAssertEqual(coming(lookFinished: false), signedOut, "no look to wait for while signed out")
+        XCTAssertEqual(coming(computerHasIt: true, refused: true), signedOut, "what it last heard of its computers")
+        XCTAssertNil(coming(own: false), "covered by a computer's purchase")
+    }
+
+    /// Settings keeps Pilot Light while this phone holds a subscription, signed in to its
+    /// computers or not, so Manage Subscription and Request a Refund stay a tap away.
+    @MainActor
+    func testSettingsKeepsPilotLightForASignedOutSubscriber() {
+        XCTAssertTrue(SettingsView.showsPilotLight(ownerEnabled: false, subscribed: true), "signed out, subscribed")
+        XCTAssertFalse(SettingsView.showsPilotLight(ownerEnabled: false, subscribed: false), "signed out, not subscribed")
+        XCTAssertTrue(SettingsView.showsPilotLight(ownerEnabled: true, subscribed: false), "signed in")
+        XCTAssertTrue(SettingsView.showsPilotLight(ownerEnabled: true, subscribed: true), "signed in, subscribed")
+    }
+
+    /// Sign Out, and Stop Using My Own Computers before a sign-in, say a subscription this phone
+    /// holds keeps renewing and where Pilot Light stays, only while it renews: a canceled one
+    /// ends by itself.
+    @MainActor
+    func testSigningOutNamesARenewingSubscription() {
+        let renews = " Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
+        for (signedIn, title) in [(true, "Sign Out of Your Computers?"), (false, "Stop Using Your Own Computers?")] {
+            let plain = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true)
+            XCTAssertEqual(plain.title, title)
+            XCTAssertFalse(plain.message.contains("Pilot Light"), "not subscribed: \(plain.message)")
+            let renewing = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true)
+            XCTAssertEqual(renewing.title, title)
+            XCTAssertEqual(renewing.message, plain.message + renews, title)
+            let canceled = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: false)
+            XCTAssertEqual(canceled.message, plain.message, "canceled, not yet ended: \(title)")
+        }
     }
 
     /// The Missed list names each computer, by its own name or else its apps, only once two have
