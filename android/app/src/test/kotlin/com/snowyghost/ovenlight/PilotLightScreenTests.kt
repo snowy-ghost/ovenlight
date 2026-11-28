@@ -512,7 +512,8 @@ class PilotLightScreenTests {
     /**
      * Signed out of the owner's computers, which is owner mode off or on with no account, the line
      * under the title says so in place of when Pilot Light starts, and Manage subscription and
-     * Request a refund stay.
+     * Request a refund stay. With owner mode off it names Settings' Use my own computers, which
+     * Settings has only then.
      */
     @Test
     fun testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
@@ -520,18 +521,25 @@ class PilotLightScreenTests {
         assertTrue("owner mode on, no account", signedOutOfComputers(ownerEnabled = true, hasNoAccount = true))
         assertFalse("signed in", signedOutOfComputers(ownerEnabled = true, hasNoAccount = false))
         val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
-        var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looked = true, hasOrder = true, signedOut = true))
+        var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looked = true, hasOrder = true, signedOut = true, ownerModeOff = true))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         val starts = PilotLightCopy.startsOnceReached(only = true)
+        val ownerOff = "This phone is signed out of your computers. To see them here, tap Use my own computers in Settings and sign in again."
+        val noAccount = "This phone is signed out of your computers. Sign in again to see them here."
         inEveryLook {
-            assertShows(PilotLightCopy.SUBSCRIBED, PilotLightCopy.SIGNED_OUT, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
-            assertLacks(starts)
+            assertShows(PilotLightCopy.SUBSCRIBED, ownerOff, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+            assertLacks(starts, noAccount)
         }
-        assertTrue(top(PilotLightCopy.SUBSCRIBED) < top(PilotLightCopy.SIGNED_OUT) && top(PilotLightCopy.SIGNED_OUT) < top(PilotLightCopy.MANAGE))
+        assertTrue(top(PilotLightCopy.SUBSCRIBED) < top(ownerOff) && top(ownerOff) < top(PilotLightCopy.MANAGE))
+        // Owner mode on with no account.
+        state = state.copy(ownerModeOff = false)
+        composeRule.waitForIdle()
+        assertShows(noAccount)
+        assertLacks(ownerOff, starts)
         state = state.copy(signedOut = false)
         composeRule.waitForIdle()
         assertShows(starts)
-        assertLacks(PilotLightCopy.SIGNED_OUT)
+        assertLacks(ownerOff, noAccount)
     }
 
     /**

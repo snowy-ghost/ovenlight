@@ -188,6 +188,8 @@ data class PilotLightScreenState(
     val refundShown: () -> Unit = {},
     /** This phone isn't signed in to the owner's computers ([signedOutOfComputers]). */
     val signedOut: Boolean = false,
+    /** Owner mode is off, which [signedOut] then says, rather than on with no account. */
+    val ownerModeOff: Boolean = false,
 )
 
 /** Settings, Pilot Light: Google Play's plans for it, with terms and restore, under what it does (PilotLightView on iPhone). */
@@ -251,6 +253,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         problemShown = store::problemShown,
         refundShown = store::refundShown,
         signedOut = signedOutOfComputers(ownerEnabled, model.nodes.ownerHasNoAccount),
+        ownerModeOff = !ownerEnabled,
     )
     PilotLightScreen(state, onBack, sheet)
 }
@@ -433,7 +436,7 @@ private fun Subscribed(
                 for (line in lines) Small(line, Modifier.padding(top = 8.dp))
             }
             // Signed out, nothing reaches the computers, so the slot says that instead.
-            if (state.signedOut) Box(Modifier.padding(top = 24.dp)) { Footer(PilotLightCopy.SIGNED_OUT) }
+            if (state.signedOut) Box(Modifier.padding(top = 24.dp)) { Footer(if (state.ownerModeOff) PilotLightCopy.SIGNED_OUT_OWNER_OFF else PilotLightCopy.SIGNED_OUT_NO_ACCOUNT) }
             if (coming) Arriving(comingAtOpen, top = 24.dp) { Footer(PilotLightCopy.startsOnceReached(ownsOne(state))) }
         }
         if (waiting && !state.signedOut) {
