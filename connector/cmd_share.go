@@ -169,7 +169,7 @@ func cmdShare(args []string) error {
 	}
 
 	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review) {
-		return usageError(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review], or ovenlight share <slug> --group "Label"`)
+		return usageError(`usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--review], or ovenlight share <slug> --group "Label"`)
 	}
 	if err := requireTerminal("share", terminalCommand("share", args)); err != nil {
 		return err

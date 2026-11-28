@@ -2162,6 +2162,10 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 			t.Errorf("%v exits %d", err, exitCode(err))
 		}
 	}
+	// share asks who an invite is for, so its usage has --to as optional, as the help does.
+	if err := cmdShare(paths); err == nil || err.Error() != `usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--review], or ovenlight share <slug> --group "Label"` {
+		t.Errorf("share: %v", err)
+	}
 	if code := exitCode(fmt.Errorf("publish: %w", errDaemonDown)); code != 1 {
 		t.Errorf("another error exits %d", code)
 	}
