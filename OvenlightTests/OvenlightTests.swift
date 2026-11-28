@@ -3055,6 +3055,9 @@ final class AppRegistryTests: XCTestCase {
     }
 
     func testSigningOutRemovesTheAppsFoundOnYourComputers() async throws {
+        // The launch's sweep removes stores no app of the host's own uses: one overlapping this
+        // test's removal can leave the store listed until the next launch.
+        try await waitOutTheLaunchSweep()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let defaults = UserDefaults.standard
