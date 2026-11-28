@@ -6714,7 +6714,24 @@ final class StarterCopyTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(100))
             after = await stores()
         }
-        XCTAssertFalse(after.contains(storeID), "its data store outlived it by a minute")
+        XCTAssertFalse(after.contains(storeID), "its data store outlived it by a minute: \(webKitFiles(of: storeID))")
+    }
+
+    /// What WebKit keeps on disk for a store, by name and size only: whether the store is still
+    /// there, or something wrote to it after its removal.
+    private func webKitFiles(of storeID: UUID) -> String {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let stores = library.appendingPathComponent("WebKit/\(Bundle.main.bundleIdentifier ?? "")/WebsiteDataStore")
+        guard let dir = (try? FileManager.default.contentsOfDirectory(at: stores, includingPropertiesForKeys: nil))?
+            .first(where: { $0.lastPathComponent.lowercased() == storeID.uuidString.lowercased() }) else { return "no directory" }
+        let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isDirectoryKey])?
+            .compactMap { $0 as? URL } ?? []
+        let entries = files.map { url in
+            let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
+            let name = url.path.replacingOccurrences(of: dir.path + "/", with: "")
+            return values?.isDirectory == true ? name + "/" : "\(name) \(values?.fileSize ?? 0)"
+        }
+        return "its directory holds \(entries.isEmpty ? "nothing" : entries.joined(separator: ", "))"
     }
 
     /// Clear App Data keeps the app and its notification key, so the computer takes this
