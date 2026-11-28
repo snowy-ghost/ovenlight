@@ -3824,7 +3824,7 @@ final class PilotLightActivationTests: XCTestCase {
         let one = "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
         let several = "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
         func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false, only: Bool = true) -> String? {
-            PilotLightComputers.coming(own: own, signedIn: true, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
+            PilotLightComputers.coming(own: own, signedIn: true, ownerEnabled: true, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
         }
         XCTAssertEqual(coming(), one)
         XCTAssertEqual(coming(only: false), several)
@@ -3835,15 +3835,20 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// Signed out of its computers, a subscriber's page says so under "You’re Subscribed", in
-    /// place of when Pilot Light starts, which nothing reaches until it signs in again. Not for a
-    /// purchase this phone doesn't hold.
+    /// place of when Pilot Light starts, which nothing reaches until it signs in again. With owner
+    /// mode off it says where to sign in; on with no account, Settings shows the way already. Not
+    /// for a purchase this phone doesn't hold.
     @MainActor
     func testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
         let signedOut = "This phone is signed out of your computers. To see them here, tap Use My Own Computers in Settings and sign in again."
-        func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false) -> String? {
-            PilotLightComputers.coming(own: own, signedIn: false, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: true)
+        let signInAgain = "This phone is signed out of your computers. Sign in again to see them here."
+        func coming(own: Bool = true, ownerEnabled: Bool = false, computerHasIt: Bool = false, lookFinished: Bool = true,
+                    refused: Bool = false) -> String? {
+            PilotLightComputers.coming(own: own, signedIn: false, ownerEnabled: ownerEnabled, computerHasIt: computerHasIt,
+                                       lookFinished: lookFinished, refused: refused, only: true)
         }
-        XCTAssertEqual(coming(), signedOut)
+        XCTAssertEqual(coming(), signedOut, "owner mode off")
+        XCTAssertEqual(coming(ownerEnabled: true), signInAgain, "owner mode on with no account")
         XCTAssertEqual(coming(lookFinished: false), signedOut, "no look to wait for while signed out")
         XCTAssertEqual(coming(computerHasIt: true, refused: true), signedOut, "what it last heard of its computers")
         XCTAssertNil(coming(own: false), "covered by a computer's purchase")
