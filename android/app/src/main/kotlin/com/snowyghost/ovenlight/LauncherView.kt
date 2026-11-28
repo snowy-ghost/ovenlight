@@ -313,7 +313,8 @@ fun LauncherView(model: AppModel) {
     // Read in every recomposition, as Settings does, since the grace window moves with the clock.
     // Reading Play's answers recomposes the launcher when they change. A held or paused
     // subscription covers nothing, so the card shows what was missed and leads to the line to resume it.
-    for (input in listOf(model.pilotLight.purchase, model.pilotLight.onHold)) input.collectAsState().value
+    model.pilotLight.purchase.collectAsState().value
+    val pilotLightOnHold by model.pilotLight.onHold.collectAsState()
     val pilotLightCard = if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) null else {
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
@@ -373,7 +374,7 @@ fun LauncherView(model: AppModel) {
             pilotLightCardShown = model.pilotLight::cardShown,
             closePilotLightCard = model.pilotLight::cardClosed,
             pilotLightRenews = model.pilotLight.renewsHere,
-            pilotLightOnHold = model.pilotLight.onHold.value,
+            pilotLightOnHold = pilotLightOnHold,
         ),
     )
 }
