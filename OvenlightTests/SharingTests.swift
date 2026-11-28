@@ -3159,6 +3159,7 @@ final class AdminAPITests: XCTestCase {
                 let apps = try AdminAPI.decoder.decode(EachDecoded<AdminApp>.self, from: data).elements
                 XCTAssertEqual(apps.count, try count(data))
                 XCTAssertEqual(apps.map(\.host), ["coach.tail1.ts.net", nil])
+                XCTAssertEqual(apps.map(\.node), ["ncoach", nil], "a running app states its node, a stopped one none")
                 XCTAssertEqual(apps.map(\.keepWarm), ["owner", "owner"])
             case "guests":
                 let list = try AdminAPI.decoder.decode(AdminGuestList.self, from: data)
@@ -3463,7 +3464,7 @@ final class AdminAPITests: XCTestCase {
 
     /// The STATUS.md removals table: an app goes only when its computer, by its code, answered
     /// in full, continuing what it listed last time, without it, no answer lists it, and the
-    /// map read after the answers still has it at the node its computer stated. The Mac (K1)
+    /// map read after the answers still has it at the node its computer stated, offline. The Mac (K1)
     /// last listed Chores and Notes, the PC (K2) Coach.
     func testAnAppItsComputerNoLongerListsWasUnpublished() throws {
         let unread = try JSONDecoder().decode(EachDecoded<AdminApp>.self, from: Data("""
@@ -3515,6 +3516,9 @@ final class AdminAPITests: XCTestCase {
             stored: [mac, pc])
         row("listed stopped, stating a new node", [answer(k1, chores, stopped("notes", node: "n7"))], map: try ownerMap(["notes": "n1"]),
             stored: [last(k1, chores, listed("notes", "n7")), pc])
+        row("the stated node online", [answer(k1, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"]), stored: [mac, pc])
+        row("the stated node offline", [answer(k1, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"], offline: ["notes"]),
+            gone: ["notes.t.ts.net"], stored: [last(k1, chores), pc])
         row("an app on a host the owner's status doesn't vouch for", [answer(k1, chores, notes, listed("blog", "b9"))],
             map: try ownerMap(["chores": "c1", "notes": "n1", "blog": "b9"]), owners: owners.subtracting(["blog.t.ts.net"]), stored: [mac, pc])
     }
@@ -3556,8 +3560,37 @@ final class AdminAPITests: XCTestCase {
     /// left it as the Mac answered without it, so it moved or went, and its tile stays.
     @MainActor
     func testTheMapIsReadAfterTheAnswers() async throws {
+        let after = try ownerMap(["chores": "c1"])
+        let registry = try await passOverNotes { before in StubProtocol.seen.contains { $0.url?.path == "/v1/apps" } ? after : before }
+        XCTAssertEqual(OwnerSharing.listings.ownerComputerListings, [last(k1, listed("chores", "c1"))], "the Mac answered, and Notes left its listing")
+        // A removal takes its tile on the main actor after the pass.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes"])
+    }
+
+    /// A Sign Out while the pass reads the map ends the pass: it writes no listing over the
+    /// cleared one, and Notes, which that map would have removed, stays.
+    @MainActor
+    func testASignOutWhileTheMapIsReadRemovesNothing() async throws {
+        let registry = try await passOverNotes { before in
+            MainActor.assumeIsolated { OwnerSharing.shared.forget() }
+            return before
+        }
+        XCTAssertEqual(OwnerSharing.listings.ownerComputerListings, [], "Sign Out's empty listing stays")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(registry.apps.map(\.name), ["Notes"])
+    }
+
+    /// One owner's pass over a found Notes tile: the Mac, last listing Chores and Notes, answers
+    /// "chores c1" under K1, the polled map has Notes offline at the node the Mac stated, and
+    /// `readNow` gives the map read after the answers from that one. The owner's node is
+    /// stopped first, so the pass never depends on what ran before.
+    @MainActor
+    private func passOverNotes(readNow: @escaping (TailnetStatus) -> TailnetStatus?) async throws -> AppRegistry {
         let nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared, guests = GuestManager.shared
-        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        await node.stop()
+        XCTAssertFalse(node.isRunning)
+        XCTAssertEqual(node.state, .idle)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let notes = WebApp(name: "Notes", startURL: URL(string: "https://notes.t.ts.net/")!, discovered: true)
@@ -3579,23 +3612,39 @@ final class AdminAPITests: XCTestCase {
         }
         sharing.forget()
         OwnerSharing.listings.ownerComputerListings = [mac]
-        StubProtocol.answers = ["/v1/apps": (200, [AdminAPI.computerHeader: k1], Data("""
+        // The header as the connector names it, not the phone's own constant.
+        StubProtocol.answers = ["/v1/apps": (200, ["Ovenlight-Computer": k1], Data("""
             [{"slug":"chores","name":"Chores","url":"https://chores.t.ts.net/","online":true,"shareable":true,"guests":0,"node":"c1"}]
             """.utf8))]
         StubProtocol.seen = []
-        let before = try ownerMap(["chores": "c1", "notes": "n1"], offline: ["notes"]), after = try ownerMap(["chores": "c1"])
+        let before = try ownerMap(["chores": "c1", "notes": "n1"], offline: ["notes"])
         nodes.pretend(ownerEnabled: true)
         node.pretend(sessionsThrough: [StubProtocol.self])
         node.pretend(status: before)
-        node.pretend(readNow: { StubProtocol.seen.contains { $0.url?.path == "/v1/apps" } ? after : before })
+        node.pretend(readNow: { readNow(before) })
         node.pretend(.start)
         node.pretend(.backend(state: "Running", authURL: nil))
         node.pretend(.reachable)
         await sharing.refresh(apps: [])
-        XCTAssertEqual(OwnerSharing.listings.ownerComputerListings, [last(k1, listed("chores", "c1"))], "the Mac answered, and Notes left its listing")
-        // A removal takes its tile on the main actor after the pass.
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(registry.apps.map(\.name), ["Notes"])
+        return registry
+    }
+
+    /// A computer's code is taken only in the connector's shape, five groups of four lowercase
+    /// hex digits, under the header the connector names.
+    func testTheComputerCodeHasOneShape() {
+        func code(_ value: String?) -> String? {
+            AdminAPI.computer(HTTPURLResponse(url: URL(string: "https://chores.t.ts.net/v1/apps")!, statusCode: 200, httpVersion: nil,
+                                              headerFields: value.map { ["Ovenlight-Computer": $0] }))
+        }
+        XCTAssertEqual(code("0a1b-2c3d-4e5f-6789-abcd"), "0a1b-2c3d-4e5f-6789-abcd")
+        XCTAssertNil(code("0A1B-2C3D-4E5F-6789-ABCD"), "uppercase")
+        XCTAssertNil(code("0a1b-2c3d-4e5f-6789"), "four groups")
+        XCTAssertNil(code("0a1b-2c3d-4e5f-6789-abcd-ef01"), "six groups")
+        XCTAssertNil(code("0a1b2c3d4e5f6789abcd"), "no dashes")
+        XCTAssertNil(code("0a1b-2c3d-4e5f-6789-abcg"), "not hex")
+        XCTAssertNil(code(""), "empty")
+        XCTAssertNil(code(nil), "none")
+        XCTAssertNil(AdminAPI.computer(nil), "no answer")
     }
 
     /// A computer that doesn't answer (asleep, offline, its connector stopped) removes nothing,

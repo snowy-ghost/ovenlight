@@ -966,9 +966,11 @@ final class OwnerSharing: ObservableObject {
     /// its code, alone, continuing its last listing (a node it states now is among that
     /// listing's), C's answer no longer lists H by host or by slug, no answer lists H (one with
     /// no code included), and `map`, the owner's status read after the last answer and loaded,
-    /// has H's name at exactly the node C stated for H. In that order: named by an answer with
-    /// no code, H is carried in C's listing; by another computer's, it leaves C's; with the map
-    /// not loaded, it's carried; at another node or none, it leaves C's listing and stays.
+    /// has H's name at exactly the node C stated for H, offline. In that order: named by an
+    /// answer with no code, H is carried in C's listing; by another computer's, it leaves C's;
+    /// with the map not loaded, it's carried; at C's stated node online, it's carried, since the
+    /// map may be from before a move (an unpublished app's node closes); at another node or
+    /// none, it leaves C's listing and stays.
     /// Anything else removes nothing, and an answer with no code is kept as nothing. An answer
     /// that continues nothing is a first answer: it replaces its code's listing and compares
     /// with nothing. Only apps on the `owners` hosts are kept, as `vouched` keeps them. A
@@ -983,8 +985,8 @@ final class OwnerSharing: ObservableObject {
         let alone: [(code: String, answer: Listing)] = answers.compactMap { answer in
             answer.computer.flatMap { code in codes.filter { $0 == code }.count == 1 ? (code: code, answer: answer) : nil }
         }
-        let nodes: [String: String]? = map.flatMap { status in
-            NodePins.isLoaded(status) ? Dictionary(status.peers.map { (Discovery.normalizedHost($0.dnsName), $0.id) }) { _, last in last } : nil
+        let nodes: [String: TailnetStatus.Peer]? = map.flatMap { status in
+            NodePins.isLoaded(status) ? Dictionary(status.peers.map { (Discovery.normalizedHost($0.dnsName), $0) }) { _, last in last } : nil
         }
         var gone = Set<String>()
         var listed: [LastListing] = []
@@ -1005,7 +1007,8 @@ final class OwnerSharing: ObservableObject {
                 } else if named.contains(host) {
                     continue
                 } else if let nodes {
-                    if let node = app.node, nodes[host] == node { gone.insert(host) }
+                    guard let node = app.node, let peer = nodes[host], peer.id == node else { continue }
+                    if peer.online { apps.append(app) } else { gone.insert(host) }
                 } else {
                     apps.append(app)
                 }
