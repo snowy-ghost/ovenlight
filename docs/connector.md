@@ -319,10 +319,10 @@ copy, once Ovenlight on it next hears from the computer through another of its a
 (usually when you next open Ovenlight), and Ovenlight says so. Publishing it again brings
 the app back, but not what it stored on the phone. To forget its node, delete it in the
 admin console (Machines) only after that: deleted first, the app stays on your phone
-until you remove it. A shareable app stays on your phone, since with its node deleted the
-phone can't tell it from an app that moved to another computer. So does the computer's
-only app, with nothing left to tell the phone. Remove either yourself: touch and hold it,
-then choose Remove App. Its copy still goes as [Keep Warm](#keep-warm) says, and with
+until you remove it. A shareable app stays on your phone once its node is deleted, since
+the phone then can't tell it from an app that moved to another computer. So does the
+computer's only app, with nothing left to tell the phone. Remove either yourself: touch
+and hold it, then choose Remove App. Its copy still goes as [Keep Warm](#keep-warm) says, and with
 Pilot Light the removal reaches the phone through our servers and deletes the copy. An
 app you added by its address with Ovenlight 1.1.0 or later also stays until you remove
 it, and one you removed doesn't come back on its own, even when you publish it again: add
