@@ -734,7 +734,8 @@ class AdminAPITests {
 
     /**
      * A Sign Out while the pass reads the map ends the pass: it writes no listing over the
-     * cleared one, and Notes, which that map would have removed, stays.
+     * cleared one, and Notes, which that map would have removed, stays. The map is read with no
+     * suspension, so only the pass's own check after the read can end it.
      */
     @Test
     fun testASignOutWhileTheMapIsReadRemovesNothing() = runTest {
@@ -756,11 +757,12 @@ class AdminAPITests {
         val sharing = OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
         sharing.refresh(ownApps)
         listed = macLists("coach")
-        clients.onStatus = {
+        nodes.owner.testReadsNow = {
             if (answered) {
                 answered = false
                 sharing.forget()
             }
+            TailnetStatus.decode(offline("notes"))
         }
         sharing.refresh(ownApps)
         assertNull("Sign Out's empty listing stays", store.getString(OwnerSharing.LISTINGS_KEY))

@@ -1047,6 +1047,8 @@ class OwnerSharing(
         // meantime shows at its new node.
         val status = if (answers.isEmpty()) null else nodes.owner.readStatus()
         // A Sign Out while the map was read ended the pass: nothing it found is kept or removed.
+        // A read from the node already ends a cancelled pass on its return; this also covers one
+        // that returns without suspending.
         currentCoroutineContext().ensureActive()
         val removed = unpublished(lastListings, answers, status, apps, owners)
         // A computer whose admin host failed this pass, with any error, keeps what it said last
