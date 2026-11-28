@@ -1133,7 +1133,7 @@ func cmdUnpublish(args []string) error {
 		fmt.Println(later)
 		return nil
 	}
-	err = changeAppPolicy(p, cfg, "removing its tags", terminalCommand("unpublish", args), shareableSlugs(cfg), []string{slug}, "", "")
+	err = changeAppPolicy(p, cfg, "unpublish", terminalCommand("unpublish", args), shareableSlugs(cfg), []string{slug}, "", "")
 	// The app is unpublished either way. A refused token is said once, as the node's
 	// deletion may have said it already.
 	if hint := withAuthHint(err, p.config); tsapi.IsUnauthorized(err) && !strings.Contains(node, hint.Error()) {

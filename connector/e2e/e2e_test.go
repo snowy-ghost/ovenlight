@@ -578,7 +578,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	owner.must(t, "POST", adminURL+"/v1/devices/1/approve", "", map[string]string{"X-Ovenlight-Request": "1"}, 404)
 
 	// 3. Share from the terminal. Without a terminal the CLI refuses.
-	if out, err := r.sv(false, "", "share", "echo", "--to", "Sam"); err == nil || !strings.Contains(out, "a person has to run it in a terminal") {
+	if out, err := r.sv(false, "", "share", "echo", "--to", "Sam"); err == nil || !strings.Contains(out, "so you run it yourself in a terminal window. Open one and run:") {
 		t.Fatalf("share without a terminal: %v\n%s", err, out)
 	}
 	keysBefore := r.keyCount()

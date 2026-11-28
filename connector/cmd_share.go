@@ -101,7 +101,7 @@ func stringFlag(fs *flag.FlagSet, name string) bool {
 // terminalCommand).
 func requireTerminal(what, command string) error {
 	if !fromTerminal() {
-		return fmt.Errorf("%s grants access, so a person has to run it in a terminal", what)
+		return fmt.Errorf("%s changes who can open your apps, so you run it yourself in a terminal window. Open one and run:\n  %s", what, command)
 	}
 	return nil
 }

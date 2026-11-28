@@ -944,3 +944,22 @@ func TestSameSlugOnAnotherConnector(t *testing.T) {
 		t.Errorf("with only this connector's notes: %v", err)
 	}
 }
+
+// Without a terminal, setup-sharing and a policy change of publish's say what they change
+// and give the command to run in one, as it was given.
+func TestPolicyChangesWithoutATerminalGiveTheCommand(t *testing.T) {
+	was := fromTerminal
+	t.Cleanup(func() { fromTerminal = was })
+	fromTerminal = func() bool { return false }
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: dir}
+	args := []string{"--config", p.config, "--state", p.state, "--owner-label", "Alex's apps"}
+	if err, want := cmdSetupSharing(args), "setup-sharing changes your tailnet policy, so you run it yourself in a terminal window and type yes (there is no --yes). Open one and run:\n  "+
+		terminalCommand("setup-sharing", args); err == nil || err.Error() != want {
+		t.Errorf("setup-sharing: %v\nwant %s", err, want)
+	}
+	if err, want := changeAppPolicy(p, &Config{}, "publish --shareable", "ovenlight publish coach --shareable", nil, nil, "", ""),
+		"publish --shareable changes your tailnet policy, so you run it yourself in a terminal window and type yes (there is no --yes). Open one and run:\n  ovenlight publish coach --shareable"; err == nil || err.Error() != want {
+		t.Errorf("publish --shareable: %v\nwant %s", err, want)
+	}
+}

@@ -351,7 +351,8 @@ func TestShareWithoutATerminalAsksNothing(t *testing.T) {
 				unshare(t, d)
 			}
 			out, _, err := shareCLI(t, d, state, args...)
-			if err == nil || err.Error() != "share grants access, so a person has to run it in a terminal" || out != "" {
+			command := terminalCommand("share", append([]string{"coach", "--config", d.configPath, "--state", state}, args...))
+			if err == nil || err.Error() != "share changes who can open your apps, so you run it yourself in a terminal window. Open one and run:\n  "+command || out != "" {
 				t.Errorf("%s %v: %v\n%s", name, args, err, out)
 			}
 			_, credErr := os.Stat(credentialsPath(d.configPath))
