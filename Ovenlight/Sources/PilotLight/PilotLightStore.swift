@@ -86,8 +86,23 @@ final class PilotLightStore: ObservableObject {
 
     enum Computer: Equatable {
         case status(PilotLightStatus)
-        /// Its connector predates Pilot Light: every released connector before it answers 404.
-        case tooOld
+        /// Its connector predates Pilot Light: every released connector before it answers 404,
+        /// naming its version, which says how it gets the update.
+        case tooOld(Update)
+    }
+
+    /// How a computer too old for Pilot Light gets the update: a release from 1.1.0 on updates
+    /// itself; one before it, a pre-release, a build from source or one that didn't say needs
+    /// the latest installed.
+    enum Update: Equatable {
+        case itself, install
+
+        init(connector version: String?) {
+            // A plain release number, as the connector's own `semver` reads one.
+            let parts = (version ?? "").split(separator: ".", omittingEmptySubsequences: false)
+            let numbers = parts.compactMap { part in Int(part).flatMap { $0 >= 0 && "\($0)" == part ? $0 : nil } }
+            self = parts.count == 3 && numbers.count == 3 && !numbers.lexicographicallyPrecedes([1, 1, 0]) ? .itself : .install
+        }
     }
 
     private var updates: Task<Void, Never>?
@@ -589,8 +604,8 @@ final class PilotLightStore: ObservableObject {
             let computer: Computer?
             do {
                 computer = .status(try await AdminClient(host: host, session: session).send("GET", "/v1/pilot-light", as: PilotLightStatus.self))
-            } catch AdminError.notFound {
-                computer = .tooOld
+            } catch AdminError.notFound(_, let version) {
+                computer = .tooOld(Update(connector: version))
             } catch {
                 computer = nil
             }
@@ -652,8 +667,8 @@ final class PilotLightStore: ObservableObject {
             do {
                 answers[host] = .status(try await AdminClient(host: host, session: session)
                     .send("PUT", "/v1/pilot-light", body: ["proof": proof], as: PilotLightStatus.self))
-            } catch AdminError.notFound {
-                answers[host] = .tooOld
+            } catch AdminError.notFound(_, let version) {
+                answers[host] = .tooOld(Update(connector: version))
             } catch {
                 // Tried again as the computers next answer.
             }
@@ -1129,11 +1144,16 @@ struct PilotLightView: View {
     private var list: some View {
         let offer = store.offer(purchasing: purchasing)
         let failing = store.isLapsing && store.coverage == .none
+        // Every computer waiting on the update: that comes first, since Pilot Light runs on none.
+        let updatesFirst = PilotLightComputers.allTooOld(store.computers)
         return Form {
             // A failing payment's line waits for the computers' read, with nothing above it meanwhile.
             if !failing || !store.looking {
                 Section { header(offer, failing: failing) }
                     .listRowBackground(Color.clear)
+            }
+            if !failing, updatesFirst {
+                PilotLightComputers(computers: store.computers, covered: store.isActive, online: online, page: $page)
             }
             if !failing, push.denied {
                 // Every computer is told not to alert this iPhone, the offline alert included.
@@ -1184,7 +1204,7 @@ struct PilotLightView: View {
                 }
                 .ovenlightRows()
             }
-            if !failing {
+            if !failing, !updatesFirst {
                 PilotLightComputers(computers: store.computers, covered: store.isActive, online: online, page: $page)
             }
             Section {
@@ -1265,29 +1285,37 @@ struct PilotLightView: View {
             })
     }
 
-    /// Above the plans: what Pilot Light does and its terms, what's wrong on each computer,
-    /// who pays and the free month, the rows to Missed This Week and How It Works, then the
-    /// small print. The plans, Try It Free and Restore stay pinned below, until the largest
-    /// text sizes, where they end the scroll.
+    /// Above the plans: the headline, what's wrong on each computer, what Pilot Light does and
+    /// its terms, the read under way, who pays and the free month, the rows to Missed This Week
+    /// and How It Works, then the small print. The plans, Try It Free and Restore stay pinned
+    /// below, until the largest text sizes, where they end the scroll.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
+            let lines = PilotLightComputers.warnings(store.computers)
             VStack(spacing: 24) {
                 // Closer together, so who pays and the free month show above the plans.
                 VStack(spacing: 14) {
                     if covered {
                         header(store.offer(purchasing: purchasing), failing: false)
+                        PilotLightLines(lines: lines)
                     } else if store.purchaseAwaitingApproval {
                         // The wait for approval, in the pitch's place.
                         Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
+                        PilotLightLines(lines: lines)
                     } else {
-                        PilotLightPitch()
+                        PilotLightPitch(lines: lines)
                     }
                     terms
-                    warnings
+                    if case .plans(looking: true) = store.offer(purchasing: purchasing) {
+                        Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(PilotLightCopy.youPay)
                         if !covered, !store.purchaseAwaitingApproval, let offeredFreeMonth, let ends = PilotLightStore.freeMonthEnds(offeredFreeMonth) {
@@ -1306,6 +1334,9 @@ struct PilotLightView: View {
                 }
                 smallPrint
             }
+            // A computer's answer lands after the page opens: its lines ease in, and what
+            // they push down moves with them.
+            .animation(.default, value: lines)
             // Every line at its full height: the store offers its content less than the words
             // need once they span its margins, and the lines it cuts move with the words.
             .fixedSize(horizontal: false, vertical: true)
@@ -1345,30 +1376,6 @@ struct PilotLightView: View {
         }
         .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
             if let policy { SafariView(url: policy).ignoresSafeArea() }
-        }
-    }
-
-    /// The read under way, then what's wrong on each computer (`PilotLightComputers.warnings`):
-    /// a purchase a computer turned down as the stopped line in plain words, the rest as
-    /// warnings. Nothing, and no gap, when there's neither.
-    @ViewBuilder
-    private var warnings: some View {
-        let looking = if case .plans(looking: true) = store.offer(purchasing: purchasing) { true } else { false }
-        let warnings = PilotLightComputers.warnings(store.computers)
-        if looking || !warnings.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                if looking {
-                    Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
-                        .font(.subheadline)
-                        .foregroundStyle(Color.secondaryText)
-                }
-                ForEach(warnings, id: \.host) { warning in
-                    // The stopped line in the answers' style, so the plain lines read as one block.
-                    Group { if warning.stopped { Text(warning.text) } else { ProblemLabel(warning.text) } }
-                        .font(.subheadline)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -1445,7 +1452,8 @@ struct NotificationsOff: View {
 /// The Pilot Light list's group for each of the owner's computers: its offline alert's row
 /// while Pilot Light is on, a header naming the computer when more than one has a row, and
 /// under it the one thing wrong with its Pilot Light now (`warning`). One too old for Pilot
-/// Light, or with a warning and no row, shows the warning alone in the same place.
+/// Light says how it gets the update, and one with a warning and no row shows the warning,
+/// alone in the same place.
 struct PilotLightComputers: View {
     let computers: [String: PilotLightStore.Computer]
     let covered: Bool
@@ -1457,8 +1465,8 @@ struct PilotLightComputers: View {
         let withAlert = Self.withSleepAlert(computers, covered: covered), only = Self.ownsOne(computers)
         ForEach(computers.keys.sorted(), id: \.self) { host in
             switch computers[host] {
-            case .tooOld:
-                Section {} footer: { FormFooter { ProblemLabel(PilotLightCopy.tooOld(apps: Self.names(on: host))) } }
+            case .tooOld(let update):
+                Section {} footer: { FormFooter { Text(PilotLightCopy.update(update, apps: Self.names(on: host), only: only)) } }
             case .status(let status):
                 let warning = Self.warning(status, apps: Self.names(on: host), only: only)
                 if withAlert.contains(host) {
@@ -1535,28 +1543,49 @@ struct PilotLightComputers: View {
         return nil
     }
 
-    /// Whether the owner has one computer, which the stopped line then calls "your computer":
-    /// as their apps list them, and as Pilot Light read them.
-    static func ownsOne(_ computers: [String: PilotLightStore.Computer]) -> Bool {
-        Set(OwnerSharing.shared.machines.map(\.adminHost)).union(computers.keys).count == 1
+    /// How many computers the owner has: as their apps list them, and as Pilot Light read them.
+    static func owned(_ computers: [String: PilotLightStore.Computer]) -> Int {
+        Set(OwnerSharing.shared.machines.map(\.adminHost)).union(computers.keys).count
     }
 
-    /// The plans page's warnings, in the list's order: a computer too old for Pilot Light, and
-    /// each one's `warning`, with what to do about a turned-down purchase said once, after the
-    /// last computer that turned one down.
-    static func warnings(_ computers: [String: PilotLightStore.Computer]) -> [(host: String, text: String, stopped: Bool)] {
+    /// Whether the owner has one computer, which the stopped line then calls "your computer".
+    static func ownsOne(_ computers: [String: PilotLightStore.Computer]) -> Bool { owned(computers) == 1 }
+
+    /// Whether every one of the owner's computers is too old for Pilot Light: the subscriber's
+    /// list then says so under its header.
+    static func allTooOld(_ computers: [String: PilotLightStore.Computer]) -> Bool {
+        !computers.isEmpty && computers.count == owned(computers) && computers.values.allSatisfy { if case .tooOld = $0 { true } else { false } }
+    }
+
+    /// A line on the plans page about the owner's computers: plain words, or a warning.
+    struct Line: Equatable {
+        let id: String
+        var text: String
+        let plain: Bool
+    }
+
+    /// The plans page's lines: first the computers that turned the owner's purchase down,
+    /// together and plain (the stopped line), with why and what to do said once after the last;
+    /// then each other computer's `warning`; then the computers too old for Pilot Light, one
+    /// plain line for each way they get the update, the one that updates itself first.
+    static func warnings(_ computers: [String: PilotLightStore.Computer]) -> [Line] {
         let only = ownsOne(computers)
-        var warnings = computers.keys.sorted().compactMap { host -> (host: String, text: String, stopped: Bool)? in
-            switch computers[host] {
-            case .tooOld: return (host, PilotLightCopy.tooOld(apps: names(on: host)), false)
-            case .status(let status):
-                guard let warning = warning(status, apps: names(on: host), only: only) else { return nil }
-                return (host, warning, status.refused)
-            case nil: return nil
-            }
+        var lines = computers.keys.sorted().compactMap { host -> Line? in
+            guard case .status(let status) = computers[host], let warning = warning(status, apps: names(on: host), only: only) else { return nil }
+            return Line(id: host, text: warning, plain: status.refused)
         }
-        if let last = warnings.lastIndex(where: \.stopped) { warnings[last].text += " " + PilotLightCopy.stoppedRest }
-        return warnings
+        lines = lines.filter(\.plain) + lines.filter { !$0.plain }
+        let stopped = lines.filter(\.plain).count
+        if stopped > 0 { lines[stopped - 1].text += " " + PilotLightCopy.stoppedRest(several: stopped > 1) }
+        let owned = owned(computers)
+        var others = 0
+        for update in [PilotLightStore.Update.itself, .install] {
+            let count = computers.values.filter { $0 == .tooOld(update) }.count
+            guard count > 0 else { continue }
+            lines.append(Line(id: "update-\(update)", text: PilotLightCopy.update(update, computers: count, owned: owned, another: others == 1 && count == 1), plain: true))
+            others += count
+        }
+        return lines
     }
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
@@ -1786,7 +1815,7 @@ struct PilotLightTip: Tip {
             found += status.apps.filter(\.missed).map { (host, $0) }
         }
         if let (host, counts) = found.first(where: { !$0.counts.waits.isEmpty }), let wait = counts.waits.first {
-            return PilotLightCopy.cardWaited(guest: wait.name, app: name(counts.slug, host))
+            return PilotLightCopy.cardWaited(guest: wait.name, app: name(counts.slug, host), seconds: wait.seconds)
         }
         if let (host, counts) = found.first(where: { $0.counts.refused > 0 }) {
             return PilotLightCopy.cardRefused(app: name(counts.slug, host), count: counts.refused)
@@ -1920,7 +1949,7 @@ enum PilotLightCopy {
     static func quietRow(from: String, to: String) -> String { "Quiet \(from) to \(to)" }
     static func computersZone(_ zone: String) -> String { "In the computer’s own time (\(zone))" }
     /// A computer as its sleep alert's row and sheet name it: by the name the alert gives it,
-    /// else by its apps as `tooOld` names it, else as "your computer". `start` is for the
+    /// else by its apps as the stopped line names it, else as "your computer". `start` is for the
     /// start of a sentence.
     static func computer(_ name: String?, apps: [String], start: Bool = false) -> String {
         if let name { return name }
@@ -1942,8 +1971,33 @@ enum PilotLightCopy {
         apps.isEmpty ? "One of your computers" : "The computer with \(apps.formatted(.list(type: .and)))"
     }
 
-    static func tooOld(apps: [String]) -> String {
-        "\(which(apps)) needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
+    /// The plans page's line for the owner's computers too old for Pilot Light that get the
+    /// update one way (`Update`): `computers` of the `owned` (`ownsOne`), and `another` when it
+    /// follows the other way's line for one computer.
+    static func update(_ update: PilotLightStore.Update, computers: Int, owned: Int, another: Bool = false) -> String {
+        let after = switch update {
+        case .itself: "after Ovenlight updates there. It usually updates itself within a few days, with nothing for you to do."
+        case .install: "after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."
+        }
+        if owned == 1 { return "Pilot Light starts on your computer \(after)" }
+        let which = computers == owned ? "your computers"
+            : computers > 1 ? "\(computers) of your computers" : another ? "another of your computers" : "one of your computers"
+        return "On \(which), Pilot Light starts \(after)"
+    }
+
+    /// The subscriber's line for one computer too old for Pilot Light: by its apps
+    /// (`appList`), or as the owner's one computer.
+    static func update(_ update: PilotLightStore.Update, apps: [String], only: Bool) -> String {
+        let which = only ? "your computer" : apps.isEmpty ? "one of your computers" : "the computer with \(appList(apps))"
+        return switch update {
+        case .itself: "Pilot Light starts on \(which) after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on \(only ? "your" : "that") computer."
+        case .install: "Pilot Light starts on \(which) after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."
+        }
+    }
+
+    /// Apps by name, past three as the first two and how many more.
+    static func appList(_ apps: [String]) -> String {
+        (apps.count > 3 ? Array(apps.prefix(2)) + ["\(apps.count - 2) more apps"] : apps).formatted(.list(type: .and))
     }
 
     /// A computer whose purchase the relay turned down, the stopped line's first sentence: by
@@ -1951,8 +2005,10 @@ enum PilotLightCopy {
     static func stopped(apps: [String], only: Bool) -> String {
         "Pilot Light is off for \(only ? "your computer" : which(apps).prefix(1).lowercased() + which(apps).dropFirst())."
     }
-    /// The rest of the stopped line, on the plans.
-    static let stoppedRest = "If you’re still subscribed, open Ovenlight on the phone you subscribed with, or tap Restore Subscription."
+    /// The rest of the stopped line, on the plans, said once after the last stopped computer.
+    static func stoppedRest(several: Bool) -> String {
+        "\(several ? "Their" : "Its") subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore Subscription."
+    }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
     /// its line, named mid-sentence as the sleep alert's warning names it.
@@ -1971,8 +2027,9 @@ enum PilotLightCopy {
         "\(which(apps)) won’t send new copies until \(until). It has sent as many as Pilot Light takes for now."
     }
 
-    static func cardWaited(guest: String, app: String) -> String {
-        "\(guest) tapped your invite to \(app) while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
+    /// A wait as the Missed row says it (`waited`).
+    static func cardWaited(guest: String, app: String, seconds: Int) -> String {
+        "\(guest) waited \(waited(seconds)) to join \(app). With Pilot Light, they’d have seen a copy right away."
     }
 
     static func cardRefused(app: String, count: Int) -> String {
@@ -1988,7 +2045,7 @@ enum PilotLightCopy {
     static let missedHeading = "Missed This Week"
     static let nothingMissed = "Nothing missed."
     static let copyLine = "Copy a Line for Your Agent"
-    static let missedOpening = "Counted over the last 7 days: times someone opened one of your apps while their phone couldn’t reach your computer and had no copy of it from the last day, times someone you invited by name waited a minute or more to join, and notifications that weren’t delivered."
+    static let missedOpening = "The last 7 days. Opens count only when a phone couldn’t reach your computer. A wait runs from accepting an invite to joining."
     static func missedClosing(many: Bool) -> String {
         many ? "Your computers keep these counts, and they never reach our servers."
             : "Your computer keeps these counts, and they never reach our servers."
@@ -2069,7 +2126,33 @@ enum PilotLightCopy {
 
 /// What Pilot Light does, above the store's prices: a headline and a row for each thing it
 /// does, a title and a quieter line. Its small print ends the page.
+/// The plans page's lines about the owner's computers (`PilotLightComputers.warnings`): the
+/// stopped line and the update lines in plain words, the rest as warnings. Nothing, and no gap,
+/// when there are none.
+struct PilotLightLines: View {
+    let lines: [PilotLightComputers.Line]
+    /// A line that lands late fades in once what it pushes down has made room, never over it.
+    private static let arrives = AnyTransition.opacity.animation(.default.delay(0.3))
+
+    var body: some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(lines, id: \.id) { line in
+                    Group { if line.plain { Text(line.text) } else { ProblemLabel(line.text) } }
+                        .transition(Self.arrives)
+                }
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .transition(Self.arrives)
+        }
+    }
+}
+
 struct PilotLightPitch: View {
+    /// What's wrong on the owner's computers, under the headline.
+    var lines: [PilotLightComputers.Line] = []
+
     struct Row {
         let symbol: String
         let title: String
@@ -2086,7 +2169,7 @@ struct PilotLightPitch: View {
         Row(symbol: "app.badge", title: "Our servers deliver notifications",
             detail: "When an app sends one, it reaches you and the people you share with."),
         Row(symbol: "bell.badge", title: offlineTitle,
-            detail: "Get an alert when a computer you leave on stops answering."),
+            detail: "Get an alert when a computer you leave on can’t be reached."),
     ]
     static let offlineTitle = "Know when your computer is offline"
     static let footnote = "Your apps’ copies, notifications and alerts are encrypted on your computer, so no one in between can read them, us included."
@@ -2102,6 +2185,7 @@ struct PilotLightPitch: View {
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
+            PilotLightLines(lines: lines)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.rows, id: \.title) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -2144,27 +2228,25 @@ struct PilotLightHowItWorks: View {
     }
 
     static func answers(freeMonth: Bool, cancelInSettings: Bool) -> [Answer] {
-        var charged = "When your free month ends, or when you subscribe if you’ve had one before. After that, your plan renews each month or year until you cancel."
-        if freeMonth { charged += " To avoid a charge, cancel at least a day before the free month ends." }
-        if cancelInSettings { charged += " You can cancel any time in the Settings app." }
+        var charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
         // `TrialReminder`: only in a free month that renews after it.
-        if freeMonth { charged += " If notifications are on, Ovenlight reminds you 2 days before." }
+        if freeMonth { charged += " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends." }
+        if cancelInSettings { charged += " You can cancel any time in the Settings app." }
         return [
-            Answer(question: "Who pays?", answer: "You do. The people you share with never pay."),
             Answer(question: "What if I don’t subscribe?",
-                   answer: "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, invites wait for it, and there’s no server to deliver notifications or offline alerts."),
+                   answer: "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. Either way, there’s no server to deliver your apps’ notifications or offline alerts."),
             Answer(question: "When am I charged?", answer: charged),
             Answer(question: notificationsQuestion,
                    answer: "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:"),
+            Answer(question: "When do I get an offline alert?",
+                   answer: "Usually within about 11 minutes after a computer you leave on goes offline, with an all-clear once it’s back. A laptop that sleeps when closed has it off unless you turn it on."),
             Answer(question: "Do two computers cost twice?",
                    answer: "No. One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."),
             Answer(question: "What do invites show?",
                    answer: "With Pilot\u{00A0}Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake."),
             Answer(question: "Do guests keep a copy?", answer: "Only for apps where you turn that on, from your computer or with your agent."),
             Answer(question: "What’s kept on our servers?",
-                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts each copy for the phones it’s meant for, so no one in between can read it, us included. Each phone makes its own key and keeps it, and the copy an invite shows opens with a key in the invite’s link. A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot\u{00A0}Light on. Notifications and offline alerts are encrypted the same way. The Privacy Policy lists everything else we keep."),
-            Answer(question: "Who counts what was missed?",
-                   answer: "Your computer, from the notifications your apps ask it to send and what each phone tells it the next time that phone connects. It keeps the counts for a week, and they never reach our servers."),
+                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and your notifications and alerts, so no one in between can read them, us included. Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest."),
         ]
     }
 
