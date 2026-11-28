@@ -164,6 +164,10 @@ final class PilotLightStore: ObservableObject {
     var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
+    /// Settings' "Payment Problem": a renewal failing with nothing covering, once the
+    /// computers have been read.
+    var paymentFailing: Bool { Self.paymentFailing(active: isActive, lapsing: isLapsing && !looking) }
+    nonisolated static func paymentFailing(active: Bool, lapsing: Bool) -> Bool { !active && lapsing }
 
     /// What the Pilot Light screen shows: this iPhone's own purchase (one in billing retry too),
     /// with the line naming another subscription when a computer holds one; Pilot Light on, when
@@ -2009,7 +2013,7 @@ enum PilotLightCopy {
     /// reason to fix. Subscribed in place of On until a computer has it, as the page's title.
     static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool) -> String? {
         if active { return notificationsOff ? "Notifications Off" : computerHasIt ? alertOn : "Subscribed" }
-        return lapsing ? "Payment Problem" : nil
+        return PilotLightStore.paymentFailing(active: active, lapsing: lapsing) ? "Payment Problem" : nil
     }
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"

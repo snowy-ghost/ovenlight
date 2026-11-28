@@ -3868,19 +3868,30 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// Sign Out, and Stop Using My Own Computers before a sign-in, say a subscription this phone
     /// holds keeps renewing and where Pilot Light stays, only while it renews: a canceled one
-    /// ends by itself.
+    /// ends by itself. With a payment failing (billing retry), they say the App Store keeps
+    /// trying instead; a grace period, still covered, keeps the renewing sentence.
     @MainActor
     func testSigningOutNamesARenewingSubscription() {
         let renews = " Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
+        let failing = " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there."
         for (signedIn, title) in [(true, "Sign Out of Your Computers?"), (false, "Stop Using Your Own Computers?")] {
-            let plain = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true)
+            let plain = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true, paymentFailing: false)
             XCTAssertEqual(plain.title, title)
             XCTAssertFalse(plain.message.contains("Pilot Light"), "not subscribed: \(plain.message)")
-            let renewing = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true)
+            let renewing = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true, paymentFailing: false)
             XCTAssertEqual(renewing.title, title)
             XCTAssertEqual(renewing.message, plain.message + renews, title)
-            let canceled = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: false)
+            let canceled = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: false, paymentFailing: false)
             XCTAssertEqual(canceled.message, plain.message, "canceled, not yet ended: \(title)")
+            // Billing retry: StoreKit lists no purchase, and Settings says Payment Problem.
+            let retrying = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true,
+                                              paymentFailing: PilotLightStore.paymentFailing(active: false, lapsing: true))
+            XCTAssertEqual(retrying.title, title)
+            XCTAssertEqual(retrying.message, plain.message + failing, "billing retry: \(title)")
+            // A grace period: the purchase still covers, so it renews as before.
+            let grace = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true,
+                                           paymentFailing: PilotLightStore.paymentFailing(active: true, lapsing: true))
+            XCTAssertEqual(grace.message, plain.message + renews, "grace period: \(title)")
         }
     }
 
