@@ -100,6 +100,11 @@ another app: that one shows the same.
 Ask for each in plain words when it comes up, one at a time, with its link, and don't
 work around them.
 
+Once you've given the person a link, don't ask them to tell you when they're done. Run
+`ovenlight status --json` (or the `status` tool) every few seconds until the app's
+`state` is `serving` and its `certificate` is `ready`, then go on. Ask them only if it
+hasn't changed after a few minutes.
+
 1. **Sign in to Tailscale.** Publishing prints a login link, and `ovenlight status` shows
    it again. The person opens it and signs in to Tailscale, or signs up there.
 2. **Agree to HTTPS.** If the tailnet has no HTTPS certificates yet, `ovenlight doctor`
