@@ -456,7 +456,13 @@ class PilotLightScreenTests {
             assertTrue("\"$text\" ends with the free month", text.endsWith(". $freeMonthStarts"))
             assertTrue("no free month: ${line(computers, noFreeMonth)}", freeMonthStarts !in line(computers, noFreeMonth))
         }
-        for (computers in listOf(listOf("a" to tooOld(true), "b" to working), listOf("a" to tooOld(false), "b" to working), listOf("a" to tooOld(true), "b" to tooOld(false), "c" to working))) {
+        val canUse = listOf(
+            listOf("a" to tooOld(true), "b" to working), listOf("a" to tooOld(false), "b" to working),
+            listOf("a" to tooOld(true), "b" to tooOld(false), "c" to working),
+            // 2 of 3, a single kind.
+            listOf("a" to tooOld(true), "b" to tooOld(true), "c" to working),
+        )
+        for (computers in canUse) {
             assertTrue("one that can: ${line(computers)}", freeMonthStarts !in line(computers))
         }
     }
