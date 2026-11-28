@@ -207,6 +207,7 @@ kotlin="$(find "$root/android/app/src" \( -path '*/src/test/*' -o -path '*/src/a
 
 missing="$(comm -23 <(printf '%s\n' "$swift") <(printf '%s\n' "$kotlin") | comm -23 - <(excluded | sort -u))"
 stale="$(comm -12 <(excluded | sort -u) <(printf '%s\n' "$kotlin"))"
+unknown="$(comm -23 <(excluded | sort -u) <(printf '%s\n' "$swift"))"
 
 status=0
 if [ -n "$missing" ]; then
@@ -217,6 +218,11 @@ fi
 if [ -n "$stale" ]; then
   echo "excluded, but ported now (take them off the list):"
   printf '  %s\n' $stale
+  status=1
+fi
+if [ -n "$unknown" ]; then
+  echo "excluded, but no iPhone test has this name (take it off the list):"
+  printf '  %s\n' $unknown
   status=1
 fi
 [ "$status" = 0 ] && echo "every iPhone test at $spec has an Android twin ($(printf '%s\n' "$swift" | wc -l | tr -d ' ') tests, $(excluded | wc -l | tr -d ' ') excluded, and $(excluded_files | wc -l | tr -d ' ') whole files)"
