@@ -24,7 +24,7 @@
     <!-- The owner's card, signed in with no app found yet. -->
     <string name="launcher_finding">Looking for your apps…</string>
     <string name="launcher_signed_in_title">You’re signed in</string>
-    <string name="launcher_signed_in_body">Apps you publish on your computer show up here on their own.</string>
+    <string name="launcher_signed_in_body">Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account.</string>
     <string name="launcher_signed_in_as">Signed in as %1$s</string>
 
     <string name="add_app_address">Address</string>
