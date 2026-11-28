@@ -60,6 +60,33 @@ trust too, and run only containers you trust on those devices.
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
 
+## Check it yourself
+
+Each of these takes a few minutes and needs nothing from us.
+
+- **Your invite never reaches ovenlight.app.** `curl -sI https://ovenlight.app/join`
+  shows the join page's policy: `connect-src 'none'` and `form-action 'none'` in its
+  Content-Security-Policy, and `Referrer-Policy: no-referrer`. The invite rides after the
+  `#`, which a browser never sends.
+- **The home, Support and Privacy pages run no script.** `curl -sI https://ovenlight.app/`
+  shows `script-src 'none'`, so no analytics code can run there.
+- **A download is ours.** [Check a download first](connector.md#check-a-download-first)
+  checks it against the keys in [allowed_signers](allowed_signers).
+- **No one else in your tailnet gets in.** Open one of your apps from a device signed in
+  as someone else in your tailnet: the connector answers 403, "This app is private to its
+  owner." A guest's device that hasn't joined with an invite gets "You're not invited to
+  this app." ([identity.go](../connector/identity.go) decides,
+  [proxy.go](../connector/proxy.go) answers.)
+- **A guest reaches only the apps they're invited to.** In your tailnet policy,
+  Ovenlight's rule for each app lets `tag:ovenlight-guest-<slug>` reach only
+  `tag:ovenlight-app-<slug>`, on port 443
+  ([policy.go](../connector/internal/policy/policy.go)). While any rule lets guests reach
+  more, `doctor` warns and the connector stops inviting ([below](#later-changes)).
+- **Pilot Light can't read what it carries.** [connector/seal](../connector/seal/seal.go)
+  encrypts each message and copy on your computer, so only the phones it's meant for can
+  open it (or, for the starter copy a personal invite leaves, anyone with its invite
+  link).
+
 ## Two locks
 
 Every guest request passes two independent checks:
