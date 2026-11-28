@@ -3615,7 +3615,11 @@ final class AppRegistryTests: XCTestCase {
         func kept(_ app: WebApp) async -> Bool {
             await !WKWebsiteDataStore(forIdentifier: app.dataStoreID).httpCookieStore.allCookies().isEmpty
         }
+        // The launch's sweep takes any store no app of its own uses, this test's among them.
+        try await waitOutTheLaunchSweep()
         try await signIn(notes)
+        let signedIn = await kept(notes)
+        XCTAssertTrue(signedIn, "the cookie didn't take")
         let file = dir.appendingPathComponent("apps.json")
         try FileManager.default.removeItem(at: file)
         // Nothing can be written there: a write's rename can't replace a folder that holds one.
@@ -5472,6 +5476,24 @@ extension UserDefaults {
         let name = "test.\(UUID().uuidString)"
         test.addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
         return UserDefaults(suiteName: name)!
+    }
+}
+
+extension XCTestCase {
+    /// Waits until the launch's sweep has removed the copies of apps not on its list, a test's
+    /// among them (see `sweepUnusedDataStores`). It runs 5 seconds after Ovenlight's first
+    /// screen, which a cold simulator can bring up well after Ovenlight starts. A launch with
+    /// no sweep waits until 30 seconds after the start.
+    @MainActor
+    func waitOutTheLaunchSweep() async throws {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        XCTAssertEqual(sysctl(&name, 4, &info, &size, nil, 0), 0)
+        let started = Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
+        while !AppRegistry.swept, started.addingTimeInterval(30).timeIntervalSinceNow > 0 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
     }
 }
 

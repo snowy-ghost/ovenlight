@@ -4335,21 +4335,6 @@ final class KeepWarmSessionTests: XCTestCase {
         try await waitForPage(in: webView) { $0.path == path }
     }
 
-    /// Waits until the launch's sweep has removed the copies of apps not on its list, a test's
-    /// among them (see `sweepUnusedDataStores`). It runs 5 seconds after Ovenlight's first
-    /// screen, which a cold simulator can bring up well after Ovenlight starts. A launch with
-    /// no sweep waits until 30 seconds after the start.
-    private func waitOutTheLaunchSweep() async throws {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.size
-        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-        XCTAssertEqual(sysctl(&name, 4, &info, &size, nil, 0), 0)
-        let started = Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
-        while !AppRegistry.swept, started.addingTimeInterval(30).timeIntervalSinceNow > 0 {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-    }
-
     /// A live page's check that its computer is still there ends once the page closes to the
     /// launcher: off screen it would swap the page the pool keeps for its copy. Opening the
     /// app again starts a new one.
