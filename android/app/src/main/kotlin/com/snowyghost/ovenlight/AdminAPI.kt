@@ -1151,7 +1151,7 @@ class OwnerSharing(
          * unpublished, and each computer's listing after it. App H of the computer stating code C
          * goes only when C answered once this pass, continuing its listing in [before] (it states
          * a node that listing states), every entry of every answer read, C's answer no longer
-         * lists H by host or slug, no answer lists H (one stating no code included), and
+         * lists H by host or slug, no other answer names H (one stating no code included), and
          * [status], read after the answers and loaded, shows H's name at the node C stated for H,
          * offline: an unpublished app's node is closed. Online, the map may predate a move, so H
          * is carried. Another node at the name means it moved, and none (a shareable app's,
@@ -1170,15 +1170,17 @@ class OwnerSharing(
         fun unpublished(before: Map<String, LastListing>, answers: Map<String, Answer>, status: TailnetStatus?, apps: List<WebApp>, ownersHosts: Set<String>): Unpublished {
             if (answers.values.any { it.apps.skipped.isNotEmpty() }) return Unpublished(emptyList(), before)
             fun hostsIn(answers: Map<String, Answer>) = answers.flatMap { (host, answer) -> answer.apps.elements.mapNotNull { it.host } + host }.toSet()
-            val listed = hostsIn(answers)
             val unstated = hostsIn(answers.filterValues { it.computer == null })
             val peerAt = status?.takeIf { NodePins.isLoaded(it) }?.peers?.associateBy { Discovery.normalizedHost(it.dnsName) }
-            val byCode = answers.values.mapNotNull { answer -> answer.computer?.let { it to answer } }.groupBy({ it.first }, { it.second })
+            val byCode = answers.entries.mapNotNull { entry -> entry.value.computer?.let { it to entry } }.groupBy({ it.first }, { it.second })
             val gone = mutableSetOf<String>()
             val listings = before.toMutableMap()
             for ((code, stating) in byCode) {
-                val answer = stating.singleOrNull() ?: continue
+                val (from, answer) = stating.singleOrNull() ?: continue
                 val now = answer.apps.elements
+                // Only the other answers name an app: an unpublished app's own node can answer for
+                // a moment after its config changed, without listing itself.
+                val listed = hostsIn(answers - from)
                 // An answer that continues nothing (no node it states is among the listing's, as
                 // with a listing that states none) is a first: it replaces the listing and removes nothing.
                 val last = before[code]?.takeIf { listing -> now.any { it.node != null && it.node in listing.nodes } }
@@ -1206,7 +1208,7 @@ class OwnerSharing(
                 // Vouched after a stopped app takes its last address, so that address is checked too.
                 listings[code] = LastListing((kept + carried).filter { app -> app.host?.let { it in ownersHosts } ?: true })
             }
-            val stated = byCode.mapValues { (_, answers) -> answers.flatMap { answer -> answer.apps.elements.mapNotNull { it.node } }.toSet() }
+            val stated = byCode.mapValues { (_, answers) -> answers.flatMap { answer -> answer.value.apps.elements.mapNotNull { it.node } }.toSet() }
             val taken = listings.filter { (code, listing) -> stated.any { (other, nodes) -> other != code && listing.nodes.any(nodes::contains) } }.keys
             // The last app on a computer never goes this way: with no app left there, nothing there answers.
             return Unpublished(apps.filter { !it.isShared && it.discovered && !it.addedByAddress && Discovery.normalizedHost(it.host) in gone }, listings - taken)

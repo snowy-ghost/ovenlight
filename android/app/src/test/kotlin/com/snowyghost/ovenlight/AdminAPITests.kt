@@ -499,7 +499,10 @@ class AdminAPITests {
                 "the stated node online", mapOf(chores), map(at("chores", "c1"), at("notes", "n1")), emptyList(),
                 before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
             ),
-            Row("the stated node offline", mapOf(chores), map(at("chores", "c1"), at("notes", "n1", online = false)), listOf(notes), before + (k1 to choresOnly)),
+            Row(
+                "answered from the unpublished app's own node", mapOf("notes.t.ts.net" to stated(k1, listedApp("chores", "c1"))), map(at("chores", "c1"), at("notes", "n1")),
+                emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
             Row(
                 "listed stopped, its last address no longer vouched for", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
                 map(at("chores", "c1")), emptyList(), before + (k1 to choresOnly), vouching = owners - "notes.t.ts.net",
