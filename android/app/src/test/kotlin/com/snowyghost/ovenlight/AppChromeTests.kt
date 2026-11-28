@@ -53,6 +53,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -121,17 +122,19 @@ class AppChromeTests {
     /** [before]: composed in the same look ahead of the chrome. */
     private fun show(
         app: WebApp, controller: ChromeController, actions: AppChromeActions = actions(), touchExploration: Boolean = false,
-        before: @Composable () -> Unit = {},
+        fontScale: Float = 1f, before: @Composable () -> Unit = {},
     ) {
         shownController = controller
         composeRule.setContent {
             Looked(look.value) {
                 before()
                 key(shownController) {
-                    AppChrome(
-                        app, icon = null, isLoaded = loaded, actions = actions, controller = shownController!!, header = MaterialTheme.colorScheme.background,
-                        tipWaits = tipWaits, touchExploration = touchExploration,
-                    )
+                    CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                        AppChrome(
+                            app, icon = null, isLoaded = loaded, actions = actions, controller = shownController!!, header = MaterialTheme.colorScheme.background,
+                            tipWaits = tipWaits, touchExploration = touchExploration,
+                        )
+                    }
                 }
             }
         }
@@ -591,6 +594,17 @@ class AppChromeTests {
         for ((x, y) in listOf(2 to 2, pixels.width / 2 to 2, pixels.width - 3 to pixels.height - 3)) {
             assertEquals("at $x, $y", system.toArgb(), pixels.getPixel(x, y))
         }
+    }
+
+    /** At the largest font size in a short window on its side, the tip scrolls to its last line and Got it. */
+    @Test
+    @Config(qualifiers = "w700dp-h240dp-land")
+    fun testTheHandleTipFitsTheLargestTextOnItsSide() {
+        loaded = true
+        show(recipes, ChromeController(MemoryStore()), fontScale = 2f)
+        composeRule.onNodeWithText("Your apps are up here").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap here to switch apps or open this app’s menu.").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Got it").performScrollTo().assertIsDisplayed()
     }
 
     /** Got it closes the tip for good and leaves the pill tucked; a tap on the handle it points at closes it for good too, bringing the pill back. */

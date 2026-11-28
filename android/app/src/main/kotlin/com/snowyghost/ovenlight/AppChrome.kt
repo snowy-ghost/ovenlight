@@ -66,8 +66,10 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1066,13 +1068,18 @@ fun AppChrome(
  * good; Back, or a touch on the page, puts it away for this open ([putAway]), still due. It sits
  * in the chrome's own window rather than a popup, so a keyboard reaches Got it after the handle,
  * and the tip takes no focus as it appears. Its top reaches into the handle's 48 dp target, and
- * the handle lies over it, so a tap there is still the handle's.
+ * the handle lies over it, so a tap there is still the handle's. Where the largest text runs past
+ * the window's foot, as on its side, the tip scrolls above the navigation bar.
  */
 @Composable
 private fun HandleTip(shows: Boolean, tagged: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
     Box(contentAlignment = Alignment.TopCenter) {
         Box(Modifier.zIndex(1f)) { handle() }
-        AnimatedVisibility(shows, Modifier.padding(top = handleTipTop(chromeBand, tagged), start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            shows,
+            Modifier.padding(top = handleTipTop(chromeBand, tagged), start = 16.dp, end = 16.dp).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+            enter = fadeIn(), exit = fadeOut(),
+        ) {
             // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's
             // other surfaces, and Back puts it away before anything else, as the latest to ask.
             CoversPage()
@@ -1099,7 +1106,7 @@ private fun RichTip(close: () -> Unit) {
         shadowElevation = 3.dp,
         modifier = Modifier.widthIn(min = 40.dp, max = TooltipDefaults.richTooltipMaxWidth).heightIn(min = 24.dp),
     ) {
-        Column(Modifier.padding(top = TooltipDefaults.caretSize.height).padding(horizontal = 16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(top = TooltipDefaults.caretSize.height).padding(horizontal = 16.dp)) {
             Text(
                 stringResource(R.string.chrome_tip_title), Modifier.paddingFromBaseline(top = 28.dp),
                 color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,
