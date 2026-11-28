@@ -1576,7 +1576,8 @@ object PilotLightCopy {
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
             (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
-        HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
+        HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
+            "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",
         "When do I get an offline alert?" to "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
         "Do two computers cost twice?" to "No. $PHONES",
         "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy until they can join. Someone using a group link waits for your computer to wake.",

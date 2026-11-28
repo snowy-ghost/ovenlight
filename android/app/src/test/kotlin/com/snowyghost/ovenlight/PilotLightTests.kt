@@ -2909,6 +2909,11 @@ class PilotLightTests {
             answers["Can people change things while my computer sleeps?"],
         )
         assertEquals(
+            "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
+                "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",
+            answers[PilotLightCopy.HOW_NOTIFY],
+        )
+        assertEquals(
             "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
             answers["When do I get an offline alert?"],
         )
