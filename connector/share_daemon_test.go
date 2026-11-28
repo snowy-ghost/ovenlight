@@ -2358,7 +2358,7 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 }
 
 // unpublish says what Ovenlight on the owner's phone does with the app: removes it and what
-// it stored once another app here tells it, or, with none left, keeps it.
+// it stored once another app here tells it, or keeps it, with none left or its node deleted.
 func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	state, err := os.MkdirTemp("", "ol") // no connector runs here
@@ -2387,22 +2387,59 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	coach, notes := App{Name: "Coach", Slug: "coach", Port: 4317}, App{Name: "Interview Notes", Slug: "notes", Port: 4318}
 	save(coach, notes)
 	if out, want := unpublish("notes"), "Unpublished notes. Ovenlight on your phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer. Published again, it comes back without what it stored on the phone.\n"; out != want {
+		"once it next hears from another app on this computer, usually when you next open Ovenlight. Published again, it comes back without what it stored on the phone. "+
+		"Delete its node in the Tailscale admin console only after that, or Interview Notes stays on your phone until you remove it there.\n"; out != want {
 		t.Errorf("with another app:\n%s\nwant\n%s", out, want)
 	}
-	if out, want := unpublish("coach"), "Unpublished coach. Ovenlight on your phone keeps Coach until you remove it there, since no other app on this computer is left to tell it.\n"; out != want {
+	if out, want := unpublish("coach"), "Unpublished coach. Ovenlight on your phone keeps Coach until you remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.\n"; out != want {
 		t.Errorf("the only app:\n%s\nwant\n%s", out, want)
+	}
+	// A node that logged in stays in the tailnet. The phone needs it there to remove the
+	// app, so with other apps left, the phone sentence says when it may go.
+	writeNodeID(t, state, "notes", "nNotes")
+	save(coach, notes)
+	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. "+unpublishedOnPhone("Interview Notes", true, true)+"\n"; out != want {
+		t.Errorf("a logged-in node, with another app:\n%s\nwant\n%s", out, want)
+	}
+	save(notes)
+	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. To forget it, delete it in the Tailscale admin console. "+
+		unpublishedOnPhone("Interview Notes", false, true)+"\n"; out != want {
+		t.Errorf("a logged-in node, the only app:\n%s\nwant\n%s", out, want)
 	}
 	coach.Shareable = true
 	save(coach, notes)
-	if out := unpublish("coach"); !strings.Contains(out, "Its node is deleted from your tailnet; publishing it again logs in a new one. "+unpublishedOnPhone("Coach", true)+"\nIts tags") {
+	if out := unpublish("coach"); !strings.Contains(out, "Its node is deleted from your tailnet; publishing it again logs in a new one. "+unpublishedOnPhone("Coach", true, false)+"\nIts tags") {
 		t.Errorf("a shareable app:\n%s", out)
+	}
+	// With no credential to delete it, the node stays, so the phone still removes the app.
+	writeNodeID(t, state, "coach", "nCoach")
+	save(coach, notes)
+	if out := unpublish("coach"); !strings.Contains(out, "Its node stays in your tailnet") || !strings.Contains(out, " "+unpublishedOnPhone("Coach", true, true)+"\nIts tags") {
+		t.Errorf("a shareable app whose node stays:\n%s", out)
 	}
 	save(coach, notes)
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "notes"}`), p)
 	if got, _ := out.(map[string]string); err != nil || got["note"] != "Tell the person Ovenlight on their phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer, and that if it's published again, it comes back without what it stored on the phone." {
+		"once it next hears from another app on this computer, usually when they next open Ovenlight, and that if it's published again, it comes back without what it stored on the phone. "+
+		"If they want its node gone from the Tailscale admin console, they delete it only after that, or the app stays on their phone until they remove it there." {
 		t.Errorf("MCP: %v, %v", out, err)
+	}
+}
+
+// The phone takes an unpublished app off only while the app's node is still in the
+// tailnet, so unpublish says it removes the app only then, and says how to remove one it
+// keeps: the computer's last app, or one whose node was deleted, as a shareable app's is.
+func TestUnpublishSaysADeletedNodeStaysOnThePhone(t *testing.T) {
+	if s := unpublishedOnPhone("Coach", true, false); strings.Contains(s, "removes") || !strings.Contains(s, "keeps Coach until you remove it there (touch and hold it, then choose Remove App): with its node deleted") {
+		t.Errorf("its node deleted: %q", s)
+	}
+	if s := unpublishedOnPhone("Coach", true, true); !strings.Contains(s, "removes Coach") {
+		t.Errorf("its node kept: %q", s)
+	}
+	for _, kept := range []bool{false, true} {
+		if s := unpublishedOnPhone("Coach", false, kept); !strings.Contains(s, "keeps Coach until you remove it there (touch and hold it, then choose Remove App), since") {
+			t.Errorf("the last app, node kept %v: %q", kept, s)
+		}
 	}
 }
 

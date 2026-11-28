@@ -384,7 +384,7 @@ a cross-site request without a CORS preflight the API never grants.
 
 | Route | Does |
 | --- | --- |
-| `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests`, `keepWarm` (`owner`, `everyone` or `off`) |
+| `GET /v1/apps` | this connector's apps: `slug`, `name`, `url`, `state`, `online`, `shareable`, `guests`, `keepWarm` (`owner`, `everyone` or `off`), `node` (the stable ID of the app's node in the tailnet, while the app runs) |
 | `POST /v1/invites` | `{"to": "Sam", "app": "<slug>"}` for someone new; for someone already shared with, `{"person": "<ID>", "app": "<slug>"}`, or `{"to": "Sam", "existing": true, "app": "<slug>"}` by name; `{"group": "Family chat", "app": "<slug>"}` for a group invite, labeled as the owner calls the group, under the [name rules](#post-__ovenlightclaim), with none of the others |
 | `DELETE /v1/invites/{id}` | cancel an open invite: an unused one, or a review or group invite with places left (devices that claimed it keep the app) |
 | `GET /v1/guests` | `can` (what this connector does beyond the first release's sharing, which the phone offers only when listed: `group` invites and `move`), `guests` (removed ones too, with `removedAt`; `lastOpened`, the day the device last opened the app, as `2026-10-13` on the computer's calendar, from `openedSince` on. `review` marks a device that joined through a review invite: it can't be moved), `invites` (open invites to one person each), `unclaimed`, `openedSince`, `taggedDevices` (`apps`, `guests` and every tagged device in the tailnet, `tailnet`, as of `lastSync`), `lastSync`, `syncError`, `policyWarning` (one sentence while the tailnet policy lets guest devices reach more than their apps), `groupInvites` (below); `ovenlight guests --json` prints the same view, but fences in `<untrusted-...>` tags each guest's `name` and `deviceName`, each unclaimed device's `name`, `hostname` and `os`, and the `to` of each invite in `invites`. This API sends them unfenced |
@@ -473,6 +473,22 @@ The connector sends its build in `Ovenlight-Connector-Version` on admin API answ
 as `daemonVersion` (its `version` is the command's own binary). The value is a release's
 version (such as `1.0.0`), else the module version, else `devel-<commit>`, with
 `-modified` when the tree had changes. The phone doesn't read it yet.
+
+## The computer header
+
+Admin API answers to the owner also carry `Ovenlight-Computer`: the computer code
+`ovenlight pilot-light` prints, a one-way code of the connector's ID, never the ID
+itself. A refused caller gets none, and neither does any caller of a connector whose ID
+isn't valid. The code stays the same through restarts, updates and a reinstall without
+`--purge`, and moves with a copied state folder.
+
+A phone keeps each computer's code, and the apps and nodes its last answer listed, until
+Sign Out, and sends neither anywhere. It uses them for one thing. It takes an app of the
+owner's off the phone only when the computer that listed it answers under that code
+without it, no answer lists it, and a fresh read of the tailnet, made after the answers,
+shows the app's name at the node that computer last stated for it. A pass with two
+answers under one code, an answer with no code, or a name at another node or at none
+removes nothing.
 
 ## Invite links
 

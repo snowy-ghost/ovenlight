@@ -314,11 +314,15 @@ and `--run=` or `unpublish` stops running it.
 `unpublish` stops serving an app. Its node stays in your tailnet, offline, so publishing
 it again needs no new login. A shareable app's node is deleted instead, and its guests
 are removed, so each needs a new invite to open it again ([Share an app](#share-an-app)).
-Once your phone next hears from the computer through another of its apps, Ovenlight
-removes the app from the phone, with everything the app stored there and its copy, and
-says so. Publishing it again brings the app back, but not what it stored on the phone. If
-it was the computer's only app, nothing is left to tell the phone, so the app stays until
-you remove it (touch and hold it, then choose Remove App). Its copy still goes as [Keep
+An app that wasn't shareable leaves your phone, with everything it stored there and its
+copy, once Ovenlight on it next hears from the computer through another of its apps
+(usually when you next open Ovenlight), and Ovenlight says so. Publishing it again brings
+the app back, but not what it stored on the phone. To forget its node, delete it in the
+admin console (Machines) only after that: deleted first, the app stays on your phone until
+you remove it. A shareable app stays on your phone, since with its node deleted the phone can't
+tell it from an app that moved to another computer. So does the computer's only app, with
+nothing left to tell the phone. Remove either yourself: touch and hold it, then choose
+Remove App. Its copy still goes as [Keep
 Warm](#keep-warm) says, and with Pilot Light the removal reaches the phone through our
 servers and deletes the copy. An app you added by its address with Ovenlight 1.1.0 or
 later also stays until you remove it, and one you removed doesn't come back on its own,
@@ -762,7 +766,10 @@ last until the relay's next 00:00 UTC.
 Without a backup, first delete the old computer's app nodes in the admin console
 (Machines). Otherwise the new nodes come up named `<slug>-1`, and every saved tile and
 invite points at the old name. Then publish each app again and send new invites; existing
-guests lose access.
+guests lose access. Don't unpublish the apps on the old computer while its connector still
+runs. If your phone hears from its other apps in between, Ovenlight takes an app that
+wasn't shareable off the phone, with what it stored there, and it comes back from the new
+computer without it.
 
 On a new or restored phone, your own apps come back once you tap Connect My Computer and
 sign in again. Apps shared with you don't move: ask for a new invite.

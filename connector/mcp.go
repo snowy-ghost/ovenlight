@@ -257,13 +257,15 @@ func keepWarmNote(name, off string) string {
 	return fmt.Sprintf("Tell the person their phone keeps a copy of %s for when this computer can't be reached (Keep Warm). To keep none: %s", name, off)
 }
 
-// phoneNote is unpublishedOnPhone for the agent to pass on.
+// phoneNote is unpublishedOnPhone for the agent to pass on. An agent never unpublishes a
+// shareable app (unpublishApp), so the node stays and only the last app is kept.
 func phoneNote(name string, others bool) string {
 	if !others {
-		return fmt.Sprintf("Tell the person Ovenlight on their phone keeps %s until they remove it there, since no other app on this computer is left to tell it.", name)
+		return fmt.Sprintf("Tell the person Ovenlight on their phone keeps %s until they remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.", name)
 	}
-	return fmt.Sprintf("Tell the person Ovenlight on their phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, "+
-		"and that if it's published again, it comes back without what it stored on the phone.", name)
+	return fmt.Sprintf("Tell the person Ovenlight on their phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, usually when they next open Ovenlight, "+
+		"and that if it's published again, it comes back without what it stored on the phone. If they want its node gone from the Tailscale admin console, they delete it only after that, "+
+		"or the app stays on their phone until they remove it there.", name)
 }
 
 // republish is the start of a command to paste that publishes the app again.

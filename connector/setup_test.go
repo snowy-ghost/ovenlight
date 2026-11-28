@@ -809,7 +809,7 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 		t.Fatalf("with coach's node left: %v", err)
 	}
 
-	if msg := forgetAppNode(p, "coach"); !strings.Contains(msg, "stays in your tailnet") || !strings.Contains(msg, "admin console") {
+	if msg, deleted := forgetAppNode(p, "coach"); !strings.Contains(msg, "stays in your tailnet") || !strings.Contains(msg, "admin console") || deleted {
 		t.Errorf("without a credential: %s", msg)
 	}
 	if len(devices()) != 3 || refusal() == nil {
@@ -823,14 +823,14 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-revoked", BaseURL: f.URL()}); err != nil {
 		t.Fatal(err)
 	}
-	if msg, want := forgetAppNode(p, "coach"), "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), "+
-		"since no other app can be made shareable while it's there. "+refusedToken(p.config); msg != want || len(devices()) != 3 {
+	if msg, deleted := forgetAppNode(p, "coach"); msg != "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), "+
+		"since no other app can be made shareable while it's there. "+refusedToken(p.config) || deleted || len(devices()) != 3 {
 		t.Errorf("with a refused credential: %s", msg)
 	}
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
-	if msg := forgetAppNode(p, "coach"); !strings.Contains(msg, "deleted from your tailnet") {
+	if msg, deleted := forgetAppNode(p, "coach"); !strings.Contains(msg, "deleted from your tailnet") || !deleted {
 		t.Errorf("with a credential: %s", msg)
 	}
 	if left := devices(); len(left) != 2 || slices.ContainsFunc(left, func(d tsapi.Device) bool { return d.NodeID == "nCoach" }) {
@@ -924,7 +924,7 @@ func TestSameSlugOnAnotherConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, slug := range []string{"notes", "plants"} {
-		if msg := forgetAppNode(p, slug); !strings.Contains(msg, "deleted from your tailnet") {
+		if msg, deleted := forgetAppNode(p, slug); !strings.Contains(msg, "deleted from your tailnet") || !deleted {
 			t.Errorf("unpublishing %s: %s", slug, msg)
 		}
 	}
