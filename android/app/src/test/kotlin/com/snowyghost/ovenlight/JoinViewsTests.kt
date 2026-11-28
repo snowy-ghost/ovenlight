@@ -557,7 +557,7 @@ class JoinViewsTests {
      * spend the invite: Keep waiting keeps it, and Stop joining in the question withdraws.
      */
     @Test
-    fun testStopJoiningAsksFirstOnceTheInviteRegisteredThisPhone() {
+    fun testStopJoiningAsksOnceThePhoneRegisteredWithTheInvite() {
         val canceled = mutableListOf<InviteLink>()
         state = JoinState(
             phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.Network)), registered = { true },
@@ -580,7 +580,7 @@ class JoinViewsTests {
 
     /** A key the control server refused may have been used, canceled or expired; one the connector didn't take was canceled. */
     @Test
-    fun testARefusedKeyMayHaveBeenUsedWhereANotInvitedOneWasCanceled() {
+    fun testARefusedKeyMayHaveBeenUsedCanceledOrExpired() {
         state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.KeyRefused)))
         show()
         inEveryLook(JoinError.KeyRefused.title("Riley", "Echo Board"), "It may have been used already, canceled or expired. Ask Riley for a new one.")
