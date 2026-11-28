@@ -333,7 +333,7 @@ enum ConnectionCopy {
         "\(owner) moved this \(device) to \(name ?? "another person"), so Ovenlight closed \(app). Open it again to use it as \(name ?? "that person")."
     }
     static let joinWithInvite = "Join with Invite"
-    static let invitePrompt = "Paste the invite link you were sent, or scan its code."
+    static let invitePrompt = "Go back to your message and tap the invite link again. Or paste it here, or scan its code."
     static let feedbackSent = "Feedback Sent"
     static func feedbackSentDetail(to owner: String?) -> String {
         owner.map { "\($0) will see it." } ?? "It’s in your feedback in People & Sharing."
