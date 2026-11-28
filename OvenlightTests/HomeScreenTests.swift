@@ -1314,10 +1314,16 @@ final class FitTests: XCTestCase {
     /// the free month's sentence ends the line in two lines more at most. With the longest, the
     /// page's top fits at both sizes as with no line (`assertPlansFit`).
     func testThePlansFitWithAComputerThatNeedsTheUpdate() async throws {
-        let three = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 3.5
-        let four = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 4.5
-        let five = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 5.5
-        let six = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 6.5
+        // Halfway from n lines in the line's font to a line more: Text sets its lines farther
+        // apart than the font's line height.
+        func atMost(_ count: Int) -> CGFloat {
+            func height(_ count: Int) -> CGFloat {
+                UIHostingController(rootView: Text(Array(repeating: "A", count: count).joined(separator: "\n")).font(.subheadline))
+                    .sizeThatFits(in: CGSize(width: 358, height: .greatestFiniteMagnitude)).height
+            }
+            return (height(count) + height(count + 1)) / 2
+        }
+        let three = atMost(3), four = atMost(4), five = atMost(5), six = atMost(6)
         let lines = [PilotLightStore.Update.itself, .install].flatMap { update in
             [(1, 1), (1, 3), (2, 3), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) }
         }
