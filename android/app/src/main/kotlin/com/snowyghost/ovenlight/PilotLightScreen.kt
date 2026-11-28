@@ -477,27 +477,29 @@ private fun Subscribed(
 /**
  * The offer's scroll, over the pinned [Offer]: the headline, what holds Pilot Light back on a
  * computer and what it does, then whether the computers are still being read, who pays, Play's
- * free month ([trial]), what the computers missed, how it works and the small print.
+ * free month ([trial]), what the computers missed, how it works, the lines for computers that
+ * need an update, and the small print.
  */
 @Composable
 private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLightSheet) -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
+    // What holds Pilot Light back on a computer, before what it does: a computer that refused the
+    // purchase, said once with what to do for all of them, then any other warning. Those too old
+    // for it say so at the end, under How it works.
+    val warnings = computerWarnings(state)
+    val (stopped, rest) = warnings.entries.partition { (state.computers[it.key] as? PilotLightComputer.Status)?.status?.refused == true }
+    val others = rest.filter { state.computers[it.key] !is PilotLightComputer.TooOld }
+    val lines = buildList<Pair<String, @Composable () -> Unit>> {
+        if (stopped.isNotEmpty()) {
+            val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1, boughtHere = state.boughtOnPlay)).joinToString(" ")
+            add("stopped" to { Text(line, style = MaterialTheme.typography.bodyMedium) })
+        }
+        for (warning in others) add("warning ${warning.key}" to { Warning(warning.value) })
+    }
+    val updates = updateLines(state).map { (kind, line) -> "update $kind" to line }
+    val atOpen = remember { (lines.map { it.first } + updates.map { it.first }).toSet() }
     Column(free) {
         Text(PilotLightCopy.HEADLINE, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
-        // What holds Pilot Light back on a computer, before what it does: a computer that refused the
-        // purchase, said once with what to do for all of them, those too old for it, then any other warning.
-        val warnings = computerWarnings(state)
-        val (stopped, rest) = warnings.entries.partition { (state.computers[it.key] as? PilotLightComputer.Status)?.status?.refused == true }
-        val others = rest.filter { state.computers[it.key] !is PilotLightComputer.TooOld }
-        val lines = buildList<Pair<String, @Composable () -> Unit>> {
-            if (stopped.isNotEmpty()) {
-                val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1, boughtHere = state.boughtOnPlay)).joinToString(" ")
-                add("stopped" to { Text(line, style = MaterialTheme.typography.bodyMedium) })
-            }
-            for ((kind, line) in updateLines(state)) add("update $kind" to { Linked(line, state.openDocs, style = MaterialTheme.typography.bodyMedium, color = Color.Unspecified) })
-            for (warning in others) add("warning ${warning.key}" to { Warning(warning.value) })
-        }
-        val atOpen = remember { lines.map { it.first }.toSet() }
         lines.forEachIndexed { index, (id, line) ->
             key(id) { Arriving(id in atOpen, top = if (index == 0) 16.dp else 12.dp, line) }
         }
@@ -526,6 +528,11 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
     }
     Spacer(Modifier.height(24.dp))
     SettingsGroup { missedAndHow(PilotLightCopy.missedFact(countedApps(state), subscriber = false), nothingMissed = false, open) }
+    Column(free) {
+        updates.forEachIndexed { index, (id, line) ->
+            key(id) { Arriving(id in atOpen, top = if (index == 0) 24.dp else 12.dp) { Linked(line, state.openDocs, style = MaterialTheme.typography.bodyMedium, color = Color.Unspecified) } }
+        }
+    }
     Spacer(Modifier.height(24.dp))
     SmallPrint(state)
 }
@@ -573,9 +580,10 @@ private fun updateLines(state: PilotLightScreenState): List<Pair<String, String>
 }
 
 /**
- * A line under the plans page's headline. One there when the page opened shows at once. One that
- * arrives later first makes its room, sliding what follows down, then fades in, so its words never
- * draw over what they push, as on iPhone. [top] is its space above, eased when a line arrives above it.
+ * A line on the plans page, under its headline or above its small print. One there when the page
+ * opened shows at once. One that arrives later first makes its room, sliding what follows down,
+ * then fades in, so its words never draw over what they push, as on iPhone. [top] is its space
+ * above, eased when a line arrives above it.
  */
 @Composable
 private fun Arriving(atOpen: Boolean, top: Dp, content: @Composable () -> Unit) {

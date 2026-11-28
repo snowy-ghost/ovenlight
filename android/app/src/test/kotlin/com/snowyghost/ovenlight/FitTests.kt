@@ -112,16 +112,18 @@ class FitTests {
 
     /**
      * Each of the plans page's update lines, for each kind and opening and both kinds at once,
-     * shows unscrolled under the headline, clear of the pinned plans, as one line, both kinds'
-     * included. How many lines of text it wraps to is judged from the device screenshots, not here.
+     * leaves the top of the page as it is with no line: the last reason ends where it does
+     * without one, above the pinned plans, unscrolled. Each shows one line, both kinds' included.
      */
     @Test
     fun testThePlansFitWithAComputerThatNeedsTheUpdate() {
         val working = PilotLightComputer.Status(PilotLightStatus(active = true, answered = Instant.now()))
         val updates = PilotLightComputer.TooOld(updatesItself = true)
         val installs = PilotLightComputer.TooOld(updatesItself = false)
-        var state by mutableStateOf(PilotLightScreenState())
+        var state by mutableStateOf(PilotLightScreenState(plans = plans))
         composeRule.setContent { Looked(Look.Light) { PilotLightScreen(state, onBack = {}) } }
+        val reason = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second, substring = true)
+        val plain = reason.getUnclippedBoundsInRoot().bottom
         val owners = listOf(true, false).flatMap { kind ->
             val old = PilotLightComputer.TooOld(kind)
             listOf(listOf(old), listOf(old, working), listOf(old, old, working), listOf(old, old))
@@ -131,12 +133,10 @@ class FitTests {
             state = PilotLightScreenState(plans = plans, computers = hosts, owned = hosts.keys)
             composeRule.waitForIdle()
             val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
-            val lines = composeRule.onAllNodesWithText("Pilot Light starts", substring = true)
-            assertEquals("update lines for $computers", 1, lines.fetchSemanticsNodes().size)
-            for (index in lines.fetchSemanticsNodes().indices) {
-                val bounds = lines[index].getUnclippedBoundsInRoot()
-                assertTrue("the update line ends at ${bounds.bottom}, Monthly starts at ${monthly.top}", bounds.bottom + 16.dp <= monthly.top)
-            }
+            assertInside(reason, "the last reason")
+            assertEquals("the last reason for $computers", plain, reason.getUnclippedBoundsInRoot().bottom)
+            assertTrue("the last reason ends at $plain, Monthly starts at ${monthly.top}", plain <= monthly.top)
+            assertEquals("update lines for $computers", 1, composeRule.onAllNodesWithText("Pilot Light starts", substring = true).fetchSemanticsNodes().size)
         }
     }
 
