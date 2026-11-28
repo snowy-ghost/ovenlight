@@ -383,7 +383,8 @@ private fun Subscribed(
         Column {
             Column(free) {
                 // From subscribed to on, the flame lights and the title crossfades rather than snapping.
-                val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.onSurfaceVariant, tween(300), label = "flame")
+                // Unlit it's the mid tone, as iPhone's secondary grey: a solid glyph in the line's colour reads near-black.
+                val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.outline, tween(300), label = "flame")
                 Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = flame, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(8.dp))
                 // Play's purchase never says which base plan it's on, so no plan line follows.
