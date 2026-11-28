@@ -424,6 +424,7 @@ class AdminAPITests {
         data class Row(
             val name: String, val answers: Map<String, OwnerSharing.Answer>, val map: TailnetStatus?, val gone: List<WebApp>,
             val after: Map<String, OwnerSharing.LastListing>, val before: Map<String, OwnerSharing.LastListing> = mapOf(k1 to mac, k2 to pc),
+            val vouching: Set<String> = owners,
         )
         val choresOnly = OwnerSharing.LastListing(listOf(kept("chores", "c1")))
         val rows = listOf(
@@ -488,10 +489,15 @@ class AdminAPITests {
             Row(
                 "listed stopped, stating a new node", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", "n7", url = false))),
                 map(at("notes", "n1")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n7"))))),
+            Row(
+                "an app on a host the owner's status doesn't vouch for", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", "n1"), listedApp("blog", "b9"))),
+                map(at("chores", "c1"), at("notes", "n1"), at("blog", "b9")), emptyList(),
+                before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))), vouching = owners - "blog.t.ts.net",
+            ),
         )
-        assertEquals("every row of the table", 21, rows.size)
+        assertEquals("every row of the table", 22, rows.size)
         for (row in rows) {
-            val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, owners)
+            val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, row.vouching)
             assertEquals("${row.name}: gone", row.gone, result.gone)
             assertEquals("${row.name}: stored after", row.after, result.listings)
         }

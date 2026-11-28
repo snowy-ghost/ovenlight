@@ -1159,7 +1159,7 @@ class OwnerSharing(
          * removes nothing. An app it no longer lists stays in it while that can't be told yet: no
          * loaded map, or an answer stating no code lists it. A listing goes once another code
          * states one of its nodes. An answer stating no code stores nothing. [ownersHosts]
-         * vouches for what's kept ([vouched]).
+         * vouches for every app kept, carried ones too ([vouched]): one with no address stays.
          */
         fun unpublished(before: Map<String, LastListing>, answers: Map<String, Answer>, status: TailnetStatus?, apps: List<WebApp>, ownersHosts: Set<String>): Unpublished {
             if (answers.values.any { it.apps.skipped.isNotEmpty() }) return Unpublished(emptyList(), before)
@@ -1195,7 +1195,7 @@ class OwnerSharing(
                     val stopped = if (app.host == null) last?.apps?.firstOrNull { it.slug == app.slug } else null
                     LastListing.ListedApp(app.slug, app.host ?: stopped?.host, app.node ?: stopped?.node)
                 }
-                listings[code] = LastListing(kept + carried)
+                listings[code] = LastListing(kept + carried.filter { it.host in ownersHosts })
             }
             val stated = byCode.mapValues { (_, answers) -> answers.flatMap { answer -> answer.apps.elements.mapNotNull { it.node } }.toSet() }
             val taken = listings.filter { (code, listing) -> stated.any { (other, nodes) -> other != code && listing.nodes.any(nodes::contains) } }.keys
