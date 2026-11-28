@@ -3508,8 +3508,8 @@ final class AdminAPITests: XCTestCase {
             map: try ownerMap(["notes": "n1"]), stored: [last(k1, chores), pc])
         row("listed stopped keeps its host and node", [answer(k1, chores, stopped("notes"))], map: try ownerMap(["notes": "n1"], offline: ["notes"]),
             stored: [mac, pc])
-        row("claimed by another computer's answer at the same node", [answer(k1, chores), answer(k2, coach, notes)], map: try ownerMap(["notes": "n1"]),
-            stored: [last(k1, chores), last(k2, coach, notes)])
+        row("claimed by another computer's answer at the same node", [answer(k1, chores), answer(k2, coach, notes)],
+            map: try ownerMap(["notes": "n1"], offline: ["notes"]), stored: [last(k1, chores), last(k2, coach, notes)])
         row("claimed by another computer's answer, map not loaded", [answer(k1, chores), answer(k2, coach, listed("notes", "n2"))],
             map: try ownerMap(["notes": "n2"], loaded: false), stored: [last(k1, chores), last(k2, coach, listed("notes", "n2"))])
         row("named by an answer with no code, at another node", [answer(k1, chores), answer(nil, listed("notes"))], map: try ownerMap(["notes": "n2"]),
@@ -3519,6 +3519,11 @@ final class AdminAPITests: XCTestCase {
         row("the stated node online", [answer(k1, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"]), stored: [mac, pc])
         row("the stated node offline", [answer(k1, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"], offline: ["notes"]),
             gone: ["notes.t.ts.net"], stored: [last(k1, chores), pc])
+        row("listed stopped, its last address no longer vouched for", [answer(k1, chores, stopped("notes"))], map: try ownerMap(["chores": "c1"]),
+            owners: owners.subtracting(["notes.t.ts.net"]), stored: [last(k1, chores), pc])
+        // Off the table: a stored app with a host and no node never goes.
+        row("a stored app with no node", [answer(k1, chores)], previous: [last(k1, chores, listed("notes")), pc], map: try ownerMap(["chores": "c1"]),
+            stored: [last(k1, chores), pc])
         row("an app on a host the owner's status doesn't vouch for", [answer(k1, chores, notes, listed("blog", "b9"))],
             map: try ownerMap(["chores": "c1", "notes": "n1", "blog": "b9"]), owners: owners.subtracting(["blog.t.ts.net"]), stored: [mac, pc])
     }
