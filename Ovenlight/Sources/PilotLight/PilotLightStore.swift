@@ -1736,12 +1736,14 @@ struct PilotLightComputers: View {
 }
 
 /// The covered screen's title, a heading for VoiceOver's headings rotor: Pilot Light on once a
-/// computer has it (`computerHasIt`), else subscribed.
+/// computer has it (`computerHasIt`), else subscribed. VoiceOver hears it as it changes.
 struct PilotLightOnTitle: View {
     var on = true
 
     var body: some View {
-        Text(on ? PilotLightCopy.isOn : PilotLightCopy.subscribed).font(.display(.title3)).accessibilityAddTraits(.isHeader)
+        let title = on ? PilotLightCopy.isOn : PilotLightCopy.subscribed
+        Text(title).font(.display(.title3)).accessibilityAddTraits(.isHeader)
+            .announcing(title)
     }
 }
 

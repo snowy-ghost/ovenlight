@@ -737,6 +737,21 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(said, [])
     }
 
+    /// The Pilot Light page's title is said as it changes, from subscribed to on, and not as the
+    /// page opens.
+    func testThePilotLightTitleIsSaidAsItChanges() throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        let host = try show(PilotLightOnTitle(on: false))
+        settle()
+        XCTAssertEqual(said, [], "said as the page opens")
+        host.rootView = PilotLightOnTitle(on: true)
+        settle()
+        XCTAssertEqual(said, [PilotLightCopy.isOn])
+    }
+
     /// The top bar's failure and the invites banner's go unsaid under Settings, People & Sharing,
     /// an app's People, Share and a Join screen, as under an open app. Once the launcher shows,
     /// their later changes are said, but not a failure that began under the screen.
