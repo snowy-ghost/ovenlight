@@ -75,9 +75,12 @@ The tools appear in a new session. Until then, use the `ovenlight` command.
 
 ## 4. The starter app
 
-If the person asked for an app of their own on their phone rather than the starter, skip
-`ovenlight new`: read `ovenlight guide`, publish their app as it says, and use its name
-and slug wherever Family List and `family-list` appear below.
+If the person pointed you to an app they already have, skip `ovenlight new`: publish it
+as `ovenlight guide` says. If they asked for a new app of their own, start it with
+`ovenlight new` under that app's name in place of Family List, reshape the starter as
+`ovenlight guide` says, and run the `publish` line it prints. Skip `ovenlight new` for a
+new app only when it needs a stack other than Node. Either way, use the app's name and
+slug wherever Family List and `family-list` appear below.
 
 If Node can't be installed, run `ovenlight welcome` in place of `ovenlight new` and the
 `publish` line, and use Welcome and `ovenlight-welcome` wherever Family List and
@@ -86,6 +89,10 @@ If Node can't be installed, run `ovenlight welcome` in place of `ovenlight new` 
 ```sh
 ovenlight new "Family List" --dir ~/src
 ```
+
+`--dir` names the folder to make the app's folder in. The starter goes in a new folder
+inside it, named for the app, which `new` prints: work there, and that's the folder
+`publish --dir` takes.
 
 Run the `ovenlight publish` line it prints, and give the person the login link that
 `publish` prints (step 1 below), and once they've signed in, the HTTPS link

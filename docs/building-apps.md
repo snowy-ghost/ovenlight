@@ -14,12 +14,14 @@ Windows (in PowerShell, `& "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe"`, and
 Bash, `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"`).
 
 Starting from nothing? `ovenlight new "<App Name>" --dir ~/src`, in a shell (MCP has no
-tool for it), writes a small starter app that already follows this guide, and prints how
-to run and publish it. To show the person Ovenlight working before you build anything,
-`ovenlight welcome` publishes a ready-made app that greets them by name. It adds one
-device to their tailnet, so ask first. The starter app and the code samples in this
-guide are licensed by Snowy Ghost LLC under MIT-0 (https://spdx.org/licenses/MIT-0.html),
-so you can use them in any app with no conditions.
+tool for it), writes a small starter app that already follows this guide, in a new folder
+named for the app inside the one `--dir` names (`new` prints it), and prints how to run
+and publish it. That new folder is the app's own, the one `publish --dir` takes. To show
+the person Ovenlight working before you build anything, `ovenlight welcome` publishes a
+ready-made app that greets them by name. It adds one device to their tailnet, so ask
+first. The starter app and the code samples in this guide are licensed by Snowy Ghost LLC
+under MIT-0 (https://spdx.org/licenses/MIT-0.html), so you can use them in any app with
+no conditions.
 
 ## Don't build these
 
@@ -461,6 +463,13 @@ again as a GET with the page's cookies: serve downloads from GET links that answ
 same twice, never from a form's POST. On Android, a `blob:` file may be up to 32 MB and a
 `data:` URL up to 2 MB.
 
+**Call, email and text links.** `tel:`, `mailto:` and `sms:` links work when tapped in
+the page's main frame, or clicked by its script. On iPhone, `tel:` goes straight to the
+call prompt, and `mailto:` and `sms:` first ask "Open in Another App?". On Android,
+`tel:` opens the dialer with the number filled in, and the other two ask the same
+question. A copy behaves the same
+([the app contract](https://ovenlight.app/docs/app-contract) has the details).
+
 **Telling it runs in Ovenlight.** The user agent ends in `Ovenlight/<version>`. Use it
 only to adjust presentation: anyone can send that string.
 
@@ -482,24 +491,29 @@ app to work well in a copy:
 - Decide what a page shows from the identity headers alone: the connector asks for a
   copy without the person's cookies, user agent or language. Tell Ovenlight's user agent
   apart in the page's script, not on the server.
-- Mark answers that must never be kept, such as one-time links or secrets, with
-  `Cache-Control: no-store`, and only those: a copy keeps no `no-store` answer, and one
-  without its start page isn't shown. For an answer that must always be fresh,
-  `no-cache` is enough, and it still goes in the copy.
+- Mark with `Cache-Control: no-store` only what must never rest on a phone: tokens,
+  one-time codes and links, anything that grants access. A copy keeps no `no-store`
+  answer, and one without its start page isn't shown. What the person is meant to read
+  can be in their copy, a house guide's Wi-Fi password included, since a copy has only
+  what they could already open and opening while the computer sleeps is its point. To
+  keep a whole app out of copies, publish it with `--keep-warm off`. For an answer that
+  must always be fresh, `no-cache` is enough, and it still goes in the copy.
 - Fetch data with GET from the app's own address, so it lands in the copy. A page that
   builds what it shows from a WebSocket shows nothing there.
 - Give a page and its data different URLs rather than one URL that answers by `Accept`:
   a copy keeps one answer for each path and query.
 - Let the page ask `/__ovenlight/whoami` as it starts to notice it's a copy (a `copy`
-  field says so). Ovenlight already says when the copy was made, in its pill at the top,
-  so turn editing off rather than show an error. A write made in a copy gets 503 with
-  `Ovenlight-Error: read_only` (a form's leaves the page as it was). Don't queue it for
-  later unless sending it late is still right (a note, not an order), and then show it
-  as waiting. Keep writes queued while live in the page's storage, not in memory, since
-  a copy can take a live page's place. A page loaded from a copy leaves them unsent, for
-  a live one to send.
-- The connector's requests for a copy carry `Ovenlight-Copy: 1`, so leave them out of
-  anything that counts visits.
+  field says so). Every answer a page gets in a copy also carries `Ovenlight-Copy`, with
+  when the copy was made, so any answer tells it too. Ovenlight already says when the
+  copy was made, in its pill at the top, so turn editing off rather than show an error. A
+  write made in a copy gets 503 with `Ovenlight-Error: read_only` (a form's leaves the
+  page as it was). Don't queue it for later unless sending it late is still right (a
+  note, not an order), and then show it as waiting. Keep writes queued while live in the
+  page's storage, not in memory, since a copy can take a live page's place. A page loaded
+  from a copy leaves them unsent, for a live one to send.
+- The connector's requests for a copy carry `Ovenlight-Copy: 1`. It's the same name as
+  the answer header above, used the other way, so leave these requests out of anything
+  that counts visits.
 
 Work that needs no server keeps working. A copy's page runs its own script, so scaling a
 recipe, searching a list, a timer or a checklist in the page's storage all work from what
