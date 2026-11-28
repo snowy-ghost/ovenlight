@@ -166,6 +166,30 @@ func TestCleanCutAndPaths(t *testing.T) {
 	}
 }
 
+// Cut ends between the characters people see: it keeps a family emoji, a skin tone, an
+// accent and a Devanagari conjunct whole, or leaves each out.
+func TestCutKeepsClusters(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		max  int
+		want string
+	}{
+		{"Hi 👨\u200d👩\u200d👧 there", 6, "Hi…"}, // at the family's second joiner
+		{"Hi 👨\u200d👩\u200d👧 there", 5, "Hi…"}, // at its first
+		{"Hi 👨\u200d👩\u200d👧 there", 9, "Hi 👨\u200d👩\u200d👧…"},
+		{"ok 👍🏽 yes", 5, "ok…"},
+		{"I ❤️ it", 4, "I…"},
+		{"Cafe\u0301 au lait", 5, "Caf…"},
+		{"नमस्ते दुनिया", 4, "नम…"}, // at the virama
+		{"नमस्ते दुनिया", 5, "नम…"}, // after it, inside the conjunct
+		{"नमस्ते दुनिया", 7, "नमस्ते…"},
+	} {
+		if got := Cut(c.s, c.max); got != c.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", c.s, c.max, got, c.want)
+		}
+	}
+}
+
 func apns(token string) *Address {
 	return &Address{APNs: &APNs{Token: strings.Repeat(token, 64/len(token))}}
 }

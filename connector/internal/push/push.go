@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/snowy-ghost/ovenlight/connector/seal"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Limits on what an app may send, in characters. A message's sealed form must also fit
@@ -183,7 +184,9 @@ func StripControl(s string, multiline bool) string {
 // Clean is StripControl with s's spaces trimmed.
 func Clean(s string, multiline bool) string { return strings.TrimSpace(StripControl(s, multiline)) }
 
-// Cut shortens s to at most max characters, ending with an ellipsis when it cut.
+// Cut shortens s to at most max characters, ending with an ellipsis when it cut. It cuts
+// between the characters people see, not inside one: never before a mark, a variation
+// selector, an emoji modifier or a zero-width joiner, nor after a joiner or a virama.
 func Cut(s string, max int) string {
 	if utf8.RuneCountInString(s) <= max {
 		return s
@@ -192,7 +195,17 @@ func Cut(s string, max int) string {
 		return ""
 	}
 	r := []rune(s)
-	return strings.TrimSpace(string(r[:max-1])) + "…"
+	n := max - 1
+	for n > 0 && (joinsPrevious(r[n]) || r[n-1] == '\u200d' || norm.NFD.PropertiesString(string(r[n-1])).CCC() == 9) {
+		n--
+	}
+	return strings.TrimSpace(string(r[:n])) + "…"
+}
+
+// joinsPrevious reports whether r belongs with the character before it.
+func joinsPrevious(r rune) bool {
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Mc, unicode.Variation_Selector) ||
+		r >= 0x1f3fb && r <= 0x1f3ff || r == '\u200d' // emoji modifiers (skin tones), joiner
 }
 
 // ValidPath reports whether p can be where a tap opens an app: a path on the app's own
