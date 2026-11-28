@@ -2160,6 +2160,112 @@ final class TypingTests: XCTestCase {
         XCTAssertFalse(held)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
     }
+
+    /// The hold over a copy (`typingTextScript`), row by row as the B12-1 table has it, with
+    /// no touch: each page is built by script and focused, then asked as the hold asks. Try
+    /// Again and a touch are pinned by `testTryAgainGoesLiveWhileTyping` and
+    /// `testCopyWaitsWhileTypingBeforeGoingLive`.
+    func testTheHoldFollowsItsTable() async throws {
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        webView.loadHTMLString("<body></body>", baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        // Each page starts empty; it answers whether focus landed where its row says.
+        let start = """
+            document.activeElement?.blur();
+            document.body.innerHTML = '';
+            const put = html => document.body.insertAdjacentHTML('beforeend', html);
+            const byId = id => document.getElementById(id);
+            const focused = f => { f.focus(); return document.activeElement === f; };
+            const frame = (srcdoc, sandboxed) => new Promise(done => {
+                const f = document.createElement('iframe');
+                if (sandboxed) f.setAttribute('sandbox', '');
+                f.srcdoc = srcdoc;
+                f.onload = () => done(f);
+                document.body.append(f);
+            });
+            const inFrame = (f, id) => {
+                const field = f.contentDocument.getElementById(id);
+                field.focus();
+                return document.activeElement === f && f.contentDocument.activeElement === field;
+            };
+            const component = (html, mode) => {
+                const host = document.createElement('div');
+                document.body.append(host);
+                const root = host.attachShadow({ mode: mode ?? 'open' });
+                root.innerHTML = html;
+                return { host, root };
+            };
+            const inComponent = (c, id) => {
+                const field = c.root.getElementById(id);
+                field.focus();
+                return document.activeElement === c.host && c.root.activeElement === field;
+            };
+
+            """
+        let milk = #"put('<input value="milk">');"#
+        let rows: [(name: String, holds: Bool, pages: [String])] = [
+            ("noFocus", false, [milk + " return document.activeElement === document.body;"]),
+            ("nonTextFocus", false, [#"<button id="x">Save</button>"#, #"<input id="x" type="checkbox">"#,
+                                     #"<input id="x" type="radio">"#, #"<select id="x"><option>One</option></select>"#]
+                .map { milk + " put('\($0)'); return focused(byId('x'));" }),
+            ("pageFocusedEmpty", false, [#"put('<input id="a">'); return focused(byId('a'));"#]),
+            ("focusedWithText", true, [#"put('<input id="a" value="milk">'); return focused(byId('a'));"#]),
+            ("twoFieldsOneFilled", true, [#"put('<input value="milk"><input id="b">'); return focused(byId('b'));"#,
+                                          #"put('<input type="number" value="12"><input id="b">'); return focused(byId('b'));"#]),
+            ("textareaEmptyBesideText", true, [milk + #" put('<textarea id="b"></textarea>'); return focused(byId('b'));"#]),
+            ("textareaWithText", true, [#"put('<textarea id="a">Buy milk</textarea>'); return focused(byId('a'));"#]),
+            ("spacesOnly", false, [#"put('<input id="a" value="   ">'); return focused(byId('a'));"#]),
+            ("spacesOnlyElsewhere", false, [#"put('<input value="   "><input id="b">'); return focused(byId('b'));"#]),
+            ("numberPartial", true, [#"""
+                put('<input id="a" type="number">');
+                const a = byId('a');
+                if (!focused(a)) return false;
+                document.execCommand('insertText', false, '-');
+                return a.value === '' && a.validity.badInput;
+                """#]),
+            ("contentEditableWithText", true, [#"put('<div id="a" contenteditable>Buy milk</div>'); return focused(byId('a'));"#]),
+            ("contentEditableEmpty", false, [#"put('<div id="a" contenteditable></div>'); return focused(byId('a'));"#]),
+            ("contentEditableEmptyBesideInput", true, [milk + #" put('<div id="b" contenteditable></div>'); return focused(byId('b'));"#]),
+            ("otherContentEditableText", true, [#"put('<div contenteditable>The note</div><input id="b">'); return focused(byId('b'));"#]),
+            ("blockEditorNewBlock", true, [#"put('<div><div contenteditable>First paragraph</div><div id="b" contenteditable></div></div>'); return focused(byId('b'));"#]),
+            ("inputInContentEditable", true, [#"put('<div contenteditable><input id="a" value="milk"></div>'); return focused(byId('a'));"#]),
+            ("frameFieldBesideFrameText", true, [#"return inFrame(await frame('<input value="milk"><input id="b">'), 'b');"#]),
+            ("frameFieldBesideParentText", false, [milk + #" return inFrame(await frame('<input id="b">'), 'b');"#,
+                                                   #"put('<input id="a">'); await frame('<input value="milk">'); return focused(byId('a'));"#]),
+            ("crossOriginFrame", true, [#"""
+                const f = await frame('<input value="milk">', true);
+                f.focus();
+                return document.activeElement === f && f.contentDocument === null;
+                """#]),
+            ("webComponents", true, [#"component('<input value="milk">'); return inComponent(component('<input id="b">'), 'b');"#]),
+            ("closedShadowRoot", false, [#"return inComponent(component('<input id="a" value="milk">', 'closed'), 'a');"#]),
+            ("readOnlyFilled", false, [#"put('<input readonly value="milk"><input id="b">'); return focused(byId('b'));"#,
+                                       #"put('<input disabled value="milk"><input id="b">'); return focused(byId('b'));"#]),
+            ("readOnlyFocused", false, [#"put('<input id="a" readonly value="https://example.com/s/4f2a">'); byId('a').select(); return focused(byId('a'));"#]),
+            ("readOnlyFocusedBesideText", true, [milk + #" put('<input id="b" readonly value="https://example.com/s/4f2a">'); return focused(byId('b'));"#]),
+            ("hiddenInput", false, [#"put('<input type="hidden" value="milk"><input id="b">'); return focused(byId('b'));"#]),
+            ("hiddenStepText", true, [#"put('<div style="display: none"><input value="milk"></div><input id="b">'); return focused(byId('b'));"#]),
+            ("pageFilledFocused", true, [#"put('<input id="a" value="Sam">'); return focused(byId('a'));"#]),
+            ("pageFocusedBesidePageFilled", true, [#"put('<input value="Sam"><textarea id="b"></textarea>'); return focused(byId('b'));"#]),
+            // Week is left out: an iPhone may show it as a plain text field, which counts.
+            ("pageFocusedBesideDefaultDate", false, [("date", "2026-11-28"), ("time", "09:30"), ("datetime-local", "2026-11-28T09:30"), ("month", "2026-11")]
+                .map { #"put('<input id="d" type="\#($0.0)" value="\#($0.1)"><input id="b">'); return byId('d').type === '\#($0.0)' && focused(byId('b'));"# }),
+        ]
+        for row in rows {
+            for (index, page) in row.pages.enumerated() {
+                let took = try await webView.callAsyncJavaScript(start + page, contentWorld: .page) as? Bool ?? false
+                XCTAssertTrue(took, "\(row.name) \(index): the page didn't take its focus")
+                let holds = try await webView.callAsyncJavaScript(WebCoordinator.typingTextScript, contentWorld: .defaultClient) as? Bool ?? false
+                XCTAssertEqual(holds, row.holds, "\(row.name) \(index)")
+            }
+        }
+    }
 }
 
 /// An app's coordinator, driving a real web view, ends its first load whatever WebKit
@@ -5944,7 +6050,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// A copy the person is using stays while its computer and app answer, probe after probe,
     /// and goes live at the first probe after they stop: what they typed isn't cleared under
     /// their hands. Touching holds it, and so does typing, which touches nothing: a field with
-    /// text in it, focused.
+    /// text in it, focused, or an empty one focused beside it.
     func testCopyWaitsWhileTypingBeforeGoingLive() async throws {
         let (copy, webView, node) = try await downAppsCopy()
         XCTAssertEqual(copy.gate, .copy)
@@ -5969,7 +6075,16 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(copy.copyMade, "the copy went live while the person typed in it")
         XCTAssertEqual(copy.gate, .copy, "a live load started while the person typed in the copy")
 
-        _ = try await webView.callAsyncJavaScript("document.getElementById('note').blur()", contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="memo">');
+            document.getElementById('memo').focus();
+            """, contentWorld: .page)
+        copy.pageAppeared()
+        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the caret waited beside typed text")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the caret waited beside typed text")
+
+        _ = try await webView.callAsyncJavaScript("document.activeElement.blur()", contentWorld: .page)
         for _ in 0..<150 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
     }

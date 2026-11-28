@@ -809,9 +809,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // connector answers the probe itself, the app up or not.
                     if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
                     // Not under the person's hands, unless they asked for live (Try Again or
-                    // Reload): the first probe after they stop typing and touching goes live. A
-                    // field counts only with text in it, so one the page focused itself, empty,
-                    // doesn't hold the copy for good.
+                    // Reload): the first probe after they stop typing and touching goes live.
+                    // Typing holds only while text is at stake (`typingTextScript`), so an empty
+                    // field the page focused itself doesn't hold the copy for good. Accepted: a
+                    // field the page focuses itself, beside or inside text it filled itself,
+                    // holds the copy until the person taps elsewhere, leaves the field or
+                    // chooses Try Again (most often a remembered name beside a message box
+                    // focused on load). Nothing in a page's fields tells that from a person; the
+                    // soft keyboard being up could, which is another design and needs a run.
+                    // Lost: text in a closed shadow root, and a select picker left open past
+                    // the touch's 10 seconds.
                     if copyMade != nil, !lookingForLive,
                        await personIsUsing(since: Date.now - Self.touchHolds, typing: Self.typingTextScript) { break }
                     // The copy may have gone off screen while the probe was out.
@@ -1585,8 +1592,31 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// of its own. A frame from elsewhere with focus may hold one too.
     nonisolated static let typingScript = focusedField(holding: "true")
 
-    /// As `typingScript`, for a field with text in it.
-    nonisolated static let typingTextScript = focusedField(holding: "(e.isContentEditable ? e.textContent : e.value).trim() !== ''")
+    /// As `typingScript`, while text is at stake: the focused field's own, if the person can
+    /// edit it, or any other text field's in its document, down into open shadow roots but not
+    /// other frames, hidden ones included. Text is a character besides spaces, or a number
+    /// field's partial entry, such as "-". Fields a picker fills (`pickedTypes`) never count
+    /// as another field, nor readonly or disabled ones.
+    nonisolated static let typingTextScript = focusedField(holding: """
+        ((own) => {
+            const text = f => f.tagName === 'INPUT' || f.tagName === 'TEXTAREA'
+                ? f.value.trim() !== '' || !!f.validity?.badInput
+                : (f.textContent ?? '').trim() !== '';
+            const editable = f => !f.readOnly && !f.disabled;
+            if (editable(own) && text(own)) return true;
+            const field = f => f.tagName === 'TEXTAREA' ||
+                f.tagName === 'INPUT' && !\(takesNoText).includes(f.type) && !\(pickedTypes).includes(f.type) ||
+                f.tagName !== 'INPUT' && f.isContentEditable && !f.parentElement?.isContentEditable;
+            const holds = root => [...root.querySelectorAll('*')].some(f =>
+                f !== own && editable(f) && field(f) && text(f) || !!f.shadowRoot && holds(f.shadowRoot));
+            return holds(own.ownerDocument);
+        })(e)
+        """)
+
+    /// Input types that take no text.
+    nonisolated private static let takesNoText = "['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']"
+    /// Date and time types, which a picker fills and a page often sets to today.
+    nonisolated private static let pickedTypes = "['date', 'time', 'datetime-local', 'month', 'week']"
 
     nonisolated private static func focusedField(holding: String) -> String {
         """
@@ -1599,7 +1629,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             e = inner;
         }
         return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
-            !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type)) &&
+            !\(takesNoText).includes(e.type)) &&
             \(holding);
         """
     }
