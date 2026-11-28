@@ -2049,8 +2049,8 @@ enum PilotLightCopy {
     static let trialEndsTitle = "Your Pilot Light free month ends in 2 days"
     static let trialEndsBody = "Unless you’ve canceled, your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
 
+    /// The row in Pilot Light and the title of its screen.
     static let sleepAlert = "Offline Alert"
-    static let sleepAlertTitle = "Offline Alert"
     static let alertOn = "On"
     static let alertOff = "Off"
     static let alertNotWatched = "On, not watching yet"
@@ -2475,7 +2475,7 @@ struct SleepAlertPage: View {
         Group {
             if let status { form(status) } else { ProgressView() }
         }
-        .navigationTitle(PilotLightCopy.sleepAlertTitle)
+        .navigationTitle(PilotLightCopy.sleepAlert)
         .navigationBarTitleDisplayMode(.inline)
         // The computer now answers on another host, or the owner signed out: it goes back, as on Android.
         .onChange(of: status == nil) { _, gone in if gone { dismiss() } }
