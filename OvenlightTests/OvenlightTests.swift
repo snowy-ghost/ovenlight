@@ -3299,9 +3299,9 @@ final class AppRegistryTests: XCTestCase {
         try? FileManager.default.moveItem(at: state, to: aside)
         defer { try? FileManager.default.moveItem(at: aside, to: state) }
         defaults.set(true, forKey: "ownTailnetEnabled")
-        defaults.set("tail1234.ts.net", forKey: NodeManager.ownerSuffixKey)
+        defaults.set("tail1234.ts.net", forKey: MembershipNode.ownerSuffixKey)
         XCTAssertFalse(NodeManager.savedOwnerMode(defaults))
-        XCTAssertNil(defaults.string(forKey: NodeManager.ownerSuffixKey), "the restored tailnet stayed")
+        XCTAssertNil(defaults.string(forKey: MembershipNode.ownerSuffixKey), "the restored tailnet stayed")
     }
 
     func testALaunchReadsTheSwitchAndTheSavedLoginTogether() throws {
