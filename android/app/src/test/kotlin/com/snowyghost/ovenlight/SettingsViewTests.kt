@@ -740,6 +740,19 @@ class SettingsViewTests {
         assertLacks("Pilot Light")
     }
 
+    /** Signed out, a subscription Play holds for a payment it couldn't take keeps its row, which says so and opens the page. */
+    @Test
+    fun testASignedOutOwnerKeepsPilotLightWhileItsPaymentFails() {
+        var state by mutableStateOf(SettingsState(pilotLightOnHold = true, pilotLight = { onBack -> TextButton(onClick = onBack) { Text("Pilot Light page") } }))
+        show { state }
+        inEveryLook { assertShows("Use my own computers", "Pilot Light", "Paused or on hold") }
+        row("Pilot Light").performClick()
+        composeRule.onNodeWithText("Pilot Light page").performClick()
+        assertShows("Require screen lock")
+        state = state.copy(pilotLightOnHold = false)
+        assertLacks("Pilot Light", "Paused or on hold")
+    }
+
     /** Every sign-out question says a renewing subscription goes on, after what goes, and says nothing of one that doesn't renew. */
     @Test
     fun testSigningOutNamesARenewingSubscription() {

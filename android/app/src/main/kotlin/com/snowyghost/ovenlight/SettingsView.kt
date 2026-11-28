@@ -186,7 +186,7 @@ data class SettingsState(
     /** Pilot Light covers the owner, which its row says, with Android's notifications off for Ovenlight if they are. */
     val pilotLightOn: Boolean = false,
     val notificationsOff: Boolean = false,
-    /** This account's subscription is paused or on hold, which its row says when nothing else covers the owner. */
+    /** This account's subscription is paused or on hold, which its row says when nothing else covers the owner: signed out, the row stays for it too. */
     val pilotLightOnHold: Boolean = false,
     /** This phone's purchase covers and no computer has taken it yet, nor is remembered on: the row says Subscribed, as the page's title does, unless something's wrong. */
     val pilotLightSubscribed: Boolean = false,
@@ -369,7 +369,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, versionTaps:
                     SettingsGroup(footer = { Footer(stringResource(R.string.settings_use_my_own_computers_footer)) }) {
                         row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, leading = { Icon(painterResource(R.drawable.ic_lan), contentDescription = null, tint = primary) }, onClick = state.useMyOwnComputers) }
                     }
-                    if (state.pilotLightHeldHere) PilotLightGroup(state) { open(SettingsPage.PilotLight) }
+                    if (state.pilotLightHeldHere || state.pilotLightOnHold) PilotLightGroup(state) { open(SettingsPage.PilotLight) }
                 } else {
                     OwnerGroups(owner, state, confirm = { confirming = it }, onComputers = { open(SettingsPage.Computers) }, onPilotLight = { open(SettingsPage.PilotLight) })
                 }
@@ -525,7 +525,7 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
     PilotLightGroup(state, onPilotLight)
 }
 
-/** The Pilot Light row, in its own group: an owner's, or a signed-out phone's that holds a purchase. */
+/** The Pilot Light row, in its own group: an owner's, or a signed-out phone's that holds a purchase or one paused or on hold. */
 @Composable
 private fun PilotLightGroup(state: SettingsState, onClick: () -> Unit) {
     SettingsGroup {
