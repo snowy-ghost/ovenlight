@@ -1355,7 +1355,9 @@ struct PilotLightView: View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
-            let lines = PilotLightComputers.warnings(store.computers, bought: store.everBought)
+            // While the store offers a free month: the day it would end, and the update line's word on it.
+            let freeMonthEnds = covered || store.purchaseAwaitingApproval ? nil : offeredFreeMonth.flatMap(PilotLightStore.freeMonthEnds)
+            let lines = PilotLightComputers.warnings(store.computers, bought: store.everBought, freeMonth: freeMonthEnds != nil)
             // The stopped line stays at the top, against paying twice. An update waits under the rows.
             let top = lines.filter { !$0.isUpdate }, update = lines.filter(\.isUpdate)
             VStack(spacing: 24) {
@@ -1382,7 +1384,7 @@ struct PilotLightView: View {
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         Text(PilotLightCopy.youPay)
-                        if !covered, !store.purchaseAwaitingApproval, let offeredFreeMonth, let ends = PilotLightStore.freeMonthEnds(offeredFreeMonth) {
+                        if let ends = freeMonthEnds {
                             Text(PilotLightCopy.freeMonth(ends: ends))
                         }
                     }
@@ -1652,8 +1654,9 @@ struct PilotLightComputers: View {
     /// last; then the computers too old for Pilot Light, in one line however they get the
     /// update (`isUpdate`); then each other computer's `warning`. The stopped line waits until
     /// it's known whether this phone `bought` Pilot Light (`PilotLightStore.everBought`), so it
-    /// shows once, at its length.
-    static func warnings(_ computers: [String: PilotLightStore.Computer], bought: Bool?) -> [Line] {
+    /// shows once, at its length. While a `freeMonth` is offered and no computer can take
+    /// Pilot Light yet, the update line ends by saying when the free month starts.
+    static func warnings(_ computers: [String: PilotLightStore.Computer], bought: Bool?, freeMonth: Bool = false) -> [Line] {
         let only = ownsOne(computers)
         let found = computers.keys.sorted().compactMap { host -> Line? in
             guard case .status(let status) = computers[host], let warning = warning(status, apps: names(on: host), only: only) else { return nil }
@@ -1663,10 +1666,16 @@ struct PilotLightComputers: View {
         if let bought, !lines.isEmpty { lines[lines.count - 1].text += " " + PilotLightCopy.stoppedRest(several: lines.count > 1, bought: bought) }
         let owned = owned(computers)
         let counts = [PilotLightStore.Update.itself, .install].map { update in (update, computers.values.filter { $0 == .tooOld(update) }.count) }
-        if counts.allSatisfy({ $0.1 > 0 }) {
-            lines.append(Line(id: "update", text: PilotLightCopy.updateBothKinds(computers: counts.map(\.1).reduce(0, +), owned: owned), plain: true))
+        let tooOld = counts.map(\.1).reduce(0, +)
+        let words: String? = if counts.allSatisfy({ $0.1 > 0 }) {
+            PilotLightCopy.updateBothKinds(computers: tooOld, owned: owned)
         } else if let (update, count) = counts.first(where: { $0.1 > 0 }) {
-            lines.append(Line(id: "update", text: PilotLightCopy.update(update, computers: count, owned: owned), plain: true))
+            PilotLightCopy.update(update, computers: count, owned: owned)
+        } else { nil }
+        if var words {
+            // No computer can take Pilot Light yet, so a free month begun now starts first.
+            if freeMonth, tooOld == owned { words += " " + PilotLightCopy.freeMonthStarts }
+            lines.append(Line(id: "update", text: words, plain: true))
         }
         return lines + found.filter { !$0.plain }
     }
@@ -2079,6 +2088,10 @@ enum PilotLightCopy {
     static func updateBothKinds(computers: Int, owned: Int) -> String {
         "On \(Self.computers(computers, of: owned)), Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each."
     }
+
+    /// The update line's last sentence while a free month is offered and none of the owner's
+    /// computers can take Pilot Light yet.
+    static let freeMonthStarts = "Your free month starts when you subscribe, not when Pilot Light does."
 
     private static func computers(_ count: Int, of owned: Int) -> String {
         count == owned ? "your computers" : count > 1 ? "\(count) of your computers" : "one of your computers"

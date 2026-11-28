@@ -3754,6 +3754,31 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(mixed.map(\.plain), [true, true, false])
     }
 
+    /// While a free month is offered and no computer can take Pilot Light yet, the plans page's
+    /// update line ends by saying the free month starts on subscribing: for the owner's one
+    /// computer and for all of several, in each kind. Never with no free month, or while
+    /// another computer can take it.
+    @MainActor
+    func testTheUpdateLineSaysWhenTheFreeMonthStarts() {
+        let sharing = OwnerSharing.shared
+        defer { sharing.forget() }
+        func line(_ owned: [String], _ computers: [String: PilotLightStore.Computer], freeMonth: Bool = true) -> String? {
+            sharing.useFixture(owned.map { OwnerSharing.Machine(adminHost: $0, apps: []) })
+            return PilotLightComputers.warnings(computers, bought: false, freeMonth: freeMonth).last?.text
+        }
+        let starts = " Your free month starts when you subscribe, not when Pilot Light does."
+        let three = ["a", "b", "c"]
+        for update in [PilotLightStore.Update.itself, .install] {
+            XCTAssertEqual(line(["a"], ["a": .tooOld(update)]), PilotLightCopy.update(update, computers: 1, owned: 1) + starts)
+            XCTAssertEqual(line(three, ["a": .tooOld(update), "b": .tooOld(update), "c": .tooOld(update)]),
+                           PilotLightCopy.update(update, computers: 3, owned: 3) + starts)
+            XCTAssertEqual(line(["a"], ["a": .tooOld(update)], freeMonth: false), PilotLightCopy.update(update, computers: 1, owned: 1), "no free month")
+            XCTAssertEqual(line(three, ["a": .tooOld(update)]), PilotLightCopy.update(update, computers: 1, owned: 3), "one of several")
+        }
+        XCTAssertEqual(line(["a", "b"], ["a": .tooOld(.install), "b": .tooOld(.itself)]), PilotLightCopy.updateBothKinds(computers: 2, owned: 2) + starts)
+        XCTAssertEqual(line(three, ["a": .tooOld(.install), "b": .tooOld(.itself)]), PilotLightCopy.updateBothKinds(computers: 2, owned: 3), "2 of 3")
+    }
+
     /// The subscriber's line for a computer that needs an Ovenlight update names it by its apps,
     /// up to three and then how many more, as one of the owner's computers with none, and as
     /// their computer when it's their only one.
