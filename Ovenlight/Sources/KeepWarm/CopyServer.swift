@@ -48,34 +48,11 @@ struct HTTPReply {
     /// A 204 or 304 has no body, and gives no length: one sent anyway would read as the next answer.
     static func bodiless(_ status: Int) -> Bool { status == 204 || status == 304 }
 
-    /// The status line's reason in HTTP's own words, never `HTTPURLResponse`'s, which are in
-    /// the phone's language. A status not listed sends none, as HTTP allows.
-    static func reason(_ status: Int) -> String {
-        switch status {
-        case 200: "OK"
-        case 201: "Created"
-        case 202: "Accepted"
-        case 203: "Non-Authoritative Information"
-        case 204: "No Content"
-        case 205: "Reset Content"
-        case 206: "Partial Content"
-        case 300: "Multiple Choices"
-        case 301: "Moved Permanently"
-        case 302: "Found"
-        case 303: "See Other"
-        case 304: "Not Modified"
-        case 307: "Temporary Redirect"
-        case 308: "Permanent Redirect"
-        case 404: "Not Found"
-        case 421: "Misdirected Request"
-        case 503: "Service Unavailable"
-        default: ""
-        }
-    }
-
     /// The reply as sent: a HEAD's without its body.
     func encoded(head: Bool) -> Data {
-        var text = "HTTP/1.1 \(status) \(Self.reason(status))\r\n"
+        // No reason phrase, as HTTP allows: a saved copy keeps only its answer's status, and
+        // `HTTPURLResponse`'s phrases are in the phone's language.
+        var text = "HTTP/1.1 \(status) \r\n"
         for (name, value) in headers { text += "\(name): \(value)\r\n" }
         if Self.bodiless(status) { return Data((text + "\r\n").utf8) }
         text += "Content-Length: \(body.count)\r\n"

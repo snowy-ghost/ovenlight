@@ -938,20 +938,16 @@ final class CopyResponderTests: XCTestCase {
 }
 
 final class HTTPHeadTests: XCTestCase {
-    /// The copy's status line is HTTP's own words in any language the phone is set to, and
-    /// none for a status it doesn't name.
+    /// The copy's status line carries no reason phrase, so none in the phone's language: a
+    /// saved copy may hold any status.
     func testStatusLineIsWireText() {
         func line(_ status: Int) -> String {
             String(decoding: HTTPReply(status: status, headers: [], body: Data()).encoded(head: true), as: UTF8.self)
                 .components(separatedBy: "\r\n")[0]
         }
-        XCTAssertEqual(line(200), "HTTP/1.1 200 OK")
-        XCTAssertEqual(line(204), "HTTP/1.1 204 No Content")
-        XCTAssertEqual(line(304), "HTTP/1.1 304 Not Modified")
-        XCTAssertEqual(line(404), "HTTP/1.1 404 Not Found")
-        XCTAssertEqual(line(421), "HTTP/1.1 421 Misdirected Request")
-        XCTAssertEqual(line(503), "HTTP/1.1 503 Service Unavailable")
-        XCTAssertEqual(line(299), "HTTP/1.1 299 ")
+        for status in [200, 204, 299, 304, 404, 421, 503] {
+            XCTAssertEqual(line(status), "HTTP/1.1 \(status) ")
+        }
     }
 
     func testParsesARequestHead() throws {
