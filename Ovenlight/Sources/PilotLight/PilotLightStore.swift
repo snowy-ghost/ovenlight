@@ -2030,7 +2030,7 @@ enum PilotLightCopy {
     static let subscribedTestTitle = "You’re subscribed to Pilot Light"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     static let trialEndsTitle = "Your Pilot Light free month ends in 2 days"
-    static let trialEndsBody = "Your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
+    static let trialEndsBody = "Unless you’ve canceled, your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
 
     static let sleepAlert = "Offline Alert"
     static let sleepAlertTitle = "Offline Alert"
