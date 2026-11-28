@@ -409,14 +409,21 @@ private fun Subscribed(
         SideEffect { hadComing[0] = coming }
         Column {
             Column(free) {
-                // From subscribed to on, the flame lights and the title crossfades rather than snapping.
+                // From subscribed to on, the flame lights and the title crossfades rather than snapping,
+                // and TalkBack says the new title.
                 // Unlit it's the mid tone, as iPhone's secondary grey: a solid glyph in the line's colour reads near-black.
                 val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.outline, tween(300), label = "flame")
                 Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = flame, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(8.dp))
                 // Play's purchase never says which base plan it's on, so no plan line follows.
                 Crossfade(on, animationSpec = tween(300), label = "title") { lit ->
-                    Text(if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+                    Text(
+                        if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle,
+                        modifier = Modifier.semantics {
+                            heading()
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
                 }
                 // Held here, the held purchase is the one to manage, in Google Play: not the store that covers.
                 val lines = listOfNotNull(
@@ -643,7 +650,8 @@ private fun Offer(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         val center = Modifier.fillMaxWidth()
         when {
-            state.pending -> Small(PilotLightCopy.PENDING, center, TextAlign.Center)
+            // Said as it shows: it comes once Play answers the purchase, away from where the person tapped.
+            state.pending -> Small(PilotLightCopy.PENDING, center.semantics { liveRegion = LiveRegionMode.Polite }, TextAlign.Center)
             held -> {
                 // Off only once the computers have answered: another purchase may still cover.
                 if (state.looking) {

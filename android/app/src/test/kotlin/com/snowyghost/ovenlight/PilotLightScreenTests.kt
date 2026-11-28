@@ -537,6 +537,19 @@ class PilotLightScreenTests {
      * known, it speaks of each. As the computer takes it, its offline alert takes the line's place
      * in the same frame, so Missed this week moves once.
      */
+    /** TalkBack says the title as it turns from subscribed to on, and the pending line as it shows. */
+    @Test
+    fun testThePilotLightTitleIsSaidAsItChanges() {
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly), pending = true))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        composeRule.onNodeWithText(PilotLightCopy.PENDING).assert(polite)
+        state = owning("a" to PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now())), subscribed = true)
+        composeRule.onNodeWithText(PilotLightCopy.SUBSCRIBED).assert(polite)
+        state = PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = taken)
+        composeRule.onNodeWithText(PilotLightCopy.ON).assert(polite)
+    }
+
     @Test
     fun testTheLineUnderYoureSubscribedWaitsForTheLook() {
         val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
