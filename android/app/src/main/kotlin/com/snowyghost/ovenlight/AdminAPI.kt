@@ -25,6 +25,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -1044,6 +1046,8 @@ class OwnerSharing(
         // The map as it is after the answers, not as last polled: an app that moved in the
         // meantime shows at its new node.
         val status = if (answers.isEmpty()) null else nodes.owner.readStatus()
+        // A Sign Out while the map was read ended the pass: nothing it found is kept or removed.
+        currentCoroutineContext().ensureActive()
         val removed = unpublished(lastListings, answers, status, apps, owners)
         // A computer whose admin host failed this pass, with any error, keeps what it said last
         // and shows why, so its pages and menus don't empty out meanwhile; its apps show offline

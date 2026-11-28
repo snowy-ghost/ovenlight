@@ -59,6 +59,7 @@ class AdminAPITests {
                     assertEquals(count(data), apps.size)
                     assertEquals(listOf("coach.tail1.ts.net", null), apps.map { it.host })
                     assertEquals(listOf("owner", "owner"), apps.map { it.keepWarm })
+                    assertEquals(listOf("ncoach", null), apps.map { it.node })
                 }
                 name == "guests" -> {
                     val list = AdminAPI.decode(AdminGuestList.decoder, data)
@@ -501,6 +502,9 @@ class AdminAPITests {
             Row("the stated node offline", mapOf(chores), map(at("chores", "c1"), at("notes", "n1", online = false)), listOf(notes), before + (k1 to choresOnly)),
         )
         assertEquals("every row of the table", 24, rows.size)
+        // Off the table: a stored app with an address and no node never matches a name the map lacks.
+        val noNode = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes"))))
+        assertEquals(OwnerSharing.Unpublished(emptyList(), mapOf(k1 to choresOnly)), OwnerSharing.unpublished(noNode, mapOf(chores), map(at("chores", "c1")), phoneApps, owners))
         for (row in rows) {
             val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, row.vouching)
             assertEquals("${row.name}: gone", row.gone, result.gone)
@@ -654,8 +658,8 @@ class AdminAPITests {
     /** The owner's map with [slug]'s app node closed. */
     private fun offline(slug: String) = status("Running", self = ownerSelf, peers = closing(slug))
 
-    /** An answer from the Mac, which states K1. */
-    private fun fromTheMac(body: String) = FetchResponse(200, body.toByteArray(), mapOf(OwnerSharing.COMPUTER_HEADER to k1))
+    /** An answer from the Mac, which states K1, under the header as the connector names it, not the phone's own constant. */
+    private fun fromTheMac(body: String) = FetchResponse(200, body.toByteArray(), mapOf("Ovenlight-Computer" to k1))
 
     /**
      * What a computer listed last time outlives a restart: Ovenlight started again, and its first
@@ -719,6 +723,64 @@ class AdminAPITests {
         sharing.refresh(ownApps)
         assertTrue("the polled status still shows Notes, closed", nodes.owner.status.value?.peers.orEmpty().any { it.id == "node-notes" && !it.online })
         assertEquals(emptyList<String>(), gone)
+    }
+
+    /**
+     * A Sign Out while the pass reads the map ends the pass: it writes no listing over the
+     * cleared one, and Notes, which that map would have removed, stays.
+     */
+    @Test
+    fun testASignOutWhileTheMapIsReadRemovesNothing() = runTest {
+        val clients = FakeClients()
+        var listed = macLists()
+        var answered = false
+        val nodes = connectedOwner(clients, peers = closing("notes")) { request ->
+            when {
+                request.url.host.substringBefore('.') !in listed -> null
+                request.url.encodedPath == "/v1/apps" -> {
+                    answered = listed == macLists("coach")
+                    fromTheMac(listed)
+                }
+                else -> FetchResponse(200, "[]".toByteArray())
+            }
+        }
+        val store = MemoryStore()
+        val gone = mutableListOf<String>()
+        val sharing = OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
+        sharing.refresh(ownApps)
+        listed = macLists("coach")
+        clients.onStatus = {
+            if (answered) {
+                answered = false
+                sharing.forget()
+            }
+        }
+        sharing.refresh(ownApps)
+        assertNull("Sign Out's empty listing stays", store.getString(OwnerSharing.LISTINGS_KEY))
+        assertEquals(emptyList<String>(), gone)
+    }
+
+    /**
+     * A computer's code is taken only in the connector's shape, five groups of four lowercase
+     * hex digits, under the header the connector names.
+     */
+    @Test
+    fun testTheComputerCodeHasOneShape() = runTest {
+        var header: String? = null
+        val client = AdminClient("chores.t.ts.net") { FetchResponse(200, "[]".toByteArray(), header?.let { mapOf("Ovenlight-Computer" to it) } ?: emptyMap()) }
+        suspend fun code(value: String?): String? {
+            header = value
+            return client.apps().computer
+        }
+        assertEquals("0a1b-2c3d-4e5f-6789-abcd", code("0a1b-2c3d-4e5f-6789-abcd"))
+        assertNull("uppercase", code("0A1B-2C3D-4E5F-6789-ABCD"))
+        assertNull("four groups", code("0a1b-2c3d-4e5f-6789"))
+        assertNull("six groups", code("0a1b-2c3d-4e5f-6789-abcd-ef01"))
+        assertNull("no dashes", code("0a1b2c3d4e5f6789abcd"))
+        assertNull("not hex", code("0a1b-2c3d-4e5f-6789-abcg"))
+        assertNull("empty", code(""))
+        assertNull("none", code(null))
+        assertNull("no answer", OwnerSharing.computerCode(null))
     }
 
     /**
