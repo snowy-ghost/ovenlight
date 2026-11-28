@@ -2112,6 +2112,8 @@ class KeepWarmTests {
         val id = phone.app.dataStoreID
         phone.person = "guest:p-annie"
         phone.nodes.rediscover()
+        // The ask follows the drop's removal of Sam's copy, so the test doesn't end under it.
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
         assertEquals("guest:p-annie", CopyStore.shared.person(id))
         phone.person = null
         phone.nodes.rediscover()
