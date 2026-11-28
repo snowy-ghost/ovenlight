@@ -923,8 +923,9 @@ func publish(args []string, askKeepWarm bool) error {
 				app.Slug, policy.AppTag(app.Slug), humanDuration(tagWait))
 		}
 	}
-	f := newFence(servedNotice)
+	f, who := newFence(servedNotice), newFence(othersChose) // who for the account the node signed in to
 	defer f.noticeTo(os.Stderr)
+	defer who.noticeTo(os.Stderr)
 	res, err := publishApp(p, app, run, dir, *shareable, f.quote, func(line string) { fmt.Println(line) })
 	if res != nil {
 		f.sawChecks(res.Problems)
@@ -988,7 +989,11 @@ func publish(args []string, askKeepWarm bool) error {
 		} else {
 			fmt.Printf("\nServing at %s\n", res.URL)
 			if !res.Replaced {
-				fmt.Println("Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in).")
+				var login string
+				if res.node != nil {
+					login = who.login(res.node.Owner, res.node.Owner, cfg.Owner)
+				}
+				fmt.Println(openOnPhoneLine(login))
 			}
 			fmt.Println("This address opens in a browser only on a device running the Tailscale app signed in to your own Tailscale account. A browser on this computer can't open it unless the Tailscale app runs here too.")
 			if !res.Replaced {
@@ -1010,6 +1015,14 @@ func publish(args []string, askKeepWarm bool) error {
 		return fmt.Errorf("%s is saved in the config, but it fails a check above", res.App.Name)
 	}
 	return nil
+}
+
+// openOnPhoneLine is a new app's line on opening it on the phone, which names login, the
+// Tailscale account its node signed in to, fenced unless it's the recorded owner (see
+// fence.login), or "" when that isn't known. Its words come from app review (words.md
+// section 15).
+func openOnPhoneLine(login string) string {
+	return "Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in)."
 }
 
 // startedWith says what the connector starts on the app's port, for the line that tells
