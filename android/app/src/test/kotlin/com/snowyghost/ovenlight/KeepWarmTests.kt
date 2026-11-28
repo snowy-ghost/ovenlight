@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Looper
 import android.security.keystore.UserNotAuthenticatedException
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.activity.ComponentActivity
@@ -2423,6 +2425,30 @@ class KeepWarmTests {
             page.coveredBy(Cover.None)
             assertTrue("the page didn't have its focus back once $cover went", page.hasFocus())
         }
+    }
+
+    /** Under TalkBack, the page takes TalkBack's focus once as each cover leaves, since it was on the cover. */
+    @Test
+    fun testCoverLeavingFocusesPage() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val page = EditText(activity).also(activity::setContentView)
+        shadowOf(Looper.getMainLooper()).idle()
+        val manager = shadowOf(activity.getSystemService(AccessibilityManager::class.java))
+        manager.setEnabled(true)
+        manager.setTouchExplorationEnabled(true)
+        fun focused() = page.createAccessibilityNodeInfo().isAccessibilityFocused
+        page.coveredBy(Cover.None)
+        assertFalse("focused with no cover leaving", focused())
+        page.coveredBy(Cover.Placeholder)
+        page.coveredBy(Cover.None)
+        assertTrue("the page didn't take TalkBack's focus as the cover went", focused())
+        page.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null)
+        page.coveredBy(Cover.None)
+        assertFalse("focused again with no cover leaving", focused())
+        manager.setTouchExplorationEnabled(false)
+        page.coveredBy(Cover.Placeholder)
+        page.coveredBy(Cover.None)
+        assertFalse("focused without TalkBack", focused())
     }
 
     /**
