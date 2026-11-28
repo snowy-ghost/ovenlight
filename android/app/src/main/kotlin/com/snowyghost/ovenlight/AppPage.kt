@@ -1374,10 +1374,13 @@ class AppPage(
     /**
      * Whether the person is using the page: acting in it ([actingScript], or with [typed] its
      * [typingScript]), or touched it at [since] or after, by default under [TOUCH_WINDOW_MILLIS]
-     * ago. The touch is read last, so one that comes while the page answers counts.
+     * ago. The touch is read first, so a touch answers without waiting on a busy page, and
+     * again last, so one that comes while the page answers counts.
      */
-    private suspend fun personIsUsing(since: Long = SystemClock.elapsedRealtime() - TOUCH_WINDOW_MILLIS + 1, typed: Boolean = false): Boolean =
-        isActing(view, typed) || view.lastTouch?.let { it >= since } == true
+    private suspend fun personIsUsing(since: Long = SystemClock.elapsedRealtime() - TOUCH_WINDOW_MILLIS + 1, typed: Boolean = false): Boolean {
+        fun touched() = view.lastTouch?.let { it >= since } == true
+        return touched() || isActing(view, typed) || touched()
+    }
 
     /**
      * Try again or Reload over a copy: looks for the computer at once and for a while, as the
