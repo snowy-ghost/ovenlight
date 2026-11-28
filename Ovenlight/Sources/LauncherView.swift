@@ -450,7 +450,7 @@ struct TailnetBanner: View {
                             }
                         }
                         .font(.footnote)
-                        .foregroundStyle(Color.secondaryText)
+                        .foregroundStyle(.primary)
                     }
                     prominent("Set Up My Computer", action: setUp)
                     DifferentAccountButton()

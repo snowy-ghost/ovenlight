@@ -1972,14 +1972,14 @@ struct PilotLightCard: View {
                             .accessibilityAddTraits(.isHeader)
                         configuration.message?
                             .font(.subheadline)
-                            .foregroundStyle(Color.secondaryText)
+                            .foregroundStyle(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Button { configuration.tip.invalidate(reason: .tipClosed) } label: {
                         Image(systemName: "xmark")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.secondaryText)
+                            .foregroundStyle(.primary)
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
