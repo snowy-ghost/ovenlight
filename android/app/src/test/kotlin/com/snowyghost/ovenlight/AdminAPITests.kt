@@ -500,8 +500,12 @@ class AdminAPITests {
                 before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
             ),
             Row("the stated node offline", mapOf(chores), map(at("chores", "c1"), at("notes", "n1", online = false)), listOf(notes), before + (k1 to choresOnly)),
+            Row(
+                "listed stopped, its last address no longer vouched for", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
+                map(at("chores", "c1")), emptyList(), before + (k1 to choresOnly), vouching = owners - "notes.t.ts.net",
+            ),
         )
-        assertEquals("every row of the table", 24, rows.size)
+        assertEquals("every row of the table", 25, rows.size)
         // Off the table: a stored app with an address and no node never matches a name the map lacks.
         val noNode = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes"))))
         assertEquals(OwnerSharing.Unpublished(emptyList(), mapOf(k1 to choresOnly)), OwnerSharing.unpublished(noNode, mapOf(chores), map(at("chores", "c1")), phoneApps, owners))
