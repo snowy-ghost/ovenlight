@@ -737,6 +737,15 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(said, [])
     }
 
+    /// VoiceOver reads each Pilot Light pitch row's title first, not its symbol's name.
+    func testThePitchRowsReadTitleFirst() throws {
+        let found = elements(in: try show(PilotLightPitch()).view).compactMap(\.accessibilityLabel)
+        for row in PilotLightPitch.rows {
+            let label = try XCTUnwrap(found.first { $0.contains(row.detail) }, "\(found)")
+            XCTAssertTrue(label.hasPrefix(row.title), label)
+        }
+    }
+
     /// The Pilot Light page's title is said as it changes, from subscribed to on, and not as the
     /// page opens.
     func testThePilotLightTitleIsSaidAsItChanges() throws {

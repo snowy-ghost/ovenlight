@@ -2346,6 +2346,7 @@ struct PilotLightPitch: View {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Image(systemName: row.symbol)
                             .frame(width: symbolWidth)
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.title).fontWeight(.semibold)
                             Text(row.detail).foregroundStyle(Color.secondaryText)
