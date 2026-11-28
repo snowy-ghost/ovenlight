@@ -38,6 +38,16 @@ struct JoinFlowView: View {
         return Self.offersCancel(phase: guests.phase(for: invite), alreadyAdded: added)
     }
 
+    private var cancelLabel: String {
+        guard case .success(let invite) = request.invite else { return "Cancel" }
+        return Self.cancelLabel(phase: guests.phase(for: invite))
+    }
+
+    /// A failed join waits for Try Again, so its button only closes the sheet.
+    static func cancelLabel(phase: JoinPhase?) -> String {
+        if case .failed = phase { "Close" } else { "Cancel" }
+    }
+
     /// Cancel before a join runs, or after it stopped (failed, or a group name taken), when
     /// leaving gives it up. Once it runs Done only closes the sheet: the join goes on, and the
     /// page's own Stop Joining stops it. An app already here, or joined, has nothing to give up.
@@ -79,7 +89,7 @@ struct JoinFlowView: View {
             .ovenlightGroupedBackground()
             .toolbar {
                 if offersCancel {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button(cancelLabel) { dismiss() } }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }

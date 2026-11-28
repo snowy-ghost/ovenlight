@@ -1960,6 +1960,10 @@ final class GuestCleanupTests: XCTestCase {
         for (phase, added, cancel) in cancels {
             XCTAssertEqual(JoinFlowView.offersCancel(phase: phase, alreadyAdded: added), cancel, "\(String(describing: phase)), already added \(added)")
         }
+        // A failed join waits for Try Again: the button only closes the sheet.
+        XCTAssertEqual(JoinFlowView.cancelLabel(phase: .failed(.network)), "Close")
+        XCTAssertEqual(JoinFlowView.cancelLabel(phase: nil), "Cancel")
+        XCTAssertEqual(JoinFlowView.cancelLabel(phase: .nameTaken("Sam")), "Cancel")
     }
 
     /// The join landing while its sheet shows opens the app once.
