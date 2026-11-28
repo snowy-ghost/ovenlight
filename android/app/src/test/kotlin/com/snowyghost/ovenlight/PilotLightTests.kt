@@ -138,7 +138,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     override fun online() = onlineHosts ?: statuses.keys
 
     override suspend fun pilotLight(host: String, proof: String?): PilotLightAnswer {
-        if (host in tooOld) return PilotLightAnswer.TooOld
+        if (host in tooOld) return PilotLightAnswer.TooOld(updatesItself = false)
         if (host in unreachable) return PilotLightAnswer.Failed
         val status = statuses[host] ?: return PilotLightAnswer.Failed
         if (proof == null) {
@@ -2112,7 +2112,7 @@ class PilotLightTests {
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, mapOf("a" to status(active = false), "b" to status(active = true)), wall, held = emptySet()))
         assertEquals(
             "a purchase still pending",
-            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld), wall, held = emptySet()),
+            Coverage.None, PilotLightStore.coverage(purchase("t1", PlayPurchase.State.Pending), mapOf("a" to status(active = false), "b" to PilotLightComputer.TooOld(updatesItself = true)), wall, held = emptySet()),
         )
         val lapsed = PilotLightComputer.Status(PilotLightStatus(active = true, expires = wall.minus(Duration.ofDays(4))))
         assertEquals("past its expiry and the relay's grace", Coverage.None, PilotLightStore.coverage(null, mapOf("a" to lapsed), wall, held = emptySet()))
@@ -2187,7 +2187,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[0]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.STILL_SUBSCRIBED + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -2222,7 +2222,7 @@ class PilotLightTests {
                 "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
                 "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
                 "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
-                "Know when your computer is offline" to "Get an alert when a computer you leave on stops answering.",
+                "Know when your computer is offline" to "Get an alert when a computer you leave on can’t be reached.",
             ),
             PilotLightCopy.pitch,
         )
@@ -2376,13 +2376,18 @@ class PilotLightTests {
         assertEquals(listOf("chores.example.ts.net"), keys.all().map { it.host })
     }
 
-    /** Every released connector before Pilot Light answers its route with a 404 `not_found`. */
+    /** Every released connector before Pilot Light answers its route with a 404 `not_found`, of the kind its version header says. */
     @Test
     fun testAConnectorWithoutPilotLightIsTooOld() = runTest {
-        var answer = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
+        val notFound = """{"error":"404 page not found","code":"not_found"}""".toByteArray()
+        var answer = FetchResponse(404, notFound, mapOf("Ovenlight-Error" to "not_found"))
         val requests = mutableListOf<Request>()
         val client = AdminClient("chores.example.ts.net") { requests += it; answer }
-        assertEquals(PilotLightAnswer.TooOld, client.pilotLight())
+        assertEquals("no version", PilotLightAnswer.TooOld(updatesItself = false), client.pilotLight())
+        answer = FetchResponse(404, notFound, mapOf("Ovenlight-Error" to "not_found", "Ovenlight-Connector-Version" to "1.1.0"))
+        assertEquals(PilotLightAnswer.TooOld(updatesItself = true), client.pilotLight())
+        answer = FetchResponse(404, notFound, mapOf("Ovenlight-Error" to "not_found", "Ovenlight-Connector-Version" to "1.0.9"))
+        assertEquals(PilotLightAnswer.TooOld(updatesItself = false), client.pilotLight())
         answer = FetchResponse(404, "Not Found".toByteArray())
         assertEquals(
             "a 404 that isn't the connector's",
@@ -2392,14 +2397,26 @@ class PilotLightTests {
         val put = (client.pilotLight("play:t1") as PilotLightAnswer.Status).status
         assertEquals(PilotLightStatus(active = true, proof = "apple:jws"), put.copy(answered = null))
         assertNotNull("stamped as it arrives", put.answered)
-        assertEquals(listOf("GET", "GET", "PUT"), requests.map { it.method })
+        assertEquals(listOf("GET", "GET", "GET", "GET", "PUT"), requests.map { it.method })
         assertEquals("/v1/pilot-light", requests.last().url.encodedPath)
         assertEquals("""{"proof":"play:t1"}""", okio.Buffer().also { requests.last().body!!.writeTo(it) }.readUtf8())
     }
 
+    /**
+     * A plain release number from 1.1.0 on usually updates itself; below it, a pre-release, a
+     * build from source or no version at all needs the latest installed.
+     */
+    @Test
+    fun testTheTooOldKindComesFromTheConnectorsVersion() {
+        for (version in listOf("1.1.0", "1.2.3", "1.10.0", "2.0.0")) assertTrue(version, PilotLightComputer.TooOld.updatesItself(version))
+        for (version in listOf("1.0.9", "1.0.0", "0.9.9", "1.1.0-rc.1", "1.2.0-beta", "devel-9cd108a0f732-modified", "unknown", "", "1.1", "1.1.0.1", "01.1.0", "+1.1.0", "v1.1.0", null)) {
+            assertFalse("$version", PilotLightComputer.TooOld.updatesItself(version))
+        }
+    }
+
     private fun status(apps: String) = PilotLightComputer.Status(PilotLightStatus.decode("""{"active":false,"apps":$apps}""".toByteArray()))
 
-    /** The card speaks of the first thing Pilot Light would have helped with: a wait, then a refused notification, then missing copies. */
+    /** The card speaks of the first thing Pilot Light would have helped with: a wait, as the Missed row says it, then a refused notification, then missing copies. */
     @Test
     fun testTheCardSaysWhatWasMissed() {
         val quiet = """{"slug":"chores","refused":0,"waits":[],"missing":0,"old":0,"copiesOff":3}"""
@@ -2408,10 +2425,14 @@ class PilotLightTests {
         val refused = """{"slug":"chores","refused":3}"""
         val waited = """{"slug":"recipes","waits":[{"name":"Sam","seconds":600,"at":"2026-10-23T18:30:00Z"}]}"""
         assertEquals(PilotLightCopy.cardRefused("Chores", 3), PilotLightCard.line(mapOf("a" to status("[$refused]")), name))
-        assertEquals(PilotLightCopy.cardWaited("Sam", "Recipe Box"), PilotLightCard.line(mapOf("a" to status("[$refused]"), "b" to status("[$waited]")), name))
+        assertEquals(
+            "Sam waited 10 minutes to join Recipe Box. With Pilot Light, they’d have seen a copy right away.",
+            PilotLightCard.line(mapOf("a" to status("[$refused]"), "b" to status("[$waited]")), name),
+        )
+        assertEquals("Sam waited 2 hours to join Chores. With Pilot Light, they’d have seen a copy right away.", PilotLightCopy.cardWaited("Sam", 7200, "Chores"))
         assertEquals(
             PilotLightCopy.cardMissed("Chores", 3),
-            PilotLightCard.line(mapOf("a" to PilotLightComputer.TooOld, "b" to status("""[{"slug":"chores","missing":2,"old":1}]""")), name),
+            PilotLightCard.line(mapOf("a" to PilotLightComputer.TooOld(updatesItself = false), "b" to status("""[{"slug":"chores","missing":2,"old":1}]""")), name),
         )
         assertEquals(listOf("Sam waited 10 minutes to join."), PilotLightCopy.counts(status("[$waited]").status.apps[0]))
     }
@@ -2504,34 +2525,69 @@ class PilotLightTests {
         for (kind in kinds) assertEquals(kind.toString(), PilotLightCopy.counts(kind).isEmpty(), fact(true, "Budget" to kind) == null)
     }
 
-    /** A computer that refused the purchase is "your computer" when it is the owner's only one, else named by its apps. */
+    /**
+     * A computer that refused the purchase is "your computer" when it is the owner's only one, else
+     * named by its apps; the rest gives the reason, for one computer or several, and what to do.
+     */
     @Test
     fun testTheStoppedLineNamesYourComputerOnlyWhenThereIsOne() {
         assertEquals("Pilot Light is off for your computer.", PilotLightCopy.stopped(listOf("Budget"), only = true))
         assertEquals("Pilot Light is off for the computer with Budget, Chores, and Recipes.", PilotLightCopy.stopped(listOf("Budget", "Chores", "Recipes"), only = false))
         assertEquals("Pilot Light is off for one of your computers.", PilotLightCopy.stopped(emptyList(), only = false))
         assertEquals(
-            "If you’re still subscribed, open Ovenlight on the phone you subscribed with, or tap Restore subscription.",
-            PilotLightCopy.STILL_SUBSCRIBED,
+            "Its subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore subscription.",
+            PilotLightCopy.stoppedRest(many = false),
+        )
+        assertEquals(
+            "Their subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore subscription.",
+            PilotLightCopy.stoppedRest(many = true),
         )
     }
 
-    /** The free month's end, as the plans page says it, and How it works's way to avoid a charge only while one is offered. */
+    /**
+     * The free month's end, as the plans page says it, and How it works's way to avoid a charge
+     * only while one is offered, and where to cancel unless another store's purchase covers.
+     */
     @Test
     fun testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() {
         assertEquals(
             "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.",
             PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 11, 26).plus(java.time.Period.parse("P1M"))),
         )
-        val charged = "When your free month ends, or when you subscribe if you’ve had one before. After that, your plan renews each month or year until you cancel."
-        assertEquals(charged, PilotLightCopy.howItWorks(freeMonth = false).toMap()["When am I charged?"])
-        assertEquals("$charged To avoid a charge, cancel at least a day before the free month ends.", PilotLightCopy.howItWorks(freeMonth = true).toMap()["When am I charged?"])
+        val charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
+        val avoid = " To avoid a charge, cancel at least a day before the free month ends."
+        val cancel = " You can cancel any time in Google Play."
+        fun answer(freeMonth: Boolean, cancelInPlay: Boolean) = PilotLightCopy.howItWorks(freeMonth, cancelInPlay).toMap()["When am I charged?"]
+        assertEquals(charged, answer(freeMonth = false, cancelInPlay = false))
+        assertEquals("$charged$cancel", answer(freeMonth = false, cancelInPlay = true))
+        assertEquals("$charged$avoid", answer(freeMonth = true, cancelInPlay = false))
+        assertEquals("$charged$avoid$cancel", answer(freeMonth = true, cancelInPlay = true))
         assertEquals(
             listOf(
-                "Who pays?", "What if I don’t subscribe?", "When am I charged?", "How do my apps send notifications?", "Do two computers cost twice?",
-                "What do invites show?", "Do guests keep a copy?", "What’s kept on our servers?", "Who counts what was missed?",
+                "What if I don’t subscribe?", "When am I charged?", "How do my apps send notifications?", "When do I get an offline alert?", "Do two computers cost twice?",
+                "What do invites show?", "Do guests keep a copy?", "What’s kept on our servers?",
             ),
-            PilotLightCopy.howItWorks(freeMonth = false).map { it.first },
+            PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).map { it.first },
+        )
+    }
+
+    /** How it works's answers that aren't stated elsewhere, as the iPhone's. */
+    @Test
+    fun testHowItWorksAnswers() {
+        val answers = PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).toMap()
+        assertEquals(
+            "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. " +
+                "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
+            answers["What if I don’t subscribe?"],
+        )
+        assertEquals(
+            "Usually within about 11 minutes after a computer you leave on goes offline, with an all-clear once it’s back. A laptop that sleeps when closed has it off unless you turn it on.",
+            answers["When do I get an offline alert?"],
+        )
+        assertEquals(
+            "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and your notifications and alerts, so no one in between can read them, us included. " +
+                "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
+            answers["What’s kept on our servers?"],
         )
     }
 
@@ -3163,7 +3219,7 @@ private class OfferRun(private val seed: Int, private val shape: OfferShape, pri
         }
         // A row is what the screen draws: a computer too old, or one with a refusal, a sleep alert or counts.
         val keys = store.computerStates.value.filterValues { computer ->
-            computer == PilotLightComputer.TooOld || (computer as? PilotLightComputer.Status)?.status?.let { it.refused || it.sleepAlert != null || it.apps.isNotEmpty() } == true
+            computer is PilotLightComputer.TooOld || (computer as? PilotLightComputer.Status)?.status?.let { it.refused || it.sleepAlert != null || it.apps.isNotEmpty() } == true
         }.keys.map { it.removeSuffix(".$SUFFIX") }
         computers.filter { computer -> sharing.machines.value.any { machine -> computer.hosts.any { "$it.$SUFFIX" in machine.hosts } } }
             .filter { computer -> keys.count { it in computer.hosts || it in computer.unpublished } > 1 }.takeIf { it.isNotEmpty() }?.let { copies ->

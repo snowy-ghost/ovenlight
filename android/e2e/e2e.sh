@@ -1371,7 +1371,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       awk '!seen[$0]++' <<<"$seen"
     }
     # A computer's refusal warning, PilotLightCopy.stopped with only (one computer): "Pilot Light is
-    # off for your computer.", on the plans' page with STILL_SUBSCRIBED after it in the same text.
+    # off for your computer.", on the plans' page with stoppedRest after it in the same text.
     refusal="Pilot Light is off for "
     warned() { page_text | grep -F "$refusal" | grep .; }
     # Whether the command after it succeeds within $1 seconds by the clock, however long each try takes.

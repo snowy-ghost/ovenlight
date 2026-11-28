@@ -793,7 +793,8 @@ class AdminClient(val host: String, private val session: Send) {
         val response = session(request ?: return PilotLightAnswer.Failed) ?: return PilotLightAnswer.Failed
         return when {
             response.status == 200 -> runCatching { PilotLightAnswer.Status(PilotLightStatus.decode(response.body).copy(answered = Instant.now())) }.getOrDefault(PilotLightAnswer.Refused(UNREADABLE))
-            response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound -> PilotLightAnswer.TooOld
+            response.status == 404 && ConnectorError(response.header(ConnectorError.header), response.body) == ConnectorError.NotFound ->
+                PilotLightAnswer.TooOld(PilotLightComputer.TooOld.updatesItself(response.header(CONNECTOR_VERSION)))
             else -> PilotLightAnswer.Refused(refusal(response).message)
         }
     }
@@ -831,6 +832,9 @@ class AdminClient(val host: String, private val session: Send) {
 
     private companion object {
         const val UNREADABLE = "The Ovenlight connector on this computer sent a reply this version of the app doesn’t understand. Update both to the latest version."
+
+        /** The connector's version on every reply, connector/main.go's versionHeader. */
+        const val CONNECTOR_VERSION = "Ovenlight-Connector-Version"
     }
 }
 

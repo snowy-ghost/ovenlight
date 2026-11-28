@@ -696,7 +696,7 @@ class LauncherViewTests {
         val presented = mutableListOf<RootSheet>()
         var shown = 0
         var closed = false
-        val line = PilotLightCopy.cardWaited("Sam", "Recipe Box")
+        val line = PilotLightCopy.cardWaited("Sam", 720, "Recipe Box")
         show(
             LauncherState(
                 apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.Ready, present = { presented += it }, pilotLightCard = line,

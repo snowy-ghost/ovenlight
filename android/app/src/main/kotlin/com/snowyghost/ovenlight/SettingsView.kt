@@ -6,6 +6,7 @@ import android.provider.Settings as SystemSettings
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -42,6 +43,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -102,6 +104,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.net.URI
 import java.util.UUID
@@ -711,13 +714,16 @@ internal fun GroupedScreen(
 /**
  * A screen's purchase or "done, open it" action, pinned under its scrolling content, above the
  * navigation bar: on the page's [background], a step deeper while content passes beneath, as the
- * top bar does ([scrollingBarColors]). [content] sets its own padding.
+ * top bar does ([scrollingBarColors]), with a hairline edge, so text it cuts reads as passing under
+ * it. [content] sets its own padding.
  */
 @Composable
 internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composable ColumnScope.() -> Unit) {
     val color by animateColorAsState(if (scroll.canScrollForward) MaterialTheme.colorScheme.surfaceContainerHigh else background, label = "bar")
+    val edge by animateFloatAsState(if (scroll.canScrollForward) 1f else 0f, label = "edge")
     Box(Modifier.fillMaxWidth().background(color).navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
+        HorizontalDivider(Modifier.fillMaxWidth(), thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = edge))
     }
 }
 

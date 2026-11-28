@@ -236,15 +236,33 @@ data class SleepAlertChange(val from: SleepAlert, val to: SleepAlert) {
 sealed interface PilotLightComputer {
     data class Status(val status: PilotLightStatus) : PilotLightComputer
 
-    /** Its connector predates Pilot Light: every released connector before it answers 404 `not_found`. */
-    data object TooOld : PilotLightComputer
+    /**
+     * Its connector predates Pilot Light: every released connector before it answers 404
+     * `not_found`. [updatesItself]: its version is one that usually updates itself
+     * ([Companion.updatesItself]), else the latest has to be installed there.
+     */
+    data class TooOld(val updatesItself: Boolean) : PilotLightComputer {
+        companion object {
+            /**
+             * Whether a connector of [version], its `Ovenlight-Connector-Version`, usually updates
+             * itself: a plain release number from 1.1.0 on, as connector/update.go's `semver`
+             * reads one. Below it, a pre-release, a build from source or no version never does.
+             */
+            fun updatesItself(version: String?): Boolean {
+                val parts = version?.split('.')?.takeIf { it.size == 3 } ?: return false
+                val numbers = parts.map { part -> part.toIntOrNull()?.takeIf { it >= 0 && it.toString() == part } ?: return false }
+                return numbers[0] > 1 || numbers[0] == 1 && numbers[1] >= 1
+            }
+        }
+    }
 }
 
 /** How a computer answered `GET` or `PUT /v1/pilot-light`. */
 sealed interface PilotLightAnswer {
     data class Status(val status: PilotLightStatus) : PilotLightAnswer
 
-    data object TooOld : PilotLightAnswer
+    /** As [PilotLightComputer.TooOld] says. */
+    data class TooOld(val updatesItself: Boolean) : PilotLightAnswer
 
     /** The computer answered with an error, or a reply this version can't read: [message] says so, as the app shows a connector's words. */
     data class Refused(val message: String) : PilotLightAnswer
@@ -984,7 +1002,7 @@ class PilotLightStore(
                     }
                     val computer = when (answer) {
                         is PilotLightAnswer.Status -> PilotLightComputer.Status(newer(host, answer.status, asked))
-                        PilotLightAnswer.TooOld -> PilotLightComputer.TooOld
+                        is PilotLightAnswer.TooOld -> PilotLightComputer.TooOld(answer.updatesItself)
                         is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> null
                     }
                     if (computer != null) {
@@ -1003,7 +1021,7 @@ class PilotLightStore(
         val rows = mutableComputers.value.keys.filter { computers.admin(it) != null }.toSet()
         // A computer whose change answered meanwhile is as that answer left it.
         val changed = rows.filter { alertAnswers[it] != asked[it] }.toSet()
-        val answered = read.filter { it.second is PilotLightAnswer.Status || it.second == PilotLightAnswer.TooOld }.map { computers.admin(it.first) ?: it.first }.toSet()
+        val answered = read.filter { it.second is PilotLightAnswer.Status || it.second is PilotLightAnswer.TooOld }.map { computers.admin(it.first) ?: it.first }.toSet()
         mutableAway.value = (rows - answered - changed) + (mutableAway.value intersect changed)
         forward()
         val hadOne = boughtHere || mutableComputers.value.values.any { computer ->
@@ -1074,7 +1092,7 @@ class PilotLightStore(
             val answer = computers.alerts(host, change)
             alertAnswers[host] = (alertAnswers[host] ?: 0) + 1
             // A change made meanwhile goes next, unless the computer refused this one, which takes it along.
-            if (answer is PilotLightAnswer.Refused || answer == PilotLightAnswer.TooOld || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
+            if (answer is PilotLightAnswer.Refused || answer is PilotLightAnswer.TooOld || mutableAlertsWanted.value[host] == want) mutableAlertsWanted.value -= host
             // The owner forgot their computers meanwhile.
             if (host !in mutableComputers.value) return
             when (answer) {
@@ -1089,7 +1107,7 @@ class PilotLightStore(
                 // No answer: its last settings show again, with why, and the sheet stays editable to try again.
                 PilotLightAnswer.Failed -> mutableAlertProblems.value += host to AlertProblem.Unanswered
                 // A connector without the settings would answer 404, but has no row to change them.
-                PilotLightAnswer.TooOld -> mutableAway.value += host
+                is PilotLightAnswer.TooOld -> mutableAway.value += host
             }
         }
     }
@@ -1135,7 +1153,7 @@ class PilotLightStore(
                         setComputers(answers + (host to PilotLightComputer.Status(newer(host, answer.status, asked))))
                         if (answer.status.active) turnedOnOne = true
                     }
-                    PilotLightAnswer.TooOld -> setComputers(answers + (host to PilotLightComputer.TooOld))
+                    is PilotLightAnswer.TooOld -> setComputers(answers + (host to PilotLightComputer.TooOld(answer.updatesItself)))
                     is PilotLightAnswer.Refused, PilotLightAnswer.Failed -> {}
                 }
             }
@@ -1388,7 +1406,8 @@ object PilotLightCard {
             (computer as? PilotLightComputer.Status)?.status?.apps.orEmpty().filter { it.missed }.map { host to it }
         }
         found.firstOrNull { it.second.waits.isNotEmpty() }?.let { (host, counts) ->
-            return PilotLightCopy.cardWaited(counts.waits.first().name, name(counts.slug, host))
+            val wait = counts.waits.first()
+            return PilotLightCopy.cardWaited(wait.name, wait.seconds, name(counts.slug, host))
         }
         found.firstOrNull { it.second.refused > 0 }?.let { (host, counts) -> return PilotLightCopy.cardRefused(name(counts.slug, host), counts.refused) }
         return found.firstOrNull()?.let { (host, counts) -> PilotLightCopy.cardMissed(name(counts.slug, host), counts.missing + counts.old) }
@@ -1399,6 +1418,8 @@ object PilotLightCard {
 object PilotLightCopy {
     const val TELL_US = "Leaving Pilot Light? Tell us why"
     const val MANAGE = "Manage subscription"
+    /** [MANAGE]'s second line on the subscriber's page, where Play shows what the phone can't. */
+    const val MANAGE_DETAIL = "Your plan and renewal date, in Google Play"
     const val REFUND = "Request a refund"
     const val REFUND_TITLE = "Request a refund?"
     const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds your last payment: all of it within 14 days of paying, or the unused part after that."
@@ -1425,7 +1446,7 @@ object PilotLightCopy {
         "Your apps open with the latest" to "Even while your computer sleeps, your phone shows what changed.",
         "Invites open right away" to "Invite someone and they see a copy, even while your computer sleeps.",
         "Our servers deliver notifications" to "When an app sends one, it reaches you and the people you share with.",
-        OFFLINE_ALERT to "Get an alert when a computer you leave on stops answering.",
+        OFFLINE_ALERT to "Get an alert when a computer you leave on can’t be reached.",
     )
     /** Under the pitch, before the free month. */
     const val YOU_PAY = "You pay. The people you share with never do."
@@ -1439,21 +1460,24 @@ object PilotLightCopy {
     const val HOW_IT_WORKS = "How it works"
     const val HOW_NOTIFY = "How do my apps send notifications?"
 
-    /** How it works's questions and answers, in order, saying how to avoid a charge while Play offers a [freeMonth]. [AGENT_LINE] and its button follow [HOW_NOTIFY]'s answer. */
-    fun howItWorks(freeMonth: Boolean) = listOf(
-        "Who pays?" to "You do. The people you share with never pay.",
-        "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, invites wait for it, and there’s no server to deliver notifications or offline alerts.",
-        "When am I charged?" to "When your free month ends, or when you subscribe if you’ve had one before. After that, your plan renews each month or year until you cancel." +
-            if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "",
+    /**
+     * How it works's questions and answers, in order, saying how to avoid a charge while Play
+     * offers a [freeMonth], and that cancelling is in Google Play unless another store's purchase
+     * covers the owner ([cancelInPlay]). [AGENT_LINE] and its button follow [HOW_NOTIFY]'s answer.
+     */
+    fun howItWorks(freeMonth: Boolean, cancelInPlay: Boolean) = listOf(
+        "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. " +
+            "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
+        "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
+            (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
+            if (cancelInPlay) " You can cancel any time in Google Play." else "",
         HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
+        "When do I get an offline alert?" to "Usually within about 11 minutes after a computer you leave on goes offline, with an all-clear once it’s back. A laptop that sleeps when closed has it off unless you turn it on.",
         "Do two computers cost twice?" to "No. $PHONES",
         "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
         "Do guests keep a copy?" to "Only for apps where you turn that on, from your computer or with your agent.",
-        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts each copy for the phones it’s meant for, so no one in between can read it, us included. " +
-            "Each phone makes its own key and keeps it, and the copy an invite shows opens with a key in the invite’s link. " +
-            "A computer’s copies are deleted 30 days (and up to an hour) after the last copy it sends us with Pilot\u00A0Light on. Notifications and offline alerts are encrypted the same way. " +
-            "The Privacy Policy lists everything else we keep.",
-        "Who counts what was missed?" to "Your computer, from the notifications your apps ask it to send and what each phone tells it the next time that phone connects. It keeps the counts for a week, and they never reach our servers.",
+        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and your notifications and alerts, so no one in between can read them, us included. " +
+            "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
     )
 
     /** The line the owner gives their agent, shown in full above [COPY_LINE], which copies it. */
@@ -1488,9 +1512,9 @@ object PilotLightCopy {
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
     /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]): above Manage subscription, in place of the plans. */
-    const val ON_HOLD = "Your subscription is paused or on hold in Google Play, so Pilot Light is off."
+    const val ON_HOLD = "Your subscription is paused, or a payment didn’t go through, so Pilot Light is off."
     /** On hold or in a pause while another store's purchase on one of the owner's computers keeps Pilot Light on. */
-    const val ON_HOLD_COVERED = "Your subscription is paused or on hold in Google Play. Another purchase already keeps Pilot Light on for your computers, so there’s nothing to fix. Tap Manage subscription to resume or cancel it."
+    const val ON_HOLD_COVERED = "Your subscription is paused, or a payment didn’t go through. Another purchase already keeps Pilot Light on for your computers, so you can tap Manage subscription and cancel this one."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
     const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
@@ -1536,17 +1560,58 @@ object PilotLightCopy {
     /** A computer at a warning's start, by its apps. */
     private fun which(apps: List<String>) = if (apps.isEmpty()) "One of your computers" else "The computer with ${ConnectionCopy.listed(apps)}"
 
-    fun tooOld(apps: List<String>) =
-        "${which(apps)} needs the latest Ovenlight for Pilot Light. Install it there, or wait a few days if it updates itself."
+    private fun afterUpdate(updatesItself: Boolean) =
+        if (updatesItself) "Ovenlight updates there" else "you install the latest Ovenlight there"
+
+    private const val INSTALL_COMMAND = "The command is at ovenlight.app/docs/connector."
+
+    /**
+     * The plans page's line for the owner's computers of one kind too old for Pilot Light
+     * ([PilotLightComputer.TooOld]), naming no apps: [count] of them, the owner's [only] one, or
+     * [all] of several. [another]: the line before was for one computer of the other kind.
+     */
+    fun updateLine(updatesItself: Boolean, count: Int, only: Boolean, all: Boolean, another: Boolean): String {
+        val then = if (updatesItself) "It usually updates itself within a few days, with nothing for you to do." else INSTALL_COMMAND
+        if (only) return "Pilot Light starts on your computer after ${afterUpdate(updatesItself)}. $then"
+        val on = when {
+            all -> "On your computers"
+            count > 1 -> "On $count of your computers"
+            another -> "On another of your computers"
+            else -> "On one of your computers"
+        }
+        return "$on, Pilot Light starts after ${afterUpdate(updatesItself)}. $then"
+    }
+
+    /**
+     * A subscriber's line for one computer too old for Pilot Light, in its place: by its apps,
+     * the first two and how many more past three, or as "your computer" when it's the owner's
+     * [only] one.
+     */
+    fun updateDetail(updatesItself: Boolean, apps: List<String>, only: Boolean): String {
+        val listed = if (apps.size > 3) apps.take(2) + "${apps.size - 2} more apps" else apps
+        val on = when {
+            only -> "your computer"
+            apps.isEmpty() -> "one of your computers"
+            else -> "the computer with ${ConnectionCopy.listed(listed)}"
+        }
+        val start = "Pilot Light starts on $on after ${afterUpdate(updatesItself)}"
+        return if (updatesItself) {
+            "$start, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on ${if (only) "your" else "that"} computer."
+        } else {
+            "$start. $INSTALL_COMMAND"
+        }
+    }
 
     /**
      * A computer whose purchase the relay turned down, by its apps, or as "your computer" when it
-     * is the owner's [only] one. The plans page follows it with [STILL_SUBSCRIBED].
+     * is the owner's [only] one. The plans page follows it with [stoppedRest].
      */
     fun stopped(apps: List<String>, only: Boolean) =
         "Pilot Light is off for ${if (only) "your computer" else which(apps).replaceFirstChar { it.lowercase() }}."
 
-    const val STILL_SUBSCRIBED = "If you’re still subscribed, open Ovenlight on the phone you subscribed with, or tap Restore subscription."
+    /** The plans page's rest of the [stopped] line, said once after the last of them, [many] when more than one computer stopped. */
+    fun stoppedRest(many: Boolean) =
+        "${if (many) "Their" else "Its"} subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore subscription."
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused
@@ -1576,8 +1641,9 @@ object PilotLightCopy {
     private fun heldUntil(status: PilotLightStatus, now: Instant) =
         status.mailboxHeldUntil?.takeIf { status.mailboxHeldFor == "rate_limited" && it > now.plus(Duration.ofMinutes(5)) }
 
-    fun cardWaited(guest: String, app: String) =
-        "$guest tapped your invite to $app while your computer couldn’t be reached, and had to wait. With Pilot Light, they’d have seen a copy right away."
+    /** A guest's wait of [seconds] to join, as the [MISSED] row says it. */
+    fun cardWaited(guest: String, seconds: Int, app: String) =
+        "$guest waited ${waited(seconds)} to join $app. With Pilot Light, they’d have seen a copy right away."
 
     fun cardRefused(app: String, count: Int) = if (count == 1) {
         "$app tried to send 1 notification this week, with no server to deliver it."
@@ -1596,8 +1662,7 @@ object PilotLightCopy {
     const val NOTHING_MISSED = "Nothing missed."
 
     /** The [MISSED] sheet's first line, above each app's [counts]. */
-    const val MISSED_OPENING = "Counted over the last 7 days: times someone opened one of your apps while their phone couldn’t reach your computer and had no copy of it from the last day, " +
-        "times someone you invited by name waited a minute or more to join, and notifications that weren’t delivered."
+    const val MISSED_OPENING = "The last 7 days. Opens count only when a phone couldn’t reach your computer. A wait runs from accepting an invite to joining."
 
     /** The [MISSED] sheet's last line, for the owner's computers, [many] when more than one. */
     fun missedClosing(many: Boolean) =

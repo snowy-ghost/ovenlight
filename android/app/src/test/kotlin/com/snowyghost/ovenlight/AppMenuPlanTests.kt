@@ -141,7 +141,7 @@ class AppMenuPlanTests {
         fun status(computer: String?) = PilotLightComputer.Status(PilotLightStatus(computer = computer))
         assertEquals("Riley\u2019s Mac", machine.title(mapOf("coach.t.ts.net" to status("Riley\u2019s Mac"))))
         assertEquals("The computer with Coach and Notes", machine.title(mapOf("coach.t.ts.net" to status(null))))
-        assertEquals("The computer with Coach and Notes", machine.title(mapOf("coach.t.ts.net" to PilotLightComputer.TooOld)))
+        assertEquals("The computer with Coach and Notes", machine.title(mapOf("coach.t.ts.net" to PilotLightComputer.TooOld(updatesItself = false))))
         assertEquals("The computer with Coach and Notes", machine.title(emptyMap()))
     }
 
