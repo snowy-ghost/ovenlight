@@ -3354,7 +3354,9 @@ class WebViewPoolTests {
                     else -> live()
                 }
             }
-            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            // Not a copy's page, which the gate shows while its first probe misses, taking about
+            // 15 seconds, and leaves once the next one answers.
+            waitFor("the live page", 30_000) { onMain { page.hasLoadedOnce.value && page.copyMade.value == null } }
             val probes = AtomicInteger()
             onMain {
                 val answer = clients.respond!!
