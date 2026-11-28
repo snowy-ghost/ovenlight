@@ -1213,7 +1213,7 @@ class KeepWarmTests {
         assertEquals("unavailable", socket.header("Ovenlight-Error"))
         // A script reads why. A plain form gets no page, so the person stays on theirs.
         val fetched = r.reply(request("/api/recipes", mapOf("accept" to "application/json"), method = "POST"))
-        assertTrue(fetched.text.contains("Recipe Box, so changes won’t save until it’s live again"))
+        assertTrue(fetched.text.contains("Recipe Box, which doesn’t save changes. Make them once Recipe Box is live again"))
         val form = r.reply(request("/recipes", mapOf("accept" to "text/html"), method = "POST", mainFrame = true))
         assertEquals(204, form.status)
         assertEquals("read_only", form.header("Ovenlight-Error"))
@@ -1384,7 +1384,7 @@ class KeepWarmTests {
     fun testASavedCopyOfYourOwnAppSaysHowToStopKeepingOne() {
         val now = Instant.now()
         val stop = "\n\nTo stop keeping a copy, run ovenlight publish --slug recipe-box --keep-warm off on your computer."
-        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, ownSlug = "recipe-box").endsWith("until it’s back.$stop"))
+        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, ownSlug = "recipe-box").endsWith("You can look around, but changes made here aren’t saved. Make them once it’s back.$stop"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, offline = true, ownSlug = "recipe-box").endsWith("you’re back online.$stop"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, appDown = true, ownSlug = "recipe-box").endsWith("it’s back.$stop"))
     }

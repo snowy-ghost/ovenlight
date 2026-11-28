@@ -3691,7 +3691,7 @@ class WebViewPoolTests {
         }
         evaluate(page.view, "fetch('/api/recipes', { method: 'POST', body: '{}' }).then(r => r.json()).then(j => window.said = j.error); 0")
         waitFor("the copy's answer") { evaluate(page.view, "window.said ?? null") != null }
-        assertEquals("This is a saved copy of Family Recipes, so changes won’t save until it’s live again.", evaluate(page.view, "window.said"))
+        assertEquals("This is a saved copy of Family Recipes, which doesn’t save changes. Make them once Family Recipes is live again.", evaluate(page.view, "window.said"))
     }
 
     /** An app renamed while it's open, as an owner's rename reaches a shared app: its page takes the new name, for its copy's words. */
