@@ -6,7 +6,7 @@ import Security
 /// which gets only its own app's public key, can seal only messages that open as that app.
 /// One key for every app would let anyone who shares an app with this iPhone send a
 /// message that opens as another app and takes a tap wherever they chose. The extension
-/// shows a message only as the app whose key opened it, and a sleep alert only when that
+/// shows a message only as the app whose key opened it, and an Offline Alert only when that
 /// app is the owner's own.
 ///
 /// The keys live in the Keychain, in a group the notification extension shares, readable
@@ -15,7 +15,7 @@ import Security
 /// (`account`), since Keychain items outlive Ovenlight, so those it leaves name no app.
 enum PushKeys {
     static let service = "com.snowyghost.ovenlight.push"
-    /// The label of an owner's app's key: its connector's sleep alert opens with it.
+    /// The label of an owner's app's key: its connector's Offline Alert opens with it.
     static let ownerLabel = "owner"
     /// The comment on the key of an app whose notifications this iPhone turned off
     /// (`PushRegistration.off`): the extension shows what its connector still sends quietly.

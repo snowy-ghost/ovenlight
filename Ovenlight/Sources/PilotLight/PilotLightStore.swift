@@ -88,7 +88,7 @@ final class PilotLightStore: ObservableObject {
     /// Set once notifications that interrupt have been asked for (see `coverageChanged`).
     static let askedKey = "pilotLightAskedForAlerts"
 
-    /// How many sleep alert changes each computer has answered, or failed to, by admin host:
+    /// How many Offline Alert changes each computer has answered, or failed to, by admin host:
     /// a read sent before the count moved is older than the change's answer (`newer`).
     private(set) var alertAnswers: [String: Int] = [:]
 
@@ -294,7 +294,7 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Pilot Light covers this phone and notifications that interrupt haven't been asked for:
-    /// until they are, the sleep alert would arrive quietly. The launcher asks, once it's on
+    /// until they are, the Offline Alert would arrive quietly. The launcher asks, once it's on
     /// screen and unlocked with nothing over it (see `askForAlerts`), never over the lock or
     /// an app opening.
     @Published private(set) var owesAlertsQuestion = false
@@ -594,7 +594,7 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// A row reads not watching yet (`SleepAlert.row`) for a computer that's online to ask:
-    /// covered, its sleep alert on, and the relay not hearing from it.
+    /// covered, its Offline Alert on, and the relay not hearing from it.
     static func awaitsWatch(_ computers: [String: Computer], covered: Bool, online: Set<String>) -> Bool {
         PilotLightComputers.withSleepAlert(computers, covered: covered).contains { host in
             guard online.contains(host), case .status(let status) = computers[host] else { return false }
@@ -671,7 +671,7 @@ final class PilotLightStore: ObservableObject {
         await loadComputers(apps: apps)
     }
 
-    /// Changes a computer's sleep alert by a body `SleepAlert.change` made. The connector
+    /// Changes a computer's Offline Alert by a body `SleepAlert.change` made. The connector
     /// answers with its view, which shows from then on, unless a Sign Out came meanwhile.
     func changeAlerts(_ body: Data, on host: String, session given: URLSession? = nil) async throws {
         guard let session = given ?? NodeManager.shared.owner.makeSession(timeout: 20) else { throw AdminError.unreachable }
@@ -683,7 +683,7 @@ final class PilotLightStore: ObservableObject {
         if forgotten == self.forgotten { computers[host] = .status(answer) }
     }
 
-    /// `computer` as a read sent when the counts were `asked` answered it, with the sleep alert
+    /// `computer` as a read sent when the counts were `asked` answered it, with the Offline Alert
     /// settings of a change answered since, which are newer.
     private func newer(_ computer: Computer, on host: String, asked: [String: Int]) -> Computer {
         guard alertAnswers[host] != asked[host], case .status(var status) = computer, case .status(let changed) = computers[host] else { return computer }
@@ -895,23 +895,23 @@ struct PilotLightStatus: Decodable, Equatable {
     /// When the purchase stops counting, as the relay last told the connector: none before its
     /// first answer.
     var expires: Date?
-    /// The sleep alert: whether it's on now, whether that follows the computer's battery and
+    /// The Offline Alert: whether it's on now, whether that follows the computer's battery and
     /// lid because nobody set it, and the quiet hours, in the computer's local time.
     var alerts: Bool?
     var alertsDefault = false
     var quiet: QuietHours?
     /// The computer's current offset from UTC, in minutes.
     var utcOffset: Int?
-    /// The computer's name, as the sleep alert names it.
+    /// The computer's name, as the Offline Alert names it.
     var computer: String?
-    /// When the relay last took a check-in that watches the computer for the sleep alert:
+    /// When the relay last took a check-in that watches the computer for the Offline Alert:
     /// none while it isn't watching, as `ovenlight status` says.
     var checkedIn: Date?
     /// Whether another purchase's watch covers the computer instead, as `ovenlight status` says.
     var watchedElsewhere = false
-    /// Whether the relay is watching the computer for the sleep alert, through this purchase or another.
+    /// Whether the relay is watching the computer for the Offline Alert, through this purchase or another.
     var watched: Bool { checkedIn != nil || watchedElsewhere }
-    /// How many of the owner's phones the sleep alert can't reach, past the relay's line, as of
+    /// How many of the owner's phones the Offline Alert can't reach, past the relay's line, as of
     /// the last check-in: none while the alert is off.
     var sleepPhoneLimit: Int
     /// Until when the mailbox sends the relay no copies, and the relay's code for why, as
@@ -1038,7 +1038,9 @@ struct QuietHours: Codable, Equatable {
     }
 }
 
-/// A computer's sleep alert, as the Pilot Light screen shows it and its sheet changes it.
+/// A computer's Offline Alert, as the Pilot Light screen shows it and its sheet changes it.
+/// Named before its rename, it's `sleep` on the wire (a registration's field, and the
+/// connector's `sleep…` fields) and `SleepAlert` or `sleepAlert` in identifiers.
 struct SleepAlert: Equatable {
     var on: Bool
     /// `on` follows the computer's battery and lid, since nobody has set it.
@@ -1103,7 +1105,7 @@ struct SleepAlert: Equatable {
 
 /// Settings, Pilot Light. Off: Apple's subscription store, its plans, Try It Free and Restore
 /// pinned under what Pilot Light does. On: a grouped list, as Settings is, of where the
-/// purchase stands, each computer's offline alert and the week's misses. Both push Missed
+/// purchase stands, each computer's Offline Alert and the week's misses. Both push Missed
 /// This Week and How It Works.
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
@@ -1207,7 +1209,7 @@ struct PilotLightView: View {
     // MARK: On
 
     /// Pilot Light on, or this iPhone's renewal failing: the header, then a group for each thing
-    /// to do, each computer's offline alert, and Missed This Week and How It Works last. A failing
+    /// to do, each computer's Offline Alert, and Missed This Week and How It Works last. A failing
     /// payment shows only how to fix it, with those last two.
     private var list: some View {
         let offer = store.offer(purchasing: purchasing)
@@ -1230,7 +1232,7 @@ struct PilotLightView: View {
                 PilotLightComputers.loose(Text(coming))
             }
             if !failing, push.denied {
-                // Every computer is told not to alert this iPhone, the offline alert included.
+                // Every computer is told not to alert this iPhone, the Offline Alert included.
                 Section {
                     Button(PilotLightCopy.openSettings) {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
@@ -1490,14 +1492,14 @@ struct PilotLightView: View {
 
 /// A page the Pilot Light screen pushes in its own stack.
 enum PilotLightPage: Hashable {
-    /// A computer's offline alert, by admin host.
+    /// A computer's Offline Alert, by admin host.
     case alert(String)
     case missed
     case howItWorks
 }
 
 extension View {
-    /// The Pilot Light screen's pushed pages. An offline alert's page goes back as its row goes,
+    /// The Pilot Light screen's pushed pages. An Offline Alert's page goes back as its row goes,
     /// when Pilot Light lapses, and stays closed when it comes back.
     func pilotLightPages(_ page: Binding<PilotLightPage?>, computers: [String: PilotLightStore.Computer], covered: Bool,
                          apps: [WebApp], freeMonth: Bool, cancelInSettings: Bool) -> some View {
@@ -1527,7 +1529,7 @@ struct NotificationsOff: View {
     }
 }
 
-/// The Pilot Light list's group for each of the owner's computers: its offline alert's row
+/// The Pilot Light list's group for each of the owner's computers: its Offline Alert's row
 /// while Pilot Light is on, a header naming the computer when more than one has a row, and
 /// under it the one thing wrong with its Pilot Light now (`warning`). One too old for Pilot
 /// Light says how it gets the update, and one with a warning and no row shows the warning,
@@ -1699,7 +1701,7 @@ struct PilotLightComputers: View {
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
     /// relay turned its purchase down (the stopped line's first sentence), its mailbox is
-    /// paused, its phone line is full, then its offline alert is past its line. `only` when it's
+    /// paused, its phone line is full, then its Offline Alert is past its line. `only` when it's
     /// the owner's one computer.
     static func warning(_ status: PilotLightStatus, apps: [String], only: Bool = false, now: Date = .now,
                         locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
@@ -1714,7 +1716,7 @@ struct PilotLightComputers: View {
         return nil
     }
 
-    /// The computers that show the offline alert's row, by admin host: while Pilot Light is on,
+    /// The computers that show the Offline Alert's row, by admin host: while Pilot Light is on,
     /// each that said how it's set. With more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
         computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil } else { false } }
@@ -2066,7 +2068,7 @@ enum PilotLightCopy {
 
     static func quietRow(from: String, to: String) -> String { "Quiet \(from) to \(to)" }
     static func computersZone(_ zone: String) -> String { "In the computer’s own time (\(zone))" }
-    /// A computer as its sleep alert's row and sheet name it: by the name the alert gives it,
+    /// A computer as its Offline Alert's row and sheet name it: by the name the alert gives it,
     /// else by its apps as the stopped line names it, else as "your computer". `start` is for the
     /// start of a sentence.
     static func computer(_ name: String?, apps: [String], start: Bool = false) -> String {
@@ -2161,12 +2163,12 @@ enum PilotLightCopy {
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
-    /// its line, named mid-sentence as the sleep alert's warning names it.
+    /// its line, named mid-sentence as the Offline Alert's warning names it.
     static func phoneLineFull(_ computer: String?, apps: [String]) -> String {
         "Notifications from \(Self.computer(computer, apps: apps)) reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. A phone counts for 30 days after its last notification. To make room, remove guests who no longer use your apps."
     }
 
-    /// A computer whose sleep alert can't reach some of the owner's phones, past the relay's line.
+    /// A computer whose Offline Alert can't reach some of the owner's phones, past the relay's line.
     static func sleepPastLine(_ computer: String?, apps: [String], phones: Int) -> String {
         "The offline alert for \(Self.computer(computer, apps: apps)) can’t reach \(phones) of your phones. It reaches 20 phones at most, including any that got your apps’ notifications in the last 30 days. To make room, remove guests who no longer use your apps."
     }
@@ -2436,7 +2438,7 @@ struct PilotLightHowItWorks: View {
     }
 }
 
-/// One of the owner's computers' sleep alert: the switch, with why while it's the default,
+/// One of the owner's computers' Offline Alert: the switch, with why while it's the default,
 /// and the quiet hours. Each change goes to the computer at once, one after another, and
 /// its answer is what shows. While the computer can't be reached the settings show
 /// read-only, since its connector holds them.

@@ -4,7 +4,7 @@ import os
 import UserNotifications
 
 /// A Pilot Light notification once opened: what a connector sealed for this iPhone
-/// (connector/internal/push). An app's message, or the sleep alert, which the relay sends
+/// (connector/internal/push). An app's message, or the Offline Alert, which the relay sends
 /// when a computer stops checking in, and its all-clear, which the connector sends once
 /// the computer is back.
 struct PushMessage: Decodable, Equatable {
@@ -19,7 +19,7 @@ struct PushMessage: Decodable, Equatable {
     var title: String?
     var body: String?
     var path: String?
-    // The sleep alert: the apps it names, and how many more there are.
+    // The Offline Alert: the apps it names, and how many more there are.
     var computer: String?
     var apps: [String]?
     var more: Int?
@@ -82,9 +82,9 @@ struct PushPresentation: Equatable {
     var quiet: Bool
 
     /// How old a message may be and still interrupt: a day for an app's, which waits at
-    /// Apple while the iPhone is off, and 53 minutes for the sleep alert: its worst case
+    /// Apple while the iPhone is off, and 53 minutes for the Offline Alert: its worst case
     /// before the relay sends it, plus 2 minutes for delivery, rounded up (derived in
-    /// docs/protocol.md, the sleep alert).
+    /// docs/protocol.md, the Offline Alert).
     static let appNews: TimeInterval = 24 * 3600
     static let alertNews: TimeInterval = 53 * 60
 
@@ -123,7 +123,7 @@ struct PushPresentation: Equatable {
         }
     }
 
-    /// The thread of the sleep alerts and all-clears.
+    /// The thread of the Offline Alerts and all-clears.
     static let computers = "computers"
 
     private static func computer(_ message: PushMessage) -> String {
@@ -268,7 +268,7 @@ struct PushHandoff {
 
 enum PushRendering {
     /// The message a sealed notification holds, from the app whose key opens it: an app's
-    /// message only when it names that app's host, and the sleep alert only when that app
+    /// message only when it names that app's host, and the Offline Alert only when that app
     /// is the owner's own. A connector holds only its own apps' keys, so it can't pass a
     /// message off as another app's.
     static func open(_ sealed: String, keys: [PushKeys.AppKey]) -> PushMessage? {
@@ -379,14 +379,14 @@ enum PushRendering {
         // lets the extension hold back no notification, so it comes with no banner or sound.
         let muted = message.kind == "app" && keys.contains { $0.muted && $0.account == message.host.map(PushKeys.account) }
         if shown.quiet || muted { return quieted(content) }
-        // A sleep alert that sounds is time sensitive, so a Focus lets it through. The level is
+        // An Offline Alert that sounds is time sensitive, so a Focus lets it through. The level is
         // set either way, since the relay chooses none of it.
         content.interruptionLevel = message.kind == "down" ? .timeSensitive : .active
         return content
     }
 }
 
-/// The sleep alert's and the all-clear's words. The extension shows them, so they live
+/// The Offline Alert's and the all-clear's words. The extension shows them, so they live
 /// here rather than with the app's other copy.
 enum PushCopy {
     static func unreachableTitle(_ computer: String) -> String { "\(computer) can’t be reached" }

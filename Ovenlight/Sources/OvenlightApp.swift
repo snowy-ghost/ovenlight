@@ -313,7 +313,7 @@ final class Router: ObservableObject {
         appsChanged(apps())
     }
 
-    /// The trial reminder's tap, and a sleep alert's: the Pilot Light screen, once nothing
+    /// The trial reminder's tap, and an Offline Alert's: the Pilot Light screen, once nothing
     /// holds the screen.
     func openPilotLight() {
         guard holds.isEmpty else {
