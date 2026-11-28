@@ -601,7 +601,7 @@ final class GuestManager: ObservableObject {
         var membership = self.membership(for: invite) ?? Membership(invite: invite)
         membership.trial = membership.trial || invite.isTrial
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
-            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now, name: name))
+            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: now(), name: name))
         }
         store.upsert(membership)
         await start(invite.invite, in: membership.id)
@@ -638,6 +638,27 @@ final class GuestManager: ObservableObject {
         guard let id = membershipID(for: invite) else { return }
         await start(invite.invite, in: id)
     }
+
+    /// The seconds a claim for `inviteID` says it waited: since the person accepted it, by
+    /// the date, however many tries and launches came between.
+    func claimWaited(_ inviteID: String, in membershipID: String) -> Int? {
+        let accepted = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.accepted
+        return Claim.waited(since: accepted ?? now(), now: now())
+    }
+
+    /// The wall clock an invite's accept and its claim's wait are read on.
+    private func now() -> Date {
+        #if DEBUG
+        if let pretendedNow { return pretendedNow() }
+        #endif
+        return .now
+    }
+
+    #if DEBUG
+    /// For tests: the wall clock `now` reads, nil for the real one.
+    func pretend(now: (() -> Date)?) { pretendedNow = now }
+    private var pretendedNow: (() -> Date)?
+    #endif
 
     /// Withdraws from an invite that hasn't finished. A membership left with nothing leaves;
     /// one that keeps another invite stops a node registering with this one's key (the
@@ -806,8 +827,7 @@ final class GuestManager: ObservableObject {
         // left one, opens meanwhile.
         if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID, status: status) }
         let pending = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }
-        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: pending?.accepted ?? .now),
-                                  name: pending?.name)
+        let outcome = await claim(invite, at: hosts, through: node, waited: claimWaited(inviteID, in: membershipID), name: pending?.name)
         // After a claim through another app, the app can open once its host joins the peers.
         if case .claimed = outcome, hosts.first != invite.host {
             await Claim.waitForHost(invite.host) { await node.currentStatus() }

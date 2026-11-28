@@ -1892,6 +1892,35 @@ final class GuestCleanupTests: XCTestCase {
         if let membershipID { await NodeManager.shared.removeGuest(membershipID) }
     }
 
+    /// A claim tried again says how long it has waited since the invite was accepted, by the
+    /// date: not since the try, nor since Ovenlight started.
+    @MainActor
+    func testAClaimTriedAgainSaysHowLongItWaited() async throws {
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+        let guests = GuestManager.shared
+        var wall = Date(timeIntervalSince1970: 1_800_000_000)
+        guests.pretend(now: { wall })
+        NetworkPath.shared.pretend(satisfied: false)
+        addTeardownBlock { @MainActor in
+            guests.pretend(now: nil)
+            NetworkPath.shared.pretend(satisfied: true)
+            if let id = guests.membershipID(for: invite) {
+                await guests.cancel(invite)
+                await NodeManager.shared.removeGuest(id)
+            }
+        }
+        await guests.accept(invite)
+        XCTAssertEqual(guests.phase(for: invite), .failed(.network))
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
+        wall += 600
+        await guests.retry(invite)
+        XCTAssertEqual(guests.phase(for: invite), .failed(.network))
+        XCTAssertEqual(guests.claimWaited(invite.invite, in: membershipID), 600)
+        let body = try XCTUnwrap(Claim.request(for: invite, at: echo, waited: guests.claimWaited(invite.invite, in: membershipID)).httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: AnyHashable], ["key": "tskey-1", "waited": 600])
+    }
+
     /// After Leave, the same invite opened again asks to join, rather than saying its app is
     /// ready: App Review is told to Leave, and may open the same link again.
     @MainActor
