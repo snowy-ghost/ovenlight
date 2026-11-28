@@ -1611,8 +1611,19 @@ func TestKeepWarmDaysStaysWithItsApp(t *testing.T) {
 	}
 }
 
+// Slugify keeps a Latin letter's base when it drops its accent, and spells the letters
+// NFKD leaves whole.
+func TestSlugifyFoldsAccents(t *testing.T) {
+	for in, want := range map[string]string{"Crème brûlée": "creme-brulee", "Zoë's App": "zoe-s-app",
+		"Café": "cafe", "Straße": "strasse", "Ærø Ødegård": "aero-odegard", "Đakovo": "dakovo", "İzmir Kılıç": "izmir-kilic"} {
+		if got := Slugify(in); got != want {
+			t.Errorf("Slugify(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestSlugAndValidation(t *testing.T) {
-	for in, want := range map[string]string{"Interview Coach": "interview-coach", "  Zoë's  App!! ": "zo-s-app", "API v2": "api-v2"} {
+	for in, want := range map[string]string{"Interview Coach": "interview-coach", "  Zoë's  App!! ": "zoe-s-app", "API v2": "api-v2"} {
 		if got := Slugify(in); got != want {
 			t.Errorf("Slugify(%q) = %q, want %q", in, got, want)
 		}

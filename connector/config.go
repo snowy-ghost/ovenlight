@@ -18,6 +18,7 @@ import (
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"golang.org/x/term"
+	"golang.org/x/text/unicode/norm"
 )
 
 // App is one published local web app: a tailnet node named Slug that proxies to
@@ -565,6 +566,9 @@ func (c *Config) publishedAs(s string) string {
 	return ""
 }
 
+// slugLetters are the Latin letters NFKD leaves whole, as Slugify spells them.
+var slugLetters = map[rune]string{'ß': "ss", 'æ': "ae", 'ø': "o", 'đ': "d", 'ı': "i"}
+
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // validName checks a name being written in place of was, the stored one, is plain text of
@@ -626,14 +630,19 @@ func validKeepWarmDays(days int) error {
 	return nil
 }
 
-// Slugify turns an app name into a hostname: "Interview Coach" becomes "interview-coach".
+// Slugify turns an app name into a hostname: "Interview Coach" becomes "interview-coach",
+// and "Crème brûlée" "creme-brulee", its letters' accents dropped.
 func Slugify(name string) string {
 	var b strings.Builder
 	dash := false
-	for _, r := range strings.ToLower(name) {
+	for _, r := range norm.NFKD.String(strings.ToLower(name)) {
 		switch {
+		case unicode.Is(unicode.Mn, r): // an accent NFKD took off its letter
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
+			dash = false
+		case slugLetters[r] != "":
+			b.WriteString(slugLetters[r])
 			dash = false
 		default:
 			if b.Len() > 0 && !dash {
