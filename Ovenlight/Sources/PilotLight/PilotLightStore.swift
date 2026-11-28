@@ -1349,27 +1349,29 @@ struct PilotLightView: View {
 
     /// Above the plans: the headline, what's wrong on each computer, what Pilot Light does and
     /// its terms, the read under way, who pays and the free month, the rows to Missed This Week
-    /// and How It Works, then the small print. The plans, Try It Free and Restore stay pinned
-    /// below, until the largest text sizes, where they end the scroll.
+    /// and How It Works, the computers' update line, then the small print. The plans, Try It
+    /// Free and Restore stay pinned below, until the largest text sizes, where they end the scroll.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
             let lines = PilotLightComputers.warnings(store.computers, bought: store.everBought)
+            // The stopped line stays at the top, against paying twice. An update waits under the rows.
+            let top = lines.filter { !$0.isUpdate }, update = lines.filter(\.isUpdate)
             VStack(spacing: 24) {
                 // Closer together, so who pays and the free month show above the plans.
                 VStack(spacing: 14) {
                     if covered {
                         header(store.offer(purchasing: purchasing), failing: false)
-                        PilotLightLines(lines: lines)
+                        PilotLightLines(lines: top)
                     } else if store.purchaseAwaitingApproval {
                         // The wait for approval, in the pitch's place.
                         Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
-                        PilotLightLines(lines: lines)
+                        PilotLightLines(lines: top)
                     } else {
-                        PilotLightPitch(lines: lines)
+                        PilotLightPitch(lines: top)
                     }
                     terms
                     if case .plans(looking: true) = store.offer(purchasing: purchasing) {
@@ -1394,6 +1396,7 @@ struct PilotLightView: View {
                     }
                     PilotLightRow(title: PilotLightHowItWorks.title) { page = .howItWorks }
                 }
+                PilotLightLines(lines: update)
                 smallPrint
             }
             // A computer's answer lands after the page opens: its lines ease in, and what
@@ -1640,14 +1643,16 @@ struct PilotLightComputers: View {
         let id: String
         var text: String
         let plain: Bool
+        /// The computers' update line, which the plans show under their rows.
+        var isUpdate: Bool { id == "update" }
     }
 
     /// The plans page's lines, the plain ones first: the computers that turned the owner's
     /// purchase down, together (the stopped line), with why and what to do said once after the
     /// last; then the computers too old for Pilot Light, in one line however they get the
-    /// update; then each other computer's `warning`. The stopped line waits until it's known
-    /// whether this phone `bought` Pilot Light (`PilotLightStore.everBought`), so it shows
-    /// once, at its length.
+    /// update (`isUpdate`); then each other computer's `warning`. The stopped line waits until
+    /// it's known whether this phone `bought` Pilot Light (`PilotLightStore.everBought`), so it
+    /// shows once, at its length.
     static func warnings(_ computers: [String: PilotLightStore.Computer], bought: Bool?) -> [Line] {
         let only = ownsOne(computers)
         let found = computers.keys.sorted().compactMap { host -> Line? in
