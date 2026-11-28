@@ -1106,7 +1106,7 @@ class OwnerSharing(
     }
 
     companion object {
-        /** iOS's UserDefaults key for [lastListings]. */
+        /** The preferences key for [lastListings]. */
         const val LISTINGS_KEY = "ownerComputerListings"
 
         /** The computer's one-way code on each admin answer of an owner's (connector/admin.go's computerHeader). */

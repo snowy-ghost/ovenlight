@@ -473,8 +473,23 @@ class AdminAPITests {
                 "a listing whose apps were all stopped", mapOf(chores), map(at("notes", "n1")), emptyList(), mapOf(k1 to choresOnly, k2 to pc),
                 before = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores"), kept("notes"))), k2 to pc),
             ),
+            Row(
+                "claimed by another computer's answer at the same node", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n1"))),
+                map(at("notes", "n1")), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n1")))),
+            ),
+            Row(
+                "claimed by another computer's answer, map not loaded", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n2"))),
+                map(at("notes", "n2"), loaded = false), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n2")))),
+            ),
+            Row(
+                "named by an answer with no code, at another node", mapOf(chores, "notes.t.ts.net" to stated(null, listedApp("notes"))),
+                map(at("notes", "n2")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
+            Row(
+                "listed stopped, stating a new node", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", "n7", url = false))),
+                map(at("notes", "n1")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n7"))))),
         )
-        assertEquals("every row of the table", 17, rows.size)
+        assertEquals("every row of the table", 21, rows.size)
         for (row in rows) {
             val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, owners)
             assertEquals("${row.name}: gone", row.gone, result.gone)
