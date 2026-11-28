@@ -799,6 +799,9 @@ class AppPage(
                 // The connector answers that probe itself, so a copy shown because the app on the
                 // computer is down stays while it's still down.
                 if (reach == Reach.Reached && copyMade.value != null && !copyLooksForLive && !node.appAnswers(app)) reach = Reach.Unreachable
+                // Nor while the person is using it, since going live clears what they typed: the
+                // first probe after they stop goes live. Try again and Reload go live at once.
+                if (reach == Reach.Reached && copyMade.value != null && !mutableLookingForLive.value && personIsUsing()) reach = Reach.Unreachable
                 when (reach) {
                     Reach.Reached -> {
                         if (mutableGate.value != AppLoadGate.Unreachable && mutableGate.value != AppLoadGate.Copy) return
@@ -1338,9 +1341,8 @@ class AppPage(
                     }
                 }
             }
-            // Asked again as the copy would clear the page, since getting it ready takes a while. The
-            // touch is read last, so one that comes while the page answers whether it's acting counts.
-            val untouched: suspend () -> Boolean = { !isActing(view) && view.lastTouch?.let { it >= back } != true }
+            // Asked again as the copy would clear the page, since getting it ready takes a while.
+            val untouched: suspend () -> Boolean = { !personIsUsing(since = back) }
             if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || !untouched()) return@launch
             if (showCopy(stillWanted = untouched)) watchForLive()
         }
@@ -1364,9 +1366,17 @@ class AppPage(
      * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
-        if (!view.touched() && !isActing(view)) return
+        if (!personIsUsing()) return
         mutableRefusedWrites.value += 1
     }
+
+    /**
+     * Whether the person is using the page: acting in it ([actingScript]), or touched it at
+     * [since] or after, by default under [TOUCH_WINDOW_MILLIS] ago. The touch is read last, so
+     * one that comes while the page answers whether it's acting counts.
+     */
+    private suspend fun personIsUsing(since: Long = SystemClock.elapsedRealtime() - TOUCH_WINDOW_MILLIS + 1): Boolean =
+        isActing(view) || view.lastTouch?.let { it >= since } == true
 
     /**
      * Try again or Reload over a copy: looks for the computer at once and for a while, as the

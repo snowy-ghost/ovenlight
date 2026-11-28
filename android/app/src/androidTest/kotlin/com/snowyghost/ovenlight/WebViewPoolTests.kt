@@ -2775,6 +2775,57 @@ class WebViewPoolTests {
     }
 
     /**
+     * A copy the person is using stays when its computer answers, since going live would clear
+     * what they typed: it goes live at the first probe after their touch is past the window.
+     */
+    @Test
+    fun testCopyWaitsWhileTypingBeforeGoingLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val loads = liveLoads.get()
+        val touched = touch(page)
+        reachable.set(true)
+        // Past two probes, all within the window.
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertTrue("still within the touch's window", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
+        assertNotNull("went live under the person's touch", onMain { page.copyMade.value })
+        assertEquals("a live load under the person's touch", loads, liveLoads.get())
+        waitFor("the live app, once the touch aged", 30_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertTrue("went live within the touch's window", SystemClock.elapsedRealtime() - touched >= AppPage.TOUCH_WINDOW_MILLIS)
+    }
+
+    /** Try again over a copy the person is using goes live at once: they asked for it. */
+    @Test
+    fun testTryAgainGoesLiveWhileTyping() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val touched = touch(page)
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the live app", AppPage.TOUCH_WINDOW_MILLIS) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertTrue("went live only once the touch aged", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
+    }
+
+    /** A touch on [page] that taps nothing, and the elapsed realtime it came at. */
+    private fun touch(page: AppPage): Long = onMain {
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)) {
+            val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+            page.view.dispatchTouchEvent(touch)
+            touch.recycle()
+        }
+        page.view.lastTouch!!
+    }
+
+    /**
      * Live again comes only where the copy's label could have shown: a copy left before its page
      * loads adds none, and one left after it loads adds one.
      */
