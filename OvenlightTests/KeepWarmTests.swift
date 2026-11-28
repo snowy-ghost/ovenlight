@@ -6077,11 +6077,14 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
     }
 
-    /// A copy typed into keeps what was typed through a trip to the Home Screen and Ovenlight's
-    /// lock: unlocked, it stays while its computer and app answer, probe after probe. The lock
-    /// takes the keys from Ovenlight's window (`OverlayPresenter.apply`), so the page is in that
-    /// window here, holding the keys as a page a person typed into does.
-    func testACopyTypedIntoWaitsThroughTheLock() async throws {
+    /// Text in the focused field keeps the copy through a trip to the Home Screen and Ovenlight's
+    /// lock: unlocked, it stays while its computer and app answer, probe after probe. The field
+    /// is focused by script, so the lock ends no input session here. The hold reads
+    /// document.activeElement and its text, never hasFocus(), and a real tap's field stays
+    /// activeElement with its text through the lock and Face ID on both phones, though the
+    /// iPhone's caret and hasFocus() don't come back
+    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md).
+    func testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() async throws {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         defer { overlay.update(isLocked: false, isActive: true) }
         let (copy, webView, node) = try await downAppsCopy()
