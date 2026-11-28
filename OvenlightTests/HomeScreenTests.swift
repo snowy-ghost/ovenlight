@@ -1323,7 +1323,7 @@ final class FitTests: XCTestCase {
         func atMost(_ count: Int) -> CGFloat {
             func height(_ count: Int) -> CGFloat {
                 UIHostingController(rootView: Text(Array(repeating: "A", count: count).joined(separator: "\n")).font(.subheadline))
-                    .sizeThatFits(in: CGSize(width: 358, height: .greatestFiniteMagnitude)).height
+                    .sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude)).height
             }
             return (height(count) + height(count + 1)) / 2
         }
