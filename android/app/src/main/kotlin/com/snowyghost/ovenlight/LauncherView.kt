@@ -731,7 +731,7 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
                 when (button) {
                     SignInButton.Idle -> stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect)
-                    SignInButton.Starting, SignInButton.Slow -> SignInButton.busyWords(state.ownerState.landed)
+                    SignInButton.Starting, SignInButton.Slow, SignInButton.Offline -> SignInButton.busyWords(state.ownerState.landed)
                     SignInButton.Failed -> stringResource(R.string.try_again)
                 },
                 modifier, busy = button.busy,

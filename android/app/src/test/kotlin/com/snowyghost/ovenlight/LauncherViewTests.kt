@@ -224,8 +224,15 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Opening Tailscale…").assertIsDisplayed()
         assertEquals(cancelAt, cancelTop())
 
-        for (failed in listOf(state.copy(signInStage = NodeManager.SignInStage.Failed), state.copy(signInStage = NodeManager.SignInStage.Starting, phoneOffline = true))) {
-            state = failed
+        // Offline while it starts, the button keeps working with the failure's line under it.
+        state = state.copy(signInStage = NodeManager.SignInStage.Starting, phoneOffline = true)
+        composeRule.onNodeWithText("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
+        composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction()).assertIsNotEnabled()
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+        assertEquals(cancelAt, cancelTop())
+
+        for (offline in listOf(false, true)) {
+            state = state.copy(signInStage = NodeManager.SignInStage.Failed, phoneOffline = offline)
             composeRule.onNodeWithText("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
             composeRule.onNodeWithText("Cancel").assertIsDisplayed()
             assertEquals(cancelAt, cancelTop())

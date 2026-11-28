@@ -2063,10 +2063,9 @@ class NodeManagerTests {
         assertFalse(nodes.ownerEnabled.value)
     }
 
-    /** A node that fails to start gives up at once, and so does a phone with no network; Try again starts the node over. */
+    /** A node that fails to start gives up at once; Try again starts the node over. */
     @Test
     fun testAFailedNodeOrNoNetworkGivesUpAtOnce() = runTest {
-        assertEquals(SignInButton.Failed, SignInButton.of(NodeManager.SignInStage.Starting, phoneOffline = true))
         val opened = mutableListOf<URI>()
         val failing = FakeClients()
         val failed = manager(failing)
@@ -2081,6 +2080,27 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         assertTrue("Try again started the node", failed.owner.isRunning)
         assertEquals(listOf(URI(signInPage)), opened)
+    }
+
+    /**
+     * Offline while the sign-in starts, the button keeps working with the failure's line under
+     * it, since a tap would start nothing. Try again comes once the attempt fails, offline or not.
+     */
+    @Test
+    fun testOfflineWhileStartingKeepsTheButtonWorking() {
+        for (stage in listOf(NodeManager.SignInStage.Starting, NodeManager.SignInStage.Slow, NodeManager.SignInStage.PageOpen)) {
+            val starting = SignInButton.of(stage, phoneOffline = true)
+            assertTrue("Try again while a tap would start nothing: $stage", starting.busy)
+            assertEquals(LauncherWelcome.failed, starting.line)
+            assertTrue(starting.problem)
+        }
+        assertNull("online, no line", SignInButton.of(NodeManager.SignInStage.Starting, phoneOffline = false).line)
+        for (offline in listOf(true, false)) {
+            val failed = SignInButton.of(NodeManager.SignInStage.Failed, offline)
+            assertEquals("offline: $offline", SignInButton.Failed, failed)
+            assertFalse("Try again takes the tap, offline: $offline", failed.busy)
+            assertEquals(LauncherWelcome.failed, failed.line)
+        }
     }
 
     /**
