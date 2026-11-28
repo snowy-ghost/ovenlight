@@ -358,6 +358,7 @@ final class TapAndVoiceOverTests: XCTestCase {
             (PilotLightPitch.headline, AnyView(PilotLightPitch())),
             ("What if I don’t subscribe?", AnyView(PilotLightHowItWorks())),
             ("Pilot Light Is On", AnyView(PilotLightOnTitle())),
+            ("You’re Subscribed", AnyView(PilotLightOnTitle(on: false))),
         ]
         for (title, screen) in titles {
             XCTAssertTrue(try element(title, in: screen).accessibilityTraits.contains(.header), title)
@@ -883,7 +884,8 @@ final class FitTests: XCTestCase {
     /// The frames of the elements whose words contain `words`, once one shows, up to 15 s.
     private func frames(_ words: String, in window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws -> [CGRect] {
         for _ in 0..<150 {
-            let found = elements(in: window).filter { $0.label.contains(words) }.map(\.frame)
+            // The docs address's word joiners (`linkingDocs`) aside.
+            let found = elements(in: window).filter { $0.label.replacingOccurrences(of: "\u{2060}", with: "").contains(words) }.map(\.frame)
             if !found.isEmpty { return found }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -1135,17 +1137,20 @@ final class FitTests: XCTestCase {
     /// plans and Try It Free fit at both sizes (`assertPlansFit`).
     func testThePlansFitWithAComputerThatNeedsTheUpdate() async throws {
         let three = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 3.5
+        let four = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 4.5
         let lines = [PilotLightStore.Update.itself, .install].flatMap { update in
             [(1, 1), (1, 3), (2, 3), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) }
-        } + [PilotLightCopy.update(.install, computers: 1, owned: 3, another: true)]
-        for line in lines {
+        }
+        // Both kinds at once take a line more, in place of two lines' paragraphs.
+        let bothKinds = [(2, 3), (3, 3)].map { PilotLightCopy.updateBothKinds(computers: $0, owned: $1) }
+        for line in lines + bothKinds {
             for width: CGFloat in [358, 343] {
-                let height = UIHostingController(rootView: Text(line).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
-                XCTAssertLessThanOrEqual(height, three, "more than three lines at \(width): \(line)")
+                let height = UIHostingController(rootView: Text(PilotLightCopy.linkingDocs(line)).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                XCTAssertLessThanOrEqual(height, lines.contains(line) ? three : four, "a line too many at \(width): \(line)")
             }
         }
-        let longest = PilotLightCopy.update(.itself, computers: 1, owned: 3)
-        XCTAssertEqual(longest.count, lines.map(\.count).max())
+        let longest = bothKinds[0]
+        XCTAssertEqual(longest.count, (lines + bothKinds).map(\.count).max())
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1164,9 +1169,10 @@ final class FitTests: XCTestCase {
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
-            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself), "riley-pc.tail1.ts.net": .tooOld(.install)],
+                       proof: "apple:2000000123456789", asked: store.alertAnswers)
             let line = try await frames(longest, in: paid)
-            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, three, "the line in three lines at \(size)")
+            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, four, "the line in four lines at \(size)")
             try await assertPlansFit(paid, computerLine: longest)
             paid.isHidden = true
         }
@@ -1213,8 +1219,9 @@ final class FitTests: XCTestCase {
     }
 
     /// When every one of the owner's computers needs an Ovenlight update, the subscriber's page
-    /// says so for each right under Pilot Light Is On, before managing the subscription. Once
-    /// one of them has Pilot Light, the other's line goes back to that computer's place.
+    /// says so for each right under You’re Subscribed, before managing the subscription. Once
+    /// one no longer needs it, the other's line goes back to that computer's place, and the line
+    /// saying when Pilot Light starts takes the place under the title.
     func testUpdateLinesSitUnderTheHeaderWhenEveryComputerNeedsOne() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1236,8 +1243,9 @@ final class FitTests: XCTestCase {
         func top(_ words: String) async throws -> CGFloat { try await frames(words, in: page).map(\.minY).min() ?? .infinity }
         let budget = "Pilot Light starts on the computer with Budget and Chores after Ovenlight updates there"
         let recipes = "Pilot Light starts on the computer with Recipes after you install the latest Ovenlight there"
-        let on = try await top(PilotLightCopy.isOn), mine = try await top(budget), other = try await top(recipes)
+        let on = try await top(PilotLightCopy.subscribed), mine = try await top(budget), other = try await top(recipes)
         let manage = try await top(PilotLightCopy.manage)
+        XCTAssertFalse(elements(in: page).contains { $0.label.contains(PilotLightCopy.isOn) }, "no computer has Pilot Light")
         XCTAssertLessThan(on, mine)
         XCTAssertLessThan(mine, other)
         XCTAssertLessThan(other, manage)
@@ -1253,6 +1261,10 @@ final class FitTests: XCTestCase {
         let line = try await frames(budget, in: after).map(\.minY).min() ?? 0
         let below = try await frames(PilotLightCopy.manage, in: after).map(\.minY).min() ?? .infinity
         XCTAssertGreaterThan(line, below, "in its computer's place")
+        let title = try await frames(PilotLightCopy.subscribed, in: after).map(\.minY).min() ?? .infinity
+        let coming = try await frames(PilotLightCopy.startsOnceReached(only: false), in: after).map(\.minY).min() ?? 0
+        XCTAssertLessThan(title, coming)
+        XCTAssertLessThan(coming, below, "under the title")
     }
 
     /// Off, what Pilot Light does comes first, then the week's misses, then the small print. On,

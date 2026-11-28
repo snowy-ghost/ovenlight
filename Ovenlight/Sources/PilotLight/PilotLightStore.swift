@@ -123,6 +123,12 @@ final class PilotLightStore: ObservableObject {
     /// The Pilot Light screen's read is under way (`look`).
     @Published private(set) var looking = false
     private var looks = 0
+    /// Hand-offs under way: each `forward`, and a purchase's or a restore's from its StoreKit
+    /// read on, so the page never shows a gap between the two.
+    @Published private(set) var handing = 0
+    /// The Pilot Light screen's look has run since launch, and neither its read nor a hand-off
+    /// is under way: the computers have said all they will for now.
+    var lookFinished: Bool { looks > 0 && !looking && handing == 0 }
 
     /// What covers the owner: a purchase on this iPhone's App Store account, or one a computer
     /// holds that the relay takes, bought through another store.
@@ -137,6 +143,10 @@ final class PilotLightStore: ObservableObject {
     }
 
     var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: ended, now: .now) }
+    /// Some computer has Pilot Light on, as it answered or as it's remembered: what covers
+    /// besides this iPhone's purchase. The page's title and the purchase's test say Pilot Light
+    /// is on only then.
+    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -329,9 +339,11 @@ final class PilotLightStore: ObservableObject {
             await Self.askOnce(defaults: .standard) { await PushRegistration.shared.askForFullAuthorization() }
             // On as soon as StoreKit says so. The computers hear of it after, without holding
             // the screen: one that's slow to answer would leave it on the plans.
+            handing += 1
             await refresh(handingOff: false)
             Task {
                 await handOn()
+                handing -= 1
                 await loadComputers(apps: apps)
             }
         case .success(.success(.unverified(_, let error))):
@@ -360,9 +372,13 @@ final class PilotLightStore: ObservableObject {
         } catch {
             problem = error.localizedDescription
         }
+        handing += 1
         await refresh(handingOff: false)
         // As after a purchase: what was found shows at once, and the computers hear after.
-        Task { await handOn() }
+        Task {
+            await handOn()
+            handing -= 1
+        }
         return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
@@ -660,7 +676,11 @@ final class PilotLightStore: ObservableObject {
     func forward() async {
         guard let (proof, hosts) = Self.handOffs(own: proof, computers: computers, sent: sent, online: NodeManager.shared.ownersOnlineHosts),
               let session = NodeManager.shared.owner.makeSession(timeout: 30) else { return }
-        defer { session.finishTasksAndInvalidate() }
+        handing += 1
+        defer {
+            session.finishTasksAndInvalidate()
+            handing -= 1
+        }
         let asked = alertAnswers, forgotten = forgotten
         var answers: [String: Computer] = [:]
         for host in hosts {
@@ -756,9 +776,10 @@ enum TrialReminder {
 enum PilotLightTest {
     static let sentFile = UnbackedRecord(file: SavedJSON.directory.appendingPathComponent("pilot-light-test-sent.json"))
 
-    static func message(id: String = MailboxSeal.name(SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }), now: Date = .now) -> Data {
+    static func message(title: String = PilotLightCopy.testTitle,
+                        id: String = MailboxSeal.name(SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }), now: Date = .now) -> Data {
         let fields: [String: Any] = ["v": 1, "kind": "test", "id": id, "at": Int(now.timeIntervalSince1970),
-                                     "title": PilotLightCopy.testTitle, "body": PilotLightCopy.testBody]
+                                     "title": title, "body": PilotLightCopy.testBody]
         return (try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)) ?? Data()
     }
 
@@ -777,6 +798,12 @@ enum PilotLightTest {
 
     /// A test under way, so a second refresh meanwhile doesn't send another.
     @MainActor private static var sending = false
+
+    /// The test's title as it goes: Pilot Light on once a computer has it, as the page's title
+    /// says, else subscribed.
+    static func title(computerHasIt: Bool) -> String {
+        computerHasIt ? PilotLightCopy.testTitle : PilotLightCopy.subscribedTestTitle
+    }
 
     /// Whether the relay's answer says the test reached the phone. It answers 200 whatever
     /// the push service said, with `{"result": {"status": ...}}`, and only `sent` means it went.
@@ -807,7 +834,7 @@ enum PilotLightTest {
               owed(original, sent: sent(), denied: PushRegistration.shared.denied),
               // The relay sends only to a grant it holds, so the self key's goes to it first.
               let to = await PushRegistration.shared.confirmed(key),
-              let sealed = try? seal(message(), to: key.publicKey),
+              let sealed = try? seal(message(title: title(computerHasIt: PilotLightStore.shared.computerHasIt)), to: key.publicKey),
               let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url) else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -1058,7 +1085,7 @@ struct PilotLightView: View {
     @State private var managing = false
     /// The transaction Request a Refund was tapped for, kept while Apple's sheet is up.
     @State private var refunding: StoreKit.Transaction.ID?
-    /// The Terms or Privacy Policy, opened in a sheet.
+    /// A link the page opened in a sheet: the Terms, the Privacy Policy or the docs.
     @State private var policy: URL?
     /// A purchase begun here hasn't completed. The view's own, so one it never hears end goes with it.
     @State private var purchasing = false
@@ -1082,6 +1109,16 @@ struct PilotLightView: View {
             } else {
                 list
             }
+        }
+        // Either page's links, the terms and the update lines' docs, open in a sheet, as Settings
+        // opens the privacy policy. The store's own push Safari under this page's Back, a second
+        // way out whose Close shuts the whole sheet.
+        .environment(\.openURL, OpenURLAction { url in
+            policy = url
+            return .handled
+        })
+        .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
+            if let policy { SafariView(url: policy).ignoresSafeArea() }
         }
         .navigationTitle("Pilot Light")
         .navigationBarTitleDisplayMode(.inline)
@@ -1154,6 +1191,10 @@ struct PilotLightView: View {
             }
             if !failing, updatesFirst {
                 PilotLightComputers(computers: store.computers, covered: store.isActive, online: online, page: $page)
+            } else if !failing, let coming = PilotLightComputers.coming(own: store.transaction != nil, computerHasIt: store.computerHasIt,
+                                                                       allTooOld: updatesFirst, lookFinished: store.lookFinished,
+                                                                       only: PilotLightComputers.ownsOne(store.computers)) {
+                PilotLightComputers.loose(Text(coming))
             }
             if !failing, push.denied {
                 // Every computer is told not to alert this iPhone, the offline alert included.
@@ -1217,16 +1258,17 @@ struct PilotLightView: View {
         .announcing(restored)
     }
 
-    /// The flame and Pilot Light on, with the plan, or who manages it. A failing payment, with
-    /// no computer covering, says so once the computers have been read.
+    /// The flame and Pilot Light on, with the plan, or who manages it. Until a computer has
+    /// Pilot Light, the title says only that the owner subscribed, under a flame not yet lit.
+    /// A failing payment, with no computer covering, says so once the computers have been read.
     private func header(_ offer: PilotLightStore.Offer, failing: Bool) -> some View {
         VStack(spacing: 0) {
             if store.coverage != .none {
                 Image(systemName: "flame.fill")
                     .font(.system(size: 32))
-                    .foregroundStyle(Color.ember)
+                    .foregroundStyle(store.computerHasIt ? Color.ember : Color.secondaryText)
                     .accessibilityHidden(true)
-                PilotLightOnTitle()
+                PilotLightOnTitle(on: store.computerHasIt)
                     .padding(.top, 8)
             }
             Group {
@@ -1272,17 +1314,12 @@ struct PilotLightView: View {
     // MARK: Off
 
     /// Terms and Privacy, as App Review asks of a subscription, where the store would show its
-    /// own. Those push Safari under this page's Back, a second way out whose Close shuts the
-    /// whole sheet. These open in a sheet, as Settings opens the privacy policy.
+    /// own. They open in the page's sheet (`body`).
     private var terms: some View {
         Text(LocalizedStringKey(PilotLightCopy.renews + " " + Self.policies))
             .font(.footnote)
             .foregroundStyle(Color.secondaryText)
             .multilineTextAlignment(.center)
-            .environment(\.openURL, OpenURLAction { url in
-                policy = url
-                return .handled
-            })
     }
 
     /// Above the plans: the headline, what's wrong on each computer, what Pilot Light does and
@@ -1374,9 +1411,6 @@ struct PilotLightView: View {
         } message: {
             Text(failure ?? "")
         }
-        .sheet(isPresented: Binding(get: { policy != nil }, set: { if !$0 { policy = nil } })) {
-            if let policy { SafariView(url: policy).ignoresSafeArea() }
-        }
     }
 
     /// The small print's phones sentence, left out while a computer's warning says its line is
@@ -1466,7 +1500,7 @@ struct PilotLightComputers: View {
         ForEach(computers.keys.sorted(), id: \.self) { host in
             switch computers[host] {
             case .tooOld(let update):
-                Section {} footer: { FormFooter { Text(PilotLightCopy.update(update, apps: Self.names(on: host), only: only)) } }
+                Self.loose(Text(PilotLightCopy.linkingDocs(PilotLightCopy.update(update, apps: Self.names(on: host), only: only))))
             case .status(let status):
                 let warning = Self.warning(status, apps: Self.names(on: host), only: only)
                 if withAlert.contains(host) {
@@ -1485,12 +1519,21 @@ struct PilotLightComputers: View {
                     }
                     .ovenlightRows()
                 } else if let warning {
-                    Section {} footer: { FormFooter { Self.warningText(warning, stopped: status.refused) } }
+                    Self.loose(Self.warningText(warning, stopped: status.refused))
                 }
             case nil:
                 EmptyView()
             }
         }
+    }
+
+    /// A line for a computer with no row, hung under the group above as that group's footer
+    /// would be, not halfway to the next.
+    static func loose(_ line: some View) -> some View {
+        // No spacing on either side of it, so the gap under the line is the footer's own,
+        // grown to the list's usual one between groups.
+        Section {} footer: { FormFooter { line }.padding(.bottom, 28) }
+            .listSectionSpacing(0)
     }
 
     /// The stopped line in plain words, any other warning as one.
@@ -1551,6 +1594,15 @@ struct PilotLightComputers: View {
     /// Whether the owner has one computer, which the stopped line then calls "your computer".
     static func ownsOne(_ computers: [String: PilotLightStore.Computer]) -> Bool { owned(computers) == 1 }
 
+    /// The line under "You’re Subscribed" saying when Pilot Light starts: while this iPhone's
+    /// purchase covers and no computer has Pilot Light, once the look has finished, so a purchase
+    /// whose computer takes it at once never shows it. Not while every computer needs the update,
+    /// whose lines say when instead. `only` when the owner has one computer.
+    static func coming(own: Bool, computerHasIt: Bool, allTooOld: Bool, lookFinished: Bool, only: Bool) -> String? {
+        guard own, !computerHasIt, !allTooOld, lookFinished else { return nil }
+        return PilotLightCopy.startsOnceReached(only: only)
+    }
+
     /// Whether every one of the owner's computers is too old for Pilot Light: the subscriber's
     /// list then says so under its header.
     static func allTooOld(_ computers: [String: PilotLightStore.Computer]) -> Bool {
@@ -1564,28 +1616,26 @@ struct PilotLightComputers: View {
         let plain: Bool
     }
 
-    /// The plans page's lines: first the computers that turned the owner's purchase down,
-    /// together and plain (the stopped line), with why and what to do said once after the last;
-    /// then each other computer's `warning`; then the computers too old for Pilot Light, one
-    /// plain line for each way they get the update, the one that updates itself first.
+    /// The plans page's lines, the plain ones first: the computers that turned the owner's
+    /// purchase down, together (the stopped line), with why and what to do said once after the
+    /// last; then the computers too old for Pilot Light, in one line however they get the
+    /// update; then each other computer's `warning`.
     static func warnings(_ computers: [String: PilotLightStore.Computer]) -> [Line] {
         let only = ownsOne(computers)
-        var lines = computers.keys.sorted().compactMap { host -> Line? in
+        let found = computers.keys.sorted().compactMap { host -> Line? in
             guard case .status(let status) = computers[host], let warning = warning(status, apps: names(on: host), only: only) else { return nil }
             return Line(id: host, text: warning, plain: status.refused)
         }
-        lines = lines.filter(\.plain) + lines.filter { !$0.plain }
-        let stopped = lines.filter(\.plain).count
-        if stopped > 0 { lines[stopped - 1].text += " " + PilotLightCopy.stoppedRest(several: stopped > 1) }
+        var lines = found.filter(\.plain)
+        if !lines.isEmpty { lines[lines.count - 1].text += " " + PilotLightCopy.stoppedRest(several: lines.count > 1) }
         let owned = owned(computers)
-        var others = 0
-        for update in [PilotLightStore.Update.itself, .install] {
-            let count = computers.values.filter { $0 == .tooOld(update) }.count
-            guard count > 0 else { continue }
-            lines.append(Line(id: "update-\(update)", text: PilotLightCopy.update(update, computers: count, owned: owned, another: others == 1 && count == 1), plain: true))
-            others += count
+        let counts = [PilotLightStore.Update.itself, .install].map { update in (update, computers.values.filter { $0 == .tooOld(update) }.count) }
+        if counts.allSatisfy({ $0.1 > 0 }) {
+            lines.append(Line(id: "update", text: PilotLightCopy.updateBothKinds(computers: counts.map(\.1).reduce(0, +), owned: owned), plain: true))
+        } else if let (update, count) = counts.first(where: { $0.1 > 0 }) {
+            lines.append(Line(id: "update", text: PilotLightCopy.update(update, computers: count, owned: owned), plain: true))
         }
-        return lines
+        return lines + found.filter { !$0.plain }
     }
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
@@ -1624,10 +1674,13 @@ struct PilotLightComputers: View {
     }
 }
 
-/// The covered screen's title, a heading for VoiceOver's headings rotor.
+/// The covered screen's title, a heading for VoiceOver's headings rotor: Pilot Light on once a
+/// computer has it (`computerHasIt`), else subscribed.
 struct PilotLightOnTitle: View {
+    var on = true
+
     var body: some View {
-        Text(PilotLightCopy.isOn).font(.display(.title3)).accessibilityAddTraits(.isHeader)
+        Text(on ? PilotLightCopy.isOn : PilotLightCopy.subscribed).font(.display(.title3)).accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -1838,6 +1891,8 @@ struct PilotLightCard: View {
         }) {
             TipView(PilotLightTip(line: line)) { _ in router.present(.pilotLight) }
                 .tipViewStyle(Style())
+                // The style draws the card: TipView's own backing would show around it.
+                .tipBackground(Color.clear)
                 .padding(.bottom, 8)
         }
     }
@@ -1896,6 +1951,8 @@ enum PilotLightCopy {
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
     static let isOn = "Pilot Light Is On"
+    /// The title while this iPhone's purchase covers and no computer has Pilot Light yet.
+    static let subscribed = "You’re Subscribed"
     static let managedElsewhere = "You manage Pilot Light with the store you bought it from."
     static let renews = "Renews until canceled."
     static let youPay = "You pay. The people you share with never do."
@@ -1927,6 +1984,8 @@ enum PilotLightCopy {
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = "Pilot Light is on"
+    /// The test's title when no computer has Pilot Light by the time it goes.
+    static let subscribedTestTitle = "You’re subscribed to Pilot Light"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     static let trialEndsTitle = "Your Pilot Light free month ends in 2 days"
     static let trialEndsBody = "Your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
@@ -1972,32 +2031,55 @@ enum PilotLightCopy {
     }
 
     /// The plans page's line for the owner's computers too old for Pilot Light that get the
-    /// update one way (`Update`): `computers` of the `owned` (`ownsOne`), and `another` when it
-    /// follows the other way's line for one computer.
-    static func update(_ update: PilotLightStore.Update, computers: Int, owned: Int, another: Bool = false) -> String {
+    /// update one way (`Update`): `computers` of the `owned` (`ownsOne`).
+    static func update(_ update: PilotLightStore.Update, computers: Int, owned: Int) -> String {
         let after = switch update {
         case .itself: "after Ovenlight updates there. It usually updates itself within a few days, with nothing for you to do."
-        case .install: "after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."
+        case .install: "after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector."
         }
         if owned == 1 { return "Pilot Light starts on your computer \(after)" }
-        let which = computers == owned ? "your computers"
-            : computers > 1 ? "\(computers) of your computers" : another ? "another of your computers" : "one of your computers"
-        return "On \(which), Pilot Light starts \(after)"
+        return "On \(Self.computers(computers, of: owned)), Pilot Light starts \(after)"
     }
 
-    /// The subscriber's line for one computer too old for Pilot Light: by its apps
-    /// (`appList`), or as the owner's one computer.
+    /// The plans page's one line while some of the computers too old for Pilot Light update
+    /// themselves and others need installing: `computers` of the `owned`, of both kinds.
+    static func updateBothKinds(computers: Int, owned: Int) -> String {
+        "On \(Self.computers(computers, of: owned)), Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each."
+    }
+
+    private static func computers(_ count: Int, of owned: Int) -> String {
+        count == owned ? "your computers" : count > 1 ? "\(count) of your computers" : "one of your computers"
+    }
+
+    /// The subscriber's line for one computer too old for Pilot Light: by its apps, past three
+    /// the first two and how many more, or as the owner's one computer.
     static func update(_ update: PilotLightStore.Update, apps: [String], only: Bool) -> String {
-        let which = only ? "your computer" : apps.isEmpty ? "one of your computers" : "the computer with \(appList(apps))"
+        let named = apps.count > 3 ? Array(apps.prefix(2)) + ["\(apps.count - 2) more apps"] : apps
+        let which = only ? "your computer" : apps.isEmpty ? "one of your computers" : "the computer with \(named.formatted(.list(type: .and)))"
         return switch update {
-        case .itself: "Pilot Light starts on \(which) after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on \(only ? "your" : "that") computer."
-        case .install: "Pilot Light starts on \(which) after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."
+        case .itself: "Pilot Light starts on \(which) after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to."
+        case .install: "Pilot Light starts on \(which) after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector."
         }
     }
 
-    /// Apps by name, past three as the first two and how many more.
-    static func appList(_ apps: [String]) -> String {
-        (apps.count > 3 ? Array(apps.prefix(2)) + ["\(apps.count - 2) more apps"] : apps).formatted(.list(type: .and))
+    /// Under "You’re Subscribed" while no computer has been reached (`PilotLightComputers.coming`).
+    static func startsOnceReached(only: Bool) -> String {
+        only ? "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
+            : "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
+    }
+
+    /// Where the update lines say the install command is.
+    static let docsAddress = "ovenlight.app/docs/connector"
+
+    /// A line with the docs address in it, as the page shows it: the address a link, which
+    /// never breaks across lines (a word joiner after each slash).
+    static func linkingDocs(_ line: String) -> AttributedString {
+        var shown = AttributedString(line)
+        guard let range = shown.range(of: docsAddress) else { return shown }
+        var address = AttributedString(docsAddress.replacingOccurrences(of: "/", with: "/\u{2060}"))
+        address.link = URL(string: "https://" + docsAddress)
+        shown.replaceSubrange(range, with: address)
+        return shown
     }
 
     /// A computer whose purchase the relay turned down, the stopped line's first sentence: by
@@ -2007,7 +2089,7 @@ enum PilotLightCopy {
     }
     /// The rest of the stopped line, on the plans, said once after the last stopped computer.
     static func stoppedRest(several: Bool) -> String {
-        "\(several ? "Their" : "Its") subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore Subscription."
+        "\(several ? "Their" : "Its") subscription ended. Subscribed again on another phone? Open Ovenlight there."
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
@@ -2045,7 +2127,7 @@ enum PilotLightCopy {
     static let missedHeading = "Missed This Week"
     static let nothingMissed = "Nothing missed."
     static let copyLine = "Copy a Line for Your Agent"
-    static let missedOpening = "The last 7 days. Opens count only when a phone couldn’t reach your computer. A wait runs from accepting an invite to joining."
+    static let missedOpening = "The last 7 days. An open counts only when a phone couldn’t reach your computer."
     static func missedClosing(many: Bool) -> String {
         many ? "Your computers keep these counts, and they never reach our servers."
             : "Your computer keeps these counts, and they never reach our servers."
@@ -2124,21 +2206,20 @@ enum PilotLightCopy {
     }
 }
 
-/// What Pilot Light does, above the store's prices: a headline and a row for each thing it
-/// does, a title and a quieter line. Its small print ends the page.
 /// The plans page's lines about the owner's computers (`PilotLightComputers.warnings`): the
 /// stopped line and the update lines in plain words, the rest as warnings. Nothing, and no gap,
 /// when there are none.
 struct PilotLightLines: View {
     let lines: [PilotLightComputers.Line]
     /// A line that lands late fades in once what it pushes down has made room, never over it.
-    private static let arrives = AnyTransition.opacity.animation(.default.delay(0.3))
+    /// One that leaves fades as the space closes, with no wait.
+    private static let arrives = AnyTransition.asymmetric(insertion: .opacity.animation(.default.delay(0.3)), removal: .opacity)
 
     var body: some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(lines, id: \.id) { line in
-                    Group { if line.plain { Text(line.text) } else { ProblemLabel(line.text) } }
+                    Group { if line.plain { Text(PilotLightCopy.linkingDocs(line.text)) } else { ProblemLabel(line.text) } }
                         .transition(Self.arrives)
                 }
             }
@@ -2149,6 +2230,8 @@ struct PilotLightLines: View {
     }
 }
 
+/// What Pilot Light does, above the store's prices: a headline and a row for each thing it
+/// does, a title and a quieter line. Its small print ends the page.
 struct PilotLightPitch: View {
     /// What's wrong on the owner's computers, under the headline.
     var lines: [PilotLightComputers.Line] = []
@@ -2239,14 +2322,14 @@ struct PilotLightHowItWorks: View {
             Answer(question: notificationsQuestion,
                    answer: "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:"),
             Answer(question: "When do I get an offline alert?",
-                   answer: "Usually within about 11 minutes after a computer you leave on goes offline, with an all-clear once it’s back. A laptop that sleeps when closed has it off unless you turn it on."),
+                   answer: "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on."),
             Answer(question: "Do two computers cost twice?",
                    answer: "No. One subscription covers up to 10 computers. Each computer’s notifications reach up to 15 different phones in any 30 days."),
             Answer(question: "What do invites show?",
                    answer: "With Pilot\u{00A0}Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake."),
             Answer(question: "Do guests keep a copy?", answer: "Only for apps where you turn that on, from your computer or with your agent."),
             Answer(question: "What’s kept on our servers?",
-                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and your notifications and alerts, so no one in between can read them, us included. Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest."),
+                   answer: "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and the notifications and alerts we pass on, so no one in between can read them, us included. Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest."),
         ]
     }
 

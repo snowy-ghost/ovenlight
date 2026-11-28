@@ -2429,6 +2429,36 @@ final class PilotLightCountTests: XCTestCase {
 }
 
 final class PilotLightActivationTests: XCTestCase {
+    /// The title the test shows, as `sendIfDue` seals it from the store's computers.
+    @MainActor
+    private func shownTitle(_ computers: [String: PilotLightStore.Computer]) throws -> String? {
+        let store = PilotLightStore.shared
+        try XCTSkipIf(store.coverage != .none, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.ownerForgotten() }
+        store.took(computers, proof: "apple:jws", asked: store.alertAnswers)
+        let own = Curve25519.KeyAgreement.PrivateKey(), now = Date(timeIntervalSince1970: 1_800_000_000)
+        let sealed = try PilotLightTest.seal(PilotLightTest.message(title: PilotLightTest.title(computerHasIt: store.computerHasIt), now: now), to: own.publicKey)
+        let message = try XCTUnwrap(PushRendering.open(sealed, keys: [PushKeys.AppKey(account: PushKeys.account(PushKeys.selfHost), owner: false, key: own)]))
+        return PushPresentation.of(message, now: now, seenBefore: false)?.title
+    }
+
+    private func status(active: Bool) throws -> PilotLightStore.Computer {
+        .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": active, "apps": []])))
+    }
+
+    /// The test says Pilot Light is on when a computer has taken the purchase by the time it goes.
+    @MainActor
+    func testTheTestSaysPilotLightIsOnOnceAComputerHasThePurchase() throws {
+        XCTAssertEqual(try shownTitle(["a": try status(active: true), "b": .tooOld(.itself)]), "Pilot Light is on")
+    }
+
+    /// Before any computer has it, asleep, too old or not yet handed it, the test says only that
+    /// the owner subscribed.
+    @MainActor
+    func testTheTestSaysYoureSubscribedWhileNoComputerHasThePurchase() throws {
+        XCTAssertEqual(try shownTitle(["a": try status(active: false), "b": .tooOld(.install)]), "You’re subscribed to Pilot Light")
+    }
+
     /// The test after a purchase opens only with this iPhone's own key: no connector holds it.
     func testTheTestOpensOnlyWithTheSelfKey() throws {
         let own = Curve25519.KeyAgreement.PrivateKey(), app = Curve25519.KeyAgreement.PrivateKey()
@@ -2484,8 +2514,9 @@ final class PilotLightActivationTests: XCTestCase {
     /// doesn't say needs the latest installed.
     func testTheTooOldKindComesFromTheConnectorsVersion() async throws {
         let body = Data(#"{"error":"404 page not found","code":"not_found"}"#.utf8)
-        let versions: [(String?, PilotLightStore.Update)] = [("1.1.0", .itself), ("1.2.3", .itself), ("1.0.9", .install),
-                                                             ("1.2.0-rc.1", .install), ("devel-9cd108a0f732-modified", .install), (nil, .install)]
+        let versions: [(String?, PilotLightStore.Update)] = [("1.1.0", .itself), ("1.2.3", .itself), ("1.10.0", .itself), ("1.0.9", .install),
+                                                             ("1.2.0-rc.1", .install), ("v1.1.0", .install), ("01.1.0", .install),
+                                                             ("devel-9cd108a0f732-modified", .install), (nil, .install)]
         for (version, update) in versions {
             var headers = ["Ovenlight-Error": "not_found"]
             headers["Ovenlight-Connector-Version"] = version
@@ -3618,7 +3649,7 @@ final class PilotLightActivationTests: XCTestCase {
         let refused = try missedStatus([], active: false)
         guard case .status(var status) = refused else { return XCTFail() }
         status.refused = true
-        let rest = " Its subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore Subscription."
+        let rest = " Its subscription ended. Subscribed again on another phone? Open Ovenlight there."
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget", "Chores", "Recipes"]),
                        "Pilot Light is off for the computer with Budget, Chores, and Recipes.")
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget"], only: true), "Pilot Light is off for your computer.")
@@ -3643,14 +3674,15 @@ final class PilotLightActivationTests: XCTestCase {
         let full = try missedStatus([["slug": "chores", "phoneLimit": 1]], active: true)
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": full, "c": .status(status)]).map(\.text), [
             "Pilot Light is off for the computer with Budget.",
-            "Pilot Light is off for the computer with Recipes. Their subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore Subscription.",
+            "Pilot Light is off for the computer with Recipes. Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
             PilotLightCopy.phoneLineFull(nil, apps: ["Chores"]),
         ])
     }
 
-    /// The plans page's line for computers that need an Ovenlight update, one for each way they
-    /// get it, the one that updates itself first: for the owner's one computer, one of several,
-    /// a number of them, and all of them. With one of each, the second is another.
+    /// The plans page's line for computers that need an Ovenlight update, for each way they get
+    /// it: for the owner's one computer, one of several, a number of them, and all of them. With
+    /// both ways at once, one line counts them all and says to install on each. It follows the
+    /// stopped line and comes before any other computer's warning.
     @MainActor
     func testThePlansPageUpdateLines() throws {
         let sharing = OwnerSharing.shared
@@ -3660,25 +3692,23 @@ final class PilotLightActivationTests: XCTestCase {
             return PilotLightComputers.warnings(computers).map(\.text)
         }
         let itself = " Pilot Light starts after Ovenlight updates there. It usually updates itself within a few days, with nothing for you to do."
-        let install = " Pilot Light starts after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."
+        let install = " Pilot Light starts after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector."
         XCTAssertEqual(lines(["a"], ["a": .tooOld(.itself)]),
                        ["Pilot Light starts on your computer after Ovenlight updates there. It usually updates itself within a few days, with nothing for you to do."])
         XCTAssertEqual(lines(["a"], ["a": .tooOld(.install)]),
-                       ["Pilot Light starts on your computer after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."])
+                       ["Pilot Light starts on your computer after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector."])
         let three = ["a", "b", "c"]
         for (update, rest) in [(PilotLightStore.Update.itself, itself), (.install, install)] {
             XCTAssertEqual(lines(three, ["a": .tooOld(update)]), ["On one of your computers," + rest])
             XCTAssertEqual(lines(three, ["a": .tooOld(update), "b": .tooOld(update)]), ["On 2 of your computers," + rest])
             XCTAssertEqual(lines(three, ["a": .tooOld(update), "b": .tooOld(update), "c": .tooOld(update)]), ["On your computers," + rest])
         }
-        XCTAssertEqual(lines(three, ["a": .tooOld(.install), "b": .tooOld(.itself)]),
-                       ["On one of your computers," + itself, "On another of your computers," + install])
-        XCTAssertEqual(lines(["a", "b"], ["a": .tooOld(.install), "b": .tooOld(.itself)]),
-                       ["On one of your computers," + itself, "On another of your computers," + install])
-        XCTAssertEqual(lines(three, ["a": .tooOld(.install), "b": .tooOld(.itself), "c": .tooOld(.install)]),
-                       ["On one of your computers," + itself, "On 2 of your computers," + install])
-        XCTAssertEqual(lines(three, ["a": .tooOld(.itself), "b": .tooOld(.itself), "c": .tooOld(.install)]),
-                       ["On 2 of your computers," + itself, "On one of your computers," + install])
+        let bothKinds = " Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each."
+        XCTAssertEqual(lines(three, ["a": .tooOld(.install), "b": .tooOld(.itself)]), ["On 2 of your computers," + bothKinds])
+        XCTAssertEqual(lines(["a", "b"], ["a": .tooOld(.install), "b": .tooOld(.itself)]), ["On your computers," + bothKinds])
+        XCTAssertEqual(lines(three, ["a": .tooOld(.install), "b": .tooOld(.itself), "c": .tooOld(.install)]), ["On your computers," + bothKinds])
+        XCTAssertEqual(lines(["a", "b", "c", "d"], ["a": .tooOld(.itself), "b": .tooOld(.itself), "c": .tooOld(.install)]),
+                       ["On 3 of your computers," + bothKinds])
         // Plain words, after a computer's stopped line, which stays its own.
         var refused = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
         refused.refused = true
@@ -3686,6 +3716,13 @@ final class PilotLightActivationTests: XCTestCase {
         let both = PilotLightComputers.warnings(["a": .status(refused), "b": .tooOld(.itself)])
         XCTAssertEqual(both.map(\.text), ["Pilot Light is off for one of your computers. " + PilotLightCopy.stoppedRest(several: false), "On one of your computers," + itself])
         XCTAssertEqual(both.map(\.plain), [true, true])
+        // And before another computer's warning, so the plain lines read together.
+        sharing.useFixture(["a", "b", "c"].map { OwnerSharing.Machine(adminHost: $0, apps: []) })
+        let full = try missedStatus([["slug": "chores", "phoneLimit": 1]], active: true)
+        let mixed = PilotLightComputers.warnings(["a": full, "b": .status(refused), "c": .tooOld(.install)])
+        XCTAssertEqual(mixed.map(\.text), ["Pilot Light is off for one of your computers. " + PilotLightCopy.stoppedRest(several: false),
+                                           "On one of your computers," + install, PilotLightCopy.phoneLineFull(nil, apps: [])])
+        XCTAssertEqual(mixed.map(\.plain), [true, true, false])
     }
 
     /// The subscriber's line for a computer that needs an Ovenlight update names it by its apps,
@@ -3693,19 +3730,47 @@ final class PilotLightActivationTests: XCTestCase {
     /// their computer when it's their only one.
     func testTheSubscribersUpdateLineNamesTheComputer() {
         XCTAssertEqual(PilotLightCopy.update(.itself, apps: ["Budget"], only: true),
-                       "Pilot Light starts on your computer after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on your computer.")
+                       "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.")
         XCTAssertEqual(PilotLightCopy.update(.install, apps: ["Budget"], only: true),
-                       "Pilot Light starts on your computer after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector.")
+                       "Pilot Light starts on your computer after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.")
         XCTAssertEqual(PilotLightCopy.update(.itself, apps: ["Budget"], only: false),
-                       "Pilot Light starts on the computer with Budget after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on that computer.")
+                       "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.")
         XCTAssertEqual(PilotLightCopy.update(.install, apps: [], only: false),
-                       "Pilot Light starts on one of your computers after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector.")
-        let install = " after you install the latest Ovenlight there. The command is at ovenlight.app/docs/connector."
+                       "Pilot Light starts on one of your computers after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.")
+        let install = " after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector."
         for (apps, named) in [(["Budget", "Chores"], "Budget and Chores"), (["Budget", "Chores", "Recipes"], "Budget, Chores, and Recipes"),
                               (["Budget", "Chores", "Recipes", "Notes"], "Budget, Chores, and 2 more apps"),
                               (["Budget", "Chores", "Recipes", "Notes", "Coach"], "Budget, Chores, and 3 more apps")] {
             XCTAssertEqual(PilotLightCopy.update(.install, apps: apps, only: false), "Pilot Light starts on the computer with " + named + install)
         }
+        // On iPhone, each shows the address as one link that never breaks inside.
+        let lines = [PilotLightCopy.update(.itself, apps: ["Budget"], only: true), PilotLightCopy.update(.install, apps: [], only: false),
+                     PilotLightCopy.update(.install, computers: 1, owned: 1), PilotLightCopy.updateBothKinds(computers: 2, owned: 3)]
+        for line in lines {
+            let shown = PilotLightCopy.linkingDocs(line)
+            XCTAssertEqual(String(shown.characters).replacingOccurrences(of: "\u{2060}", with: ""), line)
+            let links = shown.runs.compactMap { run in run.link.map { ($0, String(shown[run.range].characters)) } }
+            XCTAssertEqual(links.map(\.0), [URL(string: "https://ovenlight.app/docs/connector")!], line)
+            XCTAssertEqual(links.map(\.1), ["ovenlight.app/\u{2060}docs/\u{2060}connector"], line)
+        }
+    }
+
+    /// Under "You’re Subscribed", the line saying when Pilot Light starts shows only for this
+    /// iPhone's purchase while no computer has Pilot Light, not while every computer needs the
+    /// update, and only once the look has finished, so a computer that takes the purchase at
+    /// once never flashes it.
+    func testTheLineUnderYoureSubscribedWaitsForTheLook() {
+        let one = "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
+        let several = "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
+        func coming(own: Bool = true, computerHasIt: Bool = false, allTooOld: Bool = false, lookFinished: Bool = true, only: Bool = true) -> String? {
+            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, allTooOld: allTooOld, lookFinished: lookFinished, only: only)
+        }
+        XCTAssertEqual(coming(), one)
+        XCTAssertEqual(coming(only: false), several)
+        XCTAssertNil(coming(own: false), "covered by a computer's purchase, which is on")
+        XCTAssertNil(coming(computerHasIt: true), "under Pilot Light Is On")
+        XCTAssertNil(coming(allTooOld: true), "the update lines say when")
+        XCTAssertNil(coming(lookFinished: false), "still looking or handing it on")
     }
 
     /// The Missed list names each computer, by its own name or else its apps, only once two have
@@ -3731,7 +3796,7 @@ final class PilotLightActivationTests: XCTestCase {
         let refusing = try computer(["refused": true, "apps": [["slug": "chores", "missing": 1]]])
         XCTAssertEqual(PilotLightComputers.warnings(["mac": mac, "pc": refusing]).map(\.text), [
             "Pilot Light is off for the computer with Budget.",
-            "Pilot Light is off for the computer with Chores. Their subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore Subscription.",
+            "Pilot Light is off for the computer with Chores. Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
         ])
     }
 
@@ -4395,6 +4460,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         // The hand-off still goes, and lands when the computer answers. The read after it ends
         // the purchase's requests, so none lands after the test.
         try await until { ComputersProtocol.progress().holding > 0 }
+        XCTAssertGreaterThan(store.handing, 0, "the look isn't finished while the hand-off goes")
         ComputersProtocol.set(host, slow: false)
         var served: [ComputersProtocol.Served] = []
         func readAfterHandOff() -> Bool {
@@ -4407,6 +4473,7 @@ final class PilotLightStoreKitTests: XCTestCase {
             return readAfterHandOff()
         }
         XCTAssertTrue(readAfterHandOff(), "\(served)")
+        try await until { store.handing == 0 }
     }
 
     /// Restore's spinner ends with the store's read: a hand-off owed to a computer goes on
