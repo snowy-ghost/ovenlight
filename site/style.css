@@ -420,6 +420,8 @@ a:hover { text-decoration-thickness: 2px; }
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
+/* A flag or value kept whole, so a command breaks only at its spaces. */
+.nowrap { white-space: nowrap; }
 .ask figcaption {
   margin-top: 1rem;
   text-align: center;
