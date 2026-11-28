@@ -1841,6 +1841,8 @@ final class NodeManager: ObservableObject {
         guard !defaults.bool(forKey: signOutPendingKey), hasNoLogin(in: directory) else { return true }
         try? FileManager.default.removeItem(at: directory)
         defaults.removeObject(forKey: ownerEnabledKey)
+        // A restored backup's, or a lost state folder's: this phone isn't signed in to it.
+        defaults.removeObject(forKey: ownerSuffixKey)
         return false
     }
 

@@ -3285,6 +3285,25 @@ final class AppRegistryTests: XCTestCase {
     /// A launch reads the saved switch and the saved login together (`savedOwnerMode`). A
     /// back-out writes neither, so Ovenlight quit anywhere in an attempt or a back-out leaves the
     /// switch on with a login, owner mode on, or with none, which goes with no logout.
+    /// A restored iPhone brings back the switch and the tailnet's name, but no login: both go,
+    /// so a phone that never signed in doesn't read as signed in before.
+    func testALaunchWithNoSavedLoginForgetsTheSavedTailnet() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        defaults.set(true, forKey: "ownTailnetEnabled")
+        defaults.set("tail1234.ts.net", forKey: NodeManager.ownerSuffixKey)
+        XCTAssertFalse(NodeManager.savedOwnerMode(defaults))
+        XCTAssertNil(defaults.string(forKey: NodeManager.ownerSuffixKey), "the restored tailnet stayed")
+    }
+
     func testALaunchReadsTheSwitchAndTheSavedLoginTogether() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
