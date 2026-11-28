@@ -384,8 +384,9 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 }
 
 var (
-	// A link in one of the site's own pages to another page or file on the site.
-	pageLink = regexp.MustCompile(`href="(/[^"]*)"`)
+	// A link in one of the site's own pages to another page or file on the site, or to an
+	// element of the page itself.
+	pageLink = regexp.MustCompile(`href="(/[^"]*|#[^"]*)"`)
 	// A link to the site in the phone apps or the connector, on either of its hosts: its
 	// path, then past any query, its fragment.
 	appLink = regexp.MustCompile("https://(?:open\\.)?ovenlight\\.app(/[^\\s\"'`<>()\\\\?#]*)?(?:\\?[^\\s\"'`<>()\\\\#]*)?(#[^\\s\"'`<>()\\\\]*)?")
@@ -444,6 +445,11 @@ func siteLinks(byName map[string]*doc) ([]string, error) {
 			// An app's link keeps its fragment, but the join page's carries an invite's fields.
 			if len(m) > 4 && m[4] >= 0 && link != "/join" {
 				link += string(src[m[4]:m[5]])
+			}
+			// A link to the page itself is checked as a link to its file, named in full.
+			if strings.HasPrefix(link, "#") {
+				page, _ := filepath.Rel(filepath.Join(root, "site"), f)
+				link = "/" + filepath.ToSlash(page) + link
 			}
 			if err := onSite(link, byName); err != nil {
 				name, _ := filepath.Rel(root, f)

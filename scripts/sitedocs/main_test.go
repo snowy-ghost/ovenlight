@@ -73,6 +73,7 @@ func TestSiteLinks(t *testing.T) {
 	t.Cleanup(func() { root = was })
 	for name, src := range map[string]string{
 		"site/support.html":                 `<h2 id="contact">Contact</h2> <a href="/support#contact">Contact</a> <a href="/support#nope">`,
+		"site/privacy/android.html":         `<h2 id="data">Data</h2> <a href="#data">Data</a> <a href="#">Top</a>` + "\n" + `<a href="#gone">`,
 		"site/join.html":                    `<p>Join</p>`,
 		"Ovenlight/Sources/Links.swift":     `let docs = "https://ovenlight.app/docs/connector#no-such-heading"`,
 		"OvenlightShare/Share.swift":        `let page = "https://ovenlight.app/nope"`,
@@ -95,6 +96,7 @@ func TestSiteLinks(t *testing.T) {
 	problems, err := siteLinks(byName)
 	want := []string{
 		`site/support.html:1: href="/support#nope": site/support.html has no id="nope"`,
+		`site/privacy/android.html:2: href="#gone": site/privacy/android.html has no id="gone"`,
 		`Ovenlight/Sources/Links.swift:1: https://ovenlight.app/docs/connector#no-such-heading: no such heading`,
 		`OvenlightShare/Share.swift:1: https://ovenlight.app/nope: no such page`,
 		`connector/internal/sub/sub.go:1: https://ovenlight.app/gone: no such page`,
