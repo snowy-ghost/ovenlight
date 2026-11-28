@@ -3472,8 +3472,8 @@ final class AdminAPITests: XCTestCase {
         let beforeCodes = UnbackedRecord(file: URL.throwaway(for: self).appendingPathComponent("owner-listings.json"))
         beforeCodes.write(Data(#"[{"adminHost":"chores.t.ts.net","apps":[{"slug":"chores","host":"chores.t.ts.net"},{"slug":"notes","host":"notes.t.ts.net"}]}]"#.utf8))
         func row(_ label: String, _ answers: [OwnerSharing.Listing], previous: [OwnerSharing.LastListing]? = nil, map: TailnetStatus,
-                 gone: Set<String> = [], stored: [OwnerSharing.LastListing]) {
-            let pass = OwnerSharing.unpublished(answers, previous: previous ?? [mac, pc], map: map)
+                 owners: Set<String>? = nil, gone: Set<String> = [], stored: [OwnerSharing.LastListing]) {
+            let pass = OwnerSharing.unpublished(answers, previous: previous ?? [mac, pc], map: map, owners: owners ?? self.owners)
             XCTAssertEqual(pass.gone, gone, label)
             XCTAssertEqual(Set(pass.listed), Set(stored), label)
         }
@@ -3503,24 +3503,36 @@ final class AdminAPITests: XCTestCase {
         row("a new code", [answer(k9, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"]), stored: [last(k9, chores), pc])
         row("the copy answering alone", [answer(k1, listed("blog", "b9"))],
             map: try ownerMap(["chores": "c1", "notes": "n1", "blog": "b9"], offline: ["notes"]), stored: [last(k1, listed("blog", "b9")), pc])
-        row("a listing whose apps were all stopped", [answer(k1, chores)], previous: [last(k1, stopped("chores"), stopped("notes")), pc],
+        row("a listing whose apps were all stopped", [answer(k1, chores)], previous: [last(k1, listed("chores"), listed("notes")), pc],
             map: try ownerMap(["notes": "n1"]), stored: [last(k1, chores), pc])
         row("listed stopped keeps its host and node", [answer(k1, chores, stopped("notes"))], map: try ownerMap(["notes": "n1"], offline: ["notes"]),
             stored: [mac, pc])
+        row("claimed by another computer's answer at the same node", [answer(k1, chores), answer(k2, coach, notes)], map: try ownerMap(["notes": "n1"]),
+            stored: [last(k1, chores), last(k2, coach, notes)])
+        row("claimed by another computer's answer, map not loaded", [answer(k1, chores), answer(k2, coach, listed("notes", "n2"))],
+            map: try ownerMap(["notes": "n2"], loaded: false), stored: [last(k1, chores), last(k2, coach, listed("notes", "n2"))])
+        row("named by an answer with no code, at another node", [answer(k1, chores), answer(nil, listed("notes"))], map: try ownerMap(["notes": "n2"]),
+            stored: [mac, pc])
+        row("listed stopped, stating a new node", [answer(k1, chores, stopped("notes", node: "n7"))], map: try ownerMap(["notes": "n1"]),
+            stored: [last(k1, chores, listed("notes", "n7")), pc])
+        row("an app on a host the owner's status doesn't vouch for", [answer(k1, chores, notes, listed("blog", "b9"))],
+            map: try ownerMap(["chores": "c1", "notes": "n1", "blog": "b9"]), owners: owners.subtracting(["blog.t.ts.net"]), stored: [mac, pc])
     }
 
     /// The removal tests' computer codes, and the Mac and the PC as the phone last kept them.
     private let k1 = "1111-1111-1111-1111-1111", k2 = "2222-2222-2222-2222-2222", k3 = "3333-3333-3333-3333-3333", k9 = "9999-9999-9999-9999-9999"
     private var mac: OwnerSharing.LastListing { last(k1, listed("chores", "c1"), listed("notes", "n1")) }
     private var pc: OwnerSharing.LastListing { last(k2, listed("coach", "k1")) }
+    /// The owner's hosts the removal tests' answers can be vouched for on.
+    private var owners: Set<String> { Set(["chores", "notes", "coach", "blog", "family-notes"].map { "\($0).t.ts.net" }) }
 
     /// An app as its computer states it, at `<slug>.t.ts.net` unless `at` says, on `node`.
     private func listed(_ slug: String, _ node: String? = nil, at host: String? = nil) -> OwnerSharing.LastListing.ListedApp {
         .init(slug: slug, host: host ?? "\(slug).t.ts.net", node: node)
     }
 
-    /// An app listed stopped or still starting: no address, no node.
-    private func stopped(_ slug: String) -> OwnerSharing.LastListing.ListedApp { .init(slug: slug) }
+    /// An app listed stopped or still starting: no address, and a node only when it states one.
+    private func stopped(_ slug: String, node: String? = nil) -> OwnerSharing.LastListing.ListedApp { .init(slug: slug, node: node) }
 
     /// A computer's answer under `code`, nil for none, on its first app's host.
     private func answer(_ code: String?, _ apps: OwnerSharing.LastListing.ListedApp...) -> OwnerSharing.Listing {
@@ -3590,21 +3602,22 @@ final class AdminAPITests: XCTestCase {
     /// and what it listed waits for its next answer.
     func testAComputerThatDoesntAnswerRemovesNothing() throws {
         let map = try ownerMap(["chores": "c1", "notes": "n1", "coach": "k1"])
-        let pass = OwnerSharing.unpublished([answer(k2, listed("coach", "k1"))], previous: [mac, pc], map: map)
+        let pass = OwnerSharing.unpublished([answer(k2, listed("coach", "k1"))], previous: [mac, pc], map: map, owners: owners)
         XCTAssertEqual(pass.gone, [])
         XCTAssertEqual(Set(pass.listed), [mac, pc])
-        XCTAssertEqual(OwnerSharing.unpublished([], previous: [mac, pc], map: map).gone, [], "no computer answered")
+        XCTAssertEqual(OwnerSharing.unpublished([], previous: [mac, pc], map: map, owners: owners).gone, [], "no computer answered")
     }
 
-    /// Each computer's last listing is kept on the phone by its code, with each app's node, in
-    /// Android's shape, so the first answer after Ovenlight starts again removes an app its
+    /// Each computer's last listing is kept on the phone by its code, with each app's node, as
+    /// an array of codes and apps (Android keeps an object keyed by code, and neither file
+    /// mirrors the other), so the first answer after Ovenlight starts again removes an app its
     /// computer stopped listing. A first answer ever still removes nothing, and Sign Out
     /// forgets the listing.
     @MainActor
     func testTheLastListingOutlivesARelaunch() throws {
         let file = URL.throwaway(for: self).appendingPathComponent("owner-listings.json"), saved = UnbackedRecord(file: file)
         let map = try ownerMap(["chores": "c1", "notes": "n1"], offline: ["notes"])
-        let first = OwnerSharing.unpublished([answer(k1, listed("chores", "c1"), listed("notes", "n1"))], previous: saved.ownerComputerListings, map: map)
+        let first = OwnerSharing.unpublished([answer(k1, listed("chores", "c1"), listed("notes", "n1"))], previous: saved.ownerComputerListings, map: map, owners: owners)
         XCTAssertEqual(first.gone, [], "a first answer ever removes nothing")
         saved.ownerComputerListings = first.listed
 
@@ -3616,7 +3629,7 @@ final class AdminAPITests: XCTestCase {
         // Started again: only what was saved is left, and the computer answers without Notes,
         // its node still in the map.
         let relaunched = UnbackedRecord(file: file)
-        XCTAssertEqual(OwnerSharing.unpublished([answer(k1, listed("chores", "c1"))], previous: relaunched.ownerComputerListings, map: map).gone,
+        XCTAssertEqual(OwnerSharing.unpublished([answer(k1, listed("chores", "c1"))], previous: relaunched.ownerComputerListings, map: map, owners: owners).gone,
                        ["notes.t.ts.net"])
 
         OwnerSharing.listings.ownerComputerListings = first.listed
@@ -3630,10 +3643,10 @@ final class AdminAPITests: XCTestCase {
         let saved = UnbackedRecord(file: URL.throwaway(for: self).appendingPathComponent("owner-listings.json"))
         let map = try ownerMap(["chores": "c1", "notes": "n1", "coach": "k1"], offline: ["notes"])
         saved.ownerComputerListings = [mac, pc]
-        let first = OwnerSharing.unpublished([answer(k2, listed("coach", "k1"))], previous: saved.ownerComputerListings, map: map)
+        let first = OwnerSharing.unpublished([answer(k2, listed("coach", "k1"))], previous: saved.ownerComputerListings, map: map, owners: owners)
         XCTAssertEqual(first.gone, [])
         saved.ownerComputerListings = first.listed
-        XCTAssertEqual(OwnerSharing.unpublished([answer(k1, listed("chores", "c1"))], previous: saved.ownerComputerListings, map: map).gone,
+        XCTAssertEqual(OwnerSharing.unpublished([answer(k1, listed("chores", "c1"))], previous: saved.ownerComputerListings, map: map, owners: owners).gone,
                        ["notes.t.ts.net"])
     }
 

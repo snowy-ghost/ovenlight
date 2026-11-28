@@ -956,7 +956,7 @@ final class OwnerSharing: ObservableObject {
         // Read now, after the last answer: the polled map can be from before an app moved.
         let map = await nodes.owner.currentStatus()
         guard !Task.isCancelled else { return }
-        let unpublished = Self.unpublished(answers, previous: Self.listings.ownerComputerListings, map: map)
+        let unpublished = Self.unpublished(answers, previous: Self.listings.ownerComputerListings, map: map, owners: owners)
         Self.listings.ownerComputerListings = unpublished.listed
         if !unpublished.gone.isEmpty { GuestManager.shared.unpublished(unpublished.gone) }
     }
@@ -966,15 +966,19 @@ final class OwnerSharing: ObservableObject {
     /// its code, alone, continuing its last listing (a node it states now is among that
     /// listing's), C's answer no longer lists H by host or by slug, no answer lists H (one with
     /// no code included), and `map`, the owner's status read after the last answer and loaded,
-    /// has H's name at exactly the node C stated for H. At another node or none, H leaves C's
-    /// listing and stays; with the map not loaded, it's carried. Anything else removes nothing,
-    /// and an answer with no code is kept as nothing. An answer that continues nothing is a
-    /// first answer: it replaces its code's listing and compares with nothing. A listing from
-    /// before stays until its code answers again, or another code states one of its nodes. A
-    /// computer's last app never goes: only app nodes answer.
-    nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing], map: TailnetStatus?) -> (gone: Set<String>, listed: [LastListing]) {
+    /// has H's name at exactly the node C stated for H. In that order: named by an answer with
+    /// no code, H is carried in C's listing; by another computer's, it leaves C's; with the map
+    /// not loaded, it's carried; at another node or none, it leaves C's listing and stays.
+    /// Anything else removes nothing, and an answer with no code is kept as nothing. An answer
+    /// that continues nothing is a first answer: it replaces its code's listing and compares
+    /// with nothing. Only apps on the `owners` hosts are kept, as `vouched` keeps them. A
+    /// listing stays until its code answers again, and goes once another code states one of its
+    /// nodes. A computer's last app never goes: only app nodes answer.
+    nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing], map: TailnetStatus?,
+                                        owners: Set<String>) -> (gone: Set<String>, listed: [LastListing]) {
         guard answers.allSatisfy(\.complete) else { return ([], previous) }
-        let named = Set(answers.flatMap { [$0.adminHost] + $0.apps.compactMap(\.host) })
+        func hosts(_ answers: [Listing]) -> Set<String> { Set(answers.flatMap { [$0.adminHost] + $0.apps.compactMap(\.host) }) }
+        let named = hosts(answers), uncoded = hosts(answers.filter { $0.computer == nil })
         let codes = answers.compactMap(\.computer)
         let alone: [(code: String, answer: Listing)] = answers.compactMap { answer in
             answer.computer.flatMap { code in codes.filter { $0 == code }.count == 1 ? (code: code, answer: answer) : nil }
@@ -989,24 +993,32 @@ final class OwnerSharing: ObservableObject {
             // last time) continues nothing: it's a first answer, kept in place of that listing.
             let stated = Set(answer.apps.compactMap(\.node))
             let before: LastListing? = previous.first { $0.computer == code }.flatMap { stated.isDisjoint(with: $0.apps.compactMap(\.node)) ? nil : $0 }
-            // Listed stopped, an app keeps its last host and node.
-            var apps: [LastListing.ListedApp] = answer.apps.map { app in app.host == nil ? before?.apps.first { $0.slug == app.slug } ?? app : app }
+            // Listed stopped, an app keeps its last host, and its last node unless it states one.
+            var apps: [LastListing.ListedApp] = answer.apps.map { app in
+                guard app.host == nil, let last = before?.apps.first(where: { $0.slug == app.slug }) else { return app }
+                return .init(slug: app.slug, host: last.host, node: app.node ?? last.node)
+            }
             for app in before?.apps ?? [] {
                 guard let host = app.host, !answer.apps.contains(where: { $0.slug == app.slug || $0.host == host }) else { continue }
-                guard let nodes else {
+                if uncoded.contains(host) {
                     apps.append(app)
+                } else if named.contains(host) {
                     continue
+                } else if let nodes {
+                    if let node = app.node, nodes[host] == node { gone.insert(host) }
+                } else {
+                    apps.append(app)
                 }
-                guard let node = app.node, nodes[host] == node else { continue }
-                if named.contains(host) { apps.append(app) } else { gone.insert(host) }
             }
+            apps = apps.filter { $0.host.map(owners.contains) ?? true }
             listed.append(LastListing(computer: code, apps: apps.sorted { ($0.slug, $0.host ?? "") < ($1.slug, $1.host ?? "") }))
         }
-        let kept = previous.filter { before in
-            !listed.contains { $0.computer == before.computer }
-                && !alone.contains { $0.code != before.computer && !Set($0.answer.apps.compactMap(\.node)).isDisjoint(with: before.apps.compactMap(\.node)) }
+        let claims = answers.compactMap { answer in answer.computer.map { (code: $0, nodes: Set(answer.apps.compactMap(\.node))) } }
+        let all = listed + previous.filter { before in !listed.contains { $0.computer == before.computer } }
+        let kept = all.filter { listing in
+            !claims.contains { $0.code != listing.computer && !$0.nodes.isDisjoint(with: listing.apps.compactMap(\.node)) }
         }
-        return (gone, (listed + kept).sorted { $0.computer < $1.computer })
+        return (gone, kept.sorted { $0.computer < $1.computer })
     }
 
     /// Why a pass found no computer: on a node Tailnet Lock keeps out, the lock, asked or not;
@@ -1062,7 +1074,7 @@ extension UnbackedRecord {
     /// What each of the owner's computers listed, by its code, written after every pass and
     /// forgotten at Sign Out, so the first answer after Ovenlight starts again is compared with
     /// it (`OwnerSharing.unpublished`). One kept before computer codes reads as none. Android
-    /// keeps the same.
+    /// keeps its own in another shape, and neither phone's file mirrors the other's.
     var ownerComputerListings: [OwnerSharing.LastListing] {
         get { read().flatMap { try? JSONDecoder().decode([OwnerSharing.LastListing].self, from: $0) } ?? [] }
         nonmutating set { write(newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)) }
