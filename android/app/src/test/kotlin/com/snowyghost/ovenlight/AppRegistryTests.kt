@@ -57,10 +57,21 @@ class AppRegistryTests {
         registry.mergeDiscovered(listOf(DiscoveredApp(notes, OvenlightManifest(name = "Notes", version = 1)), DiscoveredApp(chores, OvenlightManifest(name = "Chores", version = 1))))
         registry.add(URI("https://$chores/"))
         assertEquals("both are a connector's apps", listOf(true, true), registry.apps.map { it.discovered })
-        fun listed(vararg slugs: String) = slugs.map { AdminApp(slug = it, name = it, url = "https://$it.tail0000.ts.net/", online = true) }
-        val before = listOf(OwnerSharing.LastListing.of(OwnerSharing.Machine(adminHost = "desk.tail0000.ts.net", apps = listed("notes", "chores", "desk"))))
-        val answers = mapOf("desk.tail0000.ts.net" to EachDecoded(listed("desk")))
-        assertEquals("an app added by its address went", emptyList<WebApp>(), OwnerSharing.unpublished(before, answers, registry.apps))
+        val code = "aaaa-1111-aaaa-1111-aaaa"
+        val slugs = listOf("notes", "chores", "desk")
+        val before = mapOf(code to OwnerSharing.LastListing(slugs.map { OwnerSharing.LastListing.ListedApp(it, "$it.tail0000.ts.net", "node-$it") }))
+        val answers = mapOf("desk.tail0000.ts.net" to OwnerSharing.Answer(code, EachDecoded(listOf(AdminApp(slug = "desk", name = "desk", url = "https://desk.tail0000.ts.net/", online = true, node = "node-desk")))))
+        // Each still at the node its computer stated, as it would be for an app that went.
+        val map = TailnetStatus.decode(
+            status(
+                "Running",
+                self = """"Self":{"HostName":"phone","DNSName":"phone.tail0000.ts.net.","OS":"android","Online":true,"UserID":1},""",
+                peers = slugs.joinToString(",") { """"$it":{"HostName":"$it","DNSName":"$it.tail0000.ts.net.","OS":"linux","Online":true,"ID":"node-$it"}""" },
+                suffix = "tail0000.ts.net",
+            ),
+        )
+        val owners = slugs.map { "$it.tail0000.ts.net" }.toSet()
+        assertEquals("an app added by its address went", emptyList<WebApp>(), OwnerSharing.unpublished(before, answers, map, registry.apps, owners).gone)
         assertEquals("the mark is saved", listOf(true, true), offlineRegistry(dir).apps.map { it.addedByAddress })
     }
 
