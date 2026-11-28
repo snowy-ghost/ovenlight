@@ -423,7 +423,6 @@ type sim struct {
 	puts          []simPut        // every box PUT, as it came
 	timed         []simRound      // the rounds the loop ran (see saturated)
 	tickAt        time.Time       // when the loop's last tick began, as a round it ran would
-	sent          map[string]bool // the bodies that landed, by their sums in the ledger and the connector's word
 	answeredNames map[string]bool // the bodies the relay answered 2xx since the ledger last started over, by name (see simPut.repeat)
 	bodies        int             // the bodies put since the last manifest or starter
 	copyID        int             // the copy those bodies are of, counting each manifest or starter put
@@ -433,6 +432,9 @@ type sim struct {
 	probeIDs      map[int]bool    // the copies that went as probes
 	most          int             // the most writes a copy took
 	reading       simReading      // the day's writes left, as the connector last heard
+	// sent is each name a body went up under, by its sum as the ledger took it (see
+	// simPut.resent).
+	sent map[string][]string
 	// unsaved is whether mailbox.json failed a save since reading was last heard, so a start
 	// may find it without the reading (see reread).
 	unsaved bool
@@ -682,8 +684,7 @@ type simPut struct {
 	// round's puts follow its plan, so it is the count as the round began (see removedBack).
 	calls uint64
 	// held is whether the relay held anything at a copy's slot as it came, or at a body's
-	// name, the relay's own truth where resent is the connector's word (see fresh), and
-	// prior its device's last copy tried as its round began since the connector started,
+	// name (see fresh), and prior its device's last copy tried as its round began since the connector started,
 	// zero for none (see ordered).
 	held  bool
 	prior simTry
@@ -703,11 +704,13 @@ type simPut struct {
 	unsaved bool
 	maxAge  int64 // the Keep Warm limit its manifest or starter carries, in seconds
 	// end is the computer's clock as its answer came, after a body's upload. A body's
-	// namers are the slots the ledger named it at as it went, and resent is whether the same
-	// body, by its sum, had landed before under any name, by the connector's word (see
-	// saturated). repeat is whether the relay held a body's name as it came and had answered
-	// it 2xx since the ledger last started over (sim.answeredNames), on the relay's truth alone:
-	// a rebuild learns a body the relay kept by putting it again, which is no repeat.
+	// namers are the slots the ledger named it at as it went, and resent is whether the relay
+	// held the same body, by its sum, for this connector as it came, under this name or one
+	// it went up under before (see saturated): a body the ledger and the index let go is new
+	// to the relay when a copy needs it again. repeat is whether the relay held a body's name
+	// as it came and had answered it 2xx since the ledger last started over
+	// (sim.answeredNames), on the relay's truth alone: a rebuild learns a body the relay kept
+	// by putting it again, which is no repeat.
 	end    time.Time
 	namers []string
 	resent bool
@@ -3388,7 +3391,7 @@ func (m *sim) covers(s *simSlot, start, end time.Time) time.Duration {
 
 // aheadOf is whether w, in a round that ran while s's copy at key was owed, took no room
 // from it as the walk ranks (see saturated): one ranksAhead puts first that isn't a body
-// the connector says it sent before.
+// the relay held for this connector, by its sum, as it went (see simPut.resent).
 func (m *sim) aheadOf(s *simSlot, key string, w simPut) bool {
 	return !(w.kind == "body" && w.resent) && m.ranksAhead(s, key, w)
 }
@@ -3686,8 +3689,9 @@ func (m *sim) jammed(key string, start, end time.Time, failed bool) (rounds []si
 // for the copy (a round a relay failure ended carried nothing for anyone), and each counted body
 // put of those rounds inside the pace new by the relay's word and one ranksAhead puts before
 // s's. It reads no resent, unlike aheadOf: !repeat does its job, stricter where it matters
-// (a body the relay held and had answered) and right where the connector's word is wrong
-// (after a ledger loss the relay lacks the bodies it calls resent, new work on the link).
+// (a body the relay held and had answered) and right after a ledger loss, when a rebuild
+// puts again under new names bodies the relay holds under old ones: resent, but new work on
+// the link.
 func (m *sim) jammedAhead(s *simSlot, key string, at, start, end time.Time) bool {
 	rounds := m.jammed(key, start, end, false)
 	for _, r := range rounds {
@@ -4297,10 +4301,15 @@ func (m *sim) put(name, proof string, object []byte) {
 			}
 		}
 		if m.sent == nil {
-			m.sent = map[string]bool{}
+			m.sent = map[string][]string{}
 		}
-		w.resent = m.sent[sum]
-		m.sent[sum] = m.sent[sum] || w.counts && !w.refused && m.mode == ""
+		conn := m.d.pilot.connectorID()
+		m.relay.mu.Lock()
+		w.resent = slices.ContainsFunc(m.sent[sum], func(n string) bool { _, held := m.relay.box[n]; return held && m.relay.owners[n] == conn })
+		m.relay.mu.Unlock()
+		if !slices.Contains(m.sent[sum], name) {
+			m.sent[sum] = append(m.sent[sum], name)
+		}
 	}
 	// A copy on a day the connector has no word of goes alone, and on a day it reads off the
 	// relay's (above), by a computer clock a day off before any answer since a start, or while
@@ -10833,8 +10842,8 @@ func TestMailboxSimulatorADeniedSlotsBodyIsNoFollowedGuestsTry(t *testing.T) {
 
 // The connector starts again without mailbox.json while the guest's long copy of
 // TestMailboxSimulatorAGuestsLongCopyWaitsBehindAnOwnersLonger waits behind the owner's, two
-// rounds after the owner's copy first has bodies on the relay (see partUp). The rebuild's
-// puts of the owner's bodies are new to the relay, though the connector calls them resent,
+// rounds after the owner's copy first has bodies on the relay (see partUp). The rebuild
+// puts the owner's bodies under new names, though the relay holds some under the old ones,
 // so the guest's paces they fill are jammed ahead of it (L2), and both copies land. The
 // rebuild's last round in the 21:15 pace hands the guest's copy on, unrecorded since the
 // round puts no index, so the pace reds once in the class rebuild-round-unexcused (see
@@ -10882,6 +10891,51 @@ func TestMailboxSimulatorAGuestsLongCopyWaitsBehindAnOwnersAcrossALedgerLoss(t *
 	}
 	if len(m.landedFor(g, mailbox.KindCopy, from)) == 0 || len(m.landedFor(o, mailbox.KindCopy, from)) == 0 {
 		t.Fatalf("setup: the owner's and the guest's copies didn't both land: %v", m.did)
+	}
+}
+
+// An owner's phone's copy lands, and the sync then finds that phone gone: its removal lands,
+// no slot names its bodies, so settle forgets them and the next index drops them from the
+// relay (seed 9205232). On a slow link a new owner's phone then needs the same bodies, and
+// a guest's first copy waits behind them across capped rounds. Those bodies go up again
+// under new names, but new to the relay, so they are no resend (see simPut.resent), and the
+// guest's copy lands without a red. A judge that took the connector's word for what landed
+// before calls them resent and reds invariant 2.
+func TestMailboxSimulatorBodiesTheRelayDroppedGoUpNewAheadOfAGuestsCopy(t *testing.T) {
+	m := newSim(t, 1)
+	m.skew = 0
+	m.relay.mu.Lock()
+	m.relay.writes = 100_000
+	m.relay.mu.Unlock()
+	m.made++
+	o := m.register(Identity{Login: ownerID.Login, Name: "Alex", DeviceID: fmt.Sprintf("nOwner%d", m.made)}, "Alex", "")
+	m.opened(o, 40)
+	m.write("coach")
+	m.live(10 * time.Minute)
+	if len(m.landedFor(o, mailbox.KindCopy, 0)) == 0 {
+		t.Fatalf("setup: the owner's copy didn't land: %v", m.did)
+	}
+	m.loseOf(o)
+	m.live(2 * time.Hour)
+	m.relay.mu.Lock()
+	for _, names := range m.sent {
+		for _, name := range names {
+			if _, ok := m.relay.box[name]; ok {
+				t.Fatalf("setup: the relay still holds %s after the owner's phone went: %v", name, m.did)
+			}
+		}
+	}
+	m.relay.mu.Unlock()
+	m.slow = 87 * time.Second
+	from := len(m.puts)
+	g := m.guest()
+	m.newOwnerPhone()
+	m.live(3 * time.Hour)
+	if !slices.ContainsFunc(slices.Collect(maps.Values(m.sent)), func(names []string) bool { return len(names) > 1 }) {
+		t.Fatalf("setup: no body of the first owner's phone's copy went up again: %v", m.did)
+	}
+	if len(m.landedFor(g, mailbox.KindCopy, from)) == 0 {
+		t.Fatalf("setup: the guest's copy didn't land: %v", m.did)
 	}
 }
 
