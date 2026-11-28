@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -379,6 +380,40 @@ func TestStarterKeepsACharacterSplitBetweenChunks(t *testing.T) {
 	b, _ := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK || !strings.Contains(string(b), `"🍞 bread"`) {
 		t.Errorf("%d %s", res.StatusCode, b)
+	}
+}
+
+// The starter takes shares from other apps on the phone: its manifest declares a
+// share_target a phone can use, and the page a share lands on, which holds the shared
+// words in its address, is never cached, while its other screens stay keepable.
+func TestStarterTakesShares(t *testing.T) {
+	port := runStarter(t)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	get := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		res, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res, b
+	}
+	res, b := get("/manifest.webmanifest")
+	var m webManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("%d %v\n%s", res.StatusCode, err, b)
+	}
+	manifestURL, _ := url.Parse(base + "/manifest.webmanifest")
+	target, why := m.shareTarget(manifestURL)
+	if target == nil || target.Action != "/share" || target.Method != http.MethodGet || target.Params != (ShareParams{Text: "text", URL: "url"}) {
+		t.Errorf("share target %+v, %q", target, why)
+	}
+	for path, cache := range map[string]string{"/share?text=bread&url=https%3A%2F%2Fexample.com%2F": "no-store", "/": "no-cache", "/people": "no-cache"} {
+		res, b := get(path)
+		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != cache || !strings.Contains(string(b), `src="/app.js"`) {
+			t.Errorf("%s: %d, Cache-Control %q\n%s", path, res.StatusCode, res.Header.Get("Cache-Control"), b)
+		}
 	}
 }
 
