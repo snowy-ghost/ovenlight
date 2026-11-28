@@ -518,7 +518,8 @@ class OpenPageTests {
      * background, as a page dark only on a full-height element inside is. A page that paints
      * nothing there has its canvas: WebView's white, or Chromium's dark one under a dark color scheme.
      * Below Android 13 the window is secure, which blanks a screenshot, so it isn't while the test
-     * reads the screen, and is again after.
+     * reads the screen, and is again after. Below Android 11 only the rows in light mode run, since
+     * `cmd uimode night` switches the mode only from there (see [testTheStatusBarIconsFollowTheBand]).
      */
     @Test
     fun testTheBandIsWhatThePagePaintsAtTheTop() {
@@ -543,6 +544,7 @@ class OpenPageTests {
                 Triple(true, rootDiv, 0xff1c1f26.toInt()),
                 Triple(false, rootDiv, 0xff1c1f26.toInt()),
             )) {
+                if (on && Build.VERSION.SDK_INT < 30) continue
                 night(on)
                 load(html)
                 val top = viewTop()
