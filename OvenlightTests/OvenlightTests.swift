@@ -3606,54 +3606,35 @@ final class AppRegistryTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = makeRegistry(dir)
-        let notes = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
-        _ = WKWebsiteDataStore.default()
-        func signIn(_ app: WebApp) async throws {
-            let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: app.host, .path: "/", .name: "session", .value: "1"]))
-            await WKWebsiteDataStore(forIdentifier: app.dataStoreID).httpCookieStore.setCookie(cookie)
-        }
-        // WebKit's listing of its stores, as testRemovingASharedAppDeletesItsDataStore reads it:
-        // it holds no store, so it keeps none from being removed.
-        func stores() async -> [UUID] {
-            await withCheckedContinuation { continuation in
-                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
-            }
-        }
-        // The launch's sweep takes any store no app of its own uses, this test's among them.
+        // A store's person record goes only with the store, at once (`removeDataStore`), so it
+        // shows whether the store went. The launch's sweep takes any record no app of the host's
+        // own uses, so the records come after it.
         try await waitOutTheLaunchSweep()
-        try await signIn(notes)
-        let signedIn = await stores()
-        XCTAssertTrue(signedIn.contains(notes.dataStoreID))
+        var records: [UUID] = []
+        defer { for id in records { CopyStore.shared.removePerson(of: id) } }
+        func record(_ app: WebApp) {
+            records.append(app.dataStoreID)
+            CopyStore.shared.see("guest:p-sam", for: app.dataStoreID)
+        }
+        let notes = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
+        record(notes)
         let file = dir.appendingPathComponent("apps.json")
         try FileManager.default.removeItem(at: file)
         // Nothing can be written there: a write's rename can't replace a folder that holds one.
         try FileManager.default.createDirectory(at: file.appendingPathComponent("held"), withIntermediateDirectories: true)
         await registry.remove(notes.id)
+        XCTAssertEqual(CopyStore.shared.person(of: notes.dataStoreID), "guest:p-sam", "the list didn't save")
 
         try FileManager.default.removeItem(at: file)
         let chores = registry.add(url: URL(string: "https://chores.tailabc123.ts.net/")!)
+        record(chores)
         let relaunched = makeRegistry(dir)
         XCTAssertEqual(relaunched.apps.map(\.host), ["chores.tailabc123.ts.net"])
         XCTAssertEqual(relaunched.unusedDataStores(among: [notes.dataStoreID, chores.dataStoreID]), [notes.dataStoreID],
                        "the sweep after a save that dropped it")
 
-        try await signIn(chores)
-        let both = await stores()
-        XCTAssertTrue(both.contains(chores.dataStoreID))
         await relaunched.remove(chores.id)
-        // WebKit can go on listing a store after its removal reports success, for over ten seconds
-        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
-        let deadline = ContinuousClock.now + .seconds(60)
-        var after = await stores()
-        while after.contains(chores.dataStoreID), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            after = await stores()
-        }
-        XCTAssertFalse(after.contains(chores.dataStoreID), "a removal that saved")
-        // Removed before Chores was, a store the unsaved removal had deleted would be gone by now.
-        XCTAssertTrue(after.contains(notes.dataStoreID), "the list didn't save")
-        // As the host's own launch sweep would.
-        try? await WKWebsiteDataStore.remove(forIdentifier: notes.dataStoreID)
+        XCTAssertNil(CopyStore.shared.person(of: chores.dataStoreID), "a removal that saved")
     }
 
     func testAnUnreadableFileIsNeverSavedOverOrSwept() throws {
