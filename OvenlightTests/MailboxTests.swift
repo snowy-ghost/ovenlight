@@ -4797,6 +4797,20 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(served.contains { !$0.get && $0.host == owed }, "the hand-off still goes: \(served)")
     }
 
+    /// A person who reads dates in the Hijri calendar sees the day the App Store's Gregorian
+    /// month ends, not a Hijri month's.
+    func testFreeMonthEndsIsGregorian() throws {
+        var hijri = Calendar(identifier: .islamicUmmAlQura)
+        hijri.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Riyadh"))
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = hijri.timeZone
+        let start = try XCTUnwrap(gregorian.date(from: DateComponents(year: 2027, month: 1, day: 31, hour: 21)))
+        let ends = try XCTUnwrap(PilotLightStore.freeMonthEnds(adding: 1, .month, to: start, in: hijri))
+        let day = gregorian.dateComponents([.year, .month, .day, .hour], from: ends)
+        XCTAssertEqual([day.year, day.month, day.day, day.hour], [2027, 2, 28, 21])
+        XCTAssertNotEqual(ends, hijri.date(byAdding: .month, value: 1, to: start), "the dates don't tell the calendars apart")
+    }
+
     /// The plans' free-month line shows only while this Apple Account can still take the free
     /// month: it ends the day the App Store ends the free month it sells, and once a purchase
     /// has used it there's none.

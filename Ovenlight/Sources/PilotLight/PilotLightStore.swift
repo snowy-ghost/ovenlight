@@ -539,7 +539,15 @@ final class PilotLightStore: ObservableObject {
         case .year: .year
         @unknown default: .month
         }
-        return Calendar.current.date(byAdding: unit, value: period.value, to: .now)
+        return freeMonthEnds(adding: period.value, unit, to: .now, in: .current)
+    }
+
+    /// The App Store counts its month in the Gregorian calendar, whatever calendar the person
+    /// reads dates in, so the end is counted in it, in their time zone. It's shown in theirs.
+    nonisolated static func freeMonthEnds(adding value: Int, _ unit: Calendar.Component, to start: Date, in person: Calendar) -> Date? {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = person.timeZone
+        return gregorian.date(byAdding: unit, value: value, to: start)
     }
 
     nonisolated static func isLapsing() async -> Bool {

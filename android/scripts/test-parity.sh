@@ -169,6 +169,7 @@ testALogoutBetweenTheCheckAndTheStartKeepsTheFrontProxyStopped  # iPhone only, a
 testFirstResultEndsAtTheWorkAndCancelsTheWait  # iPhone only: Swift's FirstResult race. Android's step races its limit with select, which cancels the limit once the step ends (MembershipNode.inOrder)
 testNoSectionTakesABareTitle  # SwiftUI only: a title handed to Section takes the system's color. Android's group headers are SettingsGroup's own, in the theme's primary
 testNoTextTakesTheSystemsSecondaryStyle  # SwiftUI only: a source guard on the system's .secondary style, which fails 4.5:1 on the rows. Android's Compose has no such style: its text takes the theme's colors
+testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Buddhist. Android's free month adds its Period to a LocalDate, which is always ISO (PilotLightScreen)
 testOvenlightAsksForNoBadge  # iPhone only: APNs's badge, which iOS shows only with its authorization. Android draws each notification itself, with no number, and drops one Firebase would draw (testFirebaseDrawsNoNotificationItself)
 testOnlyAnAncestorsRecognizersMayPull  # iPhone only: which UIKit recognizers may start the pull back to the launcher. Android's pull is the handle's and All apps' own pointer input (pullsHome), which the page never sees
 testGoingBackFadesBeforeIOS26OrWithReduceMotion  # iPhone only: iOS versions and Reduce Motion. Android's app follows the pull on every version, unless Remove animations is on (testWithoutAnimationsThePullStillGoesHome)
