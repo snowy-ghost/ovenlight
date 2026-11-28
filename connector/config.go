@@ -460,8 +460,9 @@ func lockConfig(path string, f func() error) error {
 }
 
 // fromTerminal reports whether a person runs this command: an agent's shell has no
-// terminal on standard input.
-// A variable, so tests can run what a person runs.
+// terminal on standard input. It guards against accidents, an agent changing what only
+// the owner should, and is no security boundary, since any program can run a command in
+// a terminal it makes. A variable, so tests can run what a person runs.
 var fromTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 // discardTypedAhead drops terminal input typed or pasted before a yes prompt showed, so
