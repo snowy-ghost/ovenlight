@@ -1498,7 +1498,7 @@ object PilotLightCopy {
     const val TEST_TITLE_SUBSCRIBED = "You’re subscribed to Pilot Light"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     /** "Pilot Light" never breaks across lines. */
-    const val HEADLINE = "When your computer sleeps, Pilot\u00A0Light stays lit."
+    const val HEADLINE = "When your computer sleeps or goes offline, Pilot\u00A0Light stays lit."
     /** Pitch row 4's title, where the sleep alert is named. */
     const val OFFLINE_ALERT = "Know when your computer is offline"
     /** What Pilot Light does, each a title and its one line. */

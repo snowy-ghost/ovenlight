@@ -1339,7 +1339,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     }
     # The plans' headline, PilotLightCopy.HEADLINE, whose space before Light is a no-break one,
     # matched as bytes so no locale decides it.
-    headline=$(printf 'When your computer sleeps, Pilot\xc2\xa0Light stays lit.')
+    headline=$(printf 'When your computer sleeps or goes offline, Pilot\xc2\xa0Light stays lit.')
     offered() { local seen; seen=$(screen_text); LC_ALL=C grep -xF "$headline" <<<"$seen" >/dev/null && ! grep -xF "Pilot Light is on" <<<"$seen" >/dev/null; }
     # The plans with no look under way, so the page shows the computers as just read.
     looked() { local seen; seen=$(screen_text); LC_ALL=C grep -xF "$headline" <<<"$seen" >/dev/null && ! grep -xF "Pilot Light is on" <<<"$seen" >/dev/null && ! grep -F "Looking for " <<<"$seen" >/dev/null; }
