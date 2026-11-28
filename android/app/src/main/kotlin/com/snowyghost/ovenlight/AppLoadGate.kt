@@ -380,6 +380,8 @@ object ConnectionCopy {
     fun leaveTitle(owner: String) = "Leave $owner’s apps?"
     fun leaveDetail(owner: String) =
         "$owner’s apps and everything they stored on this phone will be removed. You’ll need a new invite from $owner to open them again."
+    fun stopJoiningTitle(app: String) = "Stop joining $app?"
+    fun stopJoiningDetail(owner: String) = "$owner’s invite may not work again after this. If it doesn’t, ask $owner for a new one."
     fun removeSharedDetail(owner: String) =
         "This removes the app and everything it stored on this phone. You’ll need a new invite from $owner to open it again."
 

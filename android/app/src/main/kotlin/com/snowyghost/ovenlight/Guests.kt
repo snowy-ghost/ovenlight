@@ -92,7 +92,9 @@ enum class JoinError {
     fun message(owner: String, app: String): String = when (this) {
         KeyUsed, UsedOnAnotherDevice -> "Each invite works once. Ask $owner for a new one."
         Expired -> "Invites expire, and each works only once. Ask $owner for a new one."
-        KeyRefused, NotInvited -> "$owner may have canceled it. Ask $owner for a new one."
+        // Tailscale's "invalid key" may mean used, canceled or expired; the connector's not_invited never means used.
+        KeyRefused -> "It may have been used already, canceled or expired. Ask $owner for a new one."
+        NotInvited -> "$owner may have canceled it. Ask $owner for a new one."
         SomeoneElses -> "This phone already joined $owner’s apps under another name. Ask $owner to invite that name instead."
         Network -> "Check that you’re online. $owner’s computer may also be asleep or offline. Try again in a moment, or let $owner know."
         LockedOut -> ConnectionCopy.signThis(owner)

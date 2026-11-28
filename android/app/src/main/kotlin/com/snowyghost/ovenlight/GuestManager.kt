@@ -210,6 +210,10 @@ class GuestManager(
         return Claim.borrowsAName(invite, shares)
     }
 
+    /** Whether the invite's key registered this phone ([PendingClaim.registeredNode]), so withdrawing may spend it. */
+    fun registered(invite: InviteLink): Boolean =
+        store.memberships.any { m -> m.matches(invite) && m.pendingClaims.any { it.invite.invite == invite.invite && it.registeredNode == true } }
+
     /** The membership whose claim waits on this invite. */
     fun membershipID(invite: InviteLink): String? =
         store.memberships.firstOrNull { m -> m.matches(invite) && m.pendingClaims.any { it.invite.invite == invite.invite } }?.id

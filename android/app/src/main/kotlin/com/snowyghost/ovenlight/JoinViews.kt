@@ -175,6 +175,8 @@ data class JoinState(
     val borrowsAName: (InviteLink) -> Boolean = { false },
     /** Stop joining: withdraws from the invite, then calls its second argument. */
     val cancel: (InviteLink, () -> Unit) -> Unit = { _, done -> done() },
+    /** Whether the invite's key registered this phone ([GuestManager.registered]): then Stop joining asks first. */
+    val registered: (InviteLink) -> Boolean = { false },
     val open: (WebApp) -> Unit = {},
 )
 
@@ -207,6 +209,7 @@ fun JoinFlowView(model: AppModel, request: JoinRequest, onClose: () -> Unit) {
             retry = { scope.launch { guests.retry(it) } },
             starterApp = guests::starterApp,
             borrowsAName = guests::borrowsAName,
+            registered = guests::registered,
             cancel = { invite, done ->
                 scope.launch {
                     guests.cancel(invite)
@@ -448,6 +451,16 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     // The keyboard is up: on a phone on its side the actions go into what scrolls, so the name field keeps the room.
     @OptIn(ExperimentalLayoutApi::class)
     val imeVisible = WindowInsets.isImeVisible
+    // Once the invite's key registered this phone, withdrawing may spend a single-use invite, so
+    // Stop joining asks first, as Leave does. Before then the invite still works, so it withdraws at once.
+    var asksToStop by rememberSaveable(JoinKey(invite)) { mutableStateOf(false) }
+    val stop: () -> Unit = { if (state.registered(invite)) { asksToStop = true } else { state.cancel(invite, close) } }
+    if (asksToStop) {
+        Confirmation(
+            ConnectionCopy.stopJoiningTitle(invite.name), ConnectionCopy.stopJoiningDetail(invite.owner), stringResource(R.string.join_stop),
+            onDismiss = { asksToStop = false }, cancel = stringResource(R.string.join_keep_waiting), action = { state.cancel(invite, close) },
+        )
+    }
     val actions: @Composable () -> Unit = {
         Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             guard.Reason()
@@ -478,13 +491,13 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     } else {
                         primary(stringResource(R.string.try_again)) { state.retry(invite) }
                     }
-                    TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    TextButton(onClick = stop, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
                 }
                 phase is JoinPhase.NameTaken -> {
                     primary(stringResource(R.string.join_join), enabled = typed != null && taken == null, joins = true, action = join)
-                    TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    TextButton(onClick = stop, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
                 }
