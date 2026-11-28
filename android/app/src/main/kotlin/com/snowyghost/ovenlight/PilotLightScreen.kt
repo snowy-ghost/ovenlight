@@ -168,8 +168,12 @@ data class PilotLightScreenState(
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
     /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
     val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
-    /** Requests a refund, then calls its argument with the line to show, if any. */
-    val refund: (said: (String?) -> Unit) -> Unit = { it(null) },
+    /** Requests a refund, confirmed ([PilotLightStore.refund]). */
+    val refund: () -> Unit = {},
+    /** A refund request is out ([PilotLightStore.refunding]). */
+    val refunding: Boolean = false,
+    /** What the last refund request said, until [refundShown] ([PilotLightStore.refundSaid]). */
+    val refundSaid: String? = null,
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
@@ -179,6 +183,7 @@ data class PilotLightScreenState(
     /** Opens [AppLinks.connectorDocs], which the update lines name. */
     val openDocs: () -> Unit = {},
     val problemShown: () -> Unit = {},
+    val refundShown: () -> Unit = {},
 )
 
 /** Settings, Pilot Light: Google Play's plans for it, with terms and restore, under what it does (PilotLightView on iPhone). */
@@ -200,6 +205,8 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
+    val refunding by store.refunding.collectAsState()
+    val refundSaid by store.refundSaid.collectAsState()
     val looking by store.looking.collectAsState()
     val looked by store.looked.collectAsState()
     val restoreAnswers by store.restoreAnswers.collectAsState()
@@ -225,12 +232,15 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         buy = store::buy,
         restore = model::pilotLightRestore,
         refund = model::pilotLightRefund,
+        refunding = refunding,
+        refundSaid = refundSaid,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).leaving().takeUnless { it.send(context) } },
         refundHelp = { MailDraft.contactUs(context, model.nodes).refund(store.purchase.value?.order).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         openDocs = { CustomTabs.open(context, AppLinks.connectorDocs, model.lifecycle) },
         problemShown = store::problemShown,
+        refundShown = store::refundShown,
     )
     PilotLightScreen(state, onBack, sheet)
 }
@@ -277,9 +287,6 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     // under the plans, where no subscriber's screen shows.
     val offersRefund = state.boughtHere && state.hasOrder
     var confirmingRefund by remember { mutableStateOf(false) }
-    var refunding by remember { mutableStateOf(false) }
-    // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
-    var refundSaid by remember { mutableStateOf<String?>(null) }
     // Play's free month while the first plan, the one chosen at first, offers one and nothing is bought yet: the pitch says
     // when it would end, and How it works how to avoid a charge.
     val trial = state.plans?.firstOrNull()?.trial?.takeIf { !subscribed && !held && !state.pending && state.plansProblem == null }
@@ -299,7 +306,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState(), bottomBar = offer, pinnedEdge = true) {
         when {
-            subscribed -> Subscribed(state, open, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, refunding)
+            subscribed -> Subscribed(state, open, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, state.refunding)
             held -> Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
                 Offer(state, held = true, canManage, asksWhyLeaving, tellUs, restored, restoring, buy, restoreTapped, free.padding(top = 16.dp))
                 SettingsGroup { missedAndHow(PilotLightCopy.missedFact(countedApps(state), subscriber = false), nothingMissed = false, open) }
@@ -326,27 +333,24 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
             confirmButton = {
                 TextButton(onClick = {
                     confirmingRefund = false
-                    refunding = true
-                    state.refund {
-                        refundSaid = it
-                        refunding = false
-                    }
+                    state.refund()
                 }) { Text(PilotLightCopy.REFUND_YES) }
             },
             dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
         )
     }
-    refundSaid?.let { said ->
+    // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
+    state.refundSaid?.let { said ->
         // One the relay hands to us has Contact us, with Play's order number.
         val needsUs = said == PilotLightCopy.REFUND_SUPPORT
-        val ok = @Composable { TextButton(onClick = { refundSaid = null }) { Text(stringResource(R.string.ok)) } }
+        val ok = @Composable { TextButton(onClick = state.refundShown) { Text(stringResource(R.string.ok)) } }
         AlertDialog(
-            onDismissRequest = { refundSaid = null },
+            onDismissRequest = state.refundShown,
             text = { DialogText(said) },
             confirmButton = if (!needsUs) ok else {
                 {
                     TextButton(onClick = {
-                        refundSaid = null
+                        state.refundShown()
                         noEmailApp = state.refundHelp()
                     }) { Text(stringResource(R.string.contact_us)) }
                 }

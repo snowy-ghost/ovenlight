@@ -522,6 +522,19 @@ class PilotLightStore(
     /** Why a purchase couldn't go through, while the screen shows it. */
     val problem: StateFlow<String?> = mutableProblem
 
+    private val mutableRefunding = MutableStateFlow(false)
+
+    /** A refund request is out ([refund]). */
+    val refunding: StateFlow<Boolean> = mutableRefunding
+
+    private val mutableRefundSaid = MutableStateFlow<String?>(null)
+
+    /**
+     * What the last refund request said ([refund]), while the screen shows it: held here, so it
+     * shows when the page comes back, after Back or the lock took it away while the request was out.
+     */
+    val refundSaid: StateFlow<String?> = mutableRefundSaid
+
     private val mutableNotificationQuestion = MutableStateFlow<String?>(null)
 
     /**
@@ -807,11 +820,20 @@ class PilotLightStore(
      * Request a refund, confirmed, for this account's purchase: once the relay refunded it, or
      * finds it ended, it covers nothing here (see [over]). The line to show: that it's refunded,
      * or why there's nothing to refund, or that the refund needs us ([PilotLightCopy.REFUND_SUPPORT]),
-     * or that the request failed.
+     * or that the request failed. The line is also held in [refundSaid] until [refundShown].
      */
     suspend fun refund(): String? {
         val bought = mutablePurchase.value ?: return null
         val order = bought.order ?: return null
+        mutableRefunding.value = true
+        try {
+            return relaysRefund(bought, order).also { mutableRefundSaid.value = it }
+        } finally {
+            mutableRefunding.value = false
+        }
+    }
+
+    private suspend fun relaysRefund(bought: PlayPurchase, order: String): String {
         val said = when (requestRefund("play:${bought.token}", order)) {
             "refunded" -> PilotLightCopy.REFUND_DONE
             "ended" -> PilotLightCopy.REFUND_ENDED
@@ -825,6 +847,10 @@ class PilotLightStore(
         over += bought.token
         take(answer)
         return said
+    }
+
+    fun refundShown() {
+        mutableRefundSaid.value = null
     }
 
     /**

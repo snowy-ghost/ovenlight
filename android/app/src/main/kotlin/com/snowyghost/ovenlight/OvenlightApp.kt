@@ -364,9 +364,9 @@ class AppModel(context: Context) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }
 
-    /** Request a refund, confirmed, then [said] with the line to show, if any (see [PilotLightStore.refund]). */
-    fun pilotLightRefund(said: (String?) -> Unit) {
-        scope.launch { said(pilotLight.refund()) }
+    /** Request a refund, confirmed: the store holds what it said for the screen (see [PilotLightStore.refund]). */
+    fun pilotLightRefund() {
+        scope.launch { pilotLight.refund() }
     }
 
     /**

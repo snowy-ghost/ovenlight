@@ -2065,6 +2065,10 @@ class PilotLightTests {
             refundAnswer = answer
             val restores = billing!!.restores
             assertEquals(line, store.refund())
+            assertEquals("held for the screen", line, store.refundSaid.value)
+            assertFalse("no request out", store.refunding.value)
+            store.refundShown()
+            assertNull(store.refundSaid.value)
             assertEquals("Play isn't asked again", restores, billing!!.restores)
             assertEquals(Coverage.Own, store.coverage())
             assertNotNull("the row stays", store.purchase.value)

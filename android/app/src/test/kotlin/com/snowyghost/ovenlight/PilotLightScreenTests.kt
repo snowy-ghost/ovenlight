@@ -830,10 +830,19 @@ class PilotLightScreenTests {
         var refunds = 0
         var helps = 0
         var holding = false
-        var answer: ((String?) -> Unit)? = null
-        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refund = { refunds++; if (holding) answer = it else it(said) }, refundHelp = { helps++; null })
+        // What the store holds for the screen: a request out, and its answer until shown.
+        var refunding by mutableStateOf(false)
+        var answer by mutableStateOf<String?>(null)
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refundHelp = { helps++; null })
         var state by mutableStateOf(here)
-        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        composeRule.setContent {
+            Looked(look.value) {
+                PilotLightScreen(
+                    state.copy(refund = { refunds++; if (holding) refunding = true else answer = said }, refunding = refunding, refundSaid = answer, refundShown = { answer = null }),
+                    onBack = {},
+                )
+            }
+        }
         inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
         assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
@@ -874,7 +883,8 @@ class PilotLightScreenTests {
         ask()
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertHasClickAction().assertIsNotEnabled()
         holding = false
-        answer?.invoke(PilotLightCopy.REFUND_DONE)
+        refunding = false
+        answer = PilotLightCopy.REFUND_DONE
         composeRule.onNodeWithText("OK").performClick()
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsEnabled()
         // A refund turns the screen to the plans: its answer stays over them until OK.
@@ -894,6 +904,38 @@ class PilotLightScreenTests {
             composeRule.waitForIdle()
             assertLacks(PilotLightCopy.REFUND)
         }
+    }
+
+    /**
+     * A refund's answer that comes while the page is away, taken off the screen by Back or by the
+     * lock, which removes the content and composes it again, shows once the page is back: the
+     * answer is the store's, not the page's (see [PilotLightStore.refundSaid]).
+     */
+    @Test
+    fun testARefundAnswerShowsAfterThePageComesBack() {
+        var composed by mutableStateOf(true)
+        var refunding by mutableStateOf(false)
+        var answer by mutableStateOf<String?>(null)
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken)
+        composeRule.setContent {
+            if (composed) {
+                Looked(look.value) {
+                    PilotLightScreen(here.copy(refund = { refunding = true }, refunding = refunding, refundSaid = answer, refundShown = { answer = null }), onBack = {})
+                }
+            }
+        }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+        composed = false
+        composeRule.waitForIdle()
+        refunding = false
+        answer = PilotLightCopy.REFUND_DONE
+        composeRule.waitForIdle()
+        composed = true
+        composeRule.onNode(hasText(PilotLightCopy.REFUND_DONE) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeRule.onNodeWithText("OK").performClick()
+        assertLacks(PilotLightCopy.REFUND_DONE)
+        assertNull(answer)
     }
 
     /**

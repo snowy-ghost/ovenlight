@@ -466,10 +466,12 @@ class FitPassShots {
         var said = PilotLightCopy.REFUND_SUPPORT
         val subscriber = PilotLightScreenState(
             active = true, boughtHere = true, willAutoRenew = true, hasOrder = true, computers = mapOf("riley-mac.tail1.ts.net" to mac),
-            manage = {}, appsOn = { listOf("Recipe Box") }, refund = { it(said) },
+            manage = {}, appsOn = { listOf("Recipe Box") },
         )
         var state by mutableStateOf(subscriber)
-        show { PilotLightScreen(state, onBack = {}) }
+        // What the store holds for the screen: the request's answer, until OK.
+        var answer by mutableStateOf<String?>(null)
+        show { PilotLightScreen(state.copy(refund = { answer = said }, refundSaid = answer, refundShown = { answer = null }), onBack = {}) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
         shot("pilot-light-refund-row")
         composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
