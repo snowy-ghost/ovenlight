@@ -291,6 +291,31 @@ final class FooterContrastTests: XCTestCase {
         }
     }
 
+    /// No text takes the system's secondary style, about 3.4:1 on the rows in light mode: it
+    /// takes `Color.secondaryText`. Only these glyphs do, each file's count of them with why.
+    /// This reads the app's source.
+    private static let secondaryGlyphs: [String: (count: Int, why: String)] = [
+        "AppChrome.swift": (1, "the pill's chevron beside the app's name"),
+        "AppHostView.swift": (2, "the symbols over Can’t Open and the node's screen, hidden from VoiceOver under words that say the same"),
+        "HomeScreenChrome.swift": (1, "the empty slot's plus, hidden from VoiceOver"),
+    ]
+
+    func testNoTextTakesTheSystemsSecondaryStyle() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let secondary = try NSRegularExpression(pattern: #"\.foregroundStyle\(\s*\.secondary\s*\)|AnyShapeStyle\(\s*\.secondary\s*\)"#)
+        var found: [String: Int] = [:]
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent("Ovenlight"), includingPropertiesForKeys: nil))
+        for case let file as URL in files where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                found[file.lastPathComponent, default: 0] += secondary.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
+            }
+        }
+        XCTAssertEqual(found.filter { $0.value > 0 }, Self.secondaryGlyphs.mapValues { $0.count },
+                       "the system's secondary style past the glyphs allowed: \(Self.secondaryGlyphs.mapValues { $0.why })")
+    }
+
     /// The share picker's lines under an app's name, and its "Can’t be reached", on the rows.
     func testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode() throws {
         let row = Text("Can’t be reached. Your own computer, shared with Sam.").font(.footnote).foregroundStyle(SharePicker.detail)
