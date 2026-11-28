@@ -92,7 +92,8 @@ func backupDir(stateDir string) string { return filepath.Join(stateDir, "policy-
 const pendingSuffix = ".pending"
 
 // saveBackup writes the policy as it was before a change aside, readable only by the
-// owner, so a full disk stops the change before it is written. keepBackup files it
+// owner and flushed to disk as each saved file is, so a full disk stops the change before
+// it is written. keepBackup files it
 // where --rollback looks only once the change may be live: a change that never landed
 // leaves the last real backup the newest.
 func saveBackup(stateDir string, body []byte, now time.Time) (string, error) {
@@ -109,7 +110,7 @@ func saveBackup(stateDir string, body []byte, now time.Time) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, now.UTC().Format("20060102T150405.000Z")+".hujson"+pendingSuffix)
-	if err := os.WriteFile(path, body, 0o600); err != nil {
+	if err := jsonfile.WriteFile(path, body); err != nil {
 		return "", err
 	}
 	return path, nil
