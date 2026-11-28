@@ -84,7 +84,7 @@ struct CopyResponder {
             ?? (head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true)
         guard head.method == "GET" || head.method == "HEAD" else {
             return navigation ? notSaved()
-                : json(503, code: "read_only", "This is a saved copy of \(appName), so changes won’t save until it’s live again.")
+                : json(503, code: "read_only", "This is a saved copy of \(appName), which doesn’t save changes. Make them once \(appName) is live again.")
         }
         if head.headers["upgrade"] != nil {
             return json(503, code: "unavailable", "This is a copy of \(appName), and a copy can’t keep a connection open.")

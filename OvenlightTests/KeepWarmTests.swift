@@ -869,7 +869,7 @@ final class CopyResponderTests: XCTestCase {
         // A script reads why, naming whose computer the copy waits for. A plain form gets no
         // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
-        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, so changes won’t save until it’s live again"))
+        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, which doesn’t save changes. Make them once Recipe Box is live again."))
         let form = r.reply(to: request("/recipes", ["sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
         XCTAssertEqual(form.status, 204)
         XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
@@ -1176,7 +1176,7 @@ final class KeepWarmTrustTests: XCTestCase {
                        "Saved copy from " + now.addingTimeInterval(-60).formatted(date: .omitted, time: .shortened))
         XCTAssertFalse(ConnectionCopy.copyFrom(now.addingTimeInterval(-3 * 86_400), now: now).contains(":"), "an older copy gives its day")
         XCTAssertEqual(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now),
-                       "Riley’s computer can’t be reached, so you’re seeing a saved copy of Recipe Box from \(now.formatted(date: .omitted, time: .shortened)). You can look around, but changes won’t save until it’s back.")
+                       "Riley’s computer can’t be reached, so you’re seeing a saved copy of Recipe Box from \(now.formatted(date: .omitted, time: .shortened)). You can look around, but changes made here aren’t saved. Make them once it’s back.")
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, offline: true)
             .hasPrefix("This iPhone is offline"), "an offline iPhone doesn't blame the computer")
@@ -5730,7 +5730,7 @@ final class KeepWarmSessionTests: XCTestCase {
         // Without the copy, the fetch would wait on the computer, which never answers.
         guard coordinator.copyMade != nil else { return }
         let said = try await run("return (await (await fetch('/api/recipes', { method: 'POST', body: '{}' })).json()).error", in: webView)
-        XCTAssertEqual(said, "This is a saved copy of Family Recipes, so changes won’t save until it’s live again.")
+        XCTAssertEqual(said, "This is a saved copy of Family Recipes, which doesn’t save changes. Make them once Family Recipes is live again.")
     }
 
     /// An app showing its copy, its computer down, is no app that opened for the rating
