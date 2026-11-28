@@ -2330,9 +2330,13 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
 	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
-	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
-		t.Fatal(err)
+	save := func() {
+		t.Helper()
+		if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
+			t.Fatal(err)
+		}
 	}
+	save()
 	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
@@ -2347,7 +2351,15 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 			conn.Close()
 		}
 	}()
+	// A node that never logged in made no tile on any phone, so the note says only that.
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
+	if got, _ := out.(map[string]string); err != nil || got["unpublished"] != "coach" ||
+		got["note"] != "The connector didn't confirm it (a node is still starting); it stops serving the app once it does, or when it next starts." {
+		t.Errorf("unpublish, never logged in: %v, %v", out, err)
+	}
+	writeNodeID(t, state, "coach", "nCoach")
+	save()
+	out, err = callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	got, _ := out.(map[string]string)
 	if err != nil || got["unpublished"] != "coach" || !strings.Contains(got["note"], "a node is still starting") || !strings.HasSuffix(got["note"], " "+phoneNote("Coach", false)) {
 		t.Errorf("unpublish: %v, %v", out, err)
@@ -2389,6 +2401,10 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	// An app whose node never logged in made no tile on any phone, so nothing is said of one.
 	if out, want := unpublish("notes"), "Unpublished notes.\n"; out != want {
 		t.Errorf("never logged in:\n%s\nwant\n%s", out, want)
+	}
+	save(coach, notes)
+	if out, err := callTool("unpublish", json.RawMessage(`{"slug": "notes"}`), p); err != nil || out.(map[string]string)["note"] != "" {
+		t.Errorf("MCP, never logged in: %v, %v", out, err)
 	}
 	// A node that logged in stays in the tailnet. The phone needs it there to remove the
 	// app, so with other apps left, the phone sentence says when it may go.

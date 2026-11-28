@@ -794,11 +794,17 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 			return nil, err
 		}
 		out := map[string]string{"unpublished": args.Slug}
-		note := phoneNote(app.Name, len(cfg.Apps) > 1)
-		if reloadErr != nil && !errors.Is(reloadErr, errDaemonDown) {
-			note = fmt.Sprintf("The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts. ", reloadErr) + note
+		note := ""
+		// No device of its name ever joined, so no phone made a tile of it (see cmdUnpublish).
+		if nodeLoggedIn(nodeDir(p.state, args.Slug)) {
+			note = phoneNote(app.Name, len(cfg.Apps) > 1)
 		}
-		out["note"] = note
+		if reloadErr != nil && !errors.Is(reloadErr, errDaemonDown) {
+			note = strings.TrimSpace(fmt.Sprintf("The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts. ", reloadErr) + note)
+		}
+		if note != "" {
+			out["note"] = note
+		}
 		return out, nil
 	case "feedback_list":
 		limit := min(max(args.Limit, 0), 200)
