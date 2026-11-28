@@ -617,6 +617,58 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 	}
 }
 
+// The sync reads the API access token's expiry off its own entry in the key list, once
+// per token, and the status reply carries it: days left come through for a token whose
+// entry has an expiry, and nothing for one with no entry or no expiry.
+func TestSyncReadsTokenExpiry(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	expires := time.Now().Add(10*24*time.Hour + time.Hour).Truncate(time.Second)
+	f.Keys = append(f.Keys,
+		tsapitest.FakeKey{Key: tsapi.Key{ID: "kDated", KeyType: "api", Expires: expires}},
+		tsapitest.FakeKey{Key: tsapi.Key{ID: "kUndated", KeyType: "api"}})
+	statusExpiry := func() time.Time {
+		t.Helper()
+		client, server := net.Pipe()
+		defer client.Close()
+		go d.handleControl(server)
+		json.NewEncoder(client).Encode(controlRequest{Cmd: "status"})
+		var reply controlReply
+		if err := json.NewDecoder(client).Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply.TokenExpires
+	}
+	for _, tc := range []struct {
+		id   string
+		want time.Time
+	}{{"kDated", expires}, {"kMissing", time.Time{}}, {"kUndated", time.Time{}}} {
+		f.Mu.Lock()
+		f.Token = "tskey-api-" + tc.id + "-secret"
+		f.Mu.Unlock()
+		if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+			t.Fatal(err)
+		}
+		d.syncOnce()
+		d.syncOnce()
+		got := statusExpiry()
+		if !got.Equal(tc.want) {
+			t.Errorf("%s: the status reply's expiry is %v, want %v", tc.id, got, tc.want)
+		}
+		if n := f.RequestCount("GET /api/v2/tailnet/-/keys/" + tc.id); n != 1 {
+			t.Errorf("%s: read the token's entry %d times over two syncs", tc.id, n)
+		}
+		days, ok := tokenDaysLeft(got, time.Now())
+		if ok != !tc.want.IsZero() || ok && days != 10 {
+			t.Errorf("%s: days left %d, %v", tc.id, days, ok)
+		}
+	}
+	os.Remove(credentialsPath(d.configPath))
+	if d.syncOnce(); !statusExpiry().IsZero() {
+		t.Error("the expiry outlived the token")
+	}
+}
+
 // advance moves the clock the guest sync goes by on by dur.
 func advance(d *daemon, dur time.Duration) {
 	d.sh.mu.Lock()

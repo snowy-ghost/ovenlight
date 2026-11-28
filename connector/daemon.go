@@ -720,6 +720,9 @@ type controlReply struct {
 	CancelErrors []string `json:"cancelErrors,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
+	// TokenExpires is, in a status reply, when the API access token expires, as the guest
+	// sync last read it; zero when unknown.
+	TokenExpires time.Time `json:"tokenExpires,omitzero"`
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as
 	// of the last check (see checkPolicy).
 	PolicyWarning string `json:"policyWarning,omitempty"`
@@ -830,6 +833,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 	case "status":
 		d.sh.mu.Lock()
 		reply.SyncError, reply.PolicyWarning, reply.Away = d.sh.syncErr, policyWarning(d.sh.policyRisks), d.sh.awayLocked()
+		reply.TokenExpires = d.sh.tokenExpires
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()

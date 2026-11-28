@@ -760,6 +760,9 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		if len(status.Away) > 0 {
 			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: awayWarning(status.Away, f.wrap), Actor: actorPerson})
 		}
+		if line := tokenExpiryWarning(status.TokenExpires, now); line != "" {
+			checks = append(checks, Check{ID: "sharing-credential-expiry", Status: statusWarn, Message: line, Fix: "ovenlight auth set", Actor: actorPerson, URL: consoleKeys})
+		}
 	}
 	return append(checks, sharingChecks(cfg, configPath, stateDir, reply, f.invitee)...)
 }

@@ -190,7 +190,10 @@ type sharing struct {
 	tagged    *taggedDevices // as of lastSync, nil before the first
 	lastSync  time.Time
 	syncErr   string
-	opened    bool // a guest's LastOpened changed since the last save
+	// tokenExpires is when the stored API access token expires, as the last sync read it
+	// (see tsapi.Client.TokenExpires), zero when unknown.
+	tokenExpires time.Time
+	opened       bool // a guest's LastOpened changed since the last save
 	// nameTaken counts the name_taken answers each device had on each group invite,
 	// keyed by invite ID and device ID, and each invite's in all under device ID "", so
 	// a group link can't be asked about names without end. Memory is enough: a restart

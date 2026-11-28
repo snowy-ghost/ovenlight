@@ -1228,6 +1228,9 @@ func (d *daemon) syncOnce() string {
 	}
 	api, err := d.api()
 	if err != nil {
+		d.sh.mu.Lock()
+		d.sh.tokenExpires = time.Time{} // no token, or none that can be used
+		d.sh.mu.Unlock()
 		return setErr(err)
 	}
 	ctx, cancel := apiContext()
@@ -1239,6 +1242,7 @@ func (d *daemon) syncOnce() string {
 	if err != nil {
 		return setErr(err)
 	}
+	d.noteTokenExpiry(ctx, api)
 	if len(devices) == 0 {
 		return setErr(errors.New("the tailnet's device list came back empty; not trusting it"))
 	}
@@ -1381,6 +1385,25 @@ func (d *daemon) syncOnce() string {
 	}
 	return fmt.Sprintf("synced with %d devices: %d guests removed, %d invites expired, %d unclaimed",
 		len(devices), len(res.Removed), len(res.Expired), len(res.Unclaimed))
+}
+
+// noteTokenExpiry records when the API access token expires, for status and doctor. It
+// is read off the token's own entry in the key list, so a token stored by an earlier
+// connector is covered too; Headscale's development API has none.
+func (d *daemon) noteTokenExpiry(ctx context.Context, api controlAPI) {
+	c, ok := api.(interface {
+		TokenExpires(context.Context) (time.Time, error)
+	})
+	if !ok {
+		return
+	}
+	expires, err := c.TokenExpires(ctx)
+	if err != nil { // the next sync tries again; until then the last answer stands
+		return
+	}
+	d.sh.mu.Lock()
+	d.sh.tokenExpires = expires
+	d.sh.mu.Unlock()
 }
 
 // anchorNodes picks, from the app nodes that know their ID, those a device list must hold

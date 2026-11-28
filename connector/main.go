@@ -1193,6 +1193,7 @@ type sharingSummary struct {
 	Feedback       int            `json:"feedback"`
 	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
 	SyncError      string         `json:"syncError,omitempty"`     // the running connector's last guest sync
+	TokenExpires   time.Time      `json:"tokenExpires,omitzero"`   // when the API access token expires, as that sync read it
 	PolicyWarning  string         `json:"policyWarning,omitempty"` // the running connector's last policy check
 	Away           []awayGuest    `json:"away,omitempty"`          // guests absent from their apps' node maps
 	AwayWarning    string         `json:"awayWarning,omitempty"`   // the warning of them, from the names as fenced (see fenceStatus)
@@ -1233,6 +1234,7 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 		processes = reply.Processes
 		out.PID, out.Dev, out.DaemonVersion, out.LoginEnvError = reply.PID, reply.Dev, reply.Version, reply.EnvError
 		out.Sharing.SyncError, out.Sharing.PolicyWarning, out.Sharing.Away = reply.SyncError, reply.PolicyWarning, reply.Away
+		out.Sharing.TokenExpires = reply.TokenExpires
 		out.PilotLight = reply.PilotLight
 		for _, st := range reply.Apps {
 			live[st.Slug] = st
@@ -1465,6 +1467,9 @@ func cmdStatus(args []string) error {
 			fmt.Println("  No Tailscale API access token: invites and removing guests need one (ovenlight auth set).")
 		case s.SyncError != "":
 			fmt.Printf("  Not synced with the tailnet: %s\n", s.SyncError)
+		}
+		if line := tokenExpiryWarning(s.TokenExpires, time.Now()); line != "" {
+			fmt.Printf("  %s\n", line)
 		}
 		if s.PolicyWarning != "" {
 			fmt.Printf("  Warning: %s (ovenlight doctor says what to change).\n", s.PolicyWarning)

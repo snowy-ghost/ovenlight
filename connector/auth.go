@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -115,6 +116,20 @@ func storeToken(p *paths, apiURL, prompt string) error {
 	fmt.Println("API access tokens expire (90 days at most); run `ovenlight auth set` again with a new one when it does.")
 	return nil
 }
+
+// tokenDaysLeft is how many whole days the stored API access token has left, below zero
+// once it expired; ok is false when its expiry is unknown.
+func tokenDaysLeft(expires, now time.Time) (days int, ok bool) {
+	if expires.IsZero() {
+		return 0, false
+	}
+	return int(math.Floor(expires.Sub(now).Hours() / 24)), true
+}
+
+// tokenExpiryWarning is the line status and doctor give about the API access token's
+// expiry, from tokenDaysLeft, and "" when there is nothing to say. Its words come from app
+// review (words.md section 15); until then it says nothing.
+func tokenExpiryWarning(expires, now time.Time) string { return "" }
 
 // readSecret reads one secret: hidden from a terminal, or all of a pipe.
 func readSecret(in *os.File, prompt string) (string, error) {
