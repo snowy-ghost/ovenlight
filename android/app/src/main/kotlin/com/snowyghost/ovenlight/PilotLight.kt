@@ -1644,20 +1644,25 @@ object PilotLightCopy {
         else -> "On one of your computers"
     }
 
+    /** Ends an update line while Play offers a free month ([freeMonth]) and [all] the owner's computers are too old. */
+    private fun freeMonthStarts(freeMonth: Boolean, all: Boolean) =
+        if (freeMonth && all) " Your free month starts when you subscribe, not when Pilot Light does." else ""
+
     /**
      * The plans page's line for the owner's computers of one kind too old for Pilot Light
      * ([PilotLightComputer.TooOld]), naming no apps: [count] of them, the owner's [only] one, or
-     * [all] of several.
+     * [all] of several. With none that can take Pilot Light, it says when a [freeMonth] starts.
      */
-    fun updateLine(updatesItself: Boolean, count: Int, only: Boolean, all: Boolean): String {
-        val then = if (updatesItself) "It usually updates itself within a few days, with nothing for you to do." else INSTALL_COMMAND
+    fun updateLine(updatesItself: Boolean, count: Int, only: Boolean, all: Boolean, freeMonth: Boolean): String {
+        val then = (if (updatesItself) "It usually updates itself within a few days, with nothing for you to do." else INSTALL_COMMAND) + freeMonthStarts(freeMonth, all)
         if (only) return "Pilot Light starts on your computer after ${afterUpdate(updatesItself)}. $then"
         return "${onSome(count, all)}, Pilot Light starts after ${afterUpdate(updatesItself)}. $then"
     }
 
     /** The plans page's one line in place of [updateLine]'s two when some of the [count] computers too old update themselves and others need installing, [all] of several. */
-    fun updateLineBothKinds(count: Int, all: Boolean) =
-        "${onSome(count, all)}, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at $DOCS on each."
+    fun updateLineBothKinds(count: Int, all: Boolean, freeMonth: Boolean) =
+        "${onSome(count, all)}, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at $DOCS on each." +
+            freeMonthStarts(freeMonth, all)
 
     /**
      * A subscriber's line for one computer too old for Pilot Light, in its place: by its apps,

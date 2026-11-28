@@ -2913,7 +2913,7 @@ class PilotLightTests {
         )
         assertEquals(
             "Pilot Light starts on your computer after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.",
-            PilotLightCopy.updateLine(false, 1, only = true, all = true),
+            PilotLightCopy.updateLine(false, 1, only = true, all = true, freeMonth = false),
         )
         assertEquals("https://ovenlight.app/docs/connector#install", AppLinks.connectorDocs.toString())
     }
