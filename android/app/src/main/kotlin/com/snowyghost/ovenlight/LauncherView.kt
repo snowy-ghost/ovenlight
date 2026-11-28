@@ -185,6 +185,8 @@ data class LauncherState(
     val closePilotLightCard: () -> Unit = {},
     /** This phone's purchase renews, which the sign-out questions say ([PilotLightStore.renewsHere]). */
     val pilotLightRenews: Boolean = false,
+    /** This account's subscription is paused or on hold, which the sign-out questions say too ([PilotLightStore.onHold]). */
+    val pilotLightOnHold: Boolean = false,
 ) {
     val signInPending: Boolean get() = signInStage != NodeManager.SignInStage.None
 
@@ -371,6 +373,7 @@ fun LauncherView(model: AppModel) {
             pilotLightCardShown = model.pilotLight::cardShown,
             closePilotLightCard = model.pilotLight::cardClosed,
             pilotLightRenews = model.pilotLight.renewsHere,
+            pilotLightOnHold = model.pilotLight.onHold.value,
         ),
     )
 }
@@ -743,7 +746,7 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
             )
             confirming?.let { undo ->
                 val stop = stringResource(R.string.settings_stop_using_my_own_computers)
-                Confirmation(stringResource(R.string.settings_stop_using_title), signOutDetail(state.pilotLightRenews), stop, onDismiss = { confirming = null }, action = undo)
+                Confirmation(stringResource(R.string.settings_stop_using_title), signOutDetail(state.pilotLightRenews, state.pilotLightOnHold), stop, onDismiss = { confirming = null }, action = undo)
             }
         }
         OwnerEmptyState.Approve -> LauncherCard(
@@ -788,7 +791,7 @@ private fun UseDifferentAccount(state: LauncherState, modifier: Modifier = Modif
     }
     if (confirming) {
         Confirmation(
-            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews), stringResource(R.string.settings_sign_out),
+            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews, state.pilotLightOnHold), stringResource(R.string.settings_sign_out),
             onDismiss = { confirming = false }, action = state.useDifferentAccount,
         )
     }

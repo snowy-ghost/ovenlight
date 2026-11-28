@@ -424,7 +424,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, versionTaps:
     confirming?.let { row ->
         Confirmation(
             stringResource(if (row == R.string.settings_sign_out) R.string.settings_sign_out_title else R.string.settings_stop_using_title),
-            signOutDetail(state.pilotLightRenews), stringResource(row),
+            signOutDetail(state.pilotLightRenews, state.pilotLightOnHold), stringResource(row),
             onDismiss = { confirming = null }, action = state.stopUsingMyOwnComputers,
         )
     }
@@ -544,11 +544,19 @@ private fun PilotLightGroup(state: SettingsState, onClick: () -> Unit) {
     }
 }
 
-/** Every sign-out question's detail: what goes, then, while this phone's purchase [renews], that it goes on. */
+/**
+ * Every sign-out question's detail: what goes, then, while this phone's purchase [renews], that
+ * it goes on, or while this account's is paused or on hold ([onHold]), that it may renew later.
+ */
 @Composable
-internal fun signOutDetail(renews: Boolean): String {
+internal fun signOutDetail(renews: Boolean, onHold: Boolean): String {
     val detail = stringResource(R.string.settings_sign_out_detail)
-    return if (renews) "$detail ${stringResource(R.string.settings_sign_out_renewing)}" else detail
+    val pilotLight = when {
+        renews -> R.string.settings_sign_out_renewing
+        onHold -> R.string.settings_sign_out_on_hold
+        else -> return detail
+    }
+    return "$detail ${stringResource(pilotLight)}"
 }
 
 @Composable
@@ -602,7 +610,7 @@ private fun YourComputersScreen(state: SettingsState, onBack: () -> Unit, gone: 
     }
     if (signingOut) {
         Confirmation(
-            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews), stringResource(R.string.settings_sign_out),
+            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews, state.pilotLightOnHold), stringResource(R.string.settings_sign_out),
             onDismiss = { signingOut = false }, action = state.stopUsingMyOwnComputers,
         )
     }

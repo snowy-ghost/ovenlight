@@ -753,21 +753,29 @@ class SettingsViewTests {
         assertLacks("Pilot Light", "Paused or on hold")
     }
 
-    /** Every sign-out question says a renewing subscription goes on, after what goes, and says nothing of one that doesn't renew. */
+    /**
+     * Every sign-out question says, after what goes, that a renewing subscription goes on, one in
+     * Play's grace period included, and that one paused or on hold may renew later. It says
+     * nothing of one that does neither.
+     */
     @Test
     fun testSigningOutNamesARenewingSubscription() {
         val detail = "This removes the apps found on your computers and everything they stored on this phone. The apps stay on your computers, and signing in again with this account brings them back, without what they stored here."
         val renewing = "Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
+        val onHold = "Your Pilot Light subscription is paused, or a payment didn’t go through. Either way, Google Play can renew it on its own later. Pilot Light stays in Settings, so you can manage or cancel it there."
         var renews by mutableStateOf(true)
+        var held by mutableStateOf(false)
         var owner by mutableStateOf(OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"))
-        show { SettingsState(owner = owner, pilotLightOn = true, pilotLightHeldHere = true, pilotLightRenews = renews) }
+        show { SettingsState(owner = owner, pilotLightOn = !held, pilotLightHeldHere = !held, pilotLightRenews = renews, pilotLightOnHold = held) }
         fun ask(open: () -> Unit, row: String, title: String) {
             open()
-            for (on in listOf(true, false)) {
+            // Renewing (a grace period is too, as Play says it), paused or on hold, then neither.
+            for ((on, hold, said) in listOf(Triple(true, false, "$detail $renewing"), Triple(false, true, "$detail $onHold"), Triple(false, false, detail))) {
                 renews = on
+                held = hold
                 row(row).performClick()
                 inDialog(title).assertIsDisplayed()
-                inDialog(if (on) "$detail $renewing" else detail).assertIsDisplayed()
+                inDialog(said).assertIsDisplayed()
                 inDialog("Cancel").performClick()
             }
         }
