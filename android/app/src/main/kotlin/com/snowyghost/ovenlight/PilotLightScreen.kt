@@ -174,6 +174,8 @@ data class PilotLightScreenState(
     val refunding: Boolean = false,
     /** What the last refund request said, until [refundShown] ([PilotLightStore.refundSaid]). */
     val refundSaid: String? = null,
+    /** Another purchase than this phone's covers the owner, so a refund leaves Pilot Light on ([PilotLightStore.coveredBesideThisPhone]). */
+    val coveredBesideThisPhone: Boolean = false,
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
@@ -234,6 +236,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         refund = model::pilotLightRefund,
         refunding = refunding,
         refundSaid = refundSaid,
+        coveredBesideThisPhone = store.coveredBesideThisPhone,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).leaving().takeUnless { it.send(context) } },
         refundHelp = { MailDraft.contactUs(context, model.nodes).refund(store.purchase.value?.order).takeUnless { it.send(context) } },
@@ -329,12 +332,12 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
         AlertDialog(
             onDismissRequest = { confirmingRefund = false },
             title = { Text(PilotLightCopy.REFUND_TITLE) },
-            text = { DialogText("${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
+            text = { DialogText(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_CONFIRM_BESIDE else "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingRefund = false
                     state.refund()
-                }) { Text(PilotLightCopy.REFUND_YES) }
+                }) { Text(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_YES_BESIDE else PilotLightCopy.REFUND_YES) }
             },
             dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
         )

@@ -656,6 +656,15 @@ class PilotLightStore(
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
     val isActive: Boolean get() = coverage() != Coverage.None
 
+    /**
+     * A purchase other than this phone's covers the owner, so a refund of this phone's leaves
+     * Pilot Light on: [coverage] with this phone's purchase left out, as a refund leaves it out.
+     */
+    val coveredBesideThisPhone: Boolean get() = coverage(
+        null, mutableComputers.value, clock(),
+        held = heldPurchases + ended.map(::sum) + listOfNotNull(mutablePurchase.value?.let { sum("play:${it.token}") }),
+    ) != Coverage.None
+
     private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
         billing = it
         log("Pilot Light: Google Play billing started")
@@ -846,7 +855,7 @@ class PilotLightStore(
         // again without it, so the screen shows the plans now and nothing hands it on.
         over += bought.token
         take(answer)
-        return said
+        return if (said == PilotLightCopy.REFUND_DONE && coverage() != Coverage.None) PilotLightCopy.REFUND_DONE_BESIDE else said
     }
 
     fun refundShown() {
@@ -1512,6 +1521,10 @@ object PilotLightCopy {
     const val REFUND_YES = "Turn off and refund"
     const val REFUND_KEEP = "Keep Pilot Light"
     const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
+    /** [REFUND_CONFIRM], [REFUND_YES] and [REFUND_DONE] while another purchase covers the owner ([PilotLightStore.coveredBesideThisPhone]). */
+    const val REFUND_CONFIRM_BESIDE = "This subscription ends now, and Google Play refunds its last payment: all of it within 14 days of paying, or the unused part after that. Pilot Light stays on through your other subscription."
+    const val REFUND_YES_BESIDE = "Refund"
+    const val REFUND_DONE_BESIDE = "Google Play is sending your refund. Pilot Light stays on through your other subscription."
     const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
     const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing left to refund. If you asked for a refund here before, Google Play is sending it."

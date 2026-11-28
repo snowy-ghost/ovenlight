@@ -820,7 +820,8 @@ class PilotLightScreenTests {
     /**
      * Request a refund shows right under Manage subscription, with no scroll before it, for this
      * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
-     * nothing. What a request said comes back in a dialog, over the plans too once they show, and
+     * nothing, and beside another purchase that covers, it says Pilot Light stays on. What a
+     * request said comes back in a dialog, over the plans too once they show, and
      * one the relay hands to us has Contact us. Never for another store's purchase, one Play
      * named no order for, a pending one or beside the plans.
      */
@@ -852,6 +853,13 @@ class PilotLightScreenTests {
         composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
         assertLacks(asks)
         assertEquals(0, refunds)
+        // Beside another purchase that covers the owner, the question and its button say Pilot Light stays on.
+        state = here.copy(coveredBesideThisPhone = true)
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, PilotLightCopy.REFUND_CONFIRM_BESIDE, PilotLightCopy.REFUND_YES_BESIDE, PilotLightCopy.REFUND_KEEP) }
+        assertLacks(asks, PilotLightCopy.REFUND_YES)
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
+        state = here
         fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         fun ask() {
             composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
