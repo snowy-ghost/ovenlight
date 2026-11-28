@@ -1525,7 +1525,7 @@ object PilotLightCopy {
     fun howItWorks(freeMonth: Boolean, cancelInPlay: Boolean) = listOf(
         "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. " +
             "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
-        "Can people change things while my computer sleeps?" to "Usually not, even with Pilot Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
+        "Can people change things while my computer sleeps?" to "Usually not, even with Pilot\u00A0Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
             (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",

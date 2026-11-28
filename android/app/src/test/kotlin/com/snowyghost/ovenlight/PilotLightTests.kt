@@ -117,6 +117,9 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
     /** Holds a purchase handed to one computer, once in [puts], until it completes. */
     val hostGates = mutableMapOf<String, CompletableDeferred<Unit>>()
 
+    /** Computers whose every hand-off goes unanswered, once in [puts]. */
+    val failingPuts = mutableSetOf<String>()
+
     /** The owner's computers the tailnet lists, asleep ones too: null while not known. */
     var owned: Set<String>? = null
 
@@ -149,6 +152,7 @@ internal class FakeComputers(vararg computers: Pair<String, PilotLightStatus>) :
         puts += host to proof
         putGate?.await()
         hostGates[host]?.await()
+        if (host in failingPuts) return PilotLightAnswer.Failed
         val taken = proof !in refusedProofs
         return PilotLightAnswer.Status(status.copy(active = taken, refused = !taken, proof = proof)).also { statuses[host] = it.status }
     }
@@ -437,15 +441,49 @@ class PilotLightTests {
         assertEquals(2, computers.puts.size)
     }
 
-    /**
-     * The test notification is titled as it goes: on, once a computer awake took the purchase,
-     * which a purchase's hand-off finishes before the test. The screen's line waits on one fact:
-     * a hand-off of this purchase was tried for this owner after the computers were read, and
-     * ended. It holds through later looks and a reopening, goes while a new purchase, or one back
-     * from a hold, is handed on, and a hand-off that outlives Sign Out leaves the next owner's be.
-     */
+    /** The test notification is titled as it goes: on, once a computer awake took the purchase, which a purchase's hand-off finishes before the test. */
     @Test
     fun testTheTestSaysPilotLightIsOnOnceAComputerHasThePurchase() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertEquals(listOf("play:t1") to listOf(true), tests to testsOn)
+    }
+
+    /**
+     * A purchase that comes through Play's updates (approved by a parent, or bought on another
+     * phone) shows the line under "You’re Subscribed" only once its hand-off to the computers has
+     * ended, through any read of Play meanwhile.
+     */
+    @Test
+    fun testAPurchaseFromTheStoresUpdatesShowsTheLineOnlyOnceHandedOn() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        computers.putGate = CompletableDeferred()
+        val update = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
+        runCurrent()
+        assertTrue(store.isActive)
+        assertFalse("while the purchase is handed on", store.looked.value)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val read = launch { store.restore(asking = false) }
+        runCurrent()
+        assertFalse("while a read of Play finds it, before the hand-off ended", store.looked.value)
+        computers.putGate!!.complete(Unit)
+        update.join()
+        read.join()
+        runCurrent()
+        assertTrue("handed on", store.looked.value)
+    }
+
+    /**
+     * Once a hand-off has ended, a later look (each minute while Pilot Light is on, or as a
+     * computer comes online) never hides the line under "You’re Subscribed" while it reads, nor
+     * does reopening the page, so nothing under it jumps.
+     */
+    @Test
+    fun testALaterLookKeepsTheLineUnderYoureSubscribed() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
         val store = store(computers)
         assertFalse("not before the screen opened", store.looked.value)
@@ -469,22 +507,94 @@ class PilotLightTests {
         assertTrue("reopening keeps it", store.looked.value)
         computers.gate!!.complete(Unit)
         reopening.join()
-        computers.gate = null
-        computers.putGate = CompletableDeferred()
-        val update = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
+        assertTrue(store.looked.value)
+    }
+
+    /** A computer whose every hand-off fails is handed the purchase again at each look: the line shows once the first has ended, and stays through the rest. */
+    @Test
+    fun testAHandOffThatFailsAtEachLookKeepsTheLine() = runTest {
+        val computers = FakeComputers("a.ts.net" to off).apply { failingPuts += "a.ts.net" }
+        val store = store(computers)
+        // Play is asked, with nothing yet, before any look.
+        store.restore(asking = false)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
-        assertTrue(store.isActive)
-        assertFalse("while the purchase is handed on", store.looked.value)
-        computers.putGate!!.complete(Unit)
-        update.join()
+        assertFalse("before the computers were read", store.looked.value)
+        for (look in 1..3) {
+            computers.putGate = CompletableDeferred()
+            val looking = launch { store.look(emptyList()) }
+            runCurrent()
+            assertEquals("look $look, its hand-off under way", look > 1, store.looked.value)
+            computers.putGate!!.complete(Unit)
+            looking.join()
+            assertTrue("look $look, its hand-off failed", store.looked.value)
+        }
+        assertEquals("one at each look", 3, computers.puts.size)
+    }
+
+    /**
+     * A look the last owner started, still reading at Sign Out, or a hand-off still out then,
+     * never shows the line for the next owner, whose own look shows it once it ends, one this
+     * phone can't make with no connection included.
+     */
+    @Test
+    fun testALookAcrossASignOutLeavesTheNextOwnersLineHidden() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        computers.gate = CompletableDeferred()
+        val look = launch { store.look(emptyList()) }
+        runCurrent()
+        store.ownerForgotten()
+        computers.gate!!.complete(Unit)
+        look.join()
+        runCurrent()
+        assertFalse("the last owner's look showed the next owner's line", store.looked.value)
+        computers.gate = null
+
+        // The next owner's computers read, and their hand-off out, when the last owner's ends.
+        store.restore(asking = false)
+        store.look(emptyList())
+        assertTrue(store.looked.value)
+        computers.hostGates["a.ts.net"] = CompletableDeferred()
+        val bought = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
+        runCurrent()
+        store.ownerForgotten()
+        computers.statuses.remove("a.ts.net")
+        computers.statuses["b.ts.net"] = off
+        computers.hostGates["b.ts.net"] = CompletableDeferred()
+        val next = launch { store.look(emptyList()) }
+        runCurrent()
+        assertEquals(listOf("a.ts.net" to "play:t1", "b.ts.net" to "play:t1"), computers.puts.takeLast(2))
+        computers.hostGates["a.ts.net"]!!.complete(Unit)
+        bought.join()
+        runCurrent()
+        assertFalse("a hand-off that outlives Sign Out showed the next owner's line", store.looked.value)
+        computers.hostGates["b.ts.net"]!!.complete(Unit)
+        next.join()
+        assertTrue("the next owner's own hand-off", store.looked.value)
+
+        store.ownerForgotten()
+        computers.connected = false
+        store.look(emptyList())
+        assertTrue("a look with no connection", store.looked.value)
+    }
+
+    /**
+     * A subscription renewed keeps its token, and the line under "You’re Subscribed". One that
+     * lapses (on hold, or paused) and comes back keeps its token too, and waits for its hand-off.
+     */
+    @Test
+    fun testAPurchaseThatLapsesAndComesBackIsHandedOnAgainBeforeTheLine() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
         assertTrue(store.looked.value)
-        assertEquals(listOf("play:t1") to listOf(true), tests to testsOn)
-        // Play's word on the purchase already shown hides nothing.
         owned = listOf(purchase("t1", acknowledged = true))
         store.restore(asking = false)
         assertEquals("t1", store.purchase.value?.token)
-        assertTrue("a restore of the same purchase", store.looked.value)
+        assertTrue("a renewal, under the same token", store.looked.value)
 
         // Held, the computer refuses it; back under the same token, it's handed on afresh.
         computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
@@ -497,27 +607,11 @@ class PilotLightTests {
         val resumed = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", acknowledged = true)))) }
         runCurrent()
         assertEquals("a.ts.net" to "play:t1", computers.puts.last())
-        assertFalse("back from a hold, until it's handed on again", store.looked.value)
+        assertFalse("back under the same token, before its hand-off", store.looked.value)
         computers.putGate!!.complete(Unit)
         resumed.join()
         runCurrent()
         assertTrue(store.looked.value)
-
-        // A hand-off still out at Sign Out ends for the owner who left.
-        computers.statuses["a.ts.net"] = off
-        store.look(emptyList())
-        computers.putGate = CompletableDeferred()
-        val outlives = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t2")))) }
-        runCurrent()
-        store.ownerForgotten()
-        computers.putGate!!.complete(Unit)
-        outlives.join()
-        runCurrent()
-        assertFalse("a hand-off that outlives Sign Out leaves the next owner's line be", store.looked.value)
-        // A look this phone can't make, with no connection, ends too.
-        computers.connected = false
-        store.look(emptyList())
-        assertTrue("a look with no connection", store.looked.value)
     }
 
     /** While the one computer is asleep, the test notification says only that the owner is subscribed. */
@@ -2682,7 +2776,7 @@ class PilotLightTests {
             answers["What if I don’t subscribe?"],
         )
         assertEquals(
-            "Usually not, even with Pilot Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
+            "Usually not, even with Pilot\u00A0Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
             answers["Can people change things while my computer sleeps?"],
         )
         assertEquals(
