@@ -1402,7 +1402,6 @@ class NodeManagerTests {
         assertEquals(listOf(10_000L, 20_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(2))
     }
 
-    /** A pull just after a new host's first miss spends none of its early looks: Ovenlight's own still come 10 seconds on, then 20. */
     /** A pull asks a connected owner's node for its status at once, so Tailnet Lock letting it in shows without the 10 second wait. */
     @Test
     fun testAPullReadsTheOwnersStatusAtOnce() = runTest {
@@ -1420,6 +1419,7 @@ class NodeManagerTests {
         assertFalse("read at the pull", nodes.owner.isLockedOut)
     }
 
+    /** A pull just after a new host's first miss spends none of its early looks: Ovenlight's own still come 10 seconds on, then 20. */
     @Test
     fun testAPullSpendsNoEarlyLook() = runTest {
         val clients = FakeClients()
