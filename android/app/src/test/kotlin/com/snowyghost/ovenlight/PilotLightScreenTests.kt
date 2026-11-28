@@ -388,6 +388,7 @@ class PilotLightScreenTests {
 
     private val working = PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true), answered = java.time.Instant.now()))
     private fun tooOld(updatesItself: Boolean) = PilotLightComputer.TooOld(updatesItself)
+    private val refused = PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:earlier"))
 
     /**
      * Each kind of computer too old for Pilot Light gets one plain line on the plans page, naming
@@ -578,7 +579,8 @@ class PilotLightScreenTests {
 
     /**
      * On the plans page, what holds Pilot Light back on a computer comes right under the headline,
-     * before the reasons: the stopped line, then the update lines, then any other warning.
+     * before the reasons: the stopped line, then any other warning. A computer too old for Pilot
+     * Light says so at the end instead.
      */
     @Test
     fun testComputerLinesSitUnderTheHeadline() {
@@ -586,47 +588,103 @@ class PilotLightScreenTests {
         val paused = PilotLightStatus.decode("""{"active": true, "mailboxHeldUntil": "${now.plus(java.time.Duration.ofDays(2))}", "mailboxHeldFor": "rate_limited", "apps": []}""".toByteArray())
         show(
             owning(
-                "a" to PilotLightComputer.Status(PilotLightStatus(refused = true, proof = "play:earlier")), "b" to tooOld(true), "c" to PilotLightComputer.Status(paused), "d" to working,
+                "a" to refused, "c" to PilotLightComputer.Status(paused), "d" to working,
                 apps = mapOf("a" to listOf("Budget"), "c" to listOf("Recipes")),
             ),
         )
         val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
-        val update = "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating"
         val held = composeRule.onNodeWithText("The computer with Recipes won’t send new copies", substring = true)
-        inEveryLook { assertShows(stopped, update) }
-        val order = listOf(top(PilotLightCopy.HEADLINE), top(stopped), top(update), held.getUnclippedBoundsInRoot().top, top(PilotLightCopy.pitch.first().first), top(PilotLightCopy.YOU_PAY))
+        inEveryLook { assertShows(stopped) }
+        val order = listOf(top(PilotLightCopy.HEADLINE), top(stopped), held.getUnclippedBoundsInRoot().top, top(PilotLightCopy.pitch.first().first), top(PilotLightCopy.YOU_PAY))
         assertEquals(order.sorted(), order)
     }
 
     /**
-     * A line that arrives under the headline after the page opened first makes its room, sliding
-     * the reasons down over about 0.3 s, then fades in. The headline never moves, and a line there
-     * when the page opens shows at once.
+     * A computer that needs an Ovenlight update says so at the end of the plans page, under the
+     * card with Missed this week and How it works, or How it works alone with nothing missed, and
+     * above the small print. Nothing above that card moves for it.
+     */
+    @Test
+    fun testTheUpdateLineSitsUnderHowItWorks() {
+        val counts = PilotLightStatus.AppCounts("recipes", missing = 2)
+        var state by mutableStateOf(owning(apps = mapOf("a" to listOf("Budget"))))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val above = listOf(PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, PilotLightCopy.YOU_PAY)
+        val plain = above.map { top(it) }
+        val update = "Pilot Light starts on your computer after Ovenlight updates there. $updating"
+        state = owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")))
+        composeRule.waitForIdle()
+        assertEquals("nothing above the card moves", plain, above.map { top(it) })
+        assertLacks(PilotLightCopy.MISSED)
+        listOf(PilotLightCopy.YOU_PAY, PilotLightCopy.HOW_IT_WORKS, update, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES).zipWithNext { upper, lower -> assertTrue("$upper above $lower", top(upper) < top(lower)) }
+        inEveryLook { assertShows(update) }
+
+        // With a missed fact, the card holds Missed this week too, and the line is under both rows.
+        val oneOf = "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating"
+        state = owning("a" to tooOld(true), "b" to PilotLightComputer.Status(PilotLightStatus(apps = listOf(counts))), apps = mapOf("a" to listOf("Budget"), "b" to listOf("Recipes")))
+        composeRule.waitForIdle()
+        listOf(PilotLightCopy.YOU_PAY, PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS, oneOf, PilotLightCopy.FOOTNOTE).zipWithNext { upper, lower -> assertTrue("$upper above $lower", top(upper) < top(lower)) }
+        inEveryLook { assertShows(oneOf, PilotLightCopy.MISSED) }
+    }
+
+    /**
+     * A computer that stopped and one that needs an update, together: the stopped line under the
+     * headline, before the reasons, and the update line under How it works, each in its own place.
+     */
+    @Test
+    fun testAStoppedLineAndAnUpdateLineEachKeepTheirPlace() {
+        show(owning("a" to refused, "b" to tooOld(false), apps = mapOf("a" to listOf("Budget"), "b" to listOf("Chores"))))
+        val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
+        val update = "On one of your computers, Pilot Light starts after you install the latest Ovenlight there. $installing"
+        inEveryLook { assertShows(stopped, update) }
+        composeRule.onAllNodesWithText("Pilot Light is off", substring = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(1)
+        listOf(PilotLightCopy.HEADLINE, stopped, PilotLightCopy.pitch.first().first, PilotLightCopy.YOU_PAY, PilotLightCopy.HOW_IT_WORKS, update, PilotLightCopy.FOOTNOTE)
+            .zipWithNext { upper, lower -> assertTrue("$upper above $lower", top(upper) < top(lower)) }
+    }
+
+    /**
+     * A line that arrives after the page opened first makes its room, sliding what follows down
+     * over about 0.3 s, then fades in: under the headline, the reasons slide and the headline never
+     * moves; above the small print, the small print slides and the reasons stay. A line there when
+     * the page opens shows at once.
      */
     @Test
     fun testArrivingLinesMakeRoomThenFadeIn() {
-        val reading = owning(apps = mapOf("a" to listOf("Budget"))).copy(owned = setOf("a"), looking = true)
+        val apps = mapOf("a" to listOf("Budget"), "b" to listOf("Chores"))
+        val reading = owning(apps = apps).copy(owned = setOf("a", "b"), looking = true)
         var state by mutableStateOf(reading)
         var opened by mutableStateOf(0)
         composeRule.setContent { Looked(look.value) { androidx.compose.runtime.key(opened) { PilotLightScreen(state, onBack = {}) } } }
         val reason = PilotLightCopy.pitch.first().first
         val headline = top(PilotLightCopy.HEADLINE)
-        val before = top(reason)
-        composeRule.mainClock.autoAdvance = false
-        state = owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")))
-        // Every 50 ms for a second: down step by step, never back up.
-        val series = (1..20).map { composeRule.mainClock.advanceTimeBy(50); top(reason) }
-        val after = series.last()
-        assertTrue("the reasons slide: $before then $series", before < after && series.zipWithNext().all { (a, b) -> a <= b } && series.count { it > before && it < after } >= 2)
+        fun slides(text: String, change: () -> Unit): androidx.compose.ui.unit.Dp {
+            val before = top(text)
+            composeRule.mainClock.autoAdvance = false
+            change()
+            // Every 50 ms for a second: down step by step, never back up.
+            val series = (1..20).map { composeRule.mainClock.advanceTimeBy(50); top(text) }
+            val after = series.last()
+            assertTrue("$text slides: $before then $series", before < after && series.zipWithNext().all { (a, b) -> a <= b } && series.count { it > before && it < after } >= 2)
+            composeRule.mainClock.autoAdvance = true
+            return after
+        }
+        val reasonAt = slides(reason) { state = owning("a" to refused, apps = apps).copy(owned = setOf("a", "b")) }
         assertEquals(headline, top(PilotLightCopy.HEADLINE))
-        composeRule.mainClock.autoAdvance = true
-        assertShows("Pilot Light starts on your computer after Ovenlight updates there. $updating")
+        val printAt = slides(PilotLightCopy.FOOTNOTE) { state = owning("a" to refused, "b" to tooOld(true), apps = apps) }
+        assertEquals(reasonAt, top(reason))
 
-        // Opened again with the line already known: in place from the first frame.
+        // Opened again with both lines already known: in place from the first frame.
         composeRule.mainClock.autoAdvance = false
         opened++
         composeRule.mainClock.advanceTimeByFrame()
-        assertEquals(after, top(reason))
+        assertEquals(reasonAt, top(reason))
+        assertEquals(printAt, top(PilotLightCopy.FOOTNOTE))
+        composeRule.mainClock.autoAdvance = true
+        assertShows(
+            "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}",
+            "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating",
+        )
     }
 
     /** The line that the computers are still being read sits under the reasons, above who pays, so nothing above it moves as it comes and goes. */
