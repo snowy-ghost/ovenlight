@@ -559,6 +559,8 @@ To let people share links and text from other apps on their phone into your app,
 The person chooses your app in Ovenlight after passing its lock, so a share comes in as
 that person, with the usual identity headers, as a top-level load in your app's own page.
 After adding or changing `share_target`, run `ovenlight publish` again.
+An app made with `ovenlight new` already has one: a GET at `/share` that puts what arrived
+in its add field.
 
 ## Notifications
 
