@@ -2867,6 +2867,14 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv", full: true))
     }
 
+    /// A notice stays long enough for a slow reader to read it, longer for longer text.
+    func testNoticeStaysForItsText() {
+        let short = DownloadPolicy.failedNotice("report.pdf")
+        let full = DownloadPolicy.failedNotice("report.pdf", full: true)
+        XCTAssertGreaterThanOrEqual(WebCoordinator.noticeStays(for: short), 6)
+        XCTAssertGreaterThan(WebCoordinator.noticeStays(for: full), WebCoordinator.noticeStays(for: short))
+    }
+
     /// A download the person started that the phone's free space stops says why, so they don't
     /// try again into the same wall: here the commonest stop, a stated size that would cross
     /// the floor.

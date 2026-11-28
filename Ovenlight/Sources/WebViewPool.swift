@@ -2695,9 +2695,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         UIAccessibility.post(notification: .announcement, argument: text)
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.noticeStays(for: text)))) != nil else { return }
             self?.notice = nil
         }
+    }
+
+    /// How long a notice stays, which can't be held: long enough for a slow reader, 6 s and
+    /// more for each word.
+    nonisolated static func noticeStays(for text: String) -> TimeInterval {
+        6 + 0.3 * Double(text.split(whereSeparator: \.isWhitespace).count)
     }
 
     /// Shows this app's finished files in one share sheet once its page is on screen,
