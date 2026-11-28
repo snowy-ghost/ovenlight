@@ -67,8 +67,10 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 	remove := welcomeRemove(p)
 	at := -1
 	for _, line := range []string{`Published Welcome as "ovenlight-welcome"`,
-		"\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\nWaiting for you to sign in...\n",
-		"\nServing at https://ovenlight-welcome.tail1.ts.net/\n", remove} {
+		"\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\nWaiting for you to sign in...\n",
+		"\nServing at https://ovenlight-welcome.tail1.ts.net/\n",
+		"\nOvenlight on your phone finds the app on its own, so you won't need this address. A browser opens it only on a device with the Tailscale app signed in to your account, " +
+			"so not on this computer unless Tailscale runs here too.\n", remove} {
 		i := strings.Index(out, line)
 		if i <= at {
 			t.Errorf("%q isn't after what comes before it:\n%s", line, out)
@@ -154,7 +156,7 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	began := time.Now()
 	out, stderr, err := welcome(t, p)
 	took := time.Since(began)
-	end := "\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\n" +
+	end := "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\n" +
 		phoneStepLine + "\n" + welcomeRemove(p)
 	if err != nil || took > 15*time.Second || len(*opened) != 0 || !strings.HasSuffix(out, end) || strings.Count(out, welcomeLogin) != 1 || strings.Contains(out, "Waiting") {
 		t.Errorf("welcome: %v after %v, opened %q\n%s%s", err, took, *opened, out, stderr)
@@ -169,7 +171,7 @@ func TestWelcomeWithoutATerminalGivesThePhoneStep(t *testing.T) {
 	shortWaits(t, 30*time.Second)
 	personAtBrowser(t, nil)
 	ownerWatching = func() bool { return false }
-	login := "\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\n"
+	login := "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\n"
 	out, stderr, err := welcome(t, p)
 	if err != nil || !strings.HasSuffix(out, login+"Once you've signed in, open Ovenlight on your phone. Your app is waiting there.\n"+welcomeRemove(p)) {
 		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
@@ -191,7 +193,8 @@ func TestWelcomeAwaitingApprovalSaysWhatComesNext(t *testing.T) {
 	personAtBrowser(t, nil)
 	ownerWatching = func() bool { return false }
 	out, stderr, err := welcome(t, p)
-	want := "\nApprove this app's node, ovenlight-welcome, in the Tailscale admin console: " + consoleMachines +
+	want := "\nYour Tailscale network asks you to approve each new device once. On the Machines page, find ovenlight-welcome, open its three-dot menu and choose Approve: " +
+		"https://console.tailscale.com/admin/machines" +
 		"\nOnce you have, run `ovenlight status` to see what comes next.\n" + welcomeRemove(p)
 	if err != nil || !strings.HasSuffix(out, want) {
 		t.Errorf("welcome: %v\n%s%s", err, out, stderr)

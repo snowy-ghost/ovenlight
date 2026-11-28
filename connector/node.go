@@ -636,7 +636,7 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		if n.app.Shareable {
 			log.Printf("\n\n    LOGIN NEEDED for %q: run `%s`\n\n", n.app.Name, reshareCommand(n.app.Slug))
 		} else {
-			log.Printf("\n\n    LOGIN NEEDED for %q: open this link and sign in to your tailnet\n    %s\n\n", n.app.Name, st.AuthURL)
+			log.Printf("\n\n    LOGIN NEEDED for %q: open this link and sign in to Tailscale with %s\n    %s\n\n", n.app.Name, phoneAccount, st.AuthURL)
 		}
 	}
 	return st.BackendState == "Running"

@@ -284,7 +284,7 @@ func TestShareMakeShareableWaitsForNoOne(t *testing.T) {
 	if err != nil || watched != 1 || len(*opened) != 0 || took > 20*time.Second || len(f.Keys) != 1 || !strings.Contains(out, "can open Interview Coach") {
 		t.Fatalf("share: %v, asked whether a person watches %d times, opened %q, step took %v\n%s%s", err, watched, *opened, took, out, errOut)
 	}
-	for _, line := range []string{"Log this app's node in", "Waiting for", "Turn on HTTPS", "HTTPS isn't on", "Not signed in"} {
+	for _, line := range []string{"Sign in to Tailscale for this app", "Waiting for", "Turn on HTTPS", "HTTPS isn't on", "Not signed in"} {
 		if strings.Contains(out, line) {
 			t.Errorf("printed %q:\n%s", line, out)
 		}

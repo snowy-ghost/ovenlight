@@ -28,7 +28,7 @@ import (
 	"golang.org/x/term"
 )
 
-const usage = `ovenlight publishes your local web apps to your tailnet, for Ovenlight on your phone.
+const usage = `ovenlight serves the web apps on your own computer to Ovenlight on your phone, through Tailscale.
 
 Usage:
   ovenlight welcome                               a ready-made first app for your phone
@@ -738,7 +738,7 @@ func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
 		return false, false
 	}
 	if res.State == "needs-login" && res.LoginURL != "" && !res.App.Shareable && noLinkCheck(*res.node, p) == nil {
-		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\nWaiting for you to sign in...\n", res.LoginURL)
+		fmt.Printf("\n%s\n  %s\nWaiting for you to sign in...\n", signInLine, res.LoginURL)
 		openBrowser(res.LoginURL)
 		signIn = true
 		waitLogin(p, res)
@@ -981,12 +981,12 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Println()
 		printChecks([]Check{*c}, true)
 	case res.State == "needs-login" && res.LoginURL != "":
-		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\n", res.LoginURL)
+		fmt.Printf("\n%s\n  %s\n", signInLine, res.LoginURL)
 		if !res.Replaced { // nothing waits for the sign-in, so the phone step comes now
 			fmt.Println(phoneStepLine)
 		}
 	case res.State == "needs-approval":
-		fmt.Printf("\nApprove this app's node, %s, in the Tailscale admin console: %s\n", res.App.Slug, consoleMachines)
+		fmt.Printf("\nYour%s\n", approveSteps(res.App.Slug))
 		fmt.Println("Once you have, run `ovenlight status` to see what comes next.")
 	case res.State == "serving":
 		waitCertificate(p, res, func() {
@@ -1004,7 +1004,8 @@ func publish(args []string, askKeepWarm bool) error {
 				}
 				fmt.Println(openOnPhoneLine(login))
 			}
-			fmt.Println("This address opens in a browser only on a device running the Tailscale app signed in to your own Tailscale account. A browser on this computer can't open it unless the Tailscale app runs here too.")
+			fmt.Println("Ovenlight on your phone finds the app on its own, so you won't need this address. " +
+				"A browser opens it only on a device with the Tailscale app signed in to your account, so not on this computer unless Tailscale runs here too.")
 			if !res.Replaced {
 				printAwake("\n")
 			}
@@ -1024,6 +1025,19 @@ func publish(args []string, askKeepWarm bool) error {
 		return fmt.Errorf("%s is saved in the config, but it fails a check above", res.App.Name)
 	}
 	return nil
+}
+
+// phoneAccount is the Tailscale account an app's node signs in to: the one its phone uses.
+// A person may set up the computer before the phone, so it's the one they'll use.
+const phoneAccount = "the account you'll use in Ovenlight on your phone"
+
+// signInLine comes before a new app's sign-in link, which each app gets once.
+const signInLine = "Sign in to Tailscale for this app, once, with " + phoneAccount + ":"
+
+// approveSteps says how to approve the app's node, slug, in the phone's words, after
+// "Your" or "your".
+func approveSteps(slug string) string {
+	return fmt.Sprintf(" Tailscale network asks you to approve each new device once. On the Machines page, find %s, open its three-dot menu and choose Approve: %s", slug, consoleMachines)
 }
 
 // openOnPhoneLine is a new app's lines on opening it on the phone, which name login, the
@@ -1472,14 +1486,14 @@ func cmdStatus(args []string) error {
 			case a.LoginErr != "":
 				fmt.Printf("\nLOGIN FAILED for %s: %s\n", a.Name, a.LoginErr)
 			case a.LoginURL != "":
-				fmt.Printf("\nLOGIN NEEDED for %s: open this link and sign in to your tailnet\n  %s\n", a.Name, a.LoginURL)
+				fmt.Printf("\nLOGIN NEEDED for %s: open this link and sign in to Tailscale with %s\n  %s\n", a.Name, phoneAccount, a.LoginURL)
 			case a.State == "needs-approval":
-				fmt.Printf("\nAPPROVAL NEEDED for %s: approve its node, %s, in the Tailscale admin console: %s\n", a.Name, a.Slug, consoleMachines)
+				fmt.Printf("\nAPPROVAL NEEDED for %s: your%s\n", a.Name, approveSteps(a.Slug))
 			case a.State == "locked-out":
 				c := lockedOutCheck(a.NodeStatus)
 				fmt.Printf("\nSIGNING NEEDED for %s: %s.\n  Fix (you, not an agent): %s: %s\n", a.Name, c.Message, c.Fix, c.URL)
 			case a.HTTPSURL != "": // in place of tsnet's error, which sends the owner to the admin console
-				fmt.Printf("\nHTTPS NEEDED for %s: open this link to turn on HTTPS for your tailnet, so your phone can open the app (Ovenlight never uses the Funnel the page also offers, so you can turn it off)\n  %s\n", a.Name, a.HTTPSURL)
+				fmt.Printf("\nHTTPS NEEDED for %s: open this link to turn on HTTPS for your Tailscale network, so your phone can open your apps (Ovenlight never uses the Funnel the page also offers, so you can turn it off)\n  %s\n", a.Name, a.HTTPSURL)
 			case a.Cert == certFailed:
 				c := certificateCheck(a.Slug, a.DNSName, a.Cert, a.CertErr)
 				fmt.Printf("\nNO HTTPS CERTIFICATE for %s, so the phone can't open it: %s\n  Fix (you, not an agent): %s: %s\n", a.Name, a.CertErr, c.Fix, c.URL)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -137,7 +139,7 @@ func TestHTTPSLinkThenOn(t *testing.T) {
 		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
 	}
 	out := statusOutput(t, p)
-	if !strings.Contains(out, "HTTPS NEEDED for Interview Coach: open this link to turn on HTTPS for your tailnet, so your phone can open the app (Ovenlight never uses the Funnel the page also offers, so you can turn it off)\n  "+consentURL+"\n") ||
+	if !strings.Contains(out, "HTTPS NEEDED for Interview Coach: open this link to turn on HTTPS for your Tailscale network, so your phone can open your apps (Ovenlight never uses the Funnel the page also offers, so you can turn it off)\n  "+consentURL+"\n") ||
 		strings.Contains(out, tsnetHTTPSError) {
 		t.Errorf("status:\n%s", out)
 	}
@@ -303,7 +305,7 @@ func TestHTTPSLinkOpensBrowser(t *testing.T) {
 	t.Setenv("SSH_TTY", "")
 	t.Setenv("DISPLAY", ":0")
 	out, _, _ := captureOutput(t, func() error { showHTTPSLink(consentURL, true); return nil })
-	if !strings.Contains(out, "\nTurn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\nWaiting for HTTPS to turn on...\n") ||
+	if !strings.Contains(out, "\nTurn on HTTPS for your Tailscale network (once), so your phone can open your apps:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\nWaiting for HTTPS to turn on...\n") ||
 		len(started) != 1 || started[0][len(started[0])-1] != consentURL {
 		t.Fatalf("printed %q, started %q", out, started)
 	}
@@ -404,8 +406,8 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 		t.Errorf("opened %q", *opened)
 	}
 	if !signIn || !httpsWaited || res.State != "running" ||
-		!strings.Contains(out, "\nLog this app's node in to your tailnet (one time):\n  "+login+"\nWaiting for you to sign in...\n") ||
-		!strings.Contains(out, "Turn on HTTPS for your tailnet (one time), so your phone can open the app:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\n") {
+		!strings.Contains(out, "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  "+login+"\nWaiting for you to sign in...\n") ||
+		!strings.Contains(out, "Turn on HTTPS for your Tailscale network (once), so your phone can open your apps:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\n") {
 		t.Errorf("a person's publish: sign-in %t, HTTPS %t, state %s:\n%s", signIn, httpsWaited, res.State, out)
 	}
 }
@@ -583,5 +585,47 @@ func TestHTTPSNotedBeforeRunning(t *testing.T) {
 	defer n.mu.Unlock()
 	if https != httpsAsking && https != httpsLink {
 		t.Errorf("HTTPS when the node showed itself running: %q", https)
+	}
+}
+
+// status gives a node that needs its login the account to sign in with, and one that
+// needs approval the steps on the Machines page, in the phone's words.
+func TestStatusSaysHowToSignInAndApprove(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	state, err := os.MkdirTemp("", "ol") // short, for the socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
+	notes, coach := App{Name: "Notes", Slug: "notes", Port: 4318}, App{Name: "Coach", Slug: "coach", Port: 4317}
+	if err := (&Config{Apps: []App{notes, coach}}).Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	reply := controlReply{OK: true, Apps: []NodeStatus{
+		{appInfo: appInfo{Name: "Notes", Slug: "notes", Port: 4318}, State: "needs-login", LoginURL: "https://login.tailscale.com/a/x"},
+		{appInfo: appInfo{Name: "Coach", Slug: "coach", Port: 4317}, State: "needs-approval"},
+	}}
+	go func() {
+		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+			if json.NewDecoder(conn).Decode(&controlRequest{}) == nil {
+				json.NewEncoder(conn).Encode(reply)
+			}
+			conn.Close()
+		}
+	}()
+	out := statusOutput(t, p)
+	for _, want := range []string{
+		"\nLOGIN NEEDED for Notes: open this link and sign in to Tailscale with the account you'll use in Ovenlight on your phone\n  https://login.tailscale.com/a/x\n",
+		"\nAPPROVAL NEEDED for Coach: your Tailscale network asks you to approve each new device once. On the Machines page, find coach, open its three-dot menu and choose Approve: https://console.tailscale.com/admin/machines\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status:\n%s\nwant %q", out, want)
+		}
 	}
 }
