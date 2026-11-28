@@ -3612,21 +3612,23 @@ final class AppRegistryTests: XCTestCase {
             let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: app.host, .path: "/", .name: "session", .value: "1"]))
             await WKWebsiteDataStore(forIdentifier: app.dataStoreID).httpCookieStore.setCookie(cookie)
         }
-        func kept(_ app: WebApp) async -> Bool {
-            await !WKWebsiteDataStore(forIdentifier: app.dataStoreID).httpCookieStore.allCookies().isEmpty
+        // WebKit's listing of its stores, as testRemovingASharedAppDeletesItsDataStore reads it:
+        // it holds no store, so it keeps none from being removed.
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
         }
         // The launch's sweep takes any store no app of its own uses, this test's among them.
         try await waitOutTheLaunchSweep()
         try await signIn(notes)
-        let signedIn = await kept(notes)
-        XCTAssertTrue(signedIn, "the cookie didn't take")
+        let signedIn = await stores()
+        XCTAssertTrue(signedIn.contains(notes.dataStoreID))
         let file = dir.appendingPathComponent("apps.json")
         try FileManager.default.removeItem(at: file)
         // Nothing can be written there: a write's rename can't replace a folder that holds one.
         try FileManager.default.createDirectory(at: file.appendingPathComponent("held"), withIntermediateDirectories: true)
         await registry.remove(notes.id)
-        let unsaved = await kept(notes)
-        XCTAssertTrue(unsaved, "the list didn't save")
 
         try FileManager.default.removeItem(at: file)
         let chores = registry.add(url: URL(string: "https://chores.tailabc123.ts.net/")!)
@@ -3636,9 +3638,20 @@ final class AppRegistryTests: XCTestCase {
                        "the sweep after a save that dropped it")
 
         try await signIn(chores)
+        let both = await stores()
+        XCTAssertTrue(both.contains(chores.dataStoreID))
         await relaunched.remove(chores.id)
-        let saved = await kept(chores)
-        XCTAssertFalse(saved, "a removal that saved")
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
+        var after = await stores()
+        while after.contains(chores.dataStoreID), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(chores.dataStoreID), "a removal that saved")
+        // Removed before Chores was, a store the unsaved removal had deleted would be gone by now.
+        XCTAssertTrue(after.contains(notes.dataStoreID), "the list didn't save")
         // As the host's own launch sweep would.
         try? await WKWebsiteDataStore.remove(forIdentifier: notes.dataStoreID)
     }
