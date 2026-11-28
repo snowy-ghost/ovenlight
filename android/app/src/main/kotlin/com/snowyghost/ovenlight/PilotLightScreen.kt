@@ -5,6 +5,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.ColumnScope
@@ -13,7 +21,14 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +71,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +93,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Instant
@@ -113,6 +130,8 @@ data class PilotLightScreenState(
     val onHold: Boolean = false,
     /** A read this opening started is out: a covering answer, once in, replaces the plans. */
     val looking: Boolean = false,
+    /** A look this opening started has finished, with no hand-off of a purchase out ([PilotLightStore.looked]). */
+    val looked: Boolean = false,
     /** This phone's purchase renews alongside another store's that covers the owner (see [PilotLightStore.twoSubscriptions]). */
     val twoSubscriptions: Boolean = false,
     /** Android blocks Ovenlight's notifications, which Pilot Light's are. */
@@ -154,6 +173,8 @@ data class PilotLightScreenState(
     /** As [tellUs], for a refund the relay hands to us ([PilotLightCopy.REFUND_SUPPORT]), with Play's order number. */
     val refundHelp: () -> MailDraft? = { null },
     val privacyPolicy: () -> Unit = {},
+    /** Opens [AppLinks.connectorDocs], which the update lines name. */
+    val openDocs: () -> Unit = {},
     val problemShown: () -> Unit = {},
 )
 
@@ -177,6 +198,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
     val looking by store.looking.collectAsState()
+    val looked by store.looked.collectAsState()
     val restoreAnswers by store.restoreAnswers.collectAsState()
     LaunchedEffect(Unit) {
         model.pilotLightOpened()
@@ -186,7 +208,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,
         active = coverage != Coverage.None, boughtHere = coverage == Coverage.Own, boughtOnPlay = store.boughtOnPlayHere,
-        willAutoRenew = purchase?.autoRenewing != false, hasOrder = purchase?.order != null, ended = store.ended, pending = pending, onHold = onHold, looking = looking, purchasesAnswered = restoreAnswers > 0,
+        willAutoRenew = purchase?.autoRenewing != false, hasOrder = purchase?.order != null, ended = store.ended, pending = pending, onHold = onHold, looking = looking, looked = looked, purchasesAnswered = restoreAnswers > 0,
         twoSubscriptions = PilotLightStore.twoSubscriptions(purchase, computers, Instant.now()), computers = computers, owned = machines.map { it.adminHost }.toSet(), away = away, changeAlert = model::changeSleepAlert,
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
@@ -204,6 +226,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         tellUs = { MailDraft.contactUs(context, model.nodes).leaving().takeUnless { it.send(context) } },
         refundHelp = { MailDraft.contactUs(context, model.nodes).refund(store.purchase.value?.order).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
+        openDocs = { CustomTabs.open(context, AppLinks.connectorDocs, model.lifecycle) },
         problemShown = store::problemShown,
     )
     PilotLightScreen(state, onBack, sheet)
@@ -271,7 +294,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     val offer: (@Composable ColumnScope.() -> Unit)? = if (subscribed || held) null else {
         { Offer(state, held = false, canManage, asksWhyLeaving, tellUs, restored, restoring, buy, restoreTapped, Modifier.padding(start = 24.dp, top = 12.dp, end = 24.dp)) }
     }
-    GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState(), bottomBar = offer) {
+    GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState(), bottomBar = offer, pinnedEdge = true) {
         when {
             subscribed -> Subscribed(state, open, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, refunding)
             held -> Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
@@ -334,8 +357,9 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
 private val free = Modifier.padding(horizontal = 8.dp)
 
 /**
- * A subscriber's screen, a grouped list as Settings is: that Pilot Light is on, under its flame;
- * when it starts, if no computer can use it yet; notifications turned off, with the way to turn
+ * A subscriber's screen, a grouped list as Settings is: that Pilot Light is on, under its flame,
+ * or only that they're subscribed, under it unlit, until some computer has it; when it starts, if
+ * no computer has it yet; notifications turned off, with the way to turn
  * them on; Manage subscription, where Play shows the plan and its date, and what goes with it;
  * each computer's offline alert, with what it warns of; then what was missed and how it works.
  */
@@ -348,14 +372,17 @@ private fun Subscribed(
     val primary = MaterialTheme.colorScheme.primary
     val manages = canManage || askRefund != null || asksWhyLeaving
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        // On once some computer has taken the purchase, or is remembered on from an earlier launch: never back to subscribed after a read.
+        val on = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.active == true }
         Column(free) {
-            Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = primary, modifier = Modifier.size(32.dp))
+            Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = if (on) primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
             Spacer(Modifier.height(8.dp))
             // Play's purchase never says which base plan it's on, so no plan line follows.
-            Text(PilotLightCopy.ON, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+            Text(if (on) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+            // Held here, the held purchase is the one to manage, in Google Play: not the store that covers.
             val lines = listOfNotNull(
                 PilotLightCopy.ON_HOLD_COVERED.takeIf { state.onHold },
-                PilotLightCopy.MANAGED_ELSEWHERE.takeIf { managedElsewhere(state) },
+                PilotLightCopy.MANAGED_ELSEWHERE.takeIf { managedElsewhere(state) && !state.onHold },
             )
             for (line in lines) Small(line, Modifier.padding(top = 8.dp))
         }
@@ -364,8 +391,11 @@ private fun Subscribed(
         val waiting = allTooOld(state)
         if (waiting) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                for ((_, line) in warnings) Footer(line)
+                for ((_, line) in warnings) Linked(line, state.openDocs)
             }
+        } else if (!on && state.looked && state.owned.ifEmpty { state.computers.keys }.isNotEmpty()) {
+            // Asleep or out of reach at the look: only once it's over, so a purchase a computer takes at once never shows it.
+            Footer(PilotLightCopy.startsOnceReached(ownsOne(state)))
         }
         // The offline alerts' channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
         val alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }
@@ -376,7 +406,7 @@ private fun Subscribed(
         }
         if (manages) {
             SettingsGroup(footer = if (state.twoSubscriptions) { { Footer(PilotLightCopy.TWO_SUBSCRIPTIONS) } } else null) {
-                if (canManage) row { shape -> SettingsRow(shape, PilotLightCopy.MANAGE, supporting = PilotLightCopy.MANAGE_DETAIL, color = primary, onClick = state.manage) }
+                if (canManage) row { shape -> SettingsRow(shape, PilotLightCopy.MANAGE, supporting = PilotLightCopy.MANAGE_DETAIL.takeUnless { state.onHold }, color = primary, onClick = state.manage) }
                 // Right under Manage subscription, with no scroll before it; dimmed while a request is out.
                 askRefund?.let { ask ->
                     row { shape ->
@@ -398,10 +428,10 @@ private fun Subscribed(
             val alert = status?.sleepAlert
             val warning = warnings[host]
             if (status == null || alert == null) {
-                if (!waiting) warning?.let { Footer(it) }
+                if (!waiting) warning?.let { Linked(it, state.openDocs) }
                 continue
             }
-            SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Footer(it) } }) {
+            SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Linked(it, state.openDocs) } }) {
                 row { shape ->
                     SettingsRow(
                         shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows, reachable = host !in state.away),
@@ -417,27 +447,30 @@ private fun Subscribed(
 
 /**
  * The offer's scroll, over the pinned [Offer]: the headline, what holds Pilot Light back on a
- * computer and what it does, then who pays, Play's free month ([trial]), what the computers
- * missed, how it works and the small print.
+ * computer and what it does, then whether the computers are still being read, who pays, Play's
+ * free month ([trial]), what the computers missed, how it works and the small print.
  */
 @Composable
 private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLightSheet) -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     Column(free) {
-        if (state.looking && !state.pending) Small(ConnectionCopy.lookingFor(owner = null), Modifier.padding(bottom = 16.dp))
         Text(PilotLightCopy.HEADLINE, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
         // What holds Pilot Light back on a computer, before what it does: a computer that refused the
         // purchase, said once with what to do for all of them, those too old for it, then any other warning.
         val warnings = computerWarnings(state)
         val (stopped, rest) = warnings.entries.partition { (state.computers[it.key] as? PilotLightComputer.Status)?.status?.refused == true }
         val others = rest.filter { state.computers[it.key] !is PilotLightComputer.TooOld }
-        val updates = updateLines(state)
-        if (stopped.isNotEmpty() || updates.isNotEmpty() || others.isNotEmpty()) {
-            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (stopped.isNotEmpty()) Text((stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1)).joinToString(" "), style = MaterialTheme.typography.bodyMedium)
-                for (line in updates) Text(line, style = MaterialTheme.typography.bodyMedium)
-                for (warning in others) Warning(warning.value)
+        val lines = buildList<Pair<String, @Composable () -> Unit>> {
+            if (stopped.isNotEmpty()) {
+                val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1)).joinToString(" ")
+                add("stopped" to { Text(line, style = MaterialTheme.typography.bodyMedium) })
             }
+            for ((kind, line) in updateLines(state)) add("update $kind" to { Linked(line, state.openDocs, MaterialTheme.typography.bodyMedium, Color.Unspecified, Modifier) })
+            for (warning in others) add("warning ${warning.key}" to { Warning(warning.value) })
+        }
+        val atOpen = remember { lines.map { it.first }.toSet() }
+        lines.forEachIndexed { index, (id, line) ->
+            key(id) { Arriving(id in atOpen, top = if (index == 0) 16.dp else 12.dp, line) }
         }
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
@@ -449,6 +482,11 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
                     }
                 }
             }
+        }
+        // Where it moves nothing above it as it comes and goes, as iPhone's looking label.
+        val looking = remember { MutableTransitionState(state.looking && !state.pending) }.apply { targetState = state.looking && !state.pending }
+        AnimatedVisibility(looking, enter = expandVertically(tween(300)) + fadeIn(tween(200, delayMillis = 300)), exit = fadeOut(tween(150)) + shrinkVertically(tween(300, delayMillis = 150))) {
+            Small(ConnectionCopy.lookingFor(owner = null), Modifier.padding(top = 20.dp))
         }
         Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(PilotLightCopy.YOU_PAY, style = MaterialTheme.typography.bodyMedium)
@@ -496,15 +534,27 @@ private fun ownsOne(state: PilotLightScreenState) = state.owned.ifEmpty { state.
 private fun managedElsewhere(state: PilotLightScreenState) = state.active && !state.boughtHere && state.purchasesAnswered
 
 /** The plans page's lines for the computers too old for Pilot Light, naming no apps: those that update themselves, then those that need installing. */
-private fun updateLines(state: PilotLightScreenState): List<String> {
+private fun updateLines(state: PilotLightScreenState): List<Pair<String, String>> {
     val kinds = state.computers.values.filterIsInstance<PilotLightComputer.TooOld>().groupingBy { it.updatesItself }.eachCount()
     val only = ownsOne(state)
     val all = state.owned.ifEmpty { state.computers.keys }.size
-    val updating = kinds[true] ?: 0
-    return listOfNotNull(
-        PilotLightCopy.updateLine(true, updating, only, all = updating == all, another = false).takeIf { updating > 0 },
-        kinds[false]?.let { PilotLightCopy.updateLine(false, it, only, all = it == all, another = updating == 1) },
-    )
+    val count = kinds.values.sum()
+    if (kinds.size == 2) return listOf("both" to PilotLightCopy.updateLineBothKinds(count, all = count == all))
+    return kinds.map { (updatesItself, n) -> "$updatesItself" to PilotLightCopy.updateLine(updatesItself, n, only, all = n == all) }
+}
+
+/**
+ * A line under the plans page's headline. One there when the page opened shows at once. One that
+ * arrives later first makes its room, sliding what follows down, then fades in, so its words never
+ * draw over what they push, as on iPhone. [top] is its space above, eased when a line arrives above it.
+ */
+@Composable
+private fun Arriving(atOpen: Boolean, top: Dp, content: @Composable () -> Unit) {
+    val shown = remember { MutableTransitionState(atOpen) }.apply { targetState = true }
+    val space by animateDpAsState(top, tween(300), label = "space")
+    AnimatedVisibility(shown, enter = expandVertically(tween(300)) + fadeIn(tween(200, delayMillis = 300))) {
+        Box(Modifier.padding(top = space)) { content() }
+    }
 }
 
 /** Every one of the owner's computers is too old for Pilot Light, so the subscriber's page says so under its header. */
@@ -584,6 +634,23 @@ private fun Offer(
 @Composable
 private fun Small(text: String, modifier: Modifier = Modifier, textAlign: TextAlign? = null) =
     Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = textAlign)
+
+/** [text] as [Footer] sets it, unless [style] says otherwise, with its [PilotLightCopy.DOCS] a link that [open]s it as the page's other links open. */
+@Composable
+private fun Linked(text: String, open: () -> Unit, style: TextStyle = MaterialTheme.typography.bodySmall, color: Color = MaterialTheme.colorScheme.onSurfaceVariant, modifier: Modifier = Modifier.padding(horizontal = 16.dp)) {
+    val primary = MaterialTheme.colorScheme.primary
+    val at = text.indexOf(PilotLightCopy.DOCS)
+    val annotated = buildAnnotatedString {
+        if (at < 0) {
+            append(text)
+        } else {
+            append(text.substring(0, at))
+            withLink(LinkAnnotation.Url(AppLinks.connectorDocs.toString(), TextLinkStyles(SpanStyle(color = primary, textDecoration = TextDecoration.Underline))) { open() }) { append(PilotLightCopy.DOCS) }
+            append(text.substring(at + PilotLightCopy.DOCS.length))
+        }
+    }
+    Text(annotated, modifier, style = style, color = color)
+}
 
 /** Beside [PilotLightCopy.pitch]'s rows, in order. */
 private val pitchIcons = listOf(R.drawable.ic_history, R.drawable.ic_person_add, R.drawable.ic_notifications, R.drawable.ic_computer)
@@ -670,7 +737,7 @@ private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightS
                 )
             }
             PilotLightSheet.Missed -> MissedSheet(state)
-            PilotLightSheet.HowItWorks -> HowItWorksSheet(freeMonth, cancelInPlay = !managedElsewhere(state), state.privacyPolicy)
+            PilotLightSheet.HowItWorks -> HowItWorksSheet(freeMonth, cancelInPlay = state.purchasesAnswered && !managedElsewhere(state), state.privacyPolicy)
         }
     }
 }

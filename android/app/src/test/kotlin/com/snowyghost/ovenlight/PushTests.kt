@@ -3554,7 +3554,7 @@ class PushTests {
         relay.challenge = { challenge = it }
         val posted = CompletableDeferred<String>()
         val tests = MemoryStore()
-        suspend fun send() = PilotLightTest.sendIfDue("play:t1", push.fcmAddress, keys, sealing, tests, shows = { true }, confirmed = push::confirmed) { posted.complete(it) }
+        suspend fun send() = PilotLightTest.sendIfDue("play:t1", on = true, push.fcmAddress, keys, sealing, tests, shows = { true }, confirmed = push::confirmed) { posted.complete(it) }
         push.onAddress = { backgroundScope.launch { send() } }
         assertFalse("unbound, it claims", send())
         assertEquals(listOf("POST /v1/phone/claim"), relay.requests())

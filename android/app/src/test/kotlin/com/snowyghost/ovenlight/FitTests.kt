@@ -34,6 +34,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -85,11 +86,19 @@ class FitTests {
      * The paid screen, for an owner whose only computer refused an earlier purchase and whose week
      * has misses: the plans, Try it free, the line that it renews and the links under them, with
      * the stopped line clear of them, unscrolled, under the headline. The reasons and the Missed
-     * row with its fact come up above the pinned plans with a short scroll.
+     * row with its fact come up above the pinned plans with a short scroll. With no computer line,
+     * the plain page shows all four reasons above the pinned plans unscrolled.
      */
     @Test
     fun testThePlansFitWithAStoppedComputerAndMisses() {
-        composeRule.setContent { Looked(Look.Light) { PilotLightScreen(refused, onBack = {}) } }
+        var state by mutableStateOf(refused.copy(computers = emptyMap()))
+        composeRule.setContent { Looked(Look.Light) { PilotLightScreen(state, onBack = {}) } }
+        val plain = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
+        val last = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second, substring = true)
+        assertInside(last, "the last reason")
+        assertTrue("the last reason ends at ${last.getUnclippedBoundsInRoot().bottom}, Monthly starts at ${plain.top}", last.getUnclippedBoundsInRoot().bottom <= plain.top)
+        state = refused
+        composeRule.waitForIdle()
         for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
         val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
         val stopped = composeRule.onNodeWithText("Pilot Light is off for your computer.", substring = true).getUnclippedBoundsInRoot()
@@ -103,7 +112,8 @@ class FitTests {
 
     /**
      * Each of the plans page's update lines, for each kind and opening and both kinds at once,
-     * shows unscrolled under the headline, clear of the pinned plans.
+     * shows unscrolled under the headline, clear of the pinned plans, as one line, both kinds'
+     * included. How many lines of text it wraps to is judged from the device screenshots, not here.
      */
     @Test
     fun testTheUpdateLinesFitUnderTheHeadline() {
@@ -122,6 +132,7 @@ class FitTests {
             composeRule.waitForIdle()
             val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
             val lines = composeRule.onAllNodesWithText("Pilot Light starts", substring = true)
+            assertEquals("update lines for $computers", 1, lines.fetchSemanticsNodes().size)
             for (index in lines.fetchSemanticsNodes().indices) {
                 val bounds = lines[index].getUnclippedBoundsInRoot()
                 assertTrue("the update line ends at ${bounds.bottom}, Monthly starts at ${monthly.top}", bounds.bottom + 16.dp <= monthly.top)

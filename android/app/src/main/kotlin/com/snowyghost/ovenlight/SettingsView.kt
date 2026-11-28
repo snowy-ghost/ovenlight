@@ -639,6 +639,8 @@ internal fun GroupedScreen(
     refresh: (suspend () -> Unit)? = null,
     paneTitle: String = title,
     bottomBar: (@Composable ColumnScope.() -> Unit)? = null,
+    /** The pinned [bottomBar] has [PinnedBar]'s hairline edge. */
+    pinnedEdge: Boolean = false,
     content: @Composable (PaddingValues) -> Unit,
 ) {
     val background = LocalOvenColors.current.groupedBackground
@@ -681,7 +683,7 @@ internal fun GroupedScreen(
                 scrollBehavior = bar,
             )
         },
-        bottomBar = { if (pinned != null && scroll != null) PinnedBar(scroll, background, pinned) },
+        bottomBar = { if (pinned != null && scroll != null) PinnedBar(scroll, background, edge = pinnedEdge, pinned) },
     ) { bars ->
         // Clear of a navigation bar or cutout at the side, in landscape.
         val start = bars.calculateStartPadding(direction)
@@ -714,16 +716,16 @@ internal fun GroupedScreen(
 /**
  * A screen's purchase or "done, open it" action, pinned under its scrolling content, above the
  * navigation bar: on the page's [background], a step deeper while content passes beneath, as the
- * top bar does ([scrollingBarColors]), with a hairline edge, so text it cuts reads as passing under
- * it. [content] sets its own padding.
+ * top bar does ([scrollingBarColors]), and with an [edge], a hairline then, so text it cuts reads
+ * as passing under it. [content] sets its own padding.
  */
 @Composable
-internal fun PinnedBar(scroll: ScrollState, background: Color, content: @Composable ColumnScope.() -> Unit) {
+internal fun PinnedBar(scroll: ScrollState, background: Color, edge: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val color by animateColorAsState(if (scroll.canScrollForward) MaterialTheme.colorScheme.surfaceContainerHigh else background, label = "bar")
-    val edge by animateFloatAsState(if (scroll.canScrollForward) 1f else 0f, label = "edge")
+    val hairline by animateFloatAsState(if (edge && scroll.canScrollForward) 1f else 0f, label = "edge")
     Box(Modifier.fillMaxWidth().background(color).navigationBarsPadding(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, content = content)
-        HorizontalDivider(Modifier.fillMaxWidth(), thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = edge))
+        if (edge) HorizontalDivider(Modifier.fillMaxWidth(), thickness = Dp.Hairline, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = hairline))
     }
 }
 

@@ -210,6 +210,13 @@ class PilotLightScreenTests {
         assertShows(charged(freeMonth = false, cancelInPlay = false))
         composeRule.onNodeWithText("Google Play.", substring = true).assertDoesNotExist()
         closeSheet()
+        // Before Play first answers, the purchase that covers may be another store's: no Play line yet.
+        state = offered.copy(active = true, boughtHere = false, purchasesAnswered = false)
+        composeRule.waitForIdle()
+        reach(PilotLightCopy.HOW_IT_WORKS).performClick()
+        assertShows(charged(freeMonth = false, cancelInPlay = false))
+        composeRule.onNodeWithText("Google Play.", substring = true).assertDoesNotExist()
+        closeSheet()
     }
 
     /**
@@ -221,7 +228,7 @@ class PilotLightScreenTests {
     fun testASubscriberSeesHowItWorksInPlaceOfThePitch() {
         var policies = 0
         composeRule.setContent {
-            Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, privacyPolicy = { policies++ }), onBack = {}) }
+            Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = taken, privacyPolicy = { policies++ }), onBack = {}) }
         }
         inEveryLook {
             assertShows(PilotLightCopy.ON, PilotLightCopy.HOW_IT_WORKS)
@@ -362,7 +369,7 @@ class PilotLightScreenTests {
     }
 
     private val updating = "It usually updates itself within a few days, with nothing for you to do."
-    private val installing = "The command is at ovenlight.app/docs/connector."
+    private val installing = "The install command is at ovenlight.app/docs/connector."
 
     /** The owner's computers by host, with the apps on each, as the plans page or the subscriber's gets them. */
     private fun owning(vararg computers: Pair<String, PilotLightComputer>, apps: Map<String, List<String>> = emptyMap(), subscribed: Boolean = false) = PilotLightScreenState(
@@ -370,14 +377,16 @@ class PilotLightScreenTests {
         computers = computers.toMap(), owned = computers.map { it.first }.toSet(), appsOn = { apps[it].orEmpty() },
     )
 
+    /** A computer that has taken a purchase, so a subscriber's page reads as on. */
+    private val taken = mapOf("mac.tail1.ts.net" to PilotLightComputer.Status(PilotLightStatus(active = true, answered = java.time.Instant.now())))
+
     private val working = PilotLightComputer.Status(PilotLightStatus(active = true, sleepAlert = SleepAlert(on = true), answered = java.time.Instant.now()))
     private fun tooOld(updatesItself: Boolean) = PilotLightComputer.TooOld(updatesItself)
 
     /**
      * Each kind of computer too old for Pilot Light gets one plain line on the plans page, naming
      * no apps, opened by how many of the owner's computers it is: their only one, one of several,
-     * a count, or all of them. With both kinds, the updating line comes first, and a second "one"
-     * is "another".
+     * a count, or all of them. Both kinds at once share one line, counting every computer too old.
      */
     @Test
     fun testThePlansPageUpdateLines() {
@@ -403,23 +412,12 @@ class PilotLightScreenTests {
         assertEquals(listOf("On your computers, Pilot Light starts after $updates"), lines("a" to tooOld(true), "b" to tooOld(true)))
         assertEquals(listOf("On your computers, Pilot Light starts after $installs"), lines("a" to tooOld(false), "b" to tooOld(false), "c" to tooOld(false)))
         // Both kinds at once.
-        assertEquals(
-            listOf("On one of your computers, Pilot Light starts after $updates", "On another of your computers, Pilot Light starts after $installs"),
-            lines("a" to tooOld(false), "b" to tooOld(true)),
-        )
-        assertEquals(
-            listOf("On one of your computers, Pilot Light starts after $updates", "On another of your computers, Pilot Light starts after $installs"),
-            lines("a" to tooOld(false), "b" to tooOld(true), "c" to working),
-        )
-        assertEquals(
-            listOf("On 2 of your computers, Pilot Light starts after $updates", "On one of your computers, Pilot Light starts after $installs"),
-            lines("a" to tooOld(true), "b" to tooOld(true), "c" to tooOld(false)),
-        )
-        assertEquals(
-            listOf("On one of your computers, Pilot Light starts after $updates", "On 2 of your computers, Pilot Light starts after $installs"),
-            lines("a" to tooOld(false), "b" to tooOld(true), "c" to tooOld(false)),
-        )
-        inEveryLook { assertShows("On 2 of your computers, Pilot Light starts after $installs") }
+        val both = "Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each."
+        assertEquals(listOf("On your computers, $both"), lines("a" to tooOld(false), "b" to tooOld(true)))
+        assertEquals(listOf("On 2 of your computers, $both"), lines("a" to tooOld(false), "b" to tooOld(true), "c" to working))
+        assertEquals(listOf("On your computers, $both"), lines("a" to tooOld(true), "b" to tooOld(true), "c" to tooOld(false)))
+        assertEquals(listOf("On 3 of your computers, $both"), lines("a" to tooOld(false), "b" to tooOld(true), "c" to tooOld(false), "d" to working))
+        inEveryLook { assertShows("On 3 of your computers, $both") }
     }
 
     /**
@@ -434,7 +432,7 @@ class PilotLightScreenTests {
         composeRule.setContent {
             Looked(look.value) { PilotLightScreen(owning("a" to tooOld(kind), "b" to working, apps = mapOf("a" to apps), subscribed = true), onBack = {}) }
         }
-        val waits = "after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on that computer."
+        val waits = "after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there."
         for ((names, named) in listOf(
             listOf("Budget") to "the computer with Budget",
             listOf("Budget", "Chores") to "the computer with Budget and Chores",
@@ -459,26 +457,83 @@ class PilotLightScreenTests {
     }
 
     /**
+     * The subscriber's title is on once some computer has taken the purchase or is remembered on,
+     * under its lit flame, and else only that they're subscribed, under it unlit, which TalkBack
+     * reads as the heading. Under that title, once the look is over and some computer can use
+     * Pilot Light, when it starts: never while still looking, nor when every computer needs the
+     * update, whose lines show there instead.
+     */
+    @Test
+    fun testTheSubscribersTitleAndWhenItStarts() {
+        val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
+        var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looking = true))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val one = PilotLightCopy.startsOnceReached(only = true)
+        val each = PilotLightCopy.startsOnceReached(only = false)
+        inEveryLook {
+            assertShows(PilotLightCopy.SUBSCRIBED)
+            assertLacks(PilotLightCopy.ON, one, each)
+        }
+        composeRule.onNodeWithText(PilotLightCopy.SUBSCRIBED).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        // The look is over, and the computer didn't take it: asleep, say.
+        state = state.copy(looking = false, looked = true)
+        composeRule.waitForIdle()
+        inEveryLook { assertShows(PilotLightCopy.SUBSCRIBED, one) }
+        assertTrue(top(PilotLightCopy.SUBSCRIBED) < top(one) && top(one) < top(PilotLightCopy.MANAGE))
+        state = owning("a" to asleep, "b" to tooOld(true), subscribed = true).copy(looked = true)
+        composeRule.waitForIdle()
+        assertShows(each)
+        // Every computer needs the update: its line in that place.
+        state = owning("a" to tooOld(true), subscribed = true).copy(looked = true)
+        composeRule.waitForIdle()
+        assertShows(PilotLightCopy.SUBSCRIBED)
+        composeRule.onNodeWithText("Pilot Light starts on your computer after Ovenlight updates there", substring = true).assertIsDisplayed()
+        assertLacks(one, each)
+        // Taken, or remembered on: on, under the lit flame, with nothing to wait for.
+        state = owning("a" to working, subscribed = true).copy(looked = true)
+        composeRule.waitForIdle()
+        inEveryLook {
+            assertShows(PilotLightCopy.ON)
+            assertLacks(PilotLightCopy.SUBSCRIBED, one, each)
+        }
+        composeRule.onNodeWithText(PilotLightCopy.ON).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+    }
+
+    /** A needs-installing line's ovenlight.app/docs/connector opens the connector's page, as the page's other links open. */
+    @Test
+    fun testTheInstallCommandsAddressOpens() {
+        var opened = 0
+        show(owning("a" to tooOld(false)).copy(openDocs = { opened++ }))
+        val text = composeRule.onNodeWithText(installing, substring = true).fetchSemanticsNode().config[SemanticsProperties.Text].single()
+        val link = text.getLinkAnnotations(0, text.length).single()
+        assertEquals(PilotLightCopy.DOCS, text.substring(link.start, link.end))
+        val url = link.item as androidx.compose.ui.text.LinkAnnotation.Url
+        assertEquals(AppLinks.connectorDocs.toString(), url.url)
+        url.linkInteractionListener!!.onClick(url)
+        assertEquals(1, opened)
+    }
+
+    /**
      * While no computer of the owner's can use Pilot Light yet, the lines saying when it starts sit
-     * right under "Pilot Light is on", where notifications turned off would show, each once. Once
-     * one computer can, each line goes back to its computer's place.
+     * right under "You’re subscribed", where notifications turned off would show, each once. Once
+     * one computer has it, the title is on and each line goes back to its computer's place.
      */
     @Test
     fun testUpdateLinesSitUnderTheHeaderWhenEveryComputerNeedsOne() {
         var state by mutableStateOf(owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")), subscribed = true).copy(notificationsOff = true))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        val only = "Pilot Light starts on your computer after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on your computer."
+        val only = "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there."
         inEveryLook { assertShows(only) }
-        listOf(PilotLightCopy.ON, only, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
+        listOf(PilotLightCopy.SUBSCRIBED, only, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(1)
 
-        val budget = "Pilot Light starts on the computer with Budget after Ovenlight updates there, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on that computer."
+        val budget = "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there."
         val chores = "Pilot Light starts on the computer with Chores after you install the latest Ovenlight there. $installing"
         val apps = mapOf("a" to listOf("Budget"), "b" to listOf("Chores"))
         state = owning("a" to tooOld(true), "b" to tooOld(false), apps = apps, subscribed = true)
         composeRule.waitForIdle()
         inEveryLook { assertShows(budget, chores) }
-        listOf(PilotLightCopy.ON, budget, chores, PilotLightCopy.MANAGE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
+        listOf(PilotLightCopy.SUBSCRIBED, budget, chores, PilotLightCopy.MANAGE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(2)
 
         // One computer can: each line is in its place, after Manage subscription.
@@ -515,6 +570,52 @@ class PilotLightScreenTests {
     }
 
     /**
+     * A line that arrives under the headline after the page opened first makes its room, sliding
+     * the reasons down over about 0.3 s, then fades in. The headline never moves, and a line there
+     * when the page opens shows at once.
+     */
+    @Test
+    fun testArrivingLinesMakeRoomThenFadeIn() {
+        val reading = owning(apps = mapOf("a" to listOf("Budget"))).copy(owned = setOf("a"), looking = true)
+        var state by mutableStateOf(reading)
+        var opened by mutableStateOf(0)
+        composeRule.setContent { Looked(look.value) { androidx.compose.runtime.key(opened) { PilotLightScreen(state, onBack = {}) } } }
+        val reason = PilotLightCopy.pitch.first().first
+        val headline = top(PilotLightCopy.HEADLINE)
+        val before = top(reason)
+        composeRule.mainClock.autoAdvance = false
+        state = owning("a" to tooOld(true), apps = mapOf("a" to listOf("Budget")))
+        // Every 50 ms for a second: down step by step, never back up.
+        val series = (1..20).map { composeRule.mainClock.advanceTimeBy(50); top(reason) }
+        val after = series.last()
+        assertTrue("the reasons slide: $before then $series", before < after && series.zipWithNext().all { (a, b) -> a <= b } && series.count { it > before && it < after } >= 2)
+        assertEquals(headline, top(PilotLightCopy.HEADLINE))
+        composeRule.mainClock.autoAdvance = true
+        assertShows("Pilot Light starts on your computer after Ovenlight updates there. $updating")
+
+        // Opened again with the line already known: in place from the first frame.
+        composeRule.mainClock.autoAdvance = false
+        opened++
+        composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(after, top(reason))
+    }
+
+    /** The line that the computers are still being read sits under the reasons, above who pays, so nothing above it moves as it comes and goes. */
+    @Test
+    fun testTheLookingLineSitsAboveWhoPays() {
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly), looking = true))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val looking = ConnectionCopy.lookingFor(owner = null)
+        inEveryLook { assertShows(looking) }
+        val above = listOf(top(PilotLightCopy.HEADLINE), top(PilotLightCopy.pitch.last().first))
+        assertTrue(above.last() < top(looking) && top(looking) < top(PilotLightCopy.YOU_PAY))
+        state = state.copy(looking = false)
+        composeRule.waitForIdle()
+        assertLacks(looking)
+        assertEquals(above, listOf(top(PilotLightCopy.HEADLINE), top(PilotLightCopy.pitch.last().first)))
+    }
+
+    /**
      * Android: the subscriber's Manage subscription row says, as its second line, that Google Play
      * shows the plan and its renewal date, which the phone can't. The plans page's button doesn't.
      */
@@ -545,7 +646,8 @@ class PilotLightScreenTests {
         assertTrue(top(PilotLightCopy.MISSED) < top(PilotLightCopy.FOOTNOTE))
         active.value = true
         composeRule.waitForIdle()
-        assertTrue(top(PilotLightCopy.ON) < top(PilotLightCopy.SLEEP_ALERT))
+        // Bought here, and the computer hasn't taken it yet.
+        assertTrue(top(PilotLightCopy.SUBSCRIBED) < top(PilotLightCopy.SLEEP_ALERT))
         assertTrue(top(PilotLightCopy.SLEEP_ALERT) < top(PilotLightCopy.MISSED))
         assertTrue(top(PilotLightCopy.MISSED) < top(PilotLightCopy.HOW_IT_WORKS))
     }
@@ -609,7 +711,7 @@ class PilotLightScreenTests {
         var helps = 0
         var holding = false
         var answer: ((String?) -> Unit)? = null
-        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, refund = { refunds++; if (holding) answer = it else it(said) }, refundHelp = { helps++; null })
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refund = { refunds++; if (holding) answer = it else it(said) }, refundHelp = { helps++; null })
         var state by mutableStateOf(here)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
@@ -725,7 +827,7 @@ class PilotLightScreenTests {
             assertShows(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE, "Privacy policy", PilotLightCopy.HOW_IT_WORKS)
             assertLacks(
                 "Monthly", "Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.ON, ConnectionCopy.lookingFor(owner = null),
-                PilotLightCopy.HEADLINE, PilotLightCopy.YOU_PAY, PilotLightCopy.MISSED,
+                PilotLightCopy.HEADLINE, PilotLightCopy.YOU_PAY, PilotLightCopy.MISSED, PilotLightCopy.MANAGE_DETAIL,
             )
         }
         reach(PilotLightCopy.MANAGE).assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Button)).performClick()
@@ -741,14 +843,15 @@ class PilotLightScreenTests {
 
     /**
      * Held here, but another store's purchase on one of the owner's computers covers: it reads as
-     * on, with the line that the held one can be cancelled, and Manage for it.
+     * on, with the line that the held one can be cancelled, and Manage for it with no line under
+     * it. Not that the other store manages it, which would point a third way.
      */
     @Test
     fun testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers() {
-        show(PilotLightScreenState(onHold = true, active = true, boughtOnPlay = true, notificationsOff = true, plans = listOf(yearly, monthly)))
+        show(PilotLightScreenState(onHold = true, active = true, boughtOnPlay = true, notificationsOff = true, plans = listOf(yearly, monthly), computers = taken))
         inEveryLook {
-            assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
-            assertLacks(PilotLightCopy.ON_HOLD, "Yearly", PilotLightCopy.SUBSCRIBE)
+            assertShows(PilotLightCopy.ON, PilotLightCopy.ON_HOLD_COVERED, PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE)
+            assertLacks(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGED_ELSEWHERE, PilotLightCopy.MANAGE_DETAIL, "Yearly", PilotLightCopy.SUBSCRIBE)
         }
     }
 
@@ -769,7 +872,7 @@ class PilotLightScreenTests {
      */
     @Test
     fun testAnotherStoresPurchaseIsOnWithNoManage() {
-        var state by mutableStateOf(PilotLightScreenState(active = true, boughtHere = false, purchasesAnswered = false, plans = listOf(yearly, monthly)))
+        var state by mutableStateOf(PilotLightScreenState(active = true, boughtHere = false, purchasesAnswered = false, plans = listOf(yearly, monthly), computers = taken))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         assertShows(PilotLightCopy.ON)
         assertLacks(PilotLightCopy.MANAGED_ELSEWHERE)
@@ -783,7 +886,7 @@ class PilotLightScreenTests {
     /** A subscriber who bought on this phone sees no store: no plans, no Subscribe, no Restore subscription, just as one a computer covers. */
     @Test
     fun testASubscriberWhoBoughtHereSeesNoStore() {
-        val boughtHere = PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly))
+        val boughtHere = PilotLightScreenState(active = true, boughtHere = true, plans = listOf(yearly, monthly), computers = taken)
         var state by mutableStateOf(boughtHere)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         val store = arrayOf("Yearly", "Monthly", PilotLightCopy.TRY_FREE, PilotLightCopy.SUBSCRIBE, PilotLightCopy.RESTORE)
@@ -809,7 +912,7 @@ class PilotLightScreenTests {
     /** Bought here while another store's subscription covers the owner: the line points at that one, and nothing is offered. */
     @Test
     fun testTheTwoSubscriptionsLineShowsWithThisPhonesPurchase() {
-        show(PilotLightScreenState(active = true, boughtHere = true, twoSubscriptions = true, looking = true, plans = listOf(yearly, monthly)))
+        show(PilotLightScreenState(active = true, boughtHere = true, twoSubscriptions = true, looking = true, plans = listOf(yearly, monthly), computers = taken))
         inEveryLook {
             assertShows(PilotLightCopy.ON, PilotLightCopy.TWO_SUBSCRIPTIONS, PilotLightCopy.MANAGE)
             assertLacks(ConnectionCopy.lookingFor(owner = null), "Yearly", PilotLightCopy.MANAGED_ELSEWHERE)
@@ -918,7 +1021,7 @@ class PilotLightScreenTests {
     @Test
     fun testBlockedNotificationsAreNamedWhilePilotLightIsOn() {
         var opened = 0
-        val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, openNotificationSettings = { opened++ }))
+        val state = mutableStateOf(PilotLightScreenState(active = true, boughtHere = true, notificationsOff = true, computers = taken, openNotificationSettings = { opened++ }))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state.value, onBack = {}) } }
         inEveryLook { assertShows(PilotLightCopy.NOTIFICATIONS_OFF, "Open settings") }
         listOf(PilotLightCopy.ON, "Open settings", PilotLightCopy.NOTIFICATIONS_OFF, PilotLightCopy.MANAGE).zipWithNext { above, below ->

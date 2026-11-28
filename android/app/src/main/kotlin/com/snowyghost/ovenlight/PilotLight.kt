@@ -443,8 +443,8 @@ class PilotLightStore(
     /** Makes the billing client, handing it where Play's purchases go: only when it's first needed. */
     private val makeBilling: (updated: (PurchaseUpdate) -> Unit) -> Billing,
     private val scope: CoroutineScope,
-    /** Sends the test notification for a purchase unless it went already (see [PilotLightTest.sendIfDue]): false while it's owed, with no address yet, say. */
-    private val sendTest: suspend (proof: String) -> Boolean = { true },
+    /** Sends the test notification for a purchase unless it went already (see [PilotLightTest.sendIfDue]), [on] when some computer has taken a purchase by then: false while it's owed, with no address yet, say. */
+    private val sendTest: suspend (proof: String, on: Boolean) -> Boolean = { _, _ -> true },
     /** Deletes the key only the test is sealed to ([PushKeys.SELF_HOST]), once this phone holds no purchase. */
     private val forgetTestKey: suspend () -> Unit = {},
     /** Android shows Ovenlight's notifications: on Android 13 and later only once the person allowed them. */
@@ -658,8 +658,35 @@ class PilotLightStore(
     private var lookStarted = 0L
     private var reading = 0
 
+    private val mutableLooked = MutableStateFlow(false)
+
+    /**
+     * A look this opening of the purchase screen started has finished, with no look and no
+     * hand-off of a purchase still under way: what the computers said is all they say for now.
+     */
+    val looked: StateFlow<Boolean> = mutableLooked
+
+    /** Looks and hand-offs under way, a purchase's from Play's word on it ([busy]). */
+    private var busy = 0
+
+    /** Counts a look or a hand-off under way ([looked]) from now until the returned call, which counts once. */
+    private fun busy(): () -> Unit {
+        busy++
+        lookingChanged()
+        var done = false
+        return {
+            if (!done) {
+                done = true
+                busy--
+                lookingChanged()
+            }
+        }
+    }
+
     private fun lookingChanged() {
-        mutableLooking.value = reading > 0 && openedAt?.let { lookStarted >= it } == true
+        val thisOpening = openedAt?.let { lookStarted >= it } == true
+        mutableLooking.value = reading > 0 && thisOpening
+        mutableLooked.value = busy == 0 && thisOpening
     }
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
@@ -729,10 +756,17 @@ class PilotLightStore(
                 is PlayPurchases.Found -> {
                     lastFound = asked
                     // Play's listener spoke while the question was out: its answer is the newer.
-                    if (updates == heard) take(purchases.purchases)
+                    // Under way from Play's word, so the screen never counts the look finished in between.
+                    val done = busy()
+                    try {
+                        if (updates == heard) take(purchases.purchases)
+                    } catch (e: Throwable) {
+                        done()
+                        throw e
+                    }
                     // Asked for by the person, what Play found shows at once and the computers hear
                     // after. A turn of the background job waits for them, so it ends with them told.
-                    if (asking) scope.launch { forward() } else forward()
+                    if (asking) scope.launch { try { forward() } finally { done() } } else try { forward() } finally { done() }
                     testPurchase(asking)
                     null
                 }
@@ -824,8 +858,13 @@ class PilotLightStore(
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
-                take(update.purchases)
-                forward()
+                val done = busy()
+                try {
+                    take(update.purchases)
+                    forward()
+                } finally {
+                    done()
+                }
                 testPurchase(asking = true)
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
@@ -875,7 +914,7 @@ class PilotLightStore(
 
     /** Only for this phone's own purchase: one owed for a purchase it no longer holds is dropped. */
     private suspend fun test(proof: String) = testing.withLock {
-        testOwed = if (proof != ownProof || sendTest(proof)) null else proof
+        testOwed = if (proof != ownProof || sendTest(proof, mutableComputers.value.values.any(::isOn))) null else proof
     }
 
     /**
@@ -985,9 +1024,19 @@ class PilotLightStore(
 
     private suspend fun pass(apps: List<WebApp>) {
         val hosts = computers.hosts(apps) ?: return
+        lookStarted = now()
+        val done = busy()
+        try {
+            read(hosts)
+        } finally {
+            done()
+        }
+    }
+
+    /** [pass]'s reads of [hosts], then what each lacks. */
+    private suspend fun read(hosts: List<String>) {
         val asked = alertAnswers.toMap()
         val me = coroutineContext.job
-        lookStarted = now()
         reading = hosts.size
         lookingChanged()
         val read = coroutineScope {
@@ -1324,10 +1373,11 @@ class PilotLightStore(
 object PilotLightTest {
     const val SENT_KEY = "pilotLight.testSent"
 
-    fun message(id: String = newID(), now: Instant = Instant.now()): ByteArray = JsonObject(
+    /** Titled that Pilot Light is on once a computer has taken the purchase ([on]), else that the owner is subscribed, as the page is. */
+    fun message(on: Boolean, id: String = newID(), now: Instant = Instant.now()): ByteArray = JsonObject(
         sortedMapOf<String, JsonElement>(
             "v" to JsonPrimitive(1), "kind" to JsonPrimitive("test"), "id" to JsonPrimitive(id), "at" to JsonPrimitive(now.epochSecond),
-            "title" to JsonPrimitive(PilotLightCopy.TEST_TITLE), "body" to JsonPrimitive(PilotLightCopy.TEST_BODY),
+            "title" to JsonPrimitive(if (on) PilotLightCopy.TEST_TITLE else PilotLightCopy.TEST_TITLE_SUBSCRIBED), "body" to JsonPrimitive(PilotLightCopy.TEST_BODY),
         ),
     ).toString().toByteArray()
 
@@ -1346,6 +1396,7 @@ object PilotLightTest {
      */
     suspend fun sendIfDue(
         proof: String,
+        on: Boolean,
         address: String?,
         keys: PushKeys,
         sealing: Sealing,
@@ -1358,7 +1409,7 @@ object PilotLightTest {
         if (address == null || !shows()) return false
         val key = withContext(Dispatchers.IO) { keys.key(PushKeys.SELF_HOST, owner = false, create = true) } ?: return false
         val to = confirmed(key) ?: return false
-        val sealed = withContext(Dispatchers.IO) { runCatching { sealing.sealPush(sealing.publicKey(key), message()) }.getOrNull() } ?: return false
+        val sealed = withContext(Dispatchers.IO) { runCatching { sealing.sealPush(sealing.publicKey(key), message(on)) }.getOrNull() } ?: return false
         if (!post(body(proof, to, sealed))) return false
         preferences.putString(SENT_KEY, proof)
         return true
@@ -1436,6 +1487,8 @@ object PilotLightCopy {
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
+    /** [TEST_TITLE] while no computer has taken a purchase yet. */
+    const val TEST_TITLE_SUBSCRIBED = "You’re subscribed to Pilot Light"
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     /** "Pilot Light" never breaks across lines. */
     const val HEADLINE = "When your computer sleeps, Pilot\u00A0Light stays lit."
@@ -1472,11 +1525,11 @@ object PilotLightCopy {
             (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
         HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
-        "When do I get an offline alert?" to "Usually within about 11 minutes after a computer you leave on goes offline, with an all-clear once it’s back. A laptop that sleeps when closed has it off unless you turn it on.",
+        "When do I get an offline alert?" to "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
         "Do two computers cost twice?" to "No. $PHONES",
         "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
         "Do guests keep a copy?" to "Only for apps where you turn that on, from your computer or with your agent.",
-        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and your notifications and alerts, so no one in between can read them, us included. " +
+        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and the notifications and alerts we pass on, so no one in between can read them, us included. " +
             "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
     )
 
@@ -1504,6 +1557,15 @@ object PilotLightCopy {
     /** The plans footer where Google Play failed for another reason ([BillingProblem.Failed]); Try again sits under it. */
     const val PLANS_FAILED = "Google Play couldn’t load the plans. Try again in a moment."
     const val ON = "Pilot Light is on"
+    /** In place of [ON] while no computer has taken the purchase or is remembered on. */
+    const val SUBSCRIBED = "You’re subscribed"
+
+    /** Under [SUBSCRIBED] once the look finished, when some computer can use Pilot Light but none has it yet: asleep or out of reach. */
+    fun startsOnceReached(only: Boolean) = if (only) {
+        "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
+    } else {
+        "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
+    }
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
 
@@ -1563,24 +1625,31 @@ object PilotLightCopy {
     private fun afterUpdate(updatesItself: Boolean) =
         if (updatesItself) "Ovenlight updates there" else "you install the latest Ovenlight there"
 
-    private const val INSTALL_COMMAND = "The command is at ovenlight.app/docs/connector."
+    /** Where every needs-installing line points. */
+    const val DOCS = "ovenlight.app/docs/connector"
+
+    private const val INSTALL_COMMAND = "The install command is at $DOCS."
+
+    private fun onSome(count: Int, all: Boolean) = when {
+        all -> "On your computers"
+        count > 1 -> "On $count of your computers"
+        else -> "On one of your computers"
+    }
 
     /**
      * The plans page's line for the owner's computers of one kind too old for Pilot Light
      * ([PilotLightComputer.TooOld]), naming no apps: [count] of them, the owner's [only] one, or
-     * [all] of several. [another]: the line before was for one computer of the other kind.
+     * [all] of several.
      */
-    fun updateLine(updatesItself: Boolean, count: Int, only: Boolean, all: Boolean, another: Boolean): String {
+    fun updateLine(updatesItself: Boolean, count: Int, only: Boolean, all: Boolean): String {
         val then = if (updatesItself) "It usually updates itself within a few days, with nothing for you to do." else INSTALL_COMMAND
         if (only) return "Pilot Light starts on your computer after ${afterUpdate(updatesItself)}. $then"
-        val on = when {
-            all -> "On your computers"
-            count > 1 -> "On $count of your computers"
-            another -> "On another of your computers"
-            else -> "On one of your computers"
-        }
-        return "$on, Pilot Light starts after ${afterUpdate(updatesItself)}. $then"
+        return "${onSome(count, all)}, Pilot Light starts after ${afterUpdate(updatesItself)}. $then"
     }
+
+    /** The plans page's one line in place of [updateLine]'s two when some of the [count] computers too old update themselves and others need installing, [all] of several. */
+    fun updateLineBothKinds(count: Int, all: Boolean) =
+        "${onSome(count, all)}, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at $DOCS on each."
 
     /**
      * A subscriber's line for one computer too old for Pilot Light, in its place: by its apps,
@@ -1596,7 +1665,7 @@ object PilotLightCopy {
         }
         val start = "Pilot Light starts on $on after ${afterUpdate(updatesItself)}"
         return if (updatesItself) {
-            "$start, which usually takes a few days. If it takes longer, run the install command at ovenlight.app/docs/connector on ${if (only) "your" else "that"} computer."
+            "$start, usually within a few days. If it takes longer, run the install command from $DOCS there."
         } else {
             "$start. $INSTALL_COMMAND"
         }
@@ -1611,7 +1680,7 @@ object PilotLightCopy {
 
     /** The plans page's rest of the [stopped] line, said once after the last of them, [many] when more than one computer stopped. */
     fun stoppedRest(many: Boolean) =
-        "${if (many) "Their" else "Its"} subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore subscription."
+        "${if (many) "Their" else "Its"} subscription ended. Subscribed again on another phone? Open Ovenlight there."
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused
@@ -1662,7 +1731,7 @@ object PilotLightCopy {
     const val NOTHING_MISSED = "Nothing missed."
 
     /** The [MISSED] sheet's first line, above each app's [counts]. */
-    const val MISSED_OPENING = "The last 7 days. Opens count only when a phone couldn’t reach your computer. A wait runs from accepting an invite to joining."
+    const val MISSED_OPENING = "The last 7 days. An open counts only when a phone couldn’t reach your computer."
 
     /** The [MISSED] sheet's last line, for the owner's computers, [many] when more than one. */
     fun missedClosing(many: Boolean) =

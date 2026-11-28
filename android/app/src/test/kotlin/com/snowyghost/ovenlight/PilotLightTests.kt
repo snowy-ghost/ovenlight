@@ -203,6 +203,8 @@ class PilotLightTests {
     private var owned: List<PlayPurchase>? = emptyList()
     private var billingsMade = 0
     private val tests = mutableListOf<String>()
+    /** Whether a computer had taken a purchase as each of [tests] went. */
+    private val testsOn = mutableListOf<Boolean>()
     private var clock = 1_000_000L
     private var allowed = true
     private var testsGo = true
@@ -228,10 +230,10 @@ class PilotLightTests {
             billingsMade++
             FakeBilling(preferences, { owned }, updated, { plansProblem }).also { it.purchasesGate = purchasesHeld; billing = it }
         },
-        scope = this, sendTest = { proof ->
+        scope = this, sendTest = { proof, on ->
             // As sendIfDue: once the relay takes it, it doesn't go again.
             preferences.getString(PilotLightTest.SENT_KEY) == proof ||
-                run { tests += proof; testHeld?.await(); testsGo }.also { if (it) preferences.putString(PilotLightTest.SENT_KEY, proof) }
+                run { tests += proof; testsOn += on; testHeld?.await(); testsGo }.also { if (it) preferences.putString(PilotLightTest.SENT_KEY, proof) }
         }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
         requestRefund = { proof, order -> refundAnswer.also { refundRequests += proof to order } },
     )
@@ -433,6 +435,47 @@ class PilotLightTests {
         clock += 61_000
         store.computersAnswered(emptyList())
         assertEquals(2, computers.puts.size)
+    }
+
+    /**
+     * The test notification is titled as it goes: on, once a computer awake took the purchase,
+     * which a purchase's hand-off finishes before the test; only subscribed while the one
+     * computer is asleep. The screen counts this opening's look finished only while no look and
+     * no hand-off is under way.
+     */
+    @Test
+    fun testTheTestsTitleAndTheFinishedLookFollowTheHandOff() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        assertFalse("not before the screen opened", store.looked.value)
+        computers.gate = CompletableDeferred()
+        val opening = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertFalse("while the look is out", store.looked.value)
+        computers.gate!!.complete(Unit)
+        opening.join()
+        assertTrue(store.looked.value)
+        computers.putGate = CompletableDeferred()
+        val update = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
+        runCurrent()
+        assertTrue(store.isActive)
+        assertFalse("while the purchase is handed on", store.looked.value)
+        computers.putGate!!.complete(Unit)
+        update.join()
+        runCurrent()
+        assertTrue(store.looked.value)
+        assertEquals(listOf("play:t1") to listOf(true), tests to testsOn)
+
+        preferences.remove(PilotLightTest.SENT_KEY)
+        tests.clear()
+        testsOn.clear()
+        val asleep = FakeComputers("b.ts.net" to off).apply { onlineHosts = emptySet() }
+        val other = store(asleep, preferences = MemoryStore())
+        other.opened(emptyList())
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t2"))))
+        runCurrent()
+        assertTrue(other.looked.value)
+        assertEquals(listOf("play:t2") to listOf(false), tests to testsOn)
     }
 
     /**
@@ -2272,7 +2315,7 @@ class PilotLightTests {
         val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
         val posted = mutableListOf<String>()
         var shows = false
-        suspend fun send() = PilotLightTest.sendIfDue("play:t1", FakeAddress.fid(1), keys, sealing, preferences, shows = { shows }, confirmed = ::bound) { posted += it; true }
+        suspend fun send() = PilotLightTest.sendIfDue("play:t1", on = true, FakeAddress.fid(1), keys, sealing, preferences, shows = { shows }, confirmed = ::bound) { posted += it; true }
         assertFalse("nothing shows it", send())
         assertTrue(posted.isEmpty())
         shows = true
@@ -2291,7 +2334,7 @@ class PilotLightTests {
         val posted = mutableListOf<String>()
         // As the app wires it: what OvenlightApp passes as `shows`.
         suspend fun send() = PilotLightTest.sendIfDue(
-            "play:t1", FakeAddress.fid(1), keys, sealing, preferences,
+            "play:t1", on = true, FakeAddress.fid(1), keys, sealing, preferences,
             shows = { notices.enabled && notices.allows(PushChannels.PILOT_LIGHT) }, confirmed = ::bound,
         ) { posted += it; true }
         notices.enabled = false
@@ -2307,7 +2350,7 @@ class PilotLightTests {
         assertTrue("counted once it reached the phone", send())
         assertEquals(1, posted.size)
         assertEquals("another purchase's own", false, PilotLightTest.sendIfDue(
-            "play:t2", FakeAddress.fid(1), keys, sealing, preferences, shows = { false }, confirmed = ::bound,
+            "play:t2", on = true, FakeAddress.fid(1), keys, sealing, preferences, shows = { false }, confirmed = ::bound,
         ) { posted += it; true })
     }
 
@@ -2317,14 +2360,18 @@ class PilotLightTests {
         val keys = PushKeys(File(temp.root, "push-keys.json"), KeySeal.random(), sealing)
         val own = keys.key(PushKeys.SELF_HOST, owner = false, create = true)!!
         val now = Instant.ofEpochSecond(1_800_000_000)
-        val sealed = sealing.sealPush(sealing.publicKey(own), PilotLightTest.message("AAECAwQFBgcICQoLDA0ODw", now))
+        val sealed = sealing.sealPush(sealing.publicKey(own), PilotLightTest.message(on = true, "AAECAwQFBgcICQoLDA0ODw", now))
         val message = PushRendering.open(sealed, keys.all(), sealing)!!
         assertEquals("test", message.kind)
         val shown = PushPresentation.of(message, now, seenBefore = false)!!
         assertEquals(PilotLightCopy.TEST_TITLE, shown.title)
+        assertEquals(PilotLightCopy.TEST_BODY, shown.body)
         assertFalse(shown.quiet)
+        // Sent before any computer has taken the purchase: only that the owner subscribed, with the same body.
+        val early = PushPresentation.of(PushRendering.open(sealing.sealPush(sealing.publicKey(own), PilotLightTest.message(on = false, now = now)), keys.all(), sealing)!!, now, seenBefore = false)!!
+        assertEquals(PilotLightCopy.TEST_TITLE_SUBSCRIBED to PilotLightCopy.TEST_BODY, early.title to early.body)
         val app = keys.key("chores.example.ts.net", owner = true, create = true)!!
-        val byApp = sealing.sealPush(sealing.publicKey(app), PilotLightTest.message(now = now))
+        val byApp = sealing.sealPush(sealing.publicKey(app), PilotLightTest.message(on = true, now = now))
         assertNull("a test sealed to an app's key", PushRendering.open(byApp, keys.all(), sealing))
         val body = Json.parseToJsonElement(PilotLightTest.body("play:t1", FakeAddress.fid(1) to "g", sealed)).jsonObject
         assertEquals(
@@ -2339,7 +2386,7 @@ class PilotLightTests {
         assertEquals(listOf(PushChannels.PILOT_LIGHT), notices.posted.map { it.channel })
         val posted = mutableListOf<String>()
         suspend fun send(address: String?, confirmed: suspend (ByteArray) -> Pair<String, String>? = ::bound) =
-            PilotLightTest.sendIfDue("play:t1", address, keys, sealing, preferences, shows = { true }, confirmed = confirmed) { posted += it; true }
+            PilotLightTest.sendIfDue("play:t1", on = true, address, keys, sealing, preferences, shows = { true }, confirmed = confirmed) { posted += it; true }
         assertFalse("no address yet", send(null))
         assertFalse("the relay doesn't hold its grant yet", send(FakeAddress.fid(1)) { null })
         assertTrue(posted.isEmpty())
@@ -2535,11 +2582,11 @@ class PilotLightTests {
         assertEquals("Pilot Light is off for the computer with Budget, Chores, and Recipes.", PilotLightCopy.stopped(listOf("Budget", "Chores", "Recipes"), only = false))
         assertEquals("Pilot Light is off for one of your computers.", PilotLightCopy.stopped(emptyList(), only = false))
         assertEquals(
-            "Its subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore subscription.",
+            "Its subscription ended. Subscribed again on another phone? Open Ovenlight there.",
             PilotLightCopy.stoppedRest(many = false),
         )
         assertEquals(
-            "Their subscription ended. If you’ve subscribed again, open Ovenlight on the phone you subscribed with, or tap Restore subscription.",
+            "Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
             PilotLightCopy.stoppedRest(many = true),
         )
     }
@@ -2581,14 +2628,51 @@ class PilotLightTests {
             answers["What if I don’t subscribe?"],
         )
         assertEquals(
-            "Usually within about 11 minutes after a computer you leave on goes offline, with an all-clear once it’s back. A laptop that sleeps when closed has it off unless you turn it on.",
+            "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
             answers["When do I get an offline alert?"],
         )
         assertEquals(
-            "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and your notifications and alerts, so no one in between can read them, us included. " +
+            "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, and the notifications and alerts we pass on, so no one in between can read them, us included. " +
                 "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
             answers["What’s kept on our servers?"],
         )
+    }
+
+    /** Section 7's lines, word for word: Missed this week's opening, the subscriber's title and its line once the look is over, and the test notification's titles. */
+    @Test
+    fun testTheRoundTwoLines() {
+        assertEquals("The last 7 days. An open counts only when a phone couldn’t reach your computer.", PilotLightCopy.MISSED_OPENING)
+        assertEquals("You’re subscribed", PilotLightCopy.SUBSCRIBED)
+        assertEquals("You’re subscribed to Pilot Light", PilotLightCopy.TEST_TITLE_SUBSCRIBED)
+        assertEquals(
+            "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake.",
+            PilotLightCopy.startsOnceReached(only = true),
+        )
+        assertEquals(
+            "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake.",
+            PilotLightCopy.startsOnceReached(only = false),
+        )
+        assertEquals(
+            "On 2 of your computers, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each.",
+            PilotLightCopy.updateLineBothKinds(2, all = false),
+        )
+        assertEquals(
+            "On your computers, Pilot Light starts after Ovenlight updates there. Not all of them update themselves, so run the install command at ovenlight.app/docs/connector on each.",
+            PilotLightCopy.updateLineBothKinds(2, all = true),
+        )
+        assertEquals(
+            "Pilot Light starts on your computer after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.",
+            PilotLightCopy.updateLine(false, 1, only = true, all = true),
+        )
+        assertEquals(
+            "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there.",
+            PilotLightCopy.updateDetail(true, listOf("Budget"), only = true),
+        )
+        assertEquals(
+            "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there.",
+            PilotLightCopy.updateDetail(true, listOf("Budget"), only = false),
+        )
+        assertEquals("https://ovenlight.app/docs/connector", AppLinks.connectorDocs.toString())
     }
 
     /** A refused purchase warns ahead of a full phone line, and a pause warns only for a rate limit that ends more than 5 minutes from now. */
