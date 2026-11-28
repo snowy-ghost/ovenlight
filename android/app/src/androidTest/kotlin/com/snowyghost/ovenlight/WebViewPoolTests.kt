@@ -2827,6 +2827,39 @@ class WebViewPoolTests {
         }
     }
 
+    /**
+     * A copy whose page hasn't loaded goes live when its computer answers, under the person's
+     * touch all the same: no one has typed into it.
+     */
+    @Test
+    fun testACopyWhosePageHasntLoadedGoesLiveUnderATouch() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        // The copy's first page gets no answer until the app is live, so it never loads.
+        val hold = AtomicBoolean(true)
+        val held = CountDownLatch(1)
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { request ->
+            when {
+                copyMade.value == null -> live()
+                request.isForMainFrame && hold.compareAndSet(true, false) -> null.also { held.await(30, TimeUnit.SECONDS) }
+                else -> null
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && !hold.get() } }
+        val touched = touch(page)
+        assertFalse("the copy's page loaded", onMain { page.hasLoadedOnce.value })
+        reachable.set(true)
+        waitFor("the live app", AppPage.TOUCH_WINDOW_MILLIS) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        held.countDown()
+        assertTrue("went live only once the touch aged", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+    }
+
     /** A copy whose page focuses its own empty field, with nobody there, goes live when its computer answers. */
     @Test
     fun testACopyWhosePageFocusesItsOwnFieldGoesLive() {
