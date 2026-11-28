@@ -31,10 +31,10 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
-const (
-	root = "../.."
-	repo = "https://github.com/snowy-ghost/ovenlight"
-)
+const repo = "https://github.com/snowy-ghost/ovenlight"
+
+// root is the repository's, from here. Tests point it at a tree of their own.
+var root = "../.."
 
 // The docs, in the order the index lists them, each with its line there.
 var docs = []struct{ name, summary string }{
@@ -386,9 +386,9 @@ func (p *doc) resolve(dest string, byName map[string]*doc) (string, error) {
 var (
 	// A link in one of the site's own pages to another page or file on the site.
 	pageLink = regexp.MustCompile(`href="(/[^"]*)"`)
-	// A link to the site in the phone apps or the connector, on either of its hosts, up to
-	// its query or fragment, which on the join page carries an invite's fields.
-	appLink = regexp.MustCompile("https://(?:open\\.)?ovenlight\\.app(/[^\\s\"'`<>()\\\\?#]*)?")
+	// A link to the site in the phone apps or the connector, on either of its hosts: its
+	// path, then past any query, its fragment.
+	appLink = regexp.MustCompile("https://(?:open\\.)?ovenlight\\.app(/[^\\s\"'`<>()\\\\?#]*)?(?:\\?[^\\s\"'`<>()\\\\#]*)?(#[^\\s\"'`<>()\\\\]*)?")
 )
 
 // siteLinks lists the links in the site's own pages that go nowhere, and the pages the phone
@@ -402,25 +402,31 @@ func siteLinks(byName map[string]*doc) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var sources []string
-	for _, dir := range []string{"Ovenlight/Sources", "android/app/src/main"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(f string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				sources = append(sources, f)
-			}
-			return err
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-	connector, err := filepath.Glob(filepath.Join(root, "connector", "*.go"))
+	// Every file of the phone apps and the connector's Go, leaving out test code: Swift test
+	// targets, Android's test source sets and Go tests.
+	apps, err := filepath.Glob(filepath.Join(root, "Ovenlight*"))
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range connector {
-		if !strings.HasSuffix(f, "_test.go") {
-			sources = append(sources, f)
+	connector := filepath.Join(root, "connector")
+	var sources []string
+	for _, dir := range append(apps, filepath.Join(root, "android"), connector) {
+		err := filepath.WalkDir(dir, func(f string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			name := d.Name()
+			inSrc := filepath.Base(filepath.Dir(f)) == "src"
+			switch {
+			case d.IsDir() && (strings.HasSuffix(name, "Tests") || inSrc && strings.HasSuffix(strings.ToLower(name), "test")):
+				return filepath.SkipDir
+			case !d.IsDir() && !strings.HasSuffix(name, "_test.go") && (dir != connector || filepath.Ext(name) == ".go"):
+				sources = append(sources, f)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -434,6 +440,10 @@ func siteLinks(byName map[string]*doc) ([]string, error) {
 			link := "/"
 			if m[2] >= 0 {
 				link = string(src[m[2]:m[3]])
+			}
+			// An app's link keeps its fragment, but the join page's carries an invite's fields.
+			if len(m) > 4 && m[4] >= 0 && link != "/join" {
+				link += string(src[m[4]:m[5]])
 			}
 			if err := onSite(link, byName); err != nil {
 				name, _ := filepath.Rel(root, f)
