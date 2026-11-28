@@ -4815,6 +4815,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         try session.refundTransaction(identifier: UInt(transaction.id))
         try await refreshed("the refund", handingOff: true) { !store.ended.isEmpty }
         XCTAssertEqual(store.ended, [String(transaction.originalID)], "a computer holding it no longer covers")
+        XCTAssertEqual(store.everBought, true, "refunded, still bought here")
     }
 
     /// This iPhone's purchase, lapsed while Pilot Light is open: a computer refusing it makes the
