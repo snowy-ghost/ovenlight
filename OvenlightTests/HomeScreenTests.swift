@@ -1,5 +1,7 @@
 import StoreKitTest
 import SwiftUI
+import TipKit
+import WebKit
 import XCTest
 @testable import Ovenlight
 
@@ -1132,6 +1134,61 @@ final class FitTests: XCTestCase {
         // The welcome, on the smallest screen Ovenlight runs on.
         let welcome = try show(LauncherWelcome(join: {}, setUp: {}).environmentObject(nodes), size: CGSize(width: 375, height: 667))
         try await assertInside(SignInCopy.connect, welcome)
+    }
+
+    /// The handle's tip at the largest text, on a phone on its side: none of its message is lost.
+    /// Its message ends on the screen at the height it takes with room to spare, or the tip
+    /// scrolls to it.
+    func testTheHandleTipFitsTheLargestTextOnItsSide() async throws {
+        try XCTSkipUnless(ChromeTip().shouldDisplay, "the handle's tip was closed on this simulator: it's due again on a fresh install")
+        // A 393-point-tall phone on its side, the status bar hidden.
+        let side = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+        let edges = EdgeInsets(top: side.top, leading: side.left, bottom: side.bottom, trailing: side.right)
+        let webView = WKWebView()
+        let chrome = AppChrome(app: WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!), icon: nil,
+                               webView: webView, isLoaded: true, isCovered: false, header: .white,
+                               actions: AppChromeActions(home: {}, reload: {}, reportProblem: {}, lock: {}),
+                               band: AppChrome.bandBelowSafeArea(edges, isCopy: false, voiceOver: false),
+                               belowStatusBarTaps: AppChrome.belowStatusBarTaps(edges), teachesHandle: true)
+            .environment(\.dynamicTypeSize, .accessibility5)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        func open(_ size: CGSize) throws -> UIWindow {
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: chrome)
+            window.rootViewController = host
+            window.frame = CGRect(origin: .zero, size: size)
+            window.makeKeyAndVisible()
+            windows.append(window)
+            window.layoutIfNeeded()
+            let screen = host.view.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: side.top - screen.top, left: side.left - screen.left,
+                                                         bottom: side.bottom - screen.bottom, right: side.right - screen.right)
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(host.view.safeAreaInsets, side, "the phone's insets on its side")
+            return window
+        }
+        let words = "Tap here to switch apps"
+        // With room to spare, the message's whole height.
+        let tall = try open(CGSize(width: 852, height: 2000))
+        let natural = try await frames(words, in: tall).map(\.height).max() ?? 0
+        tall.isHidden = true
+
+        let window = try open(CGSize(width: 852, height: 393))
+        let clear = window.bounds.inset(by: side)
+        func scrollViews(_ view: UIView) -> [UIScrollView] {
+            ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+        for frame in try await frames(words, in: window) {
+            print("FIT 852x393 accessibility5: the tip's message \(frame), \(natural) with room, the screen ends \(clear.maxY)")
+            XCTAssertGreaterThanOrEqual(frame.height, natural - 1, "the tip's message lost lines")
+            guard frame.maxY > clear.maxY else { continue }
+            let scrolls = scrollViews(window).contains { scroll in
+                let shown = scroll.convert(scroll.bounds, to: nil)
+                return !scroll.isDescendant(of: webView) && scroll.contentSize.height > scroll.bounds.height
+                    && (shown.minX...shown.maxX).contains(frame.midX) && shown.maxY <= clear.maxY + 1
+            }
+            XCTAssertTrue(scrolls, "the tip's message ends at \(frame.maxY), past the screen's \(clear.maxY), with no scroll to it")
+        }
     }
 
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
