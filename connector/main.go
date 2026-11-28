@@ -988,6 +988,9 @@ func publish(args []string, askKeepWarm bool) error {
 				fmt.Println("Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in).")
 			}
 			fmt.Println("This address opens in a browser only on a device running the Tailscale app signed in to your own Tailscale account. A browser on this computer can't open it unless the Tailscale app runs here too.")
+			if !res.Replaced {
+				printAwake()
+			}
 		}
 	default:
 		fmt.Println("\nThe node is still starting; run `ovenlight status` in a moment.")

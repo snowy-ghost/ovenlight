@@ -457,6 +457,26 @@ func TestShareOutputHasNoAppLink(t *testing.T) {
 	}
 }
 
+// An invite ends with doctor's sleep finding, since the guest's phone reaches the app only
+// while this computer is awake.
+func TestInviteSaysToStayAwake(t *testing.T) {
+	d, _ := testDaemon(t)
+	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pmset = " sleep                10\n"
+	sleepsAs(t, pmset, "")
+	out, _, _ := captureOutput(t, func() error { printInvite(&res); return nil })
+	if finding := sleepCheck(pmset, "").Message; !strings.Contains(out, finding) || strings.Index(out, finding) < strings.Index(out, "\nTo send:") {
+		t.Errorf("no sleep finding after the message to send:\n%s", out)
+	}
+	doctorOutput = neverSleeps
+	if out, _, _ := captureOutput(t, func() error { printInvite(&res); return nil }); strings.Contains(out, "  sleep: ") {
+		t.Errorf("a sleep finding for a computer that never sleeps:\n%s", out)
+	}
+}
+
 // The review invite's revoke line names the invite, so it leaves the reviewer's other
 // review invites, a refresh made with --existing among them.
 func TestPrintReviewInviteRevokeLine(t *testing.T) {

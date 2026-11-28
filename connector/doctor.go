@@ -646,6 +646,50 @@ var (
 	doctorOutput = func(name string, arg ...string) ([]byte, error) { return exec.Command(name, arg...).Output() }
 )
 
+// sleepFinding is doctor's sleep check on a Mac or PC, ok false elsewhere, and whether
+// closing a laptop's lid puts it to sleep, which the check counts as ok.
+func sleepFinding() (c Check, lid, ok bool) {
+	unread := func(err error) Check {
+		return Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()}
+	}
+	switch doctorGOOS {
+	case "darwin":
+		out, err := doctorOutput("/usr/bin/pmset", "-g")
+		if err != nil {
+			return unread(err), false, true
+		}
+		batt, _ := doctorOutput("/usr/bin/pmset", "-g", "batt")
+		return sleepCheck(string(out), string(batt)), internalBattery(string(batt)) && !sleepDisabled(string(out)), true
+	case "windows":
+		out, err := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE")
+		if err != nil {
+			return unread(err), false, true
+		}
+		return windowsSleepCheck(string(out)), false, true
+	}
+	return Check{}, false, false
+}
+
+// awakeChecks are doctor's sleep finding where it matters to someone who just published an
+// app or invited a guest, whose phones reach the app only while the computer is awake: the
+// computer sleeps on its own, or it is a laptop that sleeps when its lid closes.
+func awakeChecks() []Check {
+	c, lid, ok := sleepFinding()
+	if !ok || c.Fix == "" && !(lid && c.Status == statusOK) {
+		return nil
+	}
+	return []Check{c}
+}
+
+// printAwake says, after a new app's address and after an invite, what awakeChecks found.
+// Its lead-in line comes from app review (words.md section 15).
+func printAwake() {
+	if checks := awakeChecks(); len(checks) > 0 {
+		fmt.Println()
+		printChecks(checks, false)
+	}
+}
+
 // unreachableChecks is check's and doctor's only finding for errDaemonUnreachable.
 func unreachableChecks() []Check {
 	return []Check{{ID: "daemon", Status: statusFail, Message: errDaemonUnreachable.Error(), Actor: actorAgent}}
@@ -677,15 +721,10 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if c := updateFinding(u, v, reply != nil, now); c != nil {
 		checks = append(checks, *c)
 	}
+	if c, _, ok := sleepFinding(); ok {
+		checks = append(checks, c)
+	}
 	switch doctorGOOS {
-	case "darwin":
-		out, err := doctorOutput("/usr/bin/pmset", "-g")
-		if err != nil {
-			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
-		} else {
-			batt, _ := doctorOutput("/usr/bin/pmset", "-g", "batt")
-			checks = append(checks, sleepCheck(string(out), string(batt)))
-		}
 	case "linux":
 		// Only for the user service install.sh sets up: a connector run another way stops
 		// with whatever started it, linger or not.
@@ -696,12 +735,6 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			}
 		}
 	case "windows":
-		out, err := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE")
-		if err != nil {
-			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
-		} else {
-			checks = append(checks, windowsSleepCheck(string(out)))
-		}
 		if _, err := os.Stat(stateDir); err == nil && !jsonfile.LabeledPrivate(stateDir) {
 			checks = append(checks, Check{ID: "label", Status: statusWarn, Actor: actorPerson,
 				Message: stateDir + " lacks the label that keeps programs below medium integrity from reading it, so a sandboxed program running as you could read the connector's credential and node keys",

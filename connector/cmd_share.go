@@ -364,6 +364,7 @@ func printInvite(res *shareResult) {
 	}
 	fmt.Println(joinPageHint)
 	fmt.Printf("\nTo send:\n  %s\n", inviteMessage(res))
+	printAwake()
 }
 
 // joinPageHint is for a phone where the link opens the join page instead of Ovenlight.

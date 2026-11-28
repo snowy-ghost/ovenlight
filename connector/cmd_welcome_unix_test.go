@@ -82,6 +82,31 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 	}
 }
 
+// A new app's address comes with doctor's sleep finding, before welcome's line on removing
+// it, so the owner knows phones reach it only while the computer is awake; running welcome
+// again, which publishes it over itself, leaves the finding to doctor.
+func TestWelcomeSaysToStayAwake(t *testing.T) {
+	n, p := welcomeDaemon(t, false)
+	n.mu.Lock()
+	n.backend, n.authURL, n.serving = "Running", "", true
+	n.mu.Unlock()
+	shortWaits(t, 30*time.Second)
+	personAtBrowser(t, nil)
+	ownerWatching = func() bool { return false }
+	const pmset = " sleep                10\n"
+	sleepsAs(t, pmset, "")
+	finding := sleepCheck(pmset, "").Message
+	out, stderr, err := welcome(t, p)
+	serving, remove := strings.Index(out, "\nServing at "), strings.Index(out, welcomeRemove(p))
+	if at := strings.Index(out, finding); err != nil || serving < 0 || at < serving || remove < at {
+		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
+	}
+	out, stderr, err = welcome(t, p)
+	if err != nil || !strings.Contains(out, welcomeAgainLine) || !strings.Contains(out, "\nServing at ") || strings.Contains(out, finding) {
+		t.Errorf("welcome again: %v\n%s%s", err, out, stderr)
+	}
+}
+
 // Not at a terminal, as a coding agent runs it, welcome prints the login link and returns,
 // as before publish waited for a person: nothing waits or opens, and the line on removing
 // it follows the link, with nothing on key expiry between them though no API credential
