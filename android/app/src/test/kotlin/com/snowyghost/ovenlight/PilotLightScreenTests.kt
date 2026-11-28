@@ -605,7 +605,7 @@ class PilotLightScreenTests {
      * above the small print. Nothing above that card moves for it.
      */
     @Test
-    fun testTheUpdateLineSitsUnderHowItWorks() {
+    fun testThePlansUpdateLineSitsUnderMissedThisWeek() {
         val counts = PilotLightStatus.AppCounts("recipes", missing = 2)
         var state by mutableStateOf(owning(apps = mapOf("a" to listOf("Budget"))))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
