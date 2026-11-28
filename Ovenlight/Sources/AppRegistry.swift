@@ -239,7 +239,7 @@ final class AppRegistry: ObservableObject {
         guard !gone.isEmpty else { return }
         let ids = Set(gone.map(\.id))
         apps.removeAll { ids.contains($0.id) }
-        save()
+        let saved = save()
         for app in gone {
             WebViewPool.shared.discard(app.id)
             WebViewPool.shared.dropWaitingDownloads(of: app.id)
@@ -252,7 +252,9 @@ final class AppRegistry: ObservableObject {
             if !apps.contains(where: { Discovery.normalizedHost($0.host) == Discovery.normalizedHost(app.host) }) {
                 PushRegistration.shared.forget(app)
             }
-            await Self.removeDataStore(app.dataStoreID)
+            // Unsaved, the list still names the app at the next launch, so its data stays for it
+            // until a save drops it and the launch sweep deletes the store (`sweepUnusedDataStores`).
+            if saved { await Self.removeDataStore(app.dataStoreID) }
         }
         await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
     }

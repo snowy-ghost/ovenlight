@@ -3580,6 +3580,46 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(registry.unusedDataStores(among: [registry.apps[0].dataStoreID, unknown]), [unknown])
     }
 
+    /// A removal whose list didn't save keeps the app's data store, since the next launch lists the
+    /// app again; once a later save drops it, the launch sweep deletes the store. A removal that
+    /// saved deletes it at once.
+    func testRemoveKeepsTheStoreWhenTheListDidNotSave() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = makeRegistry(dir)
+        let notes = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
+        _ = WKWebsiteDataStore.default()
+        func signIn(_ app: WebApp) async throws {
+            let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: app.host, .path: "/", .name: "session", .value: "1"]))
+            await WKWebsiteDataStore(forIdentifier: app.dataStoreID).httpCookieStore.setCookie(cookie)
+        }
+        func kept(_ app: WebApp) async -> Bool {
+            await !WKWebsiteDataStore(forIdentifier: app.dataStoreID).httpCookieStore.allCookies().isEmpty
+        }
+        try await signIn(notes)
+        let file = dir.appendingPathComponent("apps.json")
+        try FileManager.default.removeItem(at: file)
+        // Nothing can be written there: a write's rename can't replace a folder that holds one.
+        try FileManager.default.createDirectory(at: file.appendingPathComponent("held"), withIntermediateDirectories: true)
+        await registry.remove(notes.id)
+        let unsaved = await kept(notes)
+        XCTAssertTrue(unsaved, "the list didn't save")
+
+        try FileManager.default.removeItem(at: file)
+        let chores = registry.add(url: URL(string: "https://chores.tailabc123.ts.net/")!)
+        let relaunched = makeRegistry(dir)
+        XCTAssertEqual(relaunched.apps.map(\.host), ["chores.tailabc123.ts.net"])
+        XCTAssertEqual(relaunched.unusedDataStores(among: [notes.dataStoreID, chores.dataStoreID]), [notes.dataStoreID],
+                       "the sweep after a save that dropped it")
+
+        try await signIn(chores)
+        await relaunched.remove(chores.id)
+        let saved = await kept(chores)
+        XCTAssertFalse(saved, "a removal that saved")
+        // As the host's own launch sweep would.
+        try? await WKWebsiteDataStore.remove(forIdentifier: notes.dataStoreID)
+    }
+
     func testAnUnreadableFileIsNeverSavedOverOrSwept() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
