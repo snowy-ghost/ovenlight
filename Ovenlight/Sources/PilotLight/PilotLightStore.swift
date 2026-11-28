@@ -565,7 +565,7 @@ final class PilotLightStore: ObservableObject {
     private var refusalRead = false
 
     /// Whether a computer refuses the purchase `own` signs, or a renewal of it.
-    private static func refuses(_ computers: [String: Computer], own: String?) -> Bool {
+    static func refuses(_ computers: [String: Computer], own: String?) -> Bool {
         guard let original = own.flatMap(originalTransaction(of:)) else { return false }
         return computers.values.contains {
             if case .status(let status) = $0 { status.refused && purchase(of: status.proof) == original } else { false }
@@ -1193,6 +1193,7 @@ struct PilotLightView: View {
                 PilotLightComputers(computers: store.computers, covered: store.isActive, online: online, page: $page)
             } else if !failing, let coming = PilotLightComputers.coming(own: store.transaction != nil, computerHasIt: store.computerHasIt,
                                                                        allTooOld: updatesFirst, lookFinished: store.lookFinished,
+                                                                       refused: PilotLightStore.refuses(store.computers, own: store.transaction),
                                                                        only: PilotLightComputers.ownsOne(store.computers)) {
                 PilotLightComputers.loose(Text(coming))
             }
@@ -1254,6 +1255,9 @@ struct PilotLightView: View {
             }
             .ovenlightRows()
         }
+        // A computer taking the purchase: what comes and goes with "Pilot Light Is On" moves
+        // as the page's lines do.
+        .animation(.default, value: store.computerHasIt)
         .ovenlightGroupedBackground()
         .announcing(restored)
     }
@@ -1269,6 +1273,7 @@ struct PilotLightView: View {
                     .foregroundStyle(store.computerHasIt ? Color.ember : Color.secondaryText)
                     .accessibilityHidden(true)
                 PilotLightOnTitle(on: store.computerHasIt)
+                    .contentTransition(.opacity)
                     .padding(.top, 8)
             }
             Group {
@@ -1286,6 +1291,8 @@ struct PilotLightView: View {
         }
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
+        // The title and the flame's colour crossfade as a computer takes the purchase.
+        .animation(.easeInOut(duration: 0.3), value: store.computerHasIt)
     }
 
     /// This iPhone's plan and price, or in the free month when it ends.
@@ -1597,9 +1604,10 @@ struct PilotLightComputers: View {
     /// The line under "You’re Subscribed" saying when Pilot Light starts: while this iPhone's
     /// purchase covers and no computer has Pilot Light, once the look has finished, so a purchase
     /// whose computer takes it at once never shows it. Not while every computer needs the update,
-    /// whose lines say when instead. `only` when the owner has one computer.
-    static func coming(own: Bool, computerHasIt: Bool, allTooOld: Bool, lookFinished: Bool, only: Bool) -> String? {
-        guard own, !computerHasIt, !allTooOld, lookFinished else { return nil }
+    /// whose lines say when instead, nor while a computer refuses the purchase, which this phone
+    /// did reach and whose stopped line says so. `only` when the owner has one computer.
+    static func coming(own: Bool, computerHasIt: Bool, allTooOld: Bool, lookFinished: Bool, refused: Bool, only: Bool) -> String? {
+        guard own, !computerHasIt, !allTooOld, lookFinished, !refused else { return nil }
         return PilotLightCopy.startsOnceReached(only: only)
     }
 
@@ -1943,9 +1951,9 @@ enum PilotLightCopy {
     static let refund = "Request a Refund"
     static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it."
     /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
-    /// reason to fix.
-    static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool) -> String? {
-        if active { return notificationsOff ? "Notifications Off" : alertOn }
+    /// reason to fix. Subscribed in place of On until a computer has it, as the page's title.
+    static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool) -> String? {
+        if active { return notificationsOff ? "Notifications Off" : computerHasIt ? alertOn : "Subscribed" }
         return lapsing ? "Payment Problem" : nil
     }
     static let restore = "Restore Subscription"

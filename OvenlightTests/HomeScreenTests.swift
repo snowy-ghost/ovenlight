@@ -519,7 +519,8 @@ final class TapAndVoiceOverTests: XCTestCase {
             (true, false, true, "Notifications Off"), (true, true, true, "Notifications Off"),
         ]
         for row in rows {
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff),
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+                                                      computerHasIt: true),
                            row.value, "\(row)")
         }
 
@@ -556,9 +557,48 @@ final class TapAndVoiceOverTests: XCTestCase {
         store.pretend(awaitingApproval: false, looking: false)
         XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
         store.pretend(purchase: "apple:test", lapsing: false)
-        XCTAssertEqual(try row("on"), "Pilot Light, On")
         push.authorizationRead(.denied)
         XCTAssertEqual(try row("notifications-off"), "Pilot Light, Notifications Off")
+    }
+
+    /// Settings' Pilot Light row says Subscribed while this iPhone's purchase covers and no
+    /// computer has Pilot Light, as the page's title one tap away does, and On once one has it.
+    /// What's wrong still comes first.
+    func testTheSettingsRowSaysSubscribedUntilAComputerHasThePurchase() throws {
+        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool, value: String?)
+        let rows: [Row] = [
+            (true, false, false, false, "Subscribed"), (true, false, false, true, "On"),
+            (true, false, true, false, "Notifications Off"), (false, true, false, false, "Payment Problem"),
+        ]
+        for row in rows {
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+                                                      computerHasIt: row.computerHasIt), row.value, "\(row)")
+        }
+
+        // On Settings itself, as a computer takes the purchase.
+        let store = PilotLightStore.shared, push = PushRegistration.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        _ = try pretendOwner()
+        let denied = push.denied
+        addTeardownBlock { @MainActor in
+            store.pretend(purchase: nil, lapsing: false)
+            store.ownerForgotten()
+            push.authorizationRead(denied ? .denied : .authorized)
+        }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let host = try show(settings(dir))
+        func row() throws -> String {
+            settle()
+            let found = elements(in: host.view)
+            return said(try XCTUnwrap(found.first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }, "\(found.compactMap(\.accessibilityLabel))"))
+        }
+        push.authorizationRead(.authorized)
+        store.pretend(purchase: "apple:test", lapsing: false)
+        XCTAssertEqual(try row(), "Pilot Light, Subscribed")
+        let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        store.took(["mac.tail1.ts.net": .status(on)], proof: "apple:test", asked: store.alertAnswers)
+        XCTAssertEqual(try row(), "Pilot Light, On")
     }
 
     /// The Your Computers page, top to bottom: the connection's details, Approve while the

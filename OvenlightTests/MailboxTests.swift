@@ -3757,13 +3757,14 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// Under "You’re Subscribed", the line saying when Pilot Light starts shows only for this
     /// iPhone's purchase while no computer has Pilot Light, not while every computer needs the
-    /// update, and only once the look has finished, so a computer that takes the purchase at
-    /// once never flashes it.
+    /// update or one refuses the purchase, and only once the look has finished, so a computer
+    /// that takes the purchase at once never flashes it.
     func testTheLineUnderYoureSubscribedWaitsForTheLook() {
         let one = "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
         let several = "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
-        func coming(own: Bool = true, computerHasIt: Bool = false, allTooOld: Bool = false, lookFinished: Bool = true, only: Bool = true) -> String? {
-            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, allTooOld: allTooOld, lookFinished: lookFinished, only: only)
+        func coming(own: Bool = true, computerHasIt: Bool = false, allTooOld: Bool = false, lookFinished: Bool = true, refused: Bool = false,
+                    only: Bool = true) -> String? {
+            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, allTooOld: allTooOld, lookFinished: lookFinished, refused: refused, only: only)
         }
         XCTAssertEqual(coming(), one)
         XCTAssertEqual(coming(only: false), several)
@@ -3771,6 +3772,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(coming(computerHasIt: true), "under Pilot Light Is On")
         XCTAssertNil(coming(allTooOld: true), "the update lines say when")
         XCTAssertNil(coming(lookFinished: false), "still looking or handing it on")
+        XCTAssertNil(coming(refused: true), "this phone reached the computer that refuses it, whose stopped line says so")
     }
 
     /// The Missed list names each computer, by its own name or else its apps, only once two have
