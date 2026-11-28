@@ -3502,7 +3502,7 @@ final class AdminAPITests: XCTestCase {
         row("two answers with one code", [answer(k1, chores), answer(k1, listed("blog", "b9"))], map: try ownerMap(["notes": "n1"]), stored: [mac, pc])
         row("a new code", [answer(k9, chores)], map: try ownerMap(["chores": "c1", "notes": "n1"]), stored: [last(k9, chores), pc])
         row("the copy answering alone", [answer(k1, listed("blog", "b9"))],
-            map: try ownerMap(["chores": "c1", "notes": "n1", "blog": "b9"], offline: ["notes"]), stored: [mac, pc])
+            map: try ownerMap(["chores": "c1", "notes": "n1", "blog": "b9"], offline: ["notes"]), stored: [last(k1, listed("blog", "b9")), pc])
         row("a listing whose apps were all stopped", [answer(k1, chores)], previous: [last(k1, stopped("chores"), stopped("notes")), pc],
             map: try ownerMap(["notes": "n1"]), stored: [last(k1, chores), pc])
         row("listed stopped keeps its host and node", [answer(k1, chores, stopped("notes"))], map: try ownerMap(["notes": "n1"], offline: ["notes"]),

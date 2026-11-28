@@ -968,9 +968,10 @@ final class OwnerSharing: ObservableObject {
     /// no code included), and `map`, the owner's status read after the last answer and loaded,
     /// has H's name at exactly the node C stated for H. At another node or none, H leaves C's
     /// listing and stays; with the map not loaded, it's carried. Anything else removes nothing,
-    /// and an answer with no code is kept as nothing. A listing from before stays until its
-    /// code answers again, or another code states one of its nodes. A computer's last app
-    /// never goes: only app nodes answer.
+    /// and an answer with no code is kept as nothing. An answer that continues nothing is a
+    /// first answer: it replaces its code's listing and compares with nothing. A listing from
+    /// before stays until its code answers again, or another code states one of its nodes. A
+    /// computer's last app never goes: only app nodes answer.
     nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing], map: TailnetStatus?) -> (gone: Set<String>, listed: [LastListing]) {
         guard answers.allSatisfy(\.complete) else { return ([], previous) }
         let named = Set(answers.flatMap { [$0.adminHost] + $0.apps.compactMap(\.host) })
@@ -984,10 +985,10 @@ final class OwnerSharing: ObservableObject {
         var gone = Set<String>()
         var listed: [LastListing] = []
         for (code, answer) in alone {
-            // One that stated no node can't be continued: its answer is a first answer.
-            let before = previous.first { $0.computer == code && $0.apps.contains { $0.node != nil } }
-            // Its code with none of its nodes, as a copy of the computer answering: nothing to compare.
-            if let before, Set(answer.apps.compactMap(\.node)).isDisjoint(with: before.apps.compactMap(\.node)) { continue }
+            // An answer that states none of its code's last nodes (all rebuilt, or none stated
+            // last time) continues nothing: it's a first answer, kept in place of that listing.
+            let stated = Set(answer.apps.compactMap(\.node))
+            let before: LastListing? = previous.first { $0.computer == code }.flatMap { stated.isDisjoint(with: $0.apps.compactMap(\.node)) ? nil : $0 }
             // Listed stopped, an app keeps its last host and node.
             var apps: [LastListing.ListedApp] = answer.apps.map { app in app.host == nil ? before?.apps.first { $0.slug == app.slug } ?? app : app }
             for app in before?.apps ?? [] {
