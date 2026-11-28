@@ -6074,6 +6074,44 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
     }
 
+    /// A copy typed into keeps what was typed through a trip to the Home Screen and Ovenlight's
+    /// lock: unlocked, it stays while its computer and app answer, probe after probe. The lock
+    /// takes the keys from Ovenlight's window (`OverlayPresenter.apply`), so the page is in that
+    /// window here, holding the keys as a page a person typed into does.
+    func testACopyTypedIntoWaitsThroughTheLock() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        let main = try XCTUnwrap(OverlayPresenter.pageWindow, "no Ovenlight window")
+        let holder = webView.superview
+        main.addSubview(webView)
+        defer { holder?.addSubview(webView) }
+        XCTAssertTrue(webView.becomeFirstResponder(), "the page didn't take the keys")
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="note" value="milk">');
+            document.getElementById('note').focus();
+            """, contentWorld: .page)
+        let typing = await WebCoordinator.isTyping(in: webView)
+        XCTAssertTrue(typing, "the field didn't take focus")
+        copy.lastTouch = .now - WebCoordinator.touchHolds - 1
+
+        // To the Home Screen, back to the lock screen, and unlocked.
+        overlay.update(isLocked: true, isActive: false)
+        overlay.update(isLocked: true, isActive: true)
+        overlay.update(isLocked: false, isActive: true)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        // As the pool tells its pages at the unlock, which this one isn't among.
+        copy.pageAppeared()
+        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live after the lock")
+        XCTAssertEqual(copy.gate, .copy, "a live load started after the lock")
+        let typed = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
+        XCTAssertEqual(typed, "milk", "what was typed went")
+    }
+
     /// A copy whose page focuses its own empty field, as a chat box or a search box does on
     /// load, goes live once its computer and app answer: nobody is typing.
     func testACopyWhosePageFocusesItsOwnFieldGoesLive() async throws {
