@@ -5921,6 +5921,42 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
     }
 
+    /// A copy the person is using stays while its computer and app answer, probe after probe,
+    /// and goes live at the first probe after they stop: what they typed isn't cleared under
+    /// their hands.
+    func testCopyWaitsWhileTypingBeforeGoingLive() async throws {
+        let (copy, _, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        copy.lastTouch = .now
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        // The first probe at once and the next one a retry later, both answered.
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the person used it")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the person used the copy")
+        copy.lastTouch = .now - WebCoordinator.touchHolds - 1
+        for _ in 0..<150 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
+    }
+
+    /// Try Again over a copy the person is using goes live at once: they asked for it.
+    func testTryAgainGoesLiveWhileTyping() async throws {
+        let (copy, _, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        copy.lastTouch = .now
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.reload()
+        XCTAssertTrue(copy.lookingForLive, "Try Again doesn't look")
+        // Within a retry, so the first probe went live, with the touch still holding.
+        for _ in 0..<50 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "Try Again didn't go live while the person used the copy")
+        XCTAssertGreaterThan(copy.lastTouch, .now - WebCoordinator.touchHolds, "the touch no longer held")
+    }
+
     /// Live again comes only where the copy's label could have shown: a copy left before its
     /// page shows adds none, and one left after it shows adds one.
     func testLiveAgainComesOnlyAfterACopyThatShowed() async throws {

@@ -808,6 +808,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // A copy whose computer answers goes live only once the app does too: the
                     // connector answers the probe itself, the app up or not.
                     if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
+                    // Not under the person's hands, unless they asked for live (Try Again or
+                    // Reload): the first probe after they stop typing and touching goes live.
+                    if copyMade != nil, !lookingForLive, await personIsUsing(since: Date.now - Self.touchHolds) { break }
                     // The copy may have gone off screen while the probe was out.
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
@@ -1532,10 +1535,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 }
             }
             // Asked again as the copy would clear the page, since getting it ready takes a while.
-            // The touch is read last, so one that comes while the page answers counts.
             let untouched: () async -> Bool = { [weak self] in
                 guard let self else { return false }
-                return await !Self.isTyping(in: webView) && lastTouch < cameBack
+                return await !personIsUsing(since: cameBack)
             }
             guard let self, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen else { return }
             if await showCopy(stillWanted: untouched) { watchForLive() }
@@ -1546,8 +1548,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// few seconds of their touch on the page, or while they type in it. The page's own
     /// requests pass without a word, such as a read an app sends as a POST.
     private func refused() async {
-        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await Self.isTyping(in: webView)) { return }
+        guard await personIsUsing(since: Date.now - Self.touchHolds) else { return }
         refusedWrites += 1
+    }
+
+    /// How long after a touch on the page the person still counts as using it.
+    static let touchHolds: TimeInterval = 10
+
+    /// Whether the person is using the page, which neither switch between live and copy takes
+    /// from them: typing in it, or touching it at `since` or later. The touch is read again
+    /// last, so one that comes while the page answers counts.
+    private func personIsUsing(since: Date) async -> Bool {
+        if lastTouch >= since { return true }
+        let typing = await Self.isTyping(in: webView)
+        return typing || lastTouch >= since
     }
 
     /// Whether the person is typing in the page (see `typingScript`). A page that doesn't answer
