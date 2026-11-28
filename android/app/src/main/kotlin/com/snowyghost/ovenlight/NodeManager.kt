@@ -1230,9 +1230,10 @@ class NodeManager(
     }
 
     /**
-     * Use a different account, from the wait for this phone's approval: a Sign Out with owner mode
-     * on again from its start, so its end starts the owner's node afresh for a new sign-in
-     * ([enableOwner] during a Sign Out). The Sign Out runs up to its mark before the tap.
+     * Use a different account, from the wait for this phone's approval or from Set up my computer
+     * for an owner signed in: a Sign Out with owner mode on again from its start, so its end
+     * starts the owner's node afresh for a new sign-in ([enableOwner] during a Sign Out). The
+     * Sign Out runs up to its mark before the tap.
      */
     suspend fun useDifferentAccount() = coroutineScope {
         launch(start = CoroutineStart.UNDISPATCHED) { disableOwner() }

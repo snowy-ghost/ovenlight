@@ -93,8 +93,8 @@ class MainActivity : ComponentActivity() {
         val handled = savedInstanceState?.getBoolean(HANDLED_LAUNCH) ?: false
         if (!handled && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
         // A screen kept through process death comes back, unless something is already up. The
-        // sign-in's tab is none of them: back out of it after process death behind it, and no
-        // sign-in is waiting to undo, so owner mode stays on with the Connect card.
+        // sign-in's tab is none of them: after process death behind it, the launch finds no
+        // saved login, so owner mode goes off and the welcome shows ([NodeManager.ownerEnabled]).
         RootSheet.restored(savedInstanceState)?.let { if (model.router.sheet.value == null) model.router.present(it) }
         setContent { Root(model, onUnlock = { lifecycleScope.launch { lock.unlock(unlockPrompt) } }) }
     }

@@ -158,7 +158,7 @@ data class LauncherState(
     val cancelSignIn: () -> Unit = {},
     /** Undoes [signIn] before a sign-in, as Settings' Stop using my own computers does. */
     val stopOwner: () -> Unit = {},
-    /** Signs out of an account waiting for this phone's approval, back to the Connect card ([NodeManager.useDifferentAccount]). */
+    /** Signs out of the owner's account, waiting for this phone's approval or signed in, back to the Connect card ([NodeManager.useDifferentAccount]). */
     val useDifferentAccount: () -> Unit = {},
     val move: (UUID, Int) -> Unit = { _, _ -> },
     val rename: (UUID, String) -> Unit = { _, _ -> },
