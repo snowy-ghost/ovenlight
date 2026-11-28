@@ -10917,15 +10917,19 @@ func TestMailboxSimulatorBodiesTheRelayDroppedGoUpNewAheadOfAGuestsCopy(t *testi
 	}
 	m.loseOf(o)
 	m.live(2 * time.Hour)
+	var held []string
 	m.relay.mu.Lock()
 	for _, names := range m.sent {
 		for _, name := range names {
 			if _, ok := m.relay.box[name]; ok {
-				t.Fatalf("setup: the relay still holds %s after the owner's phone went: %v", name, m.did)
+				held = append(held, name)
 			}
 		}
 	}
 	m.relay.mu.Unlock()
+	if len(held) > 0 {
+		t.Fatalf("setup: the relay still holds %v after the owner's phone went: %v", held, m.did)
+	}
 	m.slow = 87 * time.Second
 	from := len(m.puts)
 	g := m.guest()
