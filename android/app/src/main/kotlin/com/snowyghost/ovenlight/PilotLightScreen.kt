@@ -75,6 +75,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -118,7 +119,7 @@ data class PilotLightScreenState(
     val active: Boolean = false,
     /** This phone's Play account has the subscription, which Manage subscription changes. */
     val boughtHere: Boolean = false,
-    /** This phone ever bought on Play: Manage subscription shows though Play no longer returns the purchase, on account hold. */
+    /** This phone ever bought on Play: Manage subscription shows though Play no longer returns the purchase, on account hold, and a stopped line asks of no other phone. */
     val boughtOnPlay: Boolean = false,
     val willAutoRenew: Boolean = true,
     /** Play named this account's purchase's order, which a refund request carries: it doesn't for a pending one. */
@@ -379,6 +380,16 @@ private fun Subscribed(
         // Each computer's warning, in its place below, or under the header when no computer can use Pilot Light yet.
         val warnings = computerWarnings(state)
         val waiting = allTooOld(state)
+        // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
+        // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
+        val coming = !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
+        // Eased in as the page's other late lines are, unless it was there when the page opened.
+        val comingAtOpen = remember { coming }
+        // An offline alert that comes as the line goes (the computer took the purchase) takes its
+        // place in the same frame, so the rows below move once.
+        val hadComing = remember { booleanArrayOf(coming) }
+        val comingWent = hadComing[0] && !coming
+        SideEffect { hadComing[0] = coming }
         Column {
             Column(free) {
                 // From subscribed to on, the flame lights and the title crossfades rather than snapping.
@@ -397,11 +408,6 @@ private fun Subscribed(
                 )
                 for (line in lines) Small(line, Modifier.padding(top = 8.dp))
             }
-            // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
-            // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
-            val coming = !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
-            // Eased in as the page's other late lines are, unless it was there when the page opened.
-            val comingAtOpen = remember { coming }
             if (coming) Arriving(comingAtOpen, top = 24.dp) { Footer(PilotLightCopy.startsOnceReached(ownsOne(state))) }
         }
         if (waiting) {
@@ -433,7 +439,7 @@ private fun Subscribed(
         }
         // Each computer's offline alert, which opens its sheet, under its name when there's more
         // than one, with what it warns of; one with a warning and no alert says it in the same place.
-        // One that arrives while the page is open, as a computer takes the purchase, moves in as the plans page's lines do.
+        // One that arrives while the page is open moves in as the plans page's lines do, unless it takes the line's place under the title.
         val hosts = state.computers.keys.sorted()
         val alerting = hosts.filter { (state.computers[it] as? PilotLightComputer.Status)?.status?.sleepAlert != null }
         val blocks = hosts.mapNotNull { host ->
@@ -459,7 +465,7 @@ private fun Subscribed(
         if (blocks.isNotEmpty()) {
             Column {
                 blocks.forEachIndexed { index, (id, block) ->
-                    key(id) { Arriving(id in atOpen, top = if (index == 0) 0.dp else 24.dp, block) }
+                    key(id) { Arriving(id in atOpen || comingWent, top = if (index == 0) 0.dp else 24.dp, block) }
                 }
             }
         }
@@ -485,7 +491,7 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
         val others = rest.filter { state.computers[it.key] !is PilotLightComputer.TooOld }
         val lines = buildList<Pair<String, @Composable () -> Unit>> {
             if (stopped.isNotEmpty()) {
-                val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1)).joinToString(" ")
+                val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1, boughtHere = state.boughtOnPlay)).joinToString(" ")
                 add("stopped" to { Text(line, style = MaterialTheme.typography.bodyMedium) })
             }
             for ((kind, line) in updateLines(state)) add("update $kind" to { Linked(line, state.openDocs, MaterialTheme.typography.bodyMedium, Color.Unspecified, Modifier) })

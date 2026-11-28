@@ -681,7 +681,10 @@ class PilotLightStore(
         mutableLooked.value = tried == (mutablePurchase.value?.token to owner)
     }
 
-    /** A hand-off begun for [token] and [owner] ended: it counts once the computers were read, if both are still current. */
+    /**
+     * A hand-off begun for [token] and [owner] ended: it counts once the computers were read, if
+     * both are still current, so one that ends late never undoes a newer one's.
+     */
     private fun handOffEnded(token: String?, owner: Int) {
         if (readFor != this.owner || owner != this.owner || token != mutablePurchase.value?.token) return
         tried = token to owner
@@ -1021,7 +1024,7 @@ class PilotLightStore(
         val hosts = computers.hosts(apps) ?: run {
             // This phone can't reach the owner's computers, so there's nothing to hand on: the look
             // ended, and the screen says what it waits for.
-            readFor = reader
+            if (reader == owner) readFor = reader
             handOffEnded(mutablePurchase.value?.token, reader)
             return
         }
@@ -1179,7 +1182,8 @@ class PilotLightStore(
         val owner = owner
         var turnedOnOne = false
         // Once for every computer turned on, and not lost to a listing that cancels this one
-        // meanwhile; and the hand-off counts as tried ([looked]) however it ends, with nothing to send too.
+        // meanwhile; and the hand-off counts as tried ([looked]) however it ends, with nothing to
+        // send too, unless it was cancelled: a newer listing's hand-off follows it.
         try {
             val proof = ownProof ?: handedOn() ?: return
             for ((host, computer) in mutableComputers.value) {
@@ -1203,7 +1207,7 @@ class PilotLightStore(
             }
         } finally {
             if (turnedOnOne) turnedOn()
-            handOffEnded(token, owner)
+            if (coroutineContext.job.isActive) handOffEnded(token, owner)
         }
     }
 
@@ -1242,9 +1246,8 @@ class PilotLightStore(
         lookAgain = null
         reading = 0
         lookingChanged()
+        // What was read and tried counts for the last owner only ([handOffEnded]).
         owner++
-        readFor = null
-        tried = null
         lookedChanged()
         // A sign-in straight after reads at once.
         lastLook = null
@@ -1683,9 +1686,13 @@ object PilotLightCopy {
     fun stopped(apps: List<String>, only: Boolean) =
         "Pilot Light is off for ${if (only) "your computer" else which(apps).replaceFirstChar { it.lowercase() }}."
 
-    /** The plans page's rest of the [stopped] line, said once after the last of them, [many] when more than one computer stopped. */
-    fun stoppedRest(many: Boolean) =
-        "${if (many) "Their" else "Its"} subscription ended. Subscribed again on another phone? Open Ovenlight there."
+    /**
+     * The plans page's rest of the [stopped] line, said once after the last of them, [many] when
+     * more than one computer stopped. A phone that bought Pilot Light before ([boughtHere]) is
+     * the one that subscribed, so it isn't asked about another.
+     */
+    fun stoppedRest(many: Boolean, boughtHere: Boolean) =
+        "${if (many) "Their" else "Its"} subscription ended." + if (boughtHere) "" else " Subscribed again on another phone? Open Ovenlight there."
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused

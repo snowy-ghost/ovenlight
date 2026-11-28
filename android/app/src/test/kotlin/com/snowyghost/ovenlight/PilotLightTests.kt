@@ -454,7 +454,8 @@ class PilotLightTests {
     /**
      * A purchase that comes through Play's updates (approved by a parent, or bought on another
      * phone) shows the line under "You’re Subscribed" only once its hand-off to the computers has
-     * ended, through any read of Play meanwhile.
+     * ended, through any read of Play meanwhile. A hand-off of an older purchase that ends after
+     * the newer one's leaves the line.
      */
     @Test
     fun testAPurchaseFromTheStoresUpdatesShowsTheLineOnlyOnceHandedOn() = runTest {
@@ -475,6 +476,60 @@ class PilotLightTests {
         read.join()
         runCurrent()
         assertTrue("handed on", store.looked.value)
+
+        computers.statuses["b.ts.net"] = off
+        val older = CompletableDeferred<Unit>().also { computers.putGate = it }
+        clock += 61_000
+        val looking = launch { store.look(emptyList()) }
+        runCurrent()
+        assertEquals("b.ts.net" to "play:t1", computers.puts.last())
+        val newer = CompletableDeferred<Unit>().also { computers.putGate = it }
+        val bought = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t2")))) }
+        runCurrent()
+        assertEquals("b.ts.net" to "play:t2", computers.puts.last())
+        assertFalse("a newer purchase, before its hand-off", store.looked.value)
+        newer.complete(Unit)
+        bought.join()
+        runCurrent()
+        assertTrue("the newer purchase handed on", store.looked.value)
+        older.complete(Unit)
+        looking.join()
+        runCurrent()
+        assertTrue("the older purchase's hand-off ending after it", store.looked.value)
+    }
+
+    /** A hand-off a newer listing cancelled partway, whose put lands anyway, leaves the line hidden until one that ends does. */
+    @Test
+    fun testALookClosedBeforeItsHandOffLeavesTheLineHidden() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        computers.putGate = CompletableDeferred()
+        val update = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
+        runCurrent()
+        val listing = launch { store.listed() }
+        runCurrent()
+        assertEquals(listOf("a.ts.net" to "play:t1", "a.ts.net" to "play:t1"), computers.puts)
+        listing.cancelAndJoin()
+        assertFalse("the cancelled hand-off", store.looked.value)
+        computers.putGate!!.complete(Unit)
+        update.join()
+        runCurrent()
+        assertTrue("the update's own hand-off", store.looked.value)
+    }
+
+    /** A look this phone can't make, with no connection to the owner's computers, has nothing to hand on: the line shows once it ends. */
+    @Test
+    fun testALookThatReachesNoComputerShowsTheLine() = runTest {
+        val computers = FakeComputers("a.ts.net" to off).apply { connected = false }
+        val store = store(computers)
+        store.restore(asking = false)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
+        runCurrent()
+        assertFalse("before any look", store.looked.value)
+        store.look(emptyList())
+        assertTrue(store.looked.value)
+        assertEquals(emptyList<Pair<String, String>>(), computers.puts)
     }
 
     /**
@@ -533,9 +588,10 @@ class PilotLightTests {
     }
 
     /**
-     * A look the last owner started, still reading at Sign Out, or a hand-off still out then,
-     * never shows the line for the next owner, whose own look shows it once it ends, one this
-     * phone can't make with no connection included.
+     * A look the last owner started, still reading at Sign Out, and a hand-off still out then,
+     * never show the line for the next owner, nor hide it once shown; nor does a hand-off before
+     * the next owner's computers were read. The next owner's own look shows it once its hand-off
+     * ends, and Sign Out hides it again.
      */
     @Test
     fun testALookAcrossASignOutLeavesTheNextOwnersLineHidden() = runTest {
@@ -551,7 +607,7 @@ class PilotLightTests {
         assertFalse("the last owner's look showed the next owner's line", store.looked.value)
         computers.gate = null
 
-        // The next owner's computers read, and their hand-off out, when the last owner's ends.
+        // The next owner's computers read, and their own hand-off ended, while the last owner's is still out.
         store.restore(asking = false)
         store.look(emptyList())
         assertTrue(store.looked.value)
@@ -559,29 +615,32 @@ class PilotLightTests {
         val bought = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
         runCurrent()
         store.ownerForgotten()
+        store.listed()
+        assertFalse("a hand-off before the next owner's computers were read", store.looked.value)
         computers.statuses.remove("a.ts.net")
         computers.statuses["b.ts.net"] = off
         computers.hostGates["b.ts.net"] = CompletableDeferred()
         val next = launch { store.look(emptyList()) }
         runCurrent()
         assertEquals(listOf("a.ts.net" to "play:t1", "b.ts.net" to "play:t1"), computers.puts.takeLast(2))
+        assertFalse("read, with both hand-offs out", store.looked.value)
+        computers.hostGates["b.ts.net"]!!.complete(Unit)
+        next.join()
+        runCurrent()
+        assertTrue("the next owner's own hand-off", store.looked.value)
         computers.hostGates["a.ts.net"]!!.complete(Unit)
         bought.join()
         runCurrent()
-        assertFalse("a hand-off that outlives Sign Out showed the next owner's line", store.looked.value)
-        computers.hostGates["b.ts.net"]!!.complete(Unit)
-        next.join()
-        assertTrue("the next owner's own hand-off", store.looked.value)
+        assertTrue("a hand-off that outlives Sign Out, ending after the next owner's", store.looked.value)
 
         store.ownerForgotten()
-        computers.connected = false
-        store.look(emptyList())
-        assertTrue("a look with no connection", store.looked.value)
+        assertFalse("Sign Out hides it", store.looked.value)
     }
 
     /**
-     * A subscription renewed keeps its token, and the line under "You’re Subscribed". One that
-     * lapses (on hold, or paused) and comes back keeps its token too, and waits for its hand-off.
+     * A subscription renewed keeps its token, and the line under "You’re Subscribed", through a
+     * hand-off still out. One that lapses (on hold, or paused) and comes back keeps its token too,
+     * and waits for its own hand-off, even back before the one begun while it lapsed has ended.
      */
     @Test
     fun testAPurchaseThatLapsesAndComesBackIsHandedOnAgainBeforeTheLine() = runTest {
@@ -591,10 +650,23 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
         assertTrue(store.looked.value)
+        computers.statuses["b.ts.net"] = off
+        computers.failingPuts += "b.ts.net"
+        computers.hostGates["b.ts.net"] = CompletableDeferred()
+        clock += 61_000
+        val looking = launch { store.look(emptyList()) }
+        runCurrent()
+        assertEquals("b.ts.net" to "play:t1", computers.puts.last())
         owned = listOf(purchase("t1", acknowledged = true))
-        store.restore(asking = false)
+        val renewal = launch { store.restore(asking = false) }
+        runCurrent()
         assertEquals("t1", store.purchase.value?.token)
-        assertTrue("a renewal, under the same token", store.looked.value)
+        assertTrue("a renewal, under the same token, while a hand-off is out", store.looked.value)
+        computers.hostGates.remove("b.ts.net")!!.complete(Unit)
+        looking.join()
+        renewal.join()
+        assertTrue(store.looked.value)
+        computers.onlineHosts = setOf("a.ts.net")
 
         // Held, the computer refuses it; back under the same token, it's handed on afresh.
         computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
@@ -610,6 +682,29 @@ class PilotLightTests {
         assertFalse("back under the same token, before its hand-off", store.looked.value)
         computers.putGate!!.complete(Unit)
         resumed.join()
+        runCurrent()
+        assertTrue(store.looked.value)
+
+        // Held again while the computer's copy is handed to one that wakes, and back before that ends.
+        computers.putGate = null
+        computers.onlineHosts = null
+        computers.hostGates["b.ts.net"] = CompletableDeferred()
+        val heldAgain = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true)))) }
+        runCurrent()
+        assertEquals("b.ts.net" to "play:t1", computers.puts.last())
+        assertFalse("held, its hand-off out", store.looked.value)
+        val puts = computers.puts.size
+        computers.putGate = CompletableDeferred()
+        val backAgain = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", acknowledged = true)))) }
+        runCurrent()
+        assertEquals(listOf("b.ts.net" to "play:t1"), computers.puts.drop(puts))
+        assertFalse("back while the held one's hand-off is out", store.looked.value)
+        computers.hostGates["b.ts.net"]!!.complete(Unit)
+        heldAgain.join()
+        runCurrent()
+        assertFalse("the held one's hand-off ending", store.looked.value)
+        computers.putGate!!.complete(Unit)
+        backAgain.join()
         runCurrent()
         assertTrue(store.looked.value)
     }
@@ -2378,7 +2473,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[0]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false, boughtHere = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -2731,12 +2826,20 @@ class PilotLightTests {
         assertEquals("Pilot Light is off for one of your computers.", PilotLightCopy.stopped(emptyList(), only = false))
         assertEquals(
             "Its subscription ended. Subscribed again on another phone? Open Ovenlight there.",
-            PilotLightCopy.stoppedRest(many = false),
+            PilotLightCopy.stoppedRest(many = false, boughtHere = false),
         )
         assertEquals(
             "Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
-            PilotLightCopy.stoppedRest(many = true),
+            PilotLightCopy.stoppedRest(many = true, boughtHere = false),
         )
+    }
+
+    /** The stopped line asks about another phone only on one that never bought Pilot Light: one that did is the phone that subscribed. */
+    @Test
+    fun testTheStoppedLineAsksAboutAnotherPhoneOnlyIfThisOneNeverBought() {
+        assertEquals("Its subscription ended.", PilotLightCopy.stoppedRest(many = false, boughtHere = true))
+        assertEquals("Their subscription ended.", PilotLightCopy.stoppedRest(many = true, boughtHere = true))
+        for (many in listOf(false, true)) assertTrue(PilotLightCopy.stoppedRest(many, boughtHere = false).endsWith(" Subscribed again on another phone? Open Ovenlight there."))
     }
 
     /**
