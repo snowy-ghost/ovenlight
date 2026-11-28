@@ -607,7 +607,9 @@ longer.
 Pilot Light's notifications, offline alert and mailbox pass through two services that
 aren't the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push
 service (Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read
-them.
+them. The relay's code isn't public. What keeps it from reading anything is in this
+repository: the bullets below and
+[connector/seal](../connector/seal/seal.go).
 
 - **Sealed on the computer.** Each phone makes a key pair for each app and keeps the
   private keys on that phone only: an iPhone in its Keychain for this device only (under
