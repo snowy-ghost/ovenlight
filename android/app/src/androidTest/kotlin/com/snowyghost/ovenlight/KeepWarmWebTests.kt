@@ -403,8 +403,9 @@ class TypingTests {
             }
         }
         try {
-            onMain { view.loadDataWithBaseURL("https://example.com/", "<body></body>", "text/html", "utf-8", null) }
-            waitFor("the page") { evaluate(view, "String(document.readyState === 'complete')") == "true" }
+            // Waits for an element of this page, since the view's first empty document is complete too, with no body.
+            onMain { view.loadDataWithBaseURL("https://example.com/", """<body id="page"></body>""", "text/html", "utf-8", null) }
+            waitFor("the page") { evaluate(view, "String(document.readyState === 'complete' && !!document.getElementById('page'))") == "true" }
             // Each page starts empty; it answers whether focus landed where its row says.
             val start = """
                 document.activeElement?.blur();
