@@ -191,16 +191,7 @@ testAPurchaseShowsOnBeforeItsHandOffs           # iPhone only: Android's take se
 EOF
 }
 
-# Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
-excluded_files() {
-  sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
-EOF
-}
-
-skip=()
-for file in $(excluded_files); do skip+=(":(exclude)$file"); done
-# macOS's bash 3.2 takes an empty array under set -u as unset.
-swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' 'OvenlightUITests/*.swift' ${skip[@]+"${skip[@]}"} | sed 's/^func //' | sort -u)"
+swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' 'OvenlightUITests/*.swift' | sed 's/^func //' | sort -u)"
 [ -n "$swift" ] || { echo "no iPhone tests at $spec" >&2; exit 1; }
 kotlin="$(find "$root/android/app/src" \( -path '*/src/test/*' -o -path '*/src/androidTest/*' \) -name '*.kt' -print0 |
   xargs -0 grep -h -o -E 'fun test[A-Za-z0-9_]+' 2>/dev/null | sed 's/^fun //' | sort -u || true)"
@@ -225,5 +216,5 @@ if [ -n "$unknown" ]; then
   printf '  %s\n' $unknown
   status=1
 fi
-[ "$status" = 0 ] && echo "every iPhone test at $spec has an Android twin ($(printf '%s\n' "$swift" | wc -l | tr -d ' ') tests, $(excluded | wc -l | tr -d ' ') excluded, and $(excluded_files | wc -l | tr -d ' ') whole files)"
+[ "$status" = 0 ] && echo "every iPhone test at $spec has an Android twin ($(printf '%s\n' "$swift" | wc -l | tr -d ' ') tests, $(excluded | wc -l | tr -d ' ') excluded)"
 exit "$status"
