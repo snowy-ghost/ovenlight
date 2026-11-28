@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,6 +310,27 @@ func TestShareRefusesABadToken(t *testing.T) {
 	}
 	if _, err := os.Stat(credentialsPath(d.configPath)); !errors.Is(err, os.ErrNotExist) || len(f.Keys) != 0 || len(f.PolicyWrites) != 0 {
 		t.Errorf("stored or changed something: %v", err)
+	}
+}
+
+// A refusal's command is the one that ran, as given: a shell reads it back as the same
+// subcommand and arguments, and plain arguments stay unquoted.
+func TestTerminalCommandRunsAsGiven(t *testing.T) {
+	args := []string{"family-list", "--to", "Mom", "--config", "/Users/sam/My Apps/config.json", "--to=Sam O'Neil", "a $HOME `b` \\c", "", "--existing"}
+	line := terminalCommand("share", args)
+	rest, ok := strings.CutPrefix(line, ovenlightCommand()+" ")
+	if !ok || !strings.HasPrefix(rest, "share family-list --to Mom --config ") || !strings.HasSuffix(rest, " --existing") {
+		t.Fatalf("%q", line)
+	}
+	if runtime.GOOS == "windows" {
+		return // quoteFor's own tests cover PowerShell's quoting
+	}
+	words, err := exec.Command("/bin/sh", "-c", `printf '%s\0' `+rest).Output() // as a shell splits it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(string(bytes.TrimSuffix(words, []byte{0})), "\x00"); !slices.Equal(got, append([]string{"share"}, args...)) {
+		t.Errorf("%s reads as %q", line, got)
 	}
 }
 

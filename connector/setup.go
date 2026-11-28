@@ -761,7 +761,8 @@ func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
 // after the owner types yes. With no owner recorded, it first chooses one (see
 // applyRecordingOwner). Against a development control server (Headscale) the policy is
 // a file, so it changes nothing there.
-func changeAppPolicy(p *paths, cfg *Config, what string, apps, remove []string, ownerFlag, labelFlag string) error {
+// command is the line that ran it, for its refusal without a terminal (see terminalCommand).
+func changeAppPolicy(p *paths, cfg *Config, what, command string, apps, remove []string, ownerFlag, labelFlag string) error {
 	reply, _ := callDaemon(p.state, "status", 10*time.Second)
 	dev := reply != nil && reply.Dev
 	if dev {

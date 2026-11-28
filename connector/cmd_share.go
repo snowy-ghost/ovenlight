@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -90,13 +91,31 @@ func stringFlag(fs *flag.FlagSet, name string) bool {
 }
 
 // requireTerminal keeps access grants in a person's hands. It is a guard against
-// accidents, not a sandbox.
-func requireTerminal(what string) error {
+// accidents, not a sandbox. command is the line for the person to run (see
+// terminalCommand).
+func requireTerminal(what, command string) error {
 	if !fromTerminal() {
 		return fmt.Errorf("%s grants access, so a person has to run it in a terminal", what)
 	}
 	return nil
 }
+
+// terminalCommand is the command that was run, sub and its arguments as given, for a
+// refusal to print for the person to run in a terminal: each argument quoted for this
+// computer's shell (see shellQuote), unless every shell reads it as it is.
+func terminalCommand(sub string, args []string) string {
+	line := ovenlightCommand() + " " + sub
+	for _, a := range args {
+		if !plainArgument.MatchString(a) {
+			a = shellQuote(a)
+		}
+		line += " " + a
+	}
+	return line
+}
+
+// plainArgument is an argument POSIX shells, PowerShell and cmd.exe all read as it is.
+var plainArgument = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
 
 func daemonRequired(p *paths, err error) error {
 	if errors.Is(err, errDaemonDown) {
@@ -146,7 +165,7 @@ func cmdShare(args []string) error {
 	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review) {
 		return errors.New(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review], or ovenlight share <slug> --group "Label"`)
 	}
-	if err := requireTerminal("share"); err != nil {
+	if err := requireTerminal("share", terminalCommand("share", args)); err != nil {
 		return err
 	}
 	if *to == "" && *person == "" && *group == "" {
@@ -402,7 +421,7 @@ func cmdGuests(args []string) error {
 		if *move == "" || (*to == "") == (*person == "") || *existing && *person != "" {
 			return errors.New(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
 		}
-		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing})
+		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing}, terminalCommand("guests", args))
 	}
 	if *sync {
 		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "sync"}, time.Minute)
@@ -510,8 +529,9 @@ func cmdGuests(args []string) error {
 }
 
 // moveGuestDevice puts a guest device under another person and says so, naming its apps.
-func moveGuestDevice(p *paths, device string, ref guestRef) error {
-	if err := requireTerminal("guests --move"); err != nil {
+// command is the line that ran it, for its refusal.
+func moveGuestDevice(p *paths, device string, ref guestRef, command string) error {
+	if err := requireTerminal("guests --move", command); err != nil {
 		return err
 	}
 	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "guests-move", ID: device, guestRef: ref}, time.Minute)

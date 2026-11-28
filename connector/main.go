@@ -901,7 +901,7 @@ func publish(args []string, askKeepWarm bool) error {
 		}
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s%s.\n", app.Name, app.Port, from, startedWith(app))
 		// The policy has to define the app's tags before its node can carry one.
-		err := changeAppPolicy(p, cfg, "publish --shareable", shareableSlugs(cfg, app.Slug), nil, *ownerFlag, *labelFlag)
+		err := changeAppPolicy(p, cfg, "publish --shareable", terminalCommand("publish", args), shareableSlugs(cfg, app.Slug), nil, *ownerFlag, *labelFlag)
 		if errors.Is(err, errNotConfirmed) {
 			return nil
 		}
@@ -1113,7 +1113,7 @@ func cmdUnpublish(args []string) error {
 		fmt.Println(later)
 		return nil
 	}
-	err = changeAppPolicy(p, cfg, "removing its tags", shareableSlugs(cfg), []string{slug}, "", "")
+	err = changeAppPolicy(p, cfg, "removing its tags", terminalCommand("unpublish", args), shareableSlugs(cfg), []string{slug}, "", "")
 	// The app is unpublished either way. A refused token is said once, as the node's
 	// deletion may have said it already.
 	if hint := withAuthHint(err, p.config); tsapi.IsUnauthorized(err) && !strings.Contains(node, hint.Error()) {
