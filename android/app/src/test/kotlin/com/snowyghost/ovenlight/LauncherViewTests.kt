@@ -126,11 +126,11 @@ class LauncherViewTests {
 
     private fun stateOf(description: String) = tile(description).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
 
-    /** Only the owner's two cards name the network; a guest can see every other launcher label. */
+    /** Only the owner's cards name the network, shown only while this phone uses its own computers; a guest can see every other launcher label. */
     @Test
     fun testGuestsSeeNoNetworkName() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body", "launcher_failed_body")
+        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body", "launcher_failed_body", "launcher_signed_in_body")
         val labels = R.string::class.java.fields.filter { it.name.startsWith("launcher_") && it.name !in ownerOnly }
         assertTrue(labels.size > 20)
         for (field in labels) CopyRules.assertNeutral(context.getString(field.getInt(null), "Riley"))
