@@ -972,6 +972,9 @@ func publish(args []string, askKeepWarm bool) error {
 		printChecks([]Check{*c}, true)
 	case res.State == "needs-login" && res.LoginURL != "":
 		fmt.Printf("\nLog this app's node in to your tailnet (one time):\n  %s\n", res.LoginURL)
+		if !res.Replaced && phoneStepLine != "" { // nothing waits for the sign-in, so the phone step comes now
+			fmt.Println(phoneStepLine)
+		}
 	case res.State == "needs-approval":
 		fmt.Printf("\nApprove this app's node, %s, in the Tailscale admin console: %s\n", res.App.Slug, consoleMachines)
 		fmt.Println("Once you have, run `ovenlight status` to see what comes next.")

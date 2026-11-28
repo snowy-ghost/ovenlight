@@ -127,6 +127,28 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	}
 }
 
+// Not at a terminal, a new app's login link is followed by the phone step, since nothing
+// waits for the sign-in that would lead to the serving case's phone line; once the app is
+// published, a login link comes without it.
+func TestWelcomeWithoutATerminalGivesThePhoneStep(t *testing.T) {
+	_, p := welcomeDaemon(t, false)
+	shortWaits(t, 30*time.Second)
+	personAtBrowser(t, nil)
+	ownerWatching = func() bool { return false }
+	wasLine := phoneStepLine
+	t.Cleanup(func() { phoneStepLine = wasLine })
+	phoneStepLine = "<phone step>"
+	login := "\nLog this app's node in to your tailnet (one time):\n  " + welcomeLogin + "\n"
+	out, stderr, err := welcome(t, p)
+	if err != nil || !strings.HasSuffix(out, login+phoneStepLine+"\n"+welcomeRemove(p)) {
+		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
+	}
+	out, stderr, err = welcome(t, p)
+	if err != nil || !strings.HasSuffix(out, login+welcomeRemove(p)) {
+		t.Errorf("welcome again: %v\n%s%s", err, out, stderr)
+	}
+}
+
 // On a tailnet with device approval on, welcome's node waits for approval, and welcome
 // says what to do after approving it.
 func TestWelcomeAwaitingApprovalSaysWhatComesNext(t *testing.T) {

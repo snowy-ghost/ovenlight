@@ -1025,9 +1025,17 @@ func TestMCPPublishSaysWhereTheAddressOpens(t *testing.T) {
 	if note := addressNote(serving); strings.Contains(note, "Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
 		t.Errorf("a republished app: %q", note)
 	}
-	// Until the address works, there is nothing to pass on.
+	// Until the address works, there is nothing to pass on, but a new app's phone step while
+	// it needs its login.
+	wasNote := phoneStepNote
+	t.Cleanup(func() { phoneStepNote = wasNote })
+	phoneStepNote = "<phone step>"
+	if note := addressNote(&publishResult{State: "needs-login"}); note != phoneStepNote {
+		t.Errorf("a new app that needs its login: %q", note)
+	}
 	for _, res := range []*publishResult{
 		{State: "needs-approval"},
+		{State: "needs-login", Replaced: true},
 		{State: "serving", Problems: []Check{{ID: "certificate"}}},
 	} {
 		if note := addressNote(res); note != "" {

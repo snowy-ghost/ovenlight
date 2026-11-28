@@ -225,9 +225,18 @@ func agentRunNote(p *paths, slug string) string {
 		runNote(p, slug)
 }
 
+// The phone step a new app's needs-login answer gives an agent, which doesn't wait for the
+// sign-in: phoneStepLine in the CLI's publish, after the login link, and phoneStepNote in
+// the publish tool's note. Their words come from app review (words.md section 15).
+var phoneStepLine, phoneStepNote string
+
 // addressNote tells the agent where the app's address opens, for it to pass on, once
-// the app is served as the CLI's publish would say.
+// the app is served as the CLI's publish would say, and before then, for a new app that
+// needs its login, the phone step.
 func addressNote(res *publishResult) string {
+	if res.State == "needs-login" && !res.Replaced {
+		return phoneStepNote
+	}
 	if res.State != "serving" || findID(res.Problems, "certificate") != nil {
 		return ""
 	}
