@@ -2152,6 +2152,18 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		if strings.Contains(fmt.Sprint(err), `"secret"`) {
 			t.Errorf("%q repeats the secret: %v", tc.args, err)
 		}
+		if exitCode(err) != 2 {
+			t.Errorf("%q exits %d, not 2 as a flag error does", tc.args, exitCode(err))
+		}
+	}
+	// So does a command typed without what it needs, and only a usage error does.
+	for _, cmd := range []func([]string) error{cmdRestart, cmdLogs, cmdCheck, cmdUnpublish, cmdNew, cmdRevoke} {
+		if err := cmd(paths); err == nil || !strings.HasPrefix(err.Error(), "usage: ") || exitCode(err) != 2 {
+			t.Errorf("%v exits %d", err, exitCode(err))
+		}
+	}
+	if code := exitCode(fmt.Errorf("publish: %w", errDaemonDown)); code != 1 {
+		t.Errorf("another error exits %d", code)
 	}
 	// new's name may come unquoted, so a word after a string flag's value, as the paths',
 	// is refused even as the name's first, unless it is clearly the whole name; new says to

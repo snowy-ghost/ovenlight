@@ -65,7 +65,7 @@ func cmdNew(args []string) error {
 	slug := flags.String("slug", "", "tailnet hostname (default: derived from the name)") // publish's own words
 	pos, at := parseInterspersed(flags, args)
 	if len(pos) == 0 {
-		return errors.New(`usage: ovenlight new "<App Name>" [--dir <parent>] [--port <n>]`)
+		return usageError(`usage: ovenlight new "<App Name>" [--dir <parent>] [--port <n>]`)
 	}
 	// The name's words may go unquoted, but a word after a flag's value, as in
 	// --dir My Projects, may belong to that value. It is the name when it is the only one

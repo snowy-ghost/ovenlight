@@ -184,8 +184,17 @@ func main() {
 	}
 	if err := runCommand(cmd, run, args); err != nil {
 		fmt.Fprintln(os.Stderr, "ovenlight:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
+}
+
+// exitCode is the status a command's error exits with: 2 for a usage error, as for a
+// flag error, and 1 for any other.
+func exitCode(err error) int {
+	if _, ok := errors.AsType[usageError](err); ok {
+		return 2
+	}
+	return 1
 }
 
 // runCommand runs a command, refusing root with another account's HOME before any but
@@ -1068,7 +1077,7 @@ func cmdUnpublish(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: ovenlight unpublish <slug>")
+		return usageError("usage: ovenlight unpublish <slug>")
 	}
 	slug := pos[0]
 	cfg, err := LoadConfig(p.config)

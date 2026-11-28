@@ -297,7 +297,7 @@ func pilotLightRequest(pos []string) (controlRequest, error) {
 		from, to, _ := strings.Cut(pos[2], "-")
 		change = map[string]quietHours{"quiet": {From: from, To: to}}
 	default:
-		return req, errors.New(pilotLightUsage)
+		return req, usageError(pilotLightUsage)
 	}
 	req.Alerts, _ = json.Marshal(change)
 	return req, nil

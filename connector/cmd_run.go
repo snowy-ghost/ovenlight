@@ -542,7 +542,7 @@ func cmdRestart(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: ovenlight restart <slug>")
+		return usageError("usage: ovenlight restart <slug>")
 	}
 	f := newFence(servedNotice)
 	defer f.noticeTo(os.Stderr)
@@ -696,7 +696,7 @@ func cmdLogs(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: ovenlight logs <slug> [-n <lines>] [-f]")
+		return usageError("usage: ovenlight logs <slug> [-n <lines>] [-f]")
 	}
 	// -f follows from the log's size before the tail is read, so it skips no line written
 	// between the two.

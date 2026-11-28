@@ -45,6 +45,12 @@ func parseArgs(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 	return pos, nil
 }
 
+// usageError is an error in how a command was typed, as a flag error is, so the
+// connector exits with 2 for it as the flag package does.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
 // strayArgument refuses args[i], naming the flag whose value comes before it when there
 // is one. n is how many positional arguments the command takes, and words are the ones
 // typed, which a command with no --name quotes as its example. A command that takes no
@@ -59,15 +65,15 @@ func strayArgument(fs *flag.FlagSet, args []string, i, n int, words []string) er
 	}
 	if stringFlag(fs, name) {
 		// Values as typed, in plain quotes: %q would double a Windows path's backslashes.
-		return fmt.Errorf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word)
+		return usageError(fmt.Sprintf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word))
 	}
 	if n == 0 && fs.Lookup("name") == nil || n == 1 && strings.Contains(commandUsage(fs.Name()), "ovenlight "+fs.Name()+" <slug>") {
-		return fmt.Errorf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n"))
+		return usageError(fmt.Sprintf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n")))
 	}
 	if len(words) > 0 && fs.Lookup("name") == nil {
-		return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as ovenlight %s "%s"`, word, fs.Name(), strings.Join(words, " "))
+		return usageError(fmt.Sprintf(`unexpected argument %q: put a value with spaces in quotes, such as ovenlight %s "%s"`, word, fs.Name(), strings.Join(words, " ")))
 	}
-	return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as --name "Brand New" or --run 'npm start'`, word)
+	return usageError(fmt.Sprintf(`unexpected argument %q: put a value with spaces in quotes, such as --name "Brand New" or --run 'npm start'`, word))
 }
 
 // afterValue reports whether args[i] directly follows a string flag's value given
@@ -141,7 +147,7 @@ func cmdShare(args []string) error {
 
 	if *cancelID != "" {
 		if len(pos) > 0 {
-			return errors.New("usage: ovenlight share --cancel <id>")
+			return usageError("usage: ovenlight share --cancel <id>")
 		}
 		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share-cancel", ID: *cancelID}, time.Minute)
 		if err != nil {
@@ -163,7 +169,7 @@ func cmdShare(args []string) error {
 	}
 
 	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review) {
-		return errors.New(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review], or ovenlight share <slug> --group "Label"`)
+		return usageError(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review], or ovenlight share <slug> --group "Label"`)
 	}
 	if err := requireTerminal("share", terminalCommand("share", args)); err != nil {
 		return err
@@ -419,7 +425,7 @@ func cmdGuests(args []string) error {
 	}
 	if *move != "" || *to != "" || *existing || *person != "" {
 		if *move == "" || (*to == "") == (*person == "") || *existing && *person != "" {
-			return errors.New(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
+			return usageError(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
 		}
 		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing}, terminalCommand("guests", args))
 	}
@@ -620,7 +626,7 @@ func cmdRevoke(args []string) error {
 		return err
 	}
 	if len(pos)+min(len(*person), 1) != 1 {
-		return errors.New("usage: ovenlight revoke (<name | device ID | invite ID> | --person <ID>) [--app <slug>]")
+		return usageError("usage: ovenlight revoke (<name | device ID | invite ID> | --person <ID>) [--app <slug>]")
 	}
 	req := controlRequest{Cmd: "revoke", App: *app, guestRef: guestRef{Person: *person}}
 	if len(pos) == 1 {

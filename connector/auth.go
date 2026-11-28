@@ -24,7 +24,7 @@ import (
 // and the process list.
 func cmdAuth(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ovenlight auth set|status|remove")
+		return usageError("usage: ovenlight auth set|status|remove")
 	}
 	switch sub, rest := args[0], args[1:]; sub {
 	case "set":
@@ -75,7 +75,7 @@ func cmdAuthSet(args []string) error {
 	apiURL := fs.String("api-url", "", "development only: Tailscale API base URL (default "+tsapi.DefaultBaseURL+")")
 	// The argument may be the secret, so it isn't repeated.
 	if pos, _ := parseInterspersed(fs, args); len(pos) > 0 {
-		return errors.New("the secret is read from standard input, not the command line: pipe it in, or run the command and paste it. A flag's value with spaces goes in quotes")
+		return usageError("the secret is read from standard input, not the command line: pipe it in, or run the command and paste it. A flag's value with spaces goes in quotes")
 	}
 	if *apiURL != "" && os.Getenv("OVENLIGHT_DEV") != "1" {
 		return errors.New("--api-url is for development against a local API server; set OVENLIGHT_DEV=1 to use it")
