@@ -2102,6 +2102,86 @@ func TestAdminAPIGate(t *testing.T) {
 	}
 }
 
+// The owner's admin answers name this computer by its code, never by the connector ID the
+// code is made from; a refused caller, and an owner refused because the computer's apps
+// are signed in to two accounts, learn nothing of it, nor does anyone when the ID isn't
+// one a code is made from.
+func TestAdminAnswersNameTheComputer(t *testing.T) {
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.setOwner(d.cfg.Owner)
+	id := d.pilot.connectorID()
+	code := computerCode(id)
+	if code == "" {
+		t.Fatal("the test connector's ID makes no code")
+	}
+	answer := func(who Identity) *httptest.ResponseRecorder {
+		t.Helper()
+		whoIsAs(n, who)
+		rec := adminCall(n, "GET", "/v1/apps", "")
+		if strings.Contains(fmt.Sprint(rec.Header())+rec.Body.String(), id) {
+			t.Errorf("the connector ID is in the answer: %v", rec.Header())
+		}
+		return rec
+	}
+	if rec := answer(ownerID); rec.Code != http.StatusOK || rec.Header().Get(computerHeader) != code {
+		t.Errorf("the owner: %d, %s %q", rec.Code, computerHeader, rec.Header().Get(computerHeader))
+	}
+	for _, who := range []Identity{{Login: "lee@example.com", DeviceID: "nLee"}, samDev} {
+		if rec := answer(who); rec.Code != http.StatusForbidden || rec.Header().Values(computerHeader) != nil {
+			t.Errorf("%s: %d, %v", who.Login, rec.Code, rec.Header())
+		}
+	}
+	d.pilot.mu.Lock()
+	d.pilot.st.Connector = "not-a-grant"
+	d.pilot.mu.Unlock()
+	if rec := answer(ownerID); rec.Code != http.StatusOK || rec.Header().Values(computerHeader) != nil {
+		t.Errorf("an ID that makes no code: %d, %v", rec.Code, rec.Header())
+	}
+
+	// Two accounts' apps: the owner's phone is refused, with no code.
+	d, _, _ = pilotDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4400})
+	d.mu.Lock()
+	d.cfg.Owner = ""
+	d.mu.Unlock()
+	coach, notes := d.nodes["coach"], d.nodes["notes"]
+	stranger := Identity{Login: "stranger@evil.example", Name: "Eve", DeviceID: "nEve"}
+	for n, who := range map[*appNode]string{coach: ownerID.Login, notes: stranger.Login} {
+		n.setOwner("")
+		saveLogin(t, d.stateDir, n.App().Slug, who)
+		n.applyStatus(signedInAs(n, who))
+	}
+	whoIsAs(coach, ownerID)
+	rec := adminCall(coach, "GET", "/v1/apps", "")
+	if rec.Code != http.StatusForbidden || rec.Header().Get(errorHeader) != codeTwoOwners || rec.Header().Values(computerHeader) != nil {
+		t.Errorf("two owners: %d %s, %v", rec.Code, rec.Body, rec.Header())
+	}
+}
+
+// GET /v1/apps gives each app's node by its stable ID, and none for an app with no node
+// running.
+func TestAppsStateEachNode(t *testing.T) {
+	d, _ := testDaemon(t)
+	n := d.nodes["coach"]
+	n.setOwner(d.cfg.Owner)
+	d.mu.Lock()
+	d.cfg.Apps = append(d.cfg.Apps, App{Name: "Blog", Slug: "blog", Port: 4500}) // published, its node not started
+	d.mu.Unlock()
+	whoIsAs(n, ownerID)
+	rec := adminCall(n, "GET", "/v1/apps", "")
+	var apps []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &apps); err != nil || rec.Code != http.StatusOK || len(apps) != 2 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if apps[0]["slug"] != "coach" || apps[0]["node"] != "ncoach" {
+		t.Errorf("a running app: %v", apps[0])
+	}
+	if _, ok := apps[1]["node"]; apps[1]["slug"] != "blog" || ok {
+		t.Errorf("an app with no node: %v", apps[1])
+	}
+}
+
 // A value with a space left unquoted, as in --name Brand New, leaves a stray word, which
 // every command refuses before it does anything, naming the flag when it can.
 func TestStrayArgumentsAreRefused(t *testing.T) {

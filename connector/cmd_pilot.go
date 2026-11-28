@@ -348,6 +348,15 @@ func computerCode(id string) string {
 	return h[:4] + "-" + h[4:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:]
 }
 
+// computerCode is this computer's code, from the connector ID Pilot Light keeps, "" with
+// none.
+func (d *daemon) computerCode() string {
+	if d.pilot == nil {
+		return ""
+	}
+	return computerCode(d.pilot.connectorID())
+}
+
 // savedCode is the computer code of the connector ID saved in stateDir, "" when none reads.
 func savedCode(stateDir string) string {
 	_, id, _, err := savedWatch(stateDir)

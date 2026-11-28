@@ -28,9 +28,14 @@ type appView struct {
 	State     string `json:"state"`
 	Online    bool   `json:"online"` // the app answers on its local port
 	Shareable bool   `json:"shareable"`
-	Guests    int    `json:"guests"`   // people, however many devices each
-	KeepWarm  string `json:"keepWarm"` // whose phones keep a copy: owner, everyone or off
+	Guests    int    `json:"guests"`         // people, however many devices each
+	KeepWarm  string `json:"keepWarm"`       // whose phones keep a copy: owner, everyone or off
+	Node      string `json:"node,omitempty"` // the app node's stable ID, once it has one
 }
+
+// computerHeader carries, on the owner's admin answers only, this computer's code (see
+// computerCode), so the owner's phone tells this computer's apps from another's.
+const computerHeader = "Ovenlight-Computer"
 
 // adminHandler serves the owner's admin API on :8443 of every app node: JSON, owner
 // only (an untagged device of the configured owner, by WhoIs). Guests can't reach the
@@ -176,6 +181,9 @@ func (n *appNode) adminHandler() http.Handler {
 			case !owner.is(c.Login):
 				writeError(rec, http.StatusForbidden, codeOwnerOnly, "the admin API is for the owner of all this computer's apps")
 			default:
+				if code := d.computerCode(); code != "" { // never the connector ID itself, a secret with the relay
+					rec.Header().Set(computerHeader, code)
+				}
 				mux.ServeHTTP(rec, r)
 			}
 		}
@@ -210,7 +218,7 @@ func (d *daemon) appViews() []appView {
 			KeepWarm: cmp.Or(app.KeepWarm, keepWarmOwner)}
 		if n := d.node(app.Slug); n != nil {
 			st := n.status()
-			v.State, v.URL = st.State, st.URL
+			v.State, v.URL, v.Node = st.State, st.URL, n.deviceID()
 		}
 		if conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(app.Port)), time.Second); err == nil {
 			conn.Close()
