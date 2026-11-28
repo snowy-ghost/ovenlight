@@ -743,7 +743,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	}
 	if len(cfg.Apps) == 0 {
 		return append(checks, Check{ID: "apps", Status: statusWarn, Message: "no apps are published",
-			Fix: `ovenlight publish --port <n> --name "<App Name>"`, Actor: actorAgent})
+			Fix: `ovenlight new "<App Name>" --dir ~/src`, Actor: actorAgent})
 	}
 	var status *controlReply // the processes the connector runs, for portHeldCheck
 	if reply != nil {

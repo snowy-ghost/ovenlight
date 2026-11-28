@@ -2442,7 +2442,8 @@ func TestDoctorWithoutApps(t *testing.T) {
 	if c := findCheck(t, checks, "daemon"); c.Status != statusFail || c.Actor != actorPerson {
 		t.Errorf("daemon: %+v", c)
 	}
-	if c := findCheck(t, checks, "apps"); c.Status != statusWarn {
+	// Its fix starts an app with new, as the guide does, not welcome, which needs the person.
+	if c := findCheck(t, checks, "apps"); c.Status != statusWarn || c.Fix != `ovenlight new "<App Name>" --dir ~/src` || c.Actor != actorAgent {
 		t.Errorf("apps: %+v", c)
 	}
 }
