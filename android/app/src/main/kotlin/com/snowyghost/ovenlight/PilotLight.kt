@@ -661,38 +661,35 @@ class PilotLightStore(
     private val mutableLooked = MutableStateFlow(false)
 
     /**
-     * The first look this opening of the purchase screen started has finished, and no purchase is
-     * being handed on from Play's word on it: what the computers said is all they say for now.
-     * Later looks leave it be, so what waits on it holds still while the screen stays open.
+     * A hand-off of this purchase (none, when Play has none here) has been tried for this owner,
+     * after their computers were read, and it ended: what the computers said is all they say for
+     * now. Nothing in flight counts, nor the screen opening or closing, so it holds through later
+     * looks and every reopening, and goes only with the purchase or the owner.
      */
     val looked: StateFlow<Boolean> = mutableLooked
 
-    /** This opening's first look finished ([looked]), until the screen opens again or closes. */
-    private var firstLookDone = false
+    /** Counts the owners: Sign Out moves on to the next, so nothing begun for one counts for another. */
+    private var owner = 0
 
-    /** Purchases being handed on from Play's word on them ([handing]). */
-    private var handOffs = 0
+    /** The owner a pass last finished reading the computers for (or found it couldn't): null for none yet. */
+    private var readFor: Int? = null
 
-    /** Counts a purchase's hand-off under way ([looked]) from now until the returned call. */
-    private fun handing(): () -> Unit {
-        handOffs++
-        lookingChanged()
-        return {
-            handOffs--
-            lookingChanged()
-        }
+    /** The purchase's Play token and the owner a hand-off was last tried for ([looked]). Compared only, never logged or saved. */
+    private var tried: Pair<String?, Int>? = null
+
+    private fun lookedChanged() {
+        mutableLooked.value = tried == (mutablePurchase.value?.token to owner)
+    }
+
+    /** A hand-off begun for [token] and [owner] ended: it counts once the computers were read, if both are still current. */
+    private fun handOffEnded(token: String?, owner: Int) {
+        if (readFor != this.owner || owner != this.owner || token != mutablePurchase.value?.token) return
+        tried = token to owner
+        lookedChanged()
     }
 
     private fun lookingChanged() {
         mutableLooking.value = reading > 0 && openedAt?.let { lookStarted >= it } == true
-        mutableLooked.value = firstLookDone && handOffs == 0
-    }
-
-    /** The purchase screen closed: the next opening's first frame waits for its own look. */
-    fun closed() {
-        openedAt = null
-        firstLookDone = false
-        lookingChanged()
     }
 
     /** The purchase screen opened: Play's plans and purchases, and each computer's Pilot Light. */
@@ -700,7 +697,6 @@ class PilotLightStore(
         // A restore that finishes while the plans are out is this opening's answer.
         val since = mutableRestoreAnswers.value
         openedAt = now()
-        firstLookDone = false
         lookingChanged()
         // The computers are read while Play is asked: neither waits for the other.
         val reads = scope.launch { look(apps) }
@@ -763,17 +759,10 @@ class PilotLightStore(
                 is PlayPurchases.Found -> {
                     lastFound = asked
                     // Play's listener spoke while the question was out: its answer is the newer.
-                    // Under way from Play's word, so the screen never counts the look finished in between.
-                    val done = handing()
-                    try {
-                        if (updates == heard) take(purchases.purchases)
-                    } catch (e: Throwable) {
-                        done()
-                        throw e
-                    }
+                    if (updates == heard) take(purchases.purchases)
                     // Asked for by the person, what Play found shows at once and the computers hear
                     // after. A turn of the background job waits for them, so it ends with them told.
-                    if (asking) scope.launch { forward() }.invokeOnCompletion { done() } else try { forward() } finally { done() }
+                    if (asking) scope.launch { forward() } else forward()
                     testPurchase(asking)
                     null
                 }
@@ -865,13 +854,8 @@ class PilotLightStore(
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
-                val done = handing()
-                try {
-                    take(update.purchases)
-                    forward()
-                } finally {
-                    done()
-                }
+                take(update.purchases)
+                forward()
                 testPurchase(asking = true)
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
@@ -939,6 +923,9 @@ class PilotLightStore(
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
         mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
+        // Gone, it's untried: one back from a hold or a pause under the same token waits for its hand-off ([looked]).
+        if (bought == null) tried = null
+        lookedChanged()
         // One back from an account hold or a pause keeps its token: a computer that refused it
         // hears of it again now. One Play had at its last answer goes at most hourly (see
         // [forward]), and a restore Play didn't answer changes neither.
@@ -1030,12 +1017,17 @@ class PilotLightStore(
     private var lookAgain: List<WebApp>? = null
 
     private suspend fun pass(apps: List<WebApp>) {
-        val hosts = computers.hosts(apps) ?: return
+        val reader = owner
+        val hosts = computers.hosts(apps) ?: run {
+            // This phone can't reach the owner's computers, so there's nothing to hand on: the look
+            // ended, and the screen says what it waits for.
+            readFor = reader
+            handOffEnded(mutablePurchase.value?.token, reader)
+            return
+        }
         val asked = alertAnswers.toMap()
         val me = coroutineContext.job
         lookStarted = now()
-        // The opening this look started in, if it did: one still out when the screen closes never answers the next.
-        val opening = openedAt?.takeIf { lookStarted >= it }
         reading = hosts.size
         lookingChanged()
         val read = coroutineScope {
@@ -1061,6 +1053,7 @@ class PilotLightStore(
                 }
             }.awaitAll()
         }
+        if (reader == owner) readFor = reader
         // One that didn't answer, asleep since before this launch say, stays on if it was when it
         // last answered, unless it's no longer the owner's: so a covered owner isn't offered a
         // second subscription when Pilot Light matters most.
@@ -1088,10 +1081,6 @@ class PilotLightStore(
         val askRefusal = refused && !refusalAsked && !answered()
         if (askRefusal || hadOne && lacking().isNotEmpty() && lastRestore?.let { now() - it < RESTORE_EVERY } != true) restore(asking = false)
         refusalAsked = refused && (refusalAsked || answered())
-        if (opening != null && opening == openedAt && !firstLookDone) {
-            firstLookDone = true
-            lookingChanged()
-        }
     }
 
     /**
@@ -1186,10 +1175,13 @@ class PilotLightStore(
      * too), so two phones with a purchase each don't take turns replacing it.
      */
     internal suspend fun forward() {
-        val proof = ownProof ?: handedOn() ?: return
+        val token = mutablePurchase.value?.token
+        val owner = owner
         var turnedOnOne = false
-        // Once for every computer turned on, and not lost to a listing that cancels this one meanwhile.
+        // Once for every computer turned on, and not lost to a listing that cancels this one
+        // meanwhile; and the hand-off counts as tried ([looked]) however it ends, with nothing to send too.
         try {
+            val proof = ownProof ?: handedOn() ?: return
             for ((host, computer) in mutableComputers.value) {
                 val status = (computer as? PilotLightComputer.Status)?.status ?: continue
                 // One asleep isn't tried: the hand-off would wait out the session's timeout, again at every look.
@@ -1211,6 +1203,7 @@ class PilotLightStore(
             }
         } finally {
             if (turnedOnOne) turnedOn()
+            handOffEnded(token, owner)
         }
     }
 
@@ -1249,6 +1242,10 @@ class PilotLightStore(
         lookAgain = null
         reading = 0
         lookingChanged()
+        owner++
+        readFor = null
+        tried = null
+        lookedChanged()
         // A sign-in straight after reads at once.
         lastLook = null
         setComputers(emptyMap())
@@ -1528,17 +1525,16 @@ object PilotLightCopy {
     fun howItWorks(freeMonth: Boolean, cancelInPlay: Boolean) = listOf(
         "What if I don’t subscribe?" to "Your apps still open whenever your computer is awake. While it sleeps, they can show what you last saw, and invites wait for it to wake. " +
             "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
-        "Can people change things while my computer sleeps?" to "Usually not. Your apps can show a copy to look at, and changes there aren’t saved unless the app shows them as waiting to send. " +
-            "Make the rest again once your computer is awake.",
+        "Can people change things while my computer sleeps?" to "Usually not, even with Pilot Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
             (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
         HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
         "When do I get an offline alert?" to "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
         "Do two computers cost twice?" to "No. $PHONES",
-        "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy of the app until they can join. Someone using a group link waits for your computer to wake.",
+        "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy until they can join. Someone using a group link waits for your computer to wake.",
         "Do guests keep a copy?" to "Only for apps where you turn that on, from your computer or with your agent.",
-        "What’s kept on our servers?" to "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. " +
+        "What’s kept on our servers?" to "Copies of your apps for when your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. " +
             "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
     )
 

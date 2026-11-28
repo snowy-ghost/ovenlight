@@ -132,7 +132,7 @@ data class PilotLightScreenState(
     val onHold: Boolean = false,
     /** A read this opening started is out: a covering answer, once in, replaces the plans. */
     val looking: Boolean = false,
-    /** A look this opening started has finished, with no hand-off of a purchase out ([PilotLightStore.looked]). */
+    /** A hand-off of this purchase was tried for this owner once the computers were read, and ended ([PilotLightStore.looked]). */
     val looked: Boolean = false,
     /** This phone's purchase renews alongside another store's that covers the owner (see [PilotLightStore.twoSubscriptions]). */
     val twoSubscriptions: Boolean = false,
@@ -206,7 +206,6 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         model.pilotLightOpened()
         model.pilotLightOpen()
     }
-    DisposableEffect(Unit) { onDispose { store.closed() } }
     val coverage = store.coverage()
     val state = PilotLightScreenState(
         plans = plans, plansProblem = plansProblem, retry = model::pilotLightOpened,

@@ -439,10 +439,10 @@ class PilotLightTests {
 
     /**
      * The test notification is titled as it goes: on, once a computer awake took the purchase,
-     * which a purchase's hand-off finishes before the test. The screen counts this opening's look
-     * finished once its first look ends, through later looks, and not while a purchase is handed
-     * on; at each opening it starts over, and closing the screen leaves nothing for the next one's
-     * first frame.
+     * which a purchase's hand-off finishes before the test. The screen's line waits on one fact:
+     * a hand-off of this purchase was tried for this owner after the computers were read, and
+     * ended. It holds through later looks and a reopening, goes while a new purchase, or one back
+     * from a hold, is handed on, and a hand-off that outlives Sign Out leaves the next owner's be.
      */
     @Test
     fun testTheTestSaysPilotLightIsOnOnceAComputerHasThePurchase() = runTest {
@@ -463,6 +463,13 @@ class PilotLightTests {
         computers.gate!!.complete(Unit)
         later.join()
         assertTrue(store.looked.value)
+        computers.gate = CompletableDeferred()
+        val reopening = launch { store.opened(emptyList()) }
+        runCurrent()
+        assertTrue("reopening keeps it", store.looked.value)
+        computers.gate!!.complete(Unit)
+        reopening.join()
+        computers.gate = null
         computers.putGate = CompletableDeferred()
         val update = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1")))) }
         runCurrent()
@@ -473,15 +480,44 @@ class PilotLightTests {
         runCurrent()
         assertTrue(store.looked.value)
         assertEquals(listOf("play:t1") to listOf(true), tests to testsOn)
-        store.closed()
-        assertFalse("once the screen closes", store.looked.value)
-        computers.gate = CompletableDeferred()
-        val again = launch { store.opened(emptyList()) }
+        // Play's word on the purchase already shown hides nothing.
+        owned = listOf(purchase("t1", acknowledged = true))
+        store.restore(asking = false)
+        assertEquals("t1", store.purchase.value?.token)
+        assertTrue("a restore of the same purchase", store.looked.value)
+
+        // Held, the computer refuses it; back under the same token, it's handed on afresh.
+        computers.statuses["a.ts.net"] = PilotLightStatus(refused = true, proof = "play:t1")
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))))
         runCurrent()
-        assertFalse("at the next opening, until its own look ends", store.looked.value)
-        computers.gate!!.complete(Unit)
-        again.join()
+        clock += 61_000
+        store.look(emptyList())
         assertTrue(store.looked.value)
+        computers.putGate = CompletableDeferred()
+        val resumed = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1", acknowledged = true)))) }
+        runCurrent()
+        assertEquals("a.ts.net" to "play:t1", computers.puts.last())
+        assertFalse("back from a hold, until it's handed on again", store.looked.value)
+        computers.putGate!!.complete(Unit)
+        resumed.join()
+        runCurrent()
+        assertTrue(store.looked.value)
+
+        // A hand-off still out at Sign Out ends for the owner who left.
+        computers.statuses["a.ts.net"] = off
+        store.look(emptyList())
+        computers.putGate = CompletableDeferred()
+        val outlives = launch { billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t2")))) }
+        runCurrent()
+        store.ownerForgotten()
+        computers.putGate!!.complete(Unit)
+        outlives.join()
+        runCurrent()
+        assertFalse("a hand-off that outlives Sign Out leaves the next owner's line be", store.looked.value)
+        // A look this phone can't make, with no connection, ends too.
+        computers.connected = false
+        store.look(emptyList())
+        assertTrue("a look with no connection", store.looked.value)
     }
 
     /** While the one computer is asleep, the test notification says only that the owner is subscribed. */
@@ -2646,7 +2682,7 @@ class PilotLightTests {
             answers["What if I don’t subscribe?"],
         )
         assertEquals(
-            "Usually not. Your apps can show a copy to look at, and changes there aren’t saved unless the app shows them as waiting to send. Make the rest again once your computer is awake.",
+            "Usually not, even with Pilot Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
             answers["Can people change things while my computer sleeps?"],
         )
         assertEquals(
@@ -2654,7 +2690,11 @@ class PilotLightTests {
             answers["When do I get an offline alert?"],
         )
         assertEquals(
-            "Copies of your apps, so they open while your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. " +
+            "With Pilot\u00A0Light, someone you invite by name sees a copy until they can join. Someone using a group link waits for your computer to wake.",
+            answers["What do invites show?"],
+        )
+        assertEquals(
+            "Copies of your apps for when your computer sleeps. Your computer encrypts them, along with the notifications and alerts we pass on, so no one in between can read them, us included. " +
                 "Copies are deleted about 30 days after the last one your computer sends. The Privacy Policy lists the rest.",
             answers["What’s kept on our servers?"],
         )
