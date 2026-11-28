@@ -3730,11 +3730,11 @@ final class PilotLightActivationTests: XCTestCase {
     /// their computer when it's their only one.
     func testTheSubscribersUpdateLineNamesTheComputer() {
         XCTAssertEqual(PilotLightCopy.update(.itself, apps: ["Budget"], only: true),
-                       "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.")
+                       "Pilot Light starts on your computer after Ovenlight updates there, usually within a few days. If it takes longer, you or your agent can run the install command at ovenlight.app/docs/connector.")
         XCTAssertEqual(PilotLightCopy.update(.install, apps: ["Budget"], only: true),
                        "Pilot Light starts on your computer after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.")
         XCTAssertEqual(PilotLightCopy.update(.itself, apps: ["Budget"], only: false),
-                       "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, run the install command from ovenlight.app/docs/connector there, or ask your agent to.")
+                       "Pilot Light starts on the computer with Budget after Ovenlight updates there, usually within a few days. If it takes longer, you or your agent can run the install command at ovenlight.app/docs/connector on that computer.")
         XCTAssertEqual(PilotLightCopy.update(.install, apps: [], only: false),
                        "Pilot Light starts on one of your computers after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector.")
         let install = " after you install the latest Ovenlight there. The install command is at ovenlight.app/docs/connector."
@@ -3750,27 +3750,25 @@ final class PilotLightActivationTests: XCTestCase {
             let shown = PilotLightCopy.linkingDocs(line)
             XCTAssertEqual(String(shown.characters).replacingOccurrences(of: "\u{2060}", with: ""), line)
             let links = shown.runs.compactMap { run in run.link.map { ($0, String(shown[run.range].characters)) } }
-            XCTAssertEqual(links.map(\.0), [URL(string: "https://ovenlight.app/docs/connector")!], line)
+            XCTAssertEqual(links.map(\.0), [URL(string: "https://ovenlight.app/docs/connector#install")!], "\(line): the page's install section")
             XCTAssertEqual(links.map(\.1), ["ovenlight.app/\u{2060}docs/\u{2060}connector"], line)
         }
     }
 
     /// Under "You’re Subscribed", the line saying when Pilot Light starts shows only for this
     /// iPhone's purchase while no computer has Pilot Light, not while every computer needs the
-    /// update or one refuses the purchase, and only once the look has finished, so a computer
-    /// that takes the purchase at once never flashes it.
+    /// update (whose lines show in its place) or one refuses the purchase, and only once the look
+    /// has finished, so a computer that takes the purchase at once never flashes it.
     func testTheLineUnderYoureSubscribedWaitsForTheLook() {
         let one = "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
         let several = "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
-        func coming(own: Bool = true, computerHasIt: Bool = false, allTooOld: Bool = false, lookFinished: Bool = true, refused: Bool = false,
-                    only: Bool = true) -> String? {
-            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, allTooOld: allTooOld, lookFinished: lookFinished, refused: refused, only: only)
+        func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false, only: Bool = true) -> String? {
+            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
         }
         XCTAssertEqual(coming(), one)
         XCTAssertEqual(coming(only: false), several)
         XCTAssertNil(coming(own: false), "covered by a computer's purchase, which is on")
         XCTAssertNil(coming(computerHasIt: true), "under Pilot Light Is On")
-        XCTAssertNil(coming(allTooOld: true), "the update lines say when")
         XCTAssertNil(coming(lookFinished: false), "still looking or handing it on")
         XCTAssertNil(coming(refused: true), "this phone reached the computer that refuses it, whose stopped line says so")
     }
@@ -3818,7 +3816,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try charged(false, true), base + " You can cancel any time in the Settings app.")
         XCTAssertEqual(try charged(false, false), base)
         XCTAssertEqual(PilotLightHowItWorks.answers(freeMonth: false, cancelInSettings: true).map(\.question), [
-            "What if I don’t subscribe?", "When am I charged?", "How do my apps send notifications?", "When do I get an offline alert?",
+            "What if I don’t subscribe?", "Can people change things while my computer sleeps?", "When am I charged?", "How do my apps send notifications?", "When do I get an offline alert?",
             "Do two computers cost twice?", "What do invites show?", "Do guests keep a copy?", "What’s kept on our servers?",
         ])
     }
@@ -4476,6 +4474,69 @@ final class PilotLightStoreKitTests: XCTestCase {
         }
         XCTAssertTrue(readAfterHandOff(), "\(served)")
         try await until { store.handing == 0 }
+    }
+
+    /// A purchase that comes through StoreKit's updates (Ask to Buy approved, or bought on
+    /// another iPhone) is still being handed on from the moment it shows, as one bought here
+    /// is, so the line under "You’re Subscribed" waits for the computers.
+    @MainActor
+    func testAPurchaseFromStoreKitsUpdatesIsHandedOnFromTheMomentItShows() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        defer { store.readsRenewal = { await PilotLightStore.renews($0) } }
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        _ = try await refreshed("no purchase before the test") { store.transaction == nil }
+        let host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        ComputersProtocol.set(host, .notCovered)
+        ComputersProtocol.set(host, slow: true)
+        // Each read that finds the purchase, at the moment it shows: whether a hand-off covers it.
+        var covered: [Bool] = []
+        store.readsRenewal = { @MainActor transaction in
+            if store.transaction != nil { covered.append(store.handing > 0) }
+            return await PilotLightStore.renews(transaction)
+        }
+        _ = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        // The store's own listener for StoreKit's updates refreshes as it hears of the purchase;
+        // these refreshes, as the app's return to the front makes, stand in if StoreKit is slow.
+        let refreshes = Task { @MainActor in
+            while store.transaction == nil { await store.refresh(); try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        try await until(20) { !covered.isEmpty && store.handing > 0 }
+        XCTAssertFalse(covered.isEmpty, "the purchase never showed")
+        XCTAssertFalse(covered.contains(false), "the purchase showed with nothing handing it on: \(covered)")
+        ComputersProtocol.set(host, slow: false)
+        try await until { while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }; return store.handing == 0 }
+        await refreshes.value
+        XCTAssertEqual(store.handing, 0, "handed on")
+    }
+
+    /// Once the first look has read the computers, a later one (each minute while Pilot Light is
+    /// on, or as a computer comes online) never hides the line under "You’re Subscribed" while
+    /// it reads, so nothing under it jumps.
+    @MainActor
+    func testALaterLookKeepsTheLineUnderYoureSubscribed() async throws {
+        let store = PilotLightStore.shared
+        let host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        ComputersProtocol.set(host, .notCovered)
+        XCTAssertFalse(store.lookFinished, "a Sign Out's computers are read afresh")
+        await store.look(apps: [])
+        XCTAssertTrue(store.lookFinished)
+        ComputersProtocol.set(host, slow: true)
+        let later = Task { await store.look(apps: []) }
+        try await until { store.looking && ComputersProtocol.progress().holding > 0 }
+        XCTAssertTrue(store.lookFinished, "the line went while a later look read")
+        ComputersProtocol.set(host, slow: false)
+        while ComputersProtocol.progress().holding > 0 { ComputersProtocol.land(at: 0) }
+        await later.value
+        XCTAssertTrue(store.lookFinished)
     }
 
     /// Restore's spinner ends with the store's read: a hand-off owed to a computer goes on
