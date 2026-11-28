@@ -462,7 +462,10 @@ class AdminAPITests {
             ),
             Row("two answers with one code", mapOf(chores, "blog.t.ts.net" to stated(k1, listedApp("blog", "b9"))), map(at("notes", "n1")), emptyList(), before),
             Row("a new code", mapOf("chores.t.ts.net" to stated(k9, listedApp("chores", "c1"))), map(at("chores", "c1"), at("notes", "n1")), emptyList(), mapOf(k2 to pc, k9 to choresOnly)),
-            Row("the copy answering alone", mapOf("blog.t.ts.net" to stated(k1, listedApp("blog", "b9"))), map(at("chores", "c1"), at("notes", "n1", online = false), at("blog", "b9")), emptyList(), before),
+            Row(
+                "the copy answering alone", mapOf("blog.t.ts.net" to stated(k1, listedApp("blog", "b9"))),
+                map(at("chores", "c1"), at("notes", "n1", online = false), at("blog", "b9")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("blog", "b9")))),
+            ),
             Row(
                 "listed stopped keeps its host and node", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
                 map(at("notes", "n1", online = false)), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1"))))),

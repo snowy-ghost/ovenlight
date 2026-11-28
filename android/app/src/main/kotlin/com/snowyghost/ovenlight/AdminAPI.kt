@@ -1153,13 +1153,13 @@ class OwnerSharing(
          * tell. Only apps found on the owner's computers, never one shared with this phone or
          * added by its address ([WebApp.addedByAddress]).
          *
-         * A listing is replaced by its computer's answer when the answer continues it, or is its
-         * first (a listing stating no node counts as none), and kept as it was otherwise: no
-         * answer, two stating one code, an unread entry, or an answer that continues nothing (a
-         * copy of the computer's state elsewhere). An app
-         * it no longer lists stays in it while that can't be told yet: no loaded map, or an answer
-         * stating no code lists it. A listing goes once another code states one of its nodes. An
-         * answer stating no code stores nothing. [ownersHosts] vouches for what's kept ([vouched]).
+         * A listing is replaced by its computer's answer, and kept as it was only with no answer,
+         * two stating one code or an unread entry. An answer that continues nothing (a copy of
+         * the computer's state elsewhere, or every node rebuilt) is taken as a first, so it
+         * removes nothing. An app it no longer lists stays in it while that can't be told yet: no
+         * loaded map, or an answer stating no code lists it. A listing goes once another code
+         * states one of its nodes. An answer stating no code stores nothing. [ownersHosts]
+         * vouches for what's kept ([vouched]).
          */
         fun unpublished(before: Map<String, LastListing>, answers: Map<String, Answer>, status: TailnetStatus?, apps: List<WebApp>, ownersHosts: Set<String>): Unpublished {
             if (answers.values.any { it.apps.skipped.isNotEmpty() }) return Unpublished(emptyList(), before)
@@ -1172,10 +1172,10 @@ class OwnerSharing(
             val listings = before.toMutableMap()
             for ((code, stating) in byCode) {
                 val answer = stating.singleOrNull() ?: continue
-                // A listing that states no node can't be continued, so the answer after it is a first.
-                val last = before[code]?.takeIf { it.nodes.isNotEmpty() }
                 val now = answer.apps.elements
-                if (last != null && now.none { it.node != null && it.node in last.nodes }) continue
+                // An answer that continues nothing (no node it states is among the listing's, as
+                // with a listing that states none) is a first: it replaces the listing and removes nothing.
+                val last = before[code]?.takeIf { listing -> now.any { it.node != null && it.node in listing.nodes } }
                 val hosts = now.mapNotNull { it.host }.toSet()
                 val slugs = now.map { it.slug }.toSet()
                 val carried = last?.apps.orEmpty().filter { app ->
