@@ -1811,10 +1811,18 @@ final class NodeManager: ObservableObject {
     /// Owner mode is on and no account is signed in: the node asks for a login, or it has
     /// never been in a tailnet. A signed-in node has no status while it restarts, but its
     /// tailnet is remembered, so that doesn't count.
-    var ownerHasNoAccount: Bool {
+    var ownerHasNoAccount: Bool { ownerEnabled && !ownerSignedIn }
+
+    /// Owner mode is on and an account is signed in: Settings' Sign Out and Pilot Light's
+    /// page both read it.
+    var ownerSignedIn: Bool {
+        Self.ownerSignedIn(ownerEnabled: ownerEnabled, state: owner.state, hasAccount: status?.account != nil, tailnetSeen: owner.magicDNSSuffixSeen != nil)
+    }
+
+    static func ownerSignedIn(ownerEnabled: Bool, state: NodeState, hasAccount: Bool, tailnetSeen: Bool) -> Bool {
         guard ownerEnabled else { return false }
-        if case .needsLogin = owner.state { return true }
-        return status?.account == nil && owner.magicDNSSuffixSeen == nil
+        if case .needsLogin = state { return false }
+        return hasAccount || tailnetSeen
     }
 
     private static let ownerEnabledKey = "ownTailnetEnabled"

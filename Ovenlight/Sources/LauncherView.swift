@@ -1270,7 +1270,7 @@ struct SettingsView: View {
 
     /// Your Computers opens its page while an account is signed in, node up or not, and Stop
     /// Using My Own Computers shows before one.
-    private var signedIn: Bool { !node.ownerHasNoAccount }
+    private var signedIn: Bool { node.ownerSignedIn }
 
     /// Pilot Light stays in Settings while this phone holds a subscription, signed in to its
     /// computers or not: signing out leaves the way to manage it where the tap was.
@@ -1352,7 +1352,7 @@ struct YourComputersView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Signed out, or asked to sign in again, there's no account to show, and Settings'
         // row has gone back to its sign-in.
-        .onChange(of: node.ownerEnabled && !node.ownerHasNoAccount) { _, signedIn in
+        .onChange(of: node.ownerSignedIn) { _, signedIn in
             if !signedIn { dismiss() }
         }
     }

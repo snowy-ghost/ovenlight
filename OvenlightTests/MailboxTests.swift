@@ -3845,6 +3845,13 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(coming(lookFinished: false), signedOut, "no look to wait for while signed out")
         XCTAssertEqual(coming(computerHasIt: true, refused: true), signedOut, "what it last heard of its computers")
         XCTAssertNil(coming(own: false), "covered by a computer's purchase")
+        // The page reads signed in as Settings' Sign Out does: owner mode on with an account.
+        let login = NodeState.needsLogin(URL(string: "https://login.tailscale.com/a/test")!)
+        XCTAssertFalse(NodeManager.ownerSignedIn(ownerEnabled: true, state: login, hasAccount: false, tailnetSeen: true), "a login that expired")
+        XCTAssertFalse(NodeManager.ownerSignedIn(ownerEnabled: true, state: .idle, hasAccount: false, tailnetSeen: false), "a sign-in never finished")
+        XCTAssertFalse(NodeManager.ownerSignedIn(ownerEnabled: false, state: .idle, hasAccount: false, tailnetSeen: true), "signed out")
+        XCTAssertTrue(NodeManager.ownerSignedIn(ownerEnabled: true, state: .idle, hasAccount: false, tailnetSeen: true), "restarting, its tailnet remembered")
+        XCTAssertTrue(NodeManager.ownerSignedIn(ownerEnabled: true, state: .ready, hasAccount: true, tailnetSeen: false))
     }
 
     /// Settings keeps Pilot Light while this phone holds a subscription, signed in to its

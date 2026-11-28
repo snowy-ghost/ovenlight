@@ -1222,7 +1222,7 @@ struct PilotLightView: View {
             }
             if !failing, updatesFirst {
                 PilotLightComputers(computers: store.computers, covered: store.isActive, online: online, page: $page)
-            } else if !failing, let coming = PilotLightComputers.coming(own: store.transaction != nil, signedIn: node.ownerEnabled,
+            } else if !failing, let coming = PilotLightComputers.coming(own: store.transaction != nil, signedIn: node.ownerSignedIn,
                                                                        computerHasIt: store.computerHasIt,
                                                                        lookFinished: store.lookFinished,
                                                                        refused: PilotLightStore.refuses(store.computers, own: store.transaction),
