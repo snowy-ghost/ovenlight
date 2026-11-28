@@ -2776,7 +2776,8 @@ class WebViewPoolTests {
 
     /**
      * A copy the person is using stays when its computer answers, since going live would clear
-     * what they typed: it goes live at the first probe after their touch is past the window.
+     * what they typed: it goes live at the first probe after their touch is past the window. Past
+     * the window, a field they filled holds it while it has focus.
      */
     @Test
     fun testCopyWaitsWhileTypingBeforeGoingLive() {
@@ -2797,7 +2798,45 @@ class WebViewPoolTests {
         assertEquals("a live load under the person's touch", loads, liveLoads.get())
         waitFor("the live app, once the touch aged", 30_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         assertTrue("went live within the touch's window", SystemClock.elapsedRealtime() - touched >= AppPage.TOUCH_WINDOW_MILLIS)
+
+        // A field with a few characters in it, focused by script, in a page opened again, which
+        // nobody touched.
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+        reachable.set(false)
+        val typed = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy again") { onMain { typed.copyMade.value != null && typed.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(typed.view, focusField("milk")))
+        val typedLoads = liveLoads.get()
+        reachable.set(true)
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("went live while a filled field had focus", onMain { typed.copyMade.value })
+        assertEquals("a live load while a filled field had focus", typedLoads, liveLoads.get())
+        evaluate(typed.view, "document.activeElement.blur()")
+        waitFor("the live app, once the field lost focus", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) {
+            onMain { typed.copyMade.value == null && typed.hasLoadedOnce.value }
+        }
     }
+
+    /** A copy whose page focuses its own empty field, with nobody there, goes live when its computer answers. */
+    @Test
+    fun testACopyWhosePageFocusesItsOwnFieldGoesLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, focusField("")))
+        reachable.set(true)
+        waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */
+    private fun focusField(text: String) =
+        "(() => { const field = document.createElement('input'); field.value = ${JSONObject.quote(text)}; document.body.append(field); field.focus(); return document.activeElement === field; })()"
 
     /** Try again over a copy the person is using goes live at once: they asked for it. */
     @Test

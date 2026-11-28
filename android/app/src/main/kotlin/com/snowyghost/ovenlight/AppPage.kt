@@ -800,8 +800,9 @@ class AppPage(
                 // computer is down stays while it's still down.
                 if (reach == Reach.Reached && copyMade.value != null && !copyLooksForLive && !node.appAnswers(app)) reach = Reach.Unreachable
                 // Nor while the person is using it, since going live clears what they typed: the
-                // first probe after they stop goes live. Try again and Reload go live at once.
-                if (reach == Reach.Reached && copyMade.value != null && !mutableLookingForLive.value && personIsUsing()) reach = Reach.Unreachable
+                // first probe after they stop goes live. A focused field holds it only once it
+                // holds text, since a page can focus its own. Try again and Reload go live at once.
+                if (reach == Reach.Reached && copyMade.value != null && !mutableLookingForLive.value && personIsUsing(typed = true)) reach = Reach.Unreachable
                 when (reach) {
                     Reach.Reached -> {
                         if (mutableGate.value != AppLoadGate.Unreachable && mutableGate.value != AppLoadGate.Copy) return
@@ -1371,12 +1372,12 @@ class AppPage(
     }
 
     /**
-     * Whether the person is using the page: acting in it ([actingScript]), or touched it at
-     * [since] or after, by default under [TOUCH_WINDOW_MILLIS] ago. The touch is read last, so
-     * one that comes while the page answers whether it's acting counts.
+     * Whether the person is using the page: acting in it ([actingScript], or with [typed] its
+     * [typingScript]), or touched it at [since] or after, by default under [TOUCH_WINDOW_MILLIS]
+     * ago. The touch is read last, so one that comes while the page answers counts.
      */
-    private suspend fun personIsUsing(since: Long = SystemClock.elapsedRealtime() - TOUCH_WINDOW_MILLIS + 1): Boolean =
-        isActing(view) || view.lastTouch?.let { it >= since } == true
+    private suspend fun personIsUsing(since: Long = SystemClock.elapsedRealtime() - TOUCH_WINDOW_MILLIS + 1, typed: Boolean = false): Boolean =
+        isActing(view, typed) || view.lastTouch?.let { it >= since } == true
 
     /**
      * Try again or Reload over a copy: looks for the computer at once and for a while, as the
@@ -1932,9 +1933,31 @@ class AppPage(
             })()
         """.trimIndent()
 
-        /** Whether the person is acting in [view]'s page (see [actingScript]). A page that doesn't answer within 2 seconds, busy with a long task, counts as not. */
-        internal suspend fun isActing(view: WebView): Boolean = withTimeoutOrNull(2.seconds) {
-            suspendCancellableCoroutine { done -> view.evaluateJavascript(actingScript) { done.resume(it == "true") } }
+        /**
+         * [actingScript], with a focused field counted only while it holds text, for the copy's
+         * wait to go live: a page can focus its own field with nobody there.
+         */
+        val typingScript = """
+            (() => {
+                if (navigator.userActivation?.isActive) return true;
+                let e = document.activeElement;
+                while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
+                    if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
+                    let inner = null;
+                    try { inner = e.contentDocument?.activeElement; } catch {}
+                    if (!inner) return true;
+                    e = inner;
+                }
+                if (!e) return false;
+                if (e.isContentEditable) return /\S/.test(e.textContent);
+                return (e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
+                    !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type)) && e.value !== '';
+            })()
+        """.trimIndent()
+
+        /** Whether the person is acting in [view]'s page (see [actingScript], or with [typed] [typingScript]). A page that doesn't answer within 2 seconds, busy with a long task, counts as not. */
+        internal suspend fun isActing(view: WebView, typed: Boolean = false): Boolean = withTimeoutOrNull(2.seconds) {
+            suspendCancellableCoroutine { done -> view.evaluateJavascript(if (typed) typingScript else actingScript) { done.resume(it == "true") } }
         } ?: false
 
         // WebView's codes for a path through the proxy that didn't connect: -11 for a tunnel the
