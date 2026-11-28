@@ -2291,7 +2291,7 @@ struct PilotLightPitch: View {
     }
 
     /// "Pilot Light" never breaks across lines.
-    static let headline = "When your computer sleeps, Pilot\u{00A0}Light stays lit."
+    static let headline = "When your computer sleeps or goes offline, Pilot\u{00A0}Light stays lit."
     static let rows = [
         Row(symbol: "moon.zzz", title: "Your apps open with the latest",
             detail: "Even while your computer sleeps, your phone shows what changed."),
