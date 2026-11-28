@@ -63,6 +63,9 @@ func TestMailboxSimulator(t *testing.T) {
 				m.relay.mu.Lock()
 				m.relay.keep = 1 + kr.IntN(8)
 				m.relay.mu.Unlock()
+				// Half of those refuse wakes while a day's revocations land in that room, so a
+				// landed revocation's wake is still owed when the room runs out (see gate).
+				m.nowake = rand.New(rand.NewPCG(uint64(seed), 14)).IntN(2) == 0
 			}
 			// Whether any round reached the cap, without which saturated credits no wait.
 			defer func() {
@@ -324,6 +327,9 @@ type sim struct {
 	denied  map[string]*simPhone // by slot, the phones whose registration was answered with an error, as the simulator knew them
 	mode    string               // the relay's failure: "", "down", "cut", "lose", "full", "spent" or "busy"
 	keptAt  map[time.Time]int    // the relay's kept writes, by day, as "spent" last began
+	nowake  bool                 // the relay refuses wakes from its day's first kept write until it turns a revocation back for the room (see gate)
+	wakeNo  time.Time            // in real time, when it last refused one
+	askable map[string]bool      // the slots owing a wake the hour allows as the last tick ended (see heldWakes)
 	keep    string               // the app's Keep Warm
 	refused string               // the user whose start page the app refuses or answers no-store, "" for none
 	back    time.Duration        // how far the clock was set back in all: real time is the clock's plus this
@@ -1678,6 +1684,32 @@ func (m *sim) roomHeld() bool {
 	})
 }
 
+// heldWakes checks invariant 6 through a revocation's own 429 for the day: it holds every
+// revocation, but no wake, so on a pool of their own the wakes landed revocations owe go
+// as the hour allows, unless the relay fails them: down, cut or refusing wakes (no other
+// mode touches a wake). One owed and allowed as two ticks in a row end went in neither's
+// round.
+func (m *sim) heldWakes() {
+	was := m.askable
+	m.askable = map[string]bool{}
+	proof, refused := m.d.pilot.current()
+	if _, _, _, revocations := m.d.pilot.box.held(m.d.pilot.relayTime(m.clock.now()), proof); refused || !revocations || m.mode == "down" || m.mode == "cut" || m.wokeNo() {
+		return
+	}
+	for key, slot := range m.d.pilot.box.ledger.Read().Slots {
+		if w := slot.Wake; w != nil && m.askedBefore(w.To) < 2 {
+			if was[key] {
+				m.fail("pace %s, slot %s: with revocations held for the room kept for them, a landed revocation's record went in no wake as the hour allowed (invariant 6)", paceName(m.relayNow()), key)
+			}
+			m.askable[key] = true
+		}
+	}
+}
+
+// wokeNo is whether the relay refused a wake within the retry the connector waits out
+// before it asks again (see gate).
+func (m *sim) wokeNo() bool { return m.realNow().Sub(m.wakeNo) <= mailboxRetry+time.Minute }
+
 // left is the day's writes the relay has left at now.
 func (m *sim) left(now time.Time) int {
 	m.relay.mu.Lock()
@@ -2053,22 +2085,8 @@ func (m *sim) remove() {
 		}
 	}
 	// Past the room kept for them, a revocation's own 429 holds every revocation to the day's
-	// end, this removal too, but no wake: on a pool of their own, the wakes landed revocations
-	// owe go in the round, as the hour allows, unless the relay fails them.
+	// end, this removal too, but no wake (see heldWakes).
 	if m.keptSpent(now.UTC().Truncate(24 * time.Hour)) {
-		proof, refused := m.d.pilot.current()
-		if refused || m.mode != "" && m.mode != "full" && m.mode != "spent" {
-			return
-		}
-		if until, _, copyOnly, revocations := m.d.pilot.box.held(m.d.pilot.relayTime(m.clock.now()), proof); !until.IsZero() && !copyOnly && !revocations {
-			return // a refusal holds every round
-		}
-		m.live(time.Minute)
-		for key, slot := range m.d.pilot.box.ledger.Read().Slots {
-			if w := slot.Wake; w != nil && m.askedBefore(w.To) < 2 {
-				m.fail("pace %s, slot %s: with the room kept for revocations spent, a landed revocation's record went in no wake a round after the removal (invariant 6)", paceName(now), key)
-			}
-		}
 		return
 	}
 	if !(m.ahead && m.mode == "") && m.mode != "spent" && (m.mode != "" && m.mode != "full" || m.left(now) > 0 && spent < share(now, left)) {
@@ -2083,7 +2101,7 @@ func (m *sim) remove() {
 		}
 		if man, ok := m.open(q); !ok || man.Kind != mailbox.KindRemoved {
 			m.fail("pace %s, slot %s: with the copies' pools, the day's writes or the pace's spent, the slot holds %q a round after the removal (invariant 6)%s", paceName(now), q.dev.DeviceID, man.Kind, map[bool]string{true: ", with the index refused stale"}[m.ahead])
-		} else if w := rec.Slots[slotOf(m.t, q.device)].Wake; w != nil && m.askedBefore(w.To) < 2 {
+		} else if w := rec.Slots[slotOf(m.t, q.device)].Wake; w != nil && m.askedBefore(w.To) < 2 && !m.wokeNo() {
 			m.fail("pace %s, slot %s: with the copies' pools, the day's writes or the pace's spent, the removal record went in no wake a round after the removal (invariant 6)", paceName(now), q.dev.DeviceID)
 		}
 	}
@@ -3101,6 +3119,7 @@ func (m *sim) live(d time.Duration) {
 			m.cut()
 		}
 		m.converge(m.clock.now().Sub(was))
+		m.heldWakes()
 		if !ran {
 			poke = poke && !failed // a failed round that sent no index took the poke all the same
 			continue
@@ -6447,6 +6466,10 @@ func (m *sim) gate(mode string) func(string) *push.Error {
 		if path == m.cutPath { // the failing slot's (see put)
 			m.cutPath = ""
 			return errCut
+		}
+		if path == "/v1/wake" && m.nowake && m.relay.kept[m.relayNow().UTC().Truncate(24*time.Hour)] > 0 && !m.roomHeld() {
+			m.wakeNo = m.realNow()
+			return &push.Error{Status: http.StatusServiceUnavailable, Code: "unavailable"}
 		}
 		if path == "/v1/box/index" {
 			m.clock.add(m.building) // ahead of the answer's Date
