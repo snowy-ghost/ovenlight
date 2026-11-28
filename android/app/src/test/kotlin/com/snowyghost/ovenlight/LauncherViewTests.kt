@@ -59,6 +59,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -1429,6 +1430,21 @@ class LauncherViewTests {
         show(LauncherState(apps = apps, open = { opened += it }))
         tile("Garden Log").requestFocus().performKeyInput { pressKey(Key.Enter) }
         assertEquals(listOf(garden), opened)
+    }
+
+    /** Ctrl+Left and Ctrl+Right move a focused tile one place, as TalkBack's actions do, and no further than the ends. */
+    @Test
+    fun testKeyboardMovesATile() {
+        val moves = mutableListOf<Pair<UUID, Int>>()
+        show(LauncherState(apps = apps, move = { id, index -> moves += id to index }))
+        fun press(description: String, arrow: Key) = tile(description).requestFocus().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(arrow) } }
+        press(sharedTile, Key.DirectionLeft)
+        assertEquals(listOf(guide.id to 0), moves)
+        press(sharedTile, Key.DirectionRight)
+        assertEquals(guide.id to 2, moves.last())
+        press("Recipe Box", Key.DirectionLeft)
+        press("Garden Log", Key.DirectionRight)
+        assertEquals("past an end", 2, moves.size)
     }
 
     /** Android only: the contrast setting reaches the theme, and the shared-by label, as it changes, not only as Ovenlight starts. */
