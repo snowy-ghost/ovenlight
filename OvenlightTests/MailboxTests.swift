@@ -3770,13 +3770,18 @@ final class PilotLightActivationTests: XCTestCase {
         let three = ["a", "b", "c"]
         for update in [PilotLightStore.Update.itself, .install] {
             XCTAssertEqual(line(["a"], ["a": .tooOld(update)]), PilotLightCopy.update(update, computers: 1, owned: 1) + starts)
-            XCTAssertEqual(line(three, ["a": .tooOld(update), "b": .tooOld(update), "c": .tooOld(update)]),
-                           PilotLightCopy.update(update, computers: 3, owned: 3) + starts)
+            let all: [String: PilotLightStore.Computer] = ["a": .tooOld(update), "b": .tooOld(update), "c": .tooOld(update)]
+            XCTAssertEqual(line(three, all), PilotLightCopy.update(update, computers: 3, owned: 3) + starts)
+            XCTAssertEqual(line(three, all, freeMonth: false), PilotLightCopy.update(update, computers: 3, owned: 3), "all, no free month")
             XCTAssertEqual(line(["a"], ["a": .tooOld(update)], freeMonth: false), PilotLightCopy.update(update, computers: 1, owned: 1), "no free month")
             XCTAssertEqual(line(three, ["a": .tooOld(update)]), PilotLightCopy.update(update, computers: 1, owned: 3), "one of several")
         }
-        XCTAssertEqual(line(["a", "b"], ["a": .tooOld(.install), "b": .tooOld(.itself)]), PilotLightCopy.updateBothKinds(computers: 2, owned: 2) + starts)
-        XCTAssertEqual(line(three, ["a": .tooOld(.install), "b": .tooOld(.itself)]), PilotLightCopy.updateBothKinds(computers: 2, owned: 3), "2 of 3")
+        let bothKinds: [String: PilotLightStore.Computer] = ["a": .tooOld(.install), "b": .tooOld(.itself)]
+        XCTAssertEqual(line(["a", "b"], bothKinds), PilotLightCopy.updateBothKinds(computers: 2, owned: 2) + starts)
+        XCTAssertEqual(line(["a", "b"], bothKinds, freeMonth: false), PilotLightCopy.updateBothKinds(computers: 2, owned: 2), "both kinds, no free month")
+        XCTAssertEqual(line(three, bothKinds), PilotLightCopy.updateBothKinds(computers: 2, owned: 3), "2 of 3")
+        XCTAssertEqual(line(three, ["a": .tooOld(.itself), "b": .tooOld(.itself)]), PilotLightCopy.update(.itself, computers: 2, owned: 3),
+                       "2 of 3, a single kind")
     }
 
     /// The subscriber's line for a computer that needs an Ovenlight update names it by its apps,
