@@ -2,6 +2,7 @@
 // No dependencies and no build step: `npm start` runs this file as it is.
 import { createServer } from "node:http";
 import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
+import { finished } from "node:stream/promises";
 import { dirname, extname, join, normalize, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
@@ -187,11 +188,15 @@ function peopleView(me) {
 async function readJSON(req) {
   if (!(req.headers["content-type"] || "").startsWith("application/json")) throw httpError(415, "Send JSON");
   req.setEncoding("utf8"); // so a character split between chunks stays whole
+  // Read to the end even past the limit, keeping none of the rest, so the answer isn't
+  // lost to a connection closed with the body unread.
   let raw = "";
+  let tooLong = false;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > 10_000) throw httpError(413, "Too much");
+    if (!tooLong) raw += chunk;
+    tooLong ||= raw.length > 10_000;
   }
+  if (tooLong) throw httpError(413, "Too much");
   try {
     return JSON.parse(raw) ?? {};
   } catch {
@@ -245,6 +250,10 @@ const server = createServer(async (req, res) => {
   } catch (err) {
     const status = err.status || 500;
     if (status === 500) console.error(err);
+    // A refusal can come before the body is read. Read what's left first: closing the
+    // connection with a body unread can reset it and lose the answer.
+    req.resume();
+    await finished(req).catch(() => {});
     if (!res.headersSent) send(res, status, { error: status === 500 ? "Something went wrong" : err.message });
     else res.end();
   }

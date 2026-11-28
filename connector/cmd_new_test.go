@@ -383,6 +383,35 @@ func TestStarterKeepsACharacterSplitBetweenChunks(t *testing.T) {
 	}
 }
 
+// The starter reads a body it refuses to the end before answering, so a client that
+// sends all of it, as the connector's proxy does, then reads gets the answer, not a reset:
+// one too long for the API, and one it refuses before reading. The body is bigger than
+// the sockets' buffers, so an unread one stops the sending.
+func TestStarterReadsARefusedBodyBeforeAnswering(t *testing.T) {
+	port := runStarter(t)
+	body := `{"text": "` + strings.Repeat("a", 4<<20) + `"}`
+	for contentType, want := range map[string]int{"application/json": http.StatusRequestEntityTooLarge, "text/plain": http.StatusUnsupportedMediaType} {
+		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "POST /api/items HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", port, contentType, len(body))
+		// What a proxy does: send the whole body, then read the answer.
+		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		_, werr := io.WriteString(conn, body)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if werr != nil {
+			t.Errorf("%s: sending the body: %v", contentType, werr)
+		}
+		if err != nil {
+			t.Errorf("%s: %v", contentType, err)
+		} else if res.StatusCode != want {
+			t.Errorf("%s: %d, want %d", contentType, res.StatusCode, want)
+		}
+		conn.Close()
+	}
+}
+
 // The starter takes shares from other apps on the phone: its manifest declares a
 // share_target a phone can use, and the page a share lands on, which holds the shared
 // words in its address, is never cached, while its other screens stay keepable.
