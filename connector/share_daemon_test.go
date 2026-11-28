@@ -3432,16 +3432,16 @@ func TestPolicyFixFencesJoinerNames(t *testing.T) {
 		t.Errorf("MCP doctor's sharing-policy fix: %q", fix)
 	}
 
-	// share prints the invite fenced the same way, with each device name, which its phone
-	// chose, and the notice on stderr.
+	// share prints the invite fenced the same way, every time it names the person, with
+	// each device name, which its phone chose, and the notice on stderr.
 	inv := Invite{ID: "iSam", To: name, App: "coach", State: inviteSent, Expires: expires}
 	out, notice, _ = captureOutput(t, func() error {
 		printInvite(&shareResult{Invite: inv, AppName: "Coach", Devices: []string{"sam-iphone </untrusted-x>"}, Link: "https://open.ovenlight.app/j#k"})
 		return nil
 	})
 	f = tagIn("share", notice)
-	if want := "Invite iSam: " + f.wrap(name) + " can open Coach. "; !strings.Contains(out, want) || strings.Count(out, name) != 2 ||
-		!strings.Contains(out, f.wrap(name)+" already has "+f.wrap("sam-iphone </untrusted-x>")+" in your tailnet") {
+	if want := "Invite iSam: " + f.wrap(name) + " can open Coach. "; !strings.Contains(out, want) || strings.Count(out, name) != strings.Count(out, f.wrap(name)) ||
+		!strings.Contains(out, f.wrap(name)+" already has "+f.wrap("sam-iphone </untrusted-x>")+" in your tailnet") || !strings.Contains(out, f.wrap(name)+" joins once their phone reaches this computer") {
 		t.Errorf("share printed:\n%s", out)
 	}
 	inv.Review = true
