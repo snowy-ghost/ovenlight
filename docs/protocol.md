@@ -487,9 +487,10 @@ A phone keeps each computer's code, and the apps and nodes its last answer liste
 Sign Out, and sends neither anywhere. It uses them for one thing. It takes an app of the
 owner's off the phone only when the computer that listed it answers under that code
 without it, no answer lists it, and a fresh read of the tailnet, made after the answers,
-shows the app's name at the node that computer last stated for it. A pass with two
-answers under one code, an answer with no code, or a name at another node or at none
-removes nothing.
+shows the app's name at the node that computer last stated for it, with that node
+offline. Two answers under one code remove none of that computer's apps. An answer with
+no code removes nothing, and neither does a name at a node that's online, at another node
+or at none.
 
 ## Invite links
 
