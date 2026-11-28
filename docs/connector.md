@@ -562,12 +562,25 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 
 `--to` takes a guest's name or ID, or your login, and again for each other person.
 `--everyone` is you and every guest. An app the connector runs sends its own
-([app-contract.md](app-contract.md#notifications)). While Pilot Light is lapsed, our
-servers deliver none of this computer's notifications. A lapse of more than about a day
-also reaches the phones: any phone that opens Ovenlight with this computer reachable
-after that, a guest's included, gets this computer's notifications (and on yours, the
-offline alert) again only once Ovenlight opens on it with this computer reachable after
-Pilot Light is back.
+([app-contract.md](app-contract.md#notifications)).
+
+To hear from a script or an agent's hook on this computer, such as when a long build
+finishes, send it to yourself with your Tailscale login, the one `ovenlight doctor` says
+the apps are logged in as:
+
+```sh
+ovenlight notify recipe-box --to sam@example.com --title "Build done" --body "All tests pass"
+```
+
+It shows on your phone under the app's name, and a tap opens that app (at `--path`, when
+you give one). From a hook or a script, send it only to yourself, never `--everyone`,
+which reaches every guest too. Like the rest, our servers deliver it with Pilot Light.
+
+While Pilot Light is lapsed, our servers deliver none of this computer's notifications.
+A lapse of more than about a day also reaches the phones: any phone that opens Ovenlight
+with this computer reachable after that, a guest's included, gets this computer's
+notifications (and on yours, the offline alert) again only once Ovenlight opens on it
+with this computer reachable after Pilot Light is back.
 
 A phone of yours that you delete from the tailnet, such as a lost one, stops getting this
 computer's notifications, alerts and copies within about 6 minutes while any of this
