@@ -43,9 +43,13 @@ struct JoinFlowView: View {
         return Self.cancelLabel(phase: guests.phase(for: invite))
     }
 
-    /// A failed join waits for Try Again, so its button only closes the sheet.
+    /// A failed join waits for Try Again, and a taken name for another, so their button only
+    /// closes the sheet: the page's Stop Joining gives the invite up.
     static func cancelLabel(phase: JoinPhase?) -> String {
-        if case .failed = phase { "Close" } else { "Cancel" }
+        switch phase {
+        case .failed, .nameTaken: "Close"
+        default: "Cancel"
+        }
     }
 
     /// Cancel before a join runs, or after it stopped (failed, or a group name taken), when
