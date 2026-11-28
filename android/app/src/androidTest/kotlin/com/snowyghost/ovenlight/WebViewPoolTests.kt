@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import androidx.core.view.doOnAttach
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
@@ -2824,6 +2826,70 @@ class WebViewPoolTests {
         evaluate(typed.view, "document.activeElement.blur()")
         waitFor("the live app, once the field lost focus", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) {
             onMain { typed.copyMade.value == null && typed.hasLoadedOnce.value }
+        }
+    }
+
+    /**
+     * A copy with text in its focused field keeps it through Ovenlight's lock: unlocked, it stays
+     * while its computer and app answer, probe after probe. The page is hosted as the app's screen
+     * hosts it, under [LockGate], which takes it out of the window while locked: the field stays
+     * the page's active element, which the hold reads, though the page loses focus.
+     */
+    @Test
+    fun testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() {
+        val app = recipes()
+        val lock = OvenlightApp.model.lock
+        val fingerprint = object : Authenticator {
+            override suspend fun authenticate() = Authenticator.Result.Success
+        }
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        runBlocking { lock.unlock(fingerprint) }
+        try {
+            composeRule.setContent {
+                OvenlightTheme {
+                    LockGate(lock, onUnlock = {}) {
+                        // As AppHostView has its page on screen.
+                        DisposableEffect(page) {
+                            pool.onScreen = app.id
+                            page.reopened(false)
+                            onDispose {
+                                if (pool.onScreen == app.id) pool.onScreen = null
+                                (page.view.parent as? ViewGroup)?.removeView(page.view)
+                                page.detach()
+                            }
+                        }
+                        AndroidView(
+                            { context -> page.attach(context); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
+                            Modifier.fillMaxSize(),
+                            update = { it.coveredBy(Cover.None) },
+                        )
+                    }
+                }
+            }
+            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+            assertEquals("true", evaluate(page.view, focusField("milk")))
+            val loads = liveLoads.get()
+
+            onMain {
+                lock.lock()
+                locked.value = true
+            }
+            waitFor("the page out of its window") { onMain { !page.view.isAttachedToWindow } }
+            reachable.set(true)
+            runBlocking { lock.unlock(fingerprint) }
+            onMain { locked.value = false }
+            waitFor("the page back in its window") { onMain { page.view.isAttachedToWindow } }
+            // Past two probes.
+            Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+            assertNotNull("the copy went live after the lock", onMain { page.copyMade.value })
+            assertEquals("a live load after the lock", loads, liveLoads.get())
+            assertEquals("what was typed went", "milk", evaluate(page.view, "document.activeElement?.value ?? ''"))
+        } finally {
+            runBlocking { lock.unlock(fingerprint) }
+            onMain { locked.value = false }
         }
     }
 
