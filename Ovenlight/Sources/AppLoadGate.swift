@@ -347,6 +347,10 @@ enum ConnectionCopy {
     static func sharedSummary(_ owners: [String]) -> String {
         owners.count > 2 ? "\(owners.count) People" : ListFormatter.localizedString(byJoining: owners)
     }
+    static func stopJoiningTitle(_ app: String) -> String { "Stop Joining \(app)?" }
+    static func stopJoiningDetail(_ owner: String) -> String {
+        "\(owner)’s invite may not work again after this. If it doesn’t, ask \(owner) for a new one."
+    }
     static func leaveApps(_ owner: String) -> String { "Leave \(owner)’s Apps" }
     static func leaveTitle(_ owner: String) -> String { "Leave \(owner)’s Apps?" }
     static func leaveDetail(_ owner: String) -> String {

@@ -1373,6 +1373,35 @@ final class GuestCleanupTests: XCTestCase {
         await NodeManager.shared.removeGuest(membershipID)
     }
 
+    /// Stop Joining asks first once this phone registered with the invite's key, which may not
+    /// work again, and not before: a phone that never reached Tailscale left the key unused.
+    @MainActor
+    func testStopJoiningAsksOnceThePhoneRegisteredWithTheInvite() async throws {
+        XCTAssertEqual(ConnectionCopy.stopJoiningTitle("Chores"), "Stop Joining Chores?")
+        XCTAssertEqual(ConnectionCopy.stopJoiningDetail("Riley"), "Riley’s invite may not work again after this. If it doesn’t, ask Riley for a new one.")
+        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "", group: true)
+        let guests = GuestManager.shared, store = NodeManager.shared.memberships
+        NetworkPath.shared.pretend(satisfied: false)
+        defer { NetworkPath.shared.pretend(satisfied: true) }
+        await guests.accept(invite, name: "Annie")
+        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
+        XCTAssertFalse(guests.registered(with: invite), "offline, the key is unused")
+        store.update(membershipID) { $0.pendingClaims[0].registeredNode = true }
+        XCTAssertTrue(guests.registered(with: invite))
+        await guests.cancel(invite)
+        await NodeManager.shared.removeGuest(membershipID)
+    }
+
+    /// A key Tailscale refused may have been used, canceled or expired, so its words blame no
+    /// one. A connector's not_invited still says the owner may have canceled it.
+    func testARefusedKeyMayHaveBeenUsedCanceledOrExpired() {
+        XCTAssertEqual(JoinError(upMessage: "invalid key: unable to validate API key"), .keyRefused)
+        XCTAssertEqual(JoinError.keyRefused.message(owner: "Riley", app: "Chores"), "It may have been used already, canceled or expired. Ask Riley for a new one.")
+        XCTAssertEqual(JoinError.notInvited.message(owner: "Riley", app: "Chores"), "Riley may have canceled it. Ask Riley for a new one.")
+        XCTAssertEqual(JoinError.keyRefused.title(owner: "Riley", app: "Chores"), "This Invite Didn’t Work")
+    }
+
     /// A taken name is saved with its claim, so after a relaunch the join still waits for
     /// another name and says why, rather than sending the taken one again.
     @MainActor
@@ -3682,6 +3711,7 @@ final class GuestCopyTests: XCTestCase {
             ConnectionCopy.feedbackSentDetail(to: "Riley"), ConnectionCopy.feedbackSentDetail(to: nil), ConnectionCopy.feedbackFailed,
             ConnectionCopy.feedbackTooMany, ConnectionCopy.feedbackNetwork, ConnectionCopy.feedbackOffline,
             ConnectionCopy.reportProblem, ConnectionCopy.leaveApps("Riley"), ConnectionCopy.leaveTitle("Riley"),
+            ConnectionCopy.stopJoiningTitle("Echo"), ConnectionCopy.stopJoiningDetail("Riley"),
             ConnectionCopy.leaveDetail("Riley"), ConnectionCopy.removeSharedDetail("Riley"),
             AppAddress.signInFirst, AppAddress.stillConnecting, AppAddress.notYourComputer,
             ConnectionCopy.connecting, ConnectionCopy.stopped, ConnectionCopy.couldNotStart, ConnectionCopy.stuck,

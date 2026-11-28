@@ -95,7 +95,8 @@ enum JoinError: Error, Equatable {
         switch self {
         case .keyUsed, .usedOnAnotherDevice: "Each invite works once. Ask \(owner) for a new one."
         case .expired: "Invites expire, and each works only once. Ask \(owner) for a new one."
-        case .keyRefused, .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
+        case .keyRefused: "It may have been used already, canceled or expired. Ask \(owner) for a new one."
+        case .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
         case .someoneElses: "This \(ConnectionCopy.device) already joined \(owner)’s apps under another name. Ask \(owner) to invite that name instead."
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment, or let \(owner) know."
         case .lockedOut: ConnectionCopy.signThis(owner: owner)
@@ -486,6 +487,11 @@ final class GuestManager: ObservableObject {
 
     private func setPhase(_ phase: JoinPhase?, of inviteID: String, in membershipID: String) {
         if let key = key(inviteID, in: membershipID) { phases[key] = phase }
+    }
+
+    /// Whether this phone registered with the invite's key, which may then not work again.
+    func registered(with invite: InviteLink) -> Bool {
+        store.memberships.contains { $0.matches(invite) && $0.pendingClaims.contains { $0.invite.invite == invite.invite && $0.registeredNode == true } }
     }
 
     /// The app added from the invite's starter copy, while its claim waits.

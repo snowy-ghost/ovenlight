@@ -244,6 +244,7 @@ private struct JoinInviteView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The name typed for a group invite, which starts as the one this phone has with its owner.
     @State private var name = ""
+    @State private var confirmingStop = false
 
     private var preview: WebApp {
         WebApp(name: invite.name, startURL: invite.appURL)
@@ -289,6 +290,18 @@ private struct JoinInviteView: View {
             default: nil
             }
         }
+        .alert(ConnectionCopy.stopJoiningTitle(invite.name), isPresented: $confirmingStop) {
+            Button("Keep Waiting", role: .cancel) {}
+            Button("Stop Joining", role: .destructive) { Task { await guests.cancel(invite); close() } }
+        } message: {
+            Text(ConnectionCopy.stopJoiningDetail(invite.owner))
+        }
+    }
+
+    /// Stops joining, asking first once this phone registered with the invite's key, which
+    /// may not work again.
+    private func stopJoining() {
+        if guests.registered(with: invite) { confirmingStop = true } else { Task { await guests.cancel(invite); close() } }
     }
 
     /// What VoiceOver hears as joining moves on: the screen's title, and why it failed.
@@ -447,7 +460,7 @@ private struct JoinInviteView: View {
                 } else {
                     primary("Try Again") { Task { await guests.retry(invite) } }
                 }
-                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive, action: stopJoining) { Text("Stop Joining").minimumHitArea() }
             case (.failed, _), (nil, .refused):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
@@ -457,7 +470,7 @@ private struct JoinInviteView: View {
             case (.nameTaken, _):
                 primary("Join", action: join)
                     .disabled(InviteLink.guestName(name) == nil || takenName != nil)
-                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive, action: stopJoining) { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
                     .disabled(invite.isGroup && InviteLink.guestName(name) == nil)
