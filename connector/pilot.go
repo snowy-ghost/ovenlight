@@ -1211,13 +1211,9 @@ func relayRefusal(err error, now time.Time) error {
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
 			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
-	case e.Code == push.CodeRateLimited && e.Reason == push.ReasonPurchase:
-		var until time.Time // zero without a Retry-After
-		if e.RetryAfter > 0 {
-			until = now.Add(e.RetryAfter)
-		}
+	case e.Code == push.CodeRateLimited && dayLimit(e.Reason, e.RetryAfter):
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited,
-			"Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. " + deliversMore(until, now), e.RetryAfter}
+			"Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. " + deliversMore(now.Add(e.RetryAfter), now), e.RetryAfter}
 	case e.Code == push.CodeRateLimited:
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited, "Pilot Light's relay asks for a pause: " + e.Error(), e.RetryAfter}
 	case e.Code == push.CodeTooManyConnectors:

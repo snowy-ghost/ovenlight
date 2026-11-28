@@ -320,12 +320,16 @@ var relayReasons = map[string]string{
 	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
 }
 
+// dayLimit is whether a rate_limited refusal was the day's limit. The relay's reason
+// purchase covers both of a purchase's limits, the minute's 100 and the day's 2,000, so
+// only a pause longer than the minute's says the day's were used.
+func dayLimit(reason string, retryAfter time.Duration) bool {
+	return reason == push.ReasonPurchase && retryAfter > time.Minute
+}
+
 // deliversMore is when the relay delivers notifications again after its day's are used, at
-// now: until, its Retry-After's end, or within a day when it named none (until is zero).
+// now: until, its Retry-After's end.
 func deliversMore(until, now time.Time) string {
-	if until.IsZero() {
-		return "It delivers more within a day."
-	}
 	return "It delivers more from " + clockAt(until, now) + "."
 }
 
@@ -443,17 +447,13 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
-		day := v.LastRefusal == push.CodeRateLimited && v.LastRefusalReason == push.ReasonPurchase
+		day := v.LastRefusal == push.CodeRateLimited && v.LastRefusalUntil != nil && dayLimit(v.LastRefusalReason, v.LastRefusalUntil.Sub(*v.LastRefusalAt))
 		if day {
 			why = ": your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches"
 		}
 		refused := fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why)
 		if day {
-			var until time.Time // zero without a Retry-After
-			if v.LastRefusalUntil != nil {
-				until = *v.LastRefusalUntil
-			}
-			refused += " " + deliversMore(until, now)
+			refused += " " + deliversMore(*v.LastRefusalUntil, now)
 		}
 		if v.LastRefusal == push.CodeClosed && (v.MailboxHeldUntil == nil || v.MailboxHeldFor != push.CodeClosed) {
 			refused += " " + closedFix(stateDir) // said once, by the mailbox's line when it holds for the same
