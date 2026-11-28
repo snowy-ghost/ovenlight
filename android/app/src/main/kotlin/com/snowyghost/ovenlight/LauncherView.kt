@@ -183,6 +183,8 @@ data class LauncherState(
     val pilotLightCard: String? = null,
     val pilotLightCardShown: () -> Unit = {},
     val closePilotLightCard: () -> Unit = {},
+    /** This phone's purchase renews, which the sign-out questions say ([PilotLightStore.renewsHere]). */
+    val pilotLightRenews: Boolean = false,
 ) {
     val signInPending: Boolean get() = signInStage != NodeManager.SignInStage.None
 
@@ -368,6 +370,7 @@ fun LauncherView(model: AppModel) {
             pilotLightCard = pilotLightCard,
             pilotLightCardShown = model.pilotLight::cardShown,
             closePilotLightCard = model.pilotLight::cardClosed,
+            pilotLightRenews = model.pilotLight.renewsHere,
         ),
     )
 }
@@ -740,7 +743,7 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
             )
             confirming?.let { undo ->
                 val stop = stringResource(R.string.settings_stop_using_my_own_computers)
-                Confirmation(stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail), stop, onDismiss = { confirming = null }, action = undo)
+                Confirmation(stringResource(R.string.settings_stop_using_title), signOutDetail(state.pilotLightRenews), stop, onDismiss = { confirming = null }, action = undo)
             }
         }
         OwnerEmptyState.Approve -> LauncherCard(
@@ -785,7 +788,7 @@ private fun UseDifferentAccount(state: LauncherState, modifier: Modifier = Modif
     }
     if (confirming) {
         Confirmation(
-            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews), stringResource(R.string.settings_sign_out),
             onDismiss = { confirming = false }, action = state.useDifferentAccount,
         )
     }

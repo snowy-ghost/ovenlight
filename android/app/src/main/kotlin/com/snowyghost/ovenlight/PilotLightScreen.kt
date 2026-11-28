@@ -186,6 +186,8 @@ data class PilotLightScreenState(
     val openDocs: () -> Unit = {},
     val problemShown: () -> Unit = {},
     val refundShown: () -> Unit = {},
+    /** This phone isn't signed in to the owner's computers ([signedOutOfComputers]). */
+    val signedOut: Boolean = false,
 )
 
 /** Settings, Pilot Light: Google Play's plans for it, with terms and restore, under what it does (PilotLightView on iPhone). */
@@ -212,6 +214,10 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val looking by store.looking.collectAsState()
     val looked by store.looked.collectAsState()
     val restoreAnswers by store.restoreAnswers.collectAsState()
+    val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
+    // Read so the page follows a sign-in, as Settings' rows do.
+    model.nodes.owner.state.collectAsState().value
+    model.nodes.owner.status.collectAsState().value
     LaunchedEffect(Unit) {
         model.pilotLightOpened()
         model.pilotLightOpen()
@@ -244,9 +250,13 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         openDocs = { CustomTabs.open(context, AppLinks.connectorDocs, model.lifecycle) },
         problemShown = store::problemShown,
         refundShown = store::refundShown,
+        signedOut = signedOutOfComputers(ownerEnabled, model.nodes.ownerHasNoAccount),
     )
     PilotLightScreen(state, onBack, sheet)
 }
+
+/** Not signed in to the owner's computers, as Settings' Sign out row has it: owner mode off, or on with [hasNoAccount] ([NodeManager.ownerHasNoAccount]). */
+internal fun signedOutOfComputers(ownerEnabled: Boolean, hasNoAccount: Boolean) = !ownerEnabled || hasNoAccount
 
 /** Which of Pilot Light's sheets is open: held on the Settings sheet's place, so the lock, which takes the screen apart, keeps it open. */
 sealed interface PilotLightSheet {
@@ -389,7 +399,7 @@ private fun Subscribed(
         val waiting = allTooOld(state)
         // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
         // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
-        val coming = !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
+        val coming = !state.signedOut && !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
         // Eased in as the page's other late lines are, unless it was there when the page opened.
         val comingAtOpen = remember { coming }
         // An offline alert that comes as the line goes (the computer took the purchase) takes its
@@ -415,9 +425,11 @@ private fun Subscribed(
                 )
                 for (line in lines) Small(line, Modifier.padding(top = 8.dp))
             }
+            // Signed out, nothing reaches the computers, so the slot says that instead.
+            if (state.signedOut) Box(Modifier.padding(top = 24.dp)) { Footer(PilotLightCopy.SIGNED_OUT) }
             if (coming) Arriving(comingAtOpen, top = 24.dp) { Footer(PilotLightCopy.startsOnceReached(ownsOne(state))) }
         }
-        if (waiting) {
+        if (waiting && !state.signedOut) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((_, line) in warnings) Linked(line, state.openDocs, Modifier.padding(horizontal = 16.dp))
             }

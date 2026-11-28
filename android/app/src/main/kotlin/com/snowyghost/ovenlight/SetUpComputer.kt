@@ -223,6 +223,7 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
     val ownerStatus by nodes.owner.status.collectAsState()
     val signInStage by nodes.signInStage.collectAsState()
     val online by TailnetCore.online.collectAsState()
+    model.pilotLight.purchase.collectAsState().value
     val scope = model.scope
     SetUpComputerScreen(
         LauncherState(
@@ -231,6 +232,7 @@ fun SetUpComputerView(model: AppModel, onClose: () -> Unit) {
             signIn = nodes::signIn, cancelSignIn = nodes::cancelSignIn,
             stopOwner = { scope.launch { nodes.disableOwner() } },
             useDifferentAccount = { scope.launch { nodes.useDifferentAccount() } },
+            pilotLightRenews = model.pilotLight.renewsHere,
         ),
         hasNoAccount = nodes.ownerHasNoAccount,
         onClose = onClose,
@@ -314,14 +316,14 @@ fun SetUpComputerScreen(state: LauncherState, hasNoAccount: Boolean = false, onC
     if (stopping) {
         // As the Connect card's way back asks, in the words of the button tapped.
         Confirmation(
-            stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail),
+            stringResource(R.string.settings_stop_using_title), signOutDetail(state.pilotLightRenews),
             stringResource(R.string.settings_stop_using_my_own_computers), onDismiss = { stopping = false }, action = state.stopOwner,
         )
     }
     if (switching) {
         // As the launcher's Use a different account asks.
         Confirmation(
-            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews), stringResource(R.string.settings_sign_out),
             onDismiss = { switching = false }, action = state.useDifferentAccount,
         )
     }

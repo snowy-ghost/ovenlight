@@ -610,6 +610,9 @@ class PilotLightStore(
     /** This phone ever bought Pilot Light on Play: Manage subscription shows, for one on hold that Play no longer returns too. */
     val boughtOnPlayHere: Boolean get() = boughtHere
 
+    /** This phone's purchase covers and renews, which signing out says ([purchase] holds only one that covers). */
+    val renewsHere: Boolean get() = mutablePurchase.value?.autoRenewing == true
+
     /**
      * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
      * Ovenlight's process ended, before its listener ran, is found at the next return.
@@ -1613,6 +1616,8 @@ object PilotLightCopy {
     } else {
         "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
     }
+    /** In the place of [startsOnceReached] and the update lines while this phone is signed out of the owner's computers. */
+    const val SIGNED_OUT = "This phone is signed out of your computers. Sign in again to see them here."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
 

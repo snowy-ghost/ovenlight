@@ -34,6 +34,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -494,6 +495,31 @@ class PilotLightScreenTests {
         listOf(PilotLightCopy.MANAGE, "Pilot Light starts on the computer with Budget", PilotLightCopy.SLEEP_ALERT).zipWithNext { above, below ->
             assertTrue("$above above $below", composeRule.onNodeWithText(above, substring = true).getUnclippedBoundsInRoot().top < composeRule.onNodeWithText(below, substring = true).getUnclippedBoundsInRoot().top)
         }
+    }
+
+    /**
+     * Signed out of the owner's computers, which is owner mode off or on with no account, the line
+     * under the title says so in place of when Pilot Light starts, and Manage subscription and
+     * Request a refund stay.
+     */
+    @Test
+    fun testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
+        assertTrue("owner mode off", signedOutOfComputers(ownerEnabled = false, hasNoAccount = false))
+        assertTrue("owner mode on, no account", signedOutOfComputers(ownerEnabled = true, hasNoAccount = true))
+        assertFalse("signed in", signedOutOfComputers(ownerEnabled = true, hasNoAccount = false))
+        val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
+        var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looked = true, hasOrder = true, signedOut = true))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val starts = PilotLightCopy.startsOnceReached(only = true)
+        inEveryLook {
+            assertShows(PilotLightCopy.SUBSCRIBED, PilotLightCopy.SIGNED_OUT, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+            assertLacks(starts)
+        }
+        assertTrue(top(PilotLightCopy.SUBSCRIBED) < top(PilotLightCopy.SIGNED_OUT) && top(PilotLightCopy.SIGNED_OUT) < top(PilotLightCopy.MANAGE))
+        state = state.copy(signedOut = false)
+        composeRule.waitForIdle()
+        assertShows(starts)
+        assertLacks(PilotLightCopy.SIGNED_OUT)
     }
 
     /**

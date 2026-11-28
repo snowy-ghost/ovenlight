@@ -190,6 +190,10 @@ data class SettingsState(
     val pilotLightOnHold: Boolean = false,
     /** This phone's purchase covers and no computer has taken it yet, nor is remembered on: the row says Subscribed, as the page's title does, unless something's wrong. */
     val pilotLightSubscribed: Boolean = false,
+    /** This phone holds a purchase that covers: the row stays while signed out, so it can still be managed. */
+    val pilotLightHeldHere: Boolean = false,
+    /** This phone's purchase renews, which the sign-out question says. */
+    val pilotLightRenews: Boolean = false,
     /** The Pilot Light page, which Back returns from. */
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
@@ -274,6 +278,8 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
         notificationsOff = !notificationsEnabled,
         pilotLightOnHold = pilotLightOnHold,
         pilotLightSubscribed = pilotLightSubscribed,
+        pilotLightHeldHere = coverage == Coverage.Own,
+        pilotLightRenews = model.pilotLight.renewsHere,
         pilotLight ={ onBack -> PilotLightPage(model, pilotLightSheet, onBack) },
     )
     SettingsScreen(state, onClose, pages)
@@ -363,6 +369,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, versionTaps:
                     SettingsGroup(footer = { Footer(stringResource(R.string.settings_use_my_own_computers_footer)) }) {
                         row { shape -> SettingsRow(shape, stringResource(R.string.use_my_own_computers), color = primary, leading = { Icon(painterResource(R.drawable.ic_lan), contentDescription = null, tint = primary) }, onClick = state.useMyOwnComputers) }
                     }
+                    if (state.pilotLightHeldHere) PilotLightGroup(state) { open(SettingsPage.PilotLight) }
                 } else {
                     OwnerGroups(owner, state, confirm = { confirming = it }, onComputers = { open(SettingsPage.Computers) }, onPilotLight = { open(SettingsPage.PilotLight) })
                 }
@@ -417,7 +424,7 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, versionTaps:
     confirming?.let { row ->
         Confirmation(
             stringResource(if (row == R.string.settings_sign_out) R.string.settings_sign_out_title else R.string.settings_stop_using_title),
-            stringResource(R.string.settings_sign_out_detail), stringResource(row),
+            signOutDetail(state.pilotLightRenews), stringResource(row),
             onDismiss = { confirming = null }, action = state.stopUsingMyOwnComputers,
         )
     }
@@ -515,6 +522,12 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
             }
         }
     }
+    PilotLightGroup(state, onPilotLight)
+}
+
+/** The Pilot Light row, in its own group: an owner's, or a signed-out phone's that holds a purchase. */
+@Composable
+private fun PilotLightGroup(state: SettingsState, onClick: () -> Unit) {
     SettingsGroup {
         row { shape ->
             SettingsRow(
@@ -525,10 +538,17 @@ private fun OwnerGroups(owner: OwnerSettings, state: SettingsState, confirm: (In
                     state.pilotLightSubscribed -> stringResource(R.string.settings_pilot_light_subscribed)
                     else -> stringResource(R.string.settings_pilot_light_on)
                 },
-                onClick = onPilotLight,
+                onClick = onClick,
             )
         }
     }
+}
+
+/** Every sign-out question's detail: what goes, then, while this phone's purchase [renews], that it goes on. */
+@Composable
+internal fun signOutDetail(renews: Boolean): String {
+    val detail = stringResource(R.string.settings_sign_out_detail)
+    return if (renews) "$detail ${stringResource(R.string.settings_sign_out_renewing)}" else detail
 }
 
 @Composable
@@ -582,7 +602,7 @@ private fun YourComputersScreen(state: SettingsState, onBack: () -> Unit, gone: 
     }
     if (signingOut) {
         Confirmation(
-            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews), stringResource(R.string.settings_sign_out),
             onDismiss = { signingOut = false }, action = state.stopUsingMyOwnComputers,
         )
     }

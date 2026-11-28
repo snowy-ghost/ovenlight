@@ -722,6 +722,48 @@ class SettingsViewTests {
         assertLacks("Subscribed")
     }
 
+    /** Signed out, a phone that holds a purchase keeps its Pilot Light row, which opens the page, and one that doesn't has none. */
+    @Test
+    fun testSettingsKeepsPilotLightForASignedOutSubscriber() {
+        var state by mutableStateOf(
+            SettingsState(
+                pilotLightOn = true, pilotLightSubscribed = true, pilotLightHeldHere = true,
+                pilotLight = { onBack -> TextButton(onClick = onBack) { Text("Pilot Light page") } },
+            ),
+        )
+        show { state }
+        inEveryLook { assertShows("Use my own computers", "Pilot Light", "Subscribed") }
+        row("Pilot Light").performClick()
+        composeRule.onNodeWithText("Pilot Light page").performClick()
+        assertShows("Require screen lock")
+        state = state.copy(pilotLightOn = false, pilotLightSubscribed = false, pilotLightHeldHere = false)
+        assertLacks("Pilot Light")
+    }
+
+    /** Every sign-out question says a renewing subscription goes on, after what goes, and says nothing of one that doesn't renew. */
+    @Test
+    fun testSigningOutNamesARenewingSubscription() {
+        val detail = "This removes the apps found on your computers and everything they stored on this phone. The apps stay on your computers, and signing in again with this account brings them back, without what they stored here."
+        val renewing = "Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
+        var renews by mutableStateOf(true)
+        var owner by mutableStateOf(OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"))
+        show { SettingsState(owner = owner, pilotLightOn = true, pilotLightHeldHere = true, pilotLightRenews = renews) }
+        fun ask(open: () -> Unit, row: String, title: String) {
+            open()
+            for (on in listOf(true, false)) {
+                renews = on
+                row(row).performClick()
+                inDialog(title).assertIsDisplayed()
+                inDialog(if (on) "$detail $renewing" else detail).assertIsDisplayed()
+                inDialog("Cancel").performClick()
+            }
+        }
+        ask({ openComputers() }, "Sign out", "Sign out of your computers?")
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        owner = OwnerSettings(NodeState.NeedsLogin(URI("https://login.example.com/a/1234")), hasNoAccount = true, deviceName = "pixel-9", hasFoundApps = true)
+        ask({}, "Stop using my own computers", "Stop using your own computers?")
+    }
+
     /** Opened alone, from the launcher's card, Pilot Light's back goes to the launcher. */
     @Test
     fun testPilotLightFromTheCardClosesOnBack() {
