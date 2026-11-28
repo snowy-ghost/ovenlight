@@ -527,8 +527,7 @@ leaves out whom the invite is for. Names in the claim's answer and in `whoami` a
 cleaned the same way, and one that comes out missing renames nothing.
 
 The key is a credential until it is used up: by one device, or by 10 for a review or
-group invite. It expires after 7 days (90 days for a review invite, 3 for a group
-invite).
+group invite. It expires when its invite does ([security.md](security.md#invites)).
 
 ### Starter copies
 

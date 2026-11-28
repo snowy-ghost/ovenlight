@@ -273,19 +273,11 @@ within 30 days.
   link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
   chat, or a message forwarded from it, can join until it's full, expires or you cancel
   it. A phone that already belongs to someone joins as that person, and any other as
-  whoever types their name on it. The connector refuses a name that reads the same as one
-  a current guest goes by or an open invite was made out to, as your Tailscale display
-  name (or login, without one) or the name invites show for you, or as a device, invite
-  or person ID here. It compares the names composed (Unicode NFC), without case, without
-  invisible characters (format characters, variation selectors and the other
-  default-ignorable ones, such as the Hangul fillers), with every run of spaces as one
-  (U+2800, the blank Braille pattern, counts as a space) and trimmed, and never changes
-  the name it keeps. Any name, yours included, is refused when it's longer than 64
-  Unicode code points (an emoji can take several), or with a control character, a line or
-  paragraph separator, with no visible character, with any Unicode direction mark
-  (U+200E, U+200F and U+061C included), with `=?`, which apps would read as an encoded
-  name, or with a leading `-`. A name that merely looks like another isn't refused, so
-  apps tell you apart from guests by role, never by name. The refusal tells whoever holds
+  whoever types their name on it. The connector refuses a name that's taken here or that
+  it couldn't show safely, by the rules in
+  [protocol.md](protocol.md#post-__ovenlightclaim). A name that merely looks like another
+  isn't refused, so apps tell you apart from guests by role, never by name.
+  The refusal tells whoever holds
   the link that a name is taken here, so each phone learns that at most 3 times per link,
   and is then refused it. The link as a whole tells that at most 30 times, 3 for each of
   its places, and then takes no one new, whatever name they type: only a phone that
@@ -363,9 +355,8 @@ within 30 days.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
-stamp. What protects you is the invite: it works once, for 7 days (a review invite, on
-up to 10 devices for 90 days, and a group link, on up to 10 for 3 days), and only for
-one app, since the policy lets its guest tag
+stamp. What protects you is the invite: it admits only the devices it allows, for the
+days given above, and only for one app, since the policy lets its guest tag
 reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
 list shows who has it, so you can remove them. An invite for someone you already share
