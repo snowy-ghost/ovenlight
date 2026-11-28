@@ -44,6 +44,20 @@ export GOCACHE GOMODCACHE GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org,
 unset GOFLAGS GONOSUMDB GOPRIVATE GONOPROXY GOINSECURE CGO_CFLAGS CGO_CPPFLAGS CGO_CXXFLAGS CGO_LDFLAGS
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
+# The proxy's dial rules are the same Go text on both phones, written twice: the iPhone's in
+# libtailscale/, Android's in android/core. Each declaration below must read the same in both.
+decl() { # prints the top-level declaration named $2 in the Go file $1
+  awk -v name="$2" '
+    !on && ($1 == "func" || $1 == "var" || $1 == "const" || $1 == "type") && index($2, name) == 1 &&
+      substr($2, length(name) + 1, 1) ~ /^[ (]?$/ { on = 1; print; if ($0 !~ /[{(]$/) exit; next }
+    on { print; if ($0 ~ /^[})]/) exit }' "$1"
+}
+differ=""
+for name in randomHex dialFirst interleave isTailnetName lowerASCII internet notInternet wellKnownNAT64 upstream; do
+  ios="$(decl "$root/$PATCH_DIR/ovenlight_loopback.go" "$name")"
+  [ -n "$ios" ] && [ "$ios" = "$(decl "$root/android/core/proxy.go" "$name")" ] || differ="$differ $name"
+done
+[ -z "$differ" ] || { echo "the phones' proxy rules differ between $PATCH_DIR/ovenlight_loopback.go and android/core/proxy.go:$differ" >&2; exit 1; }
 # The tailscale.com it builds against, in place of libtailscale's own: the one
 # android/core/go.mod pins, so both phones move together.
 TAILSCALE_VERSION="$(awk '$1 == "tailscale.com" { print $2 }' "$root/android/core/go.mod")"
