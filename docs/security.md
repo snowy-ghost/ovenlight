@@ -392,7 +392,10 @@ within 30 days.
   a newer review invite for the phone's own person: the phone moves onto it from the
   older one and takes one of its places. A review invite never becomes another person's,
   and no invite settles onto a phone whose person the owner took off that app.
-- Making an invite with `share` takes a terminal. The MCP server can't share at all.
+- Making an invite with `share` takes a terminal, and the MCP server can't share at all.
+  That guards against accidents, not intent: it keeps the MCP server and any shell without
+  a terminal from making an invite by mistake. An agent that means to share isn't stopped
+  by it, since a program running as you can do whatever you can.
 - `share --cancel <id>` withdraws an unused invite, or a review invite or group link with
   places left (devices that joined with it keep the app), and deletes its key. If the
   delete fails (an expired API token, say), the connector refuses the invite at once,
