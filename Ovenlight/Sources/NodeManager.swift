@@ -743,6 +743,9 @@ final class MembershipNode: ObservableObject {
 
     /// The node's status, read from the node now rather than at the last poll.
     func currentStatus() async -> TailnetStatus? {
+        #if DEBUG
+        if let readNow { return readNow() }
+        #endif
         guard let node, let data = try? await node.statusJSON() else { return nil }
         return TailnetStatus.decode(data)
     }
@@ -1131,6 +1134,10 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
+
+    /// For tests: what `currentStatus` reads from the node now, nil for the node itself.
+    func pretend(readNow: (() -> TailnetStatus?)?) { self.readNow = readNow }
+    private var readNow: (() -> TailnetStatus?)?
 
     /// For tests: a poll that read `status`, as far as `StaleNode` goes.
     func pretend(polled status: TailnetStatus) async {
