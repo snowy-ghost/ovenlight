@@ -325,6 +325,28 @@ final class FooterContrastTests: XCTestCase {
     }
 }
 
+/// Shared by the tests of the owner's screens.
+fileprivate extension XCTestCase {
+    /// Owner mode on with no account (`MembershipNode.pretend(status:)` then signs one in),
+    /// all put back after the test.
+    @MainActor
+    func pretendOwner() throws -> MembershipNode {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
+        let enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in
+            nodes.pretend(ownerEnabled: enabled)
+            node.pretend(status: nil)
+            node.pretend(.stop)
+        }
+        nodes.pretend(ownerEnabled: true)
+        return node
+    }
+
+    static let owen = TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@example.com","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8))
+}
+
 /// What VoiceOver and a finger find on a screen, from its accessibility elements as laid out
 /// in a window.
 @MainActor
@@ -478,24 +500,6 @@ final class TapAndVoiceOverTests: XCTestCase {
         walk(view)
         return found.sorted { $0.accessibilityFrame.minY < $1.accessibilityFrame.minY }
     }
-
-    /// Owner mode on with no account (`MembershipNode.pretend(status:)` then signs one in),
-    /// all put back after the test.
-    private func pretendOwner() throws -> MembershipNode {
-        let nodes = NodeManager.shared, node = nodes.owner
-        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
-        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
-        let enabled = nodes.ownerEnabled
-        addTeardownBlock { @MainActor in
-            nodes.pretend(ownerEnabled: enabled)
-            node.pretend(status: nil)
-            node.pretend(.stop)
-        }
-        nodes.pretend(ownerEnabled: true)
-        return node
-    }
-
-    private static let owen = TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@example.com","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8))
 
     private func settings(_ dir: URL) -> some View {
         SettingsView()
@@ -1502,6 +1506,8 @@ final class FitTests: XCTestCase {
         let mac = "riley-mac.tail1.ts.net", pc = "riley-pc.tail1.ts.net"
         try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
         addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false); store.ownerForgotten(); sharing.forget() }
+        // Signed in: signed out, the page says so in place of when Pilot Light starts.
+        try pretendOwner().pretend(status: Self.owen)
         func app(_ name: String) -> AdminApp {
             AdminApp(slug: name.lowercased(), name: name, url: "https://\(name.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
         }
