@@ -3198,23 +3198,60 @@ func TestARefusalUnderAnOlderPurchaseIsNotTheLastRefusal(t *testing.T) {
 	}
 }
 
-// The last refusal keeps which of the relay's limits stopped it, and when its Retry-After
-// ends, for status's line, until a refusal that names neither.
-func TestTheLastRefusalKeepsTheRelaysReason(t *testing.T) {
-	d, _, clock := pilotDaemon(t)
+// The last refusal keeps whether it was the day's notifications, and when its Retry-After
+// ends, for status's line, until a refusal that isn't. The fake relay answers as the
+// relay's problem() does, with error and code alone.
+func TestTheLastRefusalKeepsTheDaysLimit(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
 	stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
 	d.pilot.setProof(stored)
-	d.pilot.paid(stored, &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, Reason: push.ReasonPurchase, RetryAfter: 10 * time.Hour})
+	relay.setRefuse(&push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 10 * time.Hour})
+	if _, err := d.pilot.relay.Send(t.Context(), stored, d.pilot.connectorID(), nil); err == nil {
+		t.Fatal("the refused send succeeded")
+	}
 	v := d.pilotView()
-	if v.LastRefusal != push.CodeRateLimited || v.LastRefusalReason != push.ReasonPurchase || v.LastRefusalAt == nil || v.LastRefusalUntil == nil ||
+	if v.LastRefusal != push.CodeRateLimited || v.LastRefusalReason != push.ReasonDay || v.LastRefusalAt == nil || v.LastRefusalUntil == nil ||
 		v.LastRefusalUntil.Sub(*v.LastRefusalAt) != 10*time.Hour {
 		t.Fatalf("the day's limit: %q %q at %v until %v", v.LastRefusal, v.LastRefusalReason, v.LastRefusalAt, v.LastRefusalUntil)
+	}
+	// The same answer to a box PUT is the day's writes, not its notifications.
+	clock.add(time.Minute)
+	if _, _, _, err := d.pilot.relay.Put(t.Context(), stored, d.pilot.connectorID(), push.BoxManifest, "abc", []byte("x"), 1, time.Time{}); err == nil {
+		t.Fatal("the refused PUT succeeded")
+	}
+	if v := d.pilotView(); v.LastRefusal != push.CodeRateLimited || v.LastRefusalReason != "" || v.LastRefusalUntil == nil || v.LastRefusalUntil.Sub(*v.LastRefusalAt) != 10*time.Hour {
+		t.Fatalf("a box PUT's: %q %q until %v", v.LastRefusal, v.LastRefusalReason, v.LastRefusalUntil)
 	}
 	clock.add(time.Minute)
 	d.pilot.paid(stored, &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
 	if v := d.pilotView(); v.LastRefusal != push.CodeNotSubscribed || v.LastRefusalReason != "" || v.LastRefusalUntil != nil {
 		t.Fatalf("a refusal after it: %q %q until %v", v.LastRefusal, v.LastRefusalReason, v.LastRefusalUntil)
 	}
+}
+
+// limitedBy is the error the relay's rate_limited answer to a send, or to a box PUT when
+// box is set, gives with a Retry-After of after: the body the relay's problem() writes
+// (relay src/index.ts), error and code, never which limit it was.
+func limitedBy(t *testing.T, box bool, after time.Duration) *push.Error {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(after/time.Second)))
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, `{"error":"Too many requests. Try again later.","code":"rate_limited"}`)
+	}))
+	defer srv.Close()
+	r := &push.Relay{Base: srv.URL}
+	var err error
+	if box {
+		_, _, _, err = r.Put(t.Context(), "apple:jws", "conn", push.BoxManifest, "abc", []byte("x"), 1, time.Time{})
+	} else {
+		_, err = r.Send(t.Context(), "apple:jws", "conn", nil)
+	}
+	var e *push.Error
+	if !errors.As(err, &e) {
+		t.Fatalf("the relay's 429: %v", err)
+	}
+	return e
 }
 
 // A check-in refused after a phone handed on another purchase while it was on its way
@@ -3664,17 +3701,14 @@ func TestPilotRelayLines(t *testing.T) {
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it didn't accept this computer's purchase."}},
 		{"rate limited", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
-		{"the minute's limit", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: push.ReasonMinute, LastRefusalUntil: at(15, 13)},
+		{"a send's minute", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: limitedBy(t, false, time.Minute).Reason, LastRefusalUntil: at(15, 13)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
-		{"the day's limit", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: push.ReasonPurchase, LastRefusalUntil: at(21, 40)},
+		{"a box PUT's day", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: limitedBy(t, true, 6*time.Hour+28*time.Minute).Reason, LastRefusalUntil: at(21, 40)},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
+		{"the day's limit", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: limitedBy(t, false, 6*time.Hour+28*time.Minute).Reason, LastRefusalUntil: at(21, 40)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches. It delivers more from 9:40 PM."}},
-		{"the day's limit, until tomorrow", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: push.ReasonPurchase, LastRefusalUntil: &tomorrow},
+		{"the day's limit, until tomorrow", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: limitedBy(t, false, 24*time.Hour).Reason, LastRefusalUntil: &tomorrow},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches. It delivers more from 3:40 PM on 28 Oct 2026."}},
-		// purchase covers the minute's limit too, so only a pause over a minute is the day's.
-		{"purchase, with no Retry-After", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: push.ReasonPurchase},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
-		{"purchase, for a minute", &pilotView{LastRefusal: push.CodeRateLimited, LastRefusalAt: at(15, 12), LastRefusalReason: push.ReasonPurchase, LastRefusalUntil: at(15, 13)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: it asked for a pause."}},
 		{"over quota", &pilotView{LastRefusal: push.CodeOverQuota, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this computer's mailbox is full (1 GiB or 155,000 files)."}},
 		{"an HTTP status", &pilotView{LastRefusal: "502", LastRefusalAt: at(15, 12)},
@@ -3824,18 +3858,16 @@ func TestDoctorSaysWhatHoldsTheMailboxBack(t *testing.T) {
 func TestRelayRefusalFallback(t *testing.T) {
 	now := time.Date(2026, 10, 27, 11, 40, 0, 0, time.Local)
 	for e, want := range map[*push.Error]string{
-		{Status: 429, Code: push.CodeRateLimited, Reason: push.ReasonPurchase, RetryAfter: 10 * time.Hour}:      "Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. It delivers more from 9:40 PM.",
-		{Status: 429, Code: push.CodeRateLimited, Reason: push.ReasonPurchase, RetryAfter: 24 * time.Hour}:      "Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. It delivers more from 11:40 AM on 28 Oct 2026.",
-		{Status: 429, Code: push.CodeRateLimited, Reason: push.ReasonPurchase, RetryAfter: 36000 * time.Second}: "Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. It delivers more from 9:40 PM.",
-		{Status: 429, Code: push.CodeRateLimited, Reason: push.ReasonPurchase, RetryAfter: 60 * time.Second}:    "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
-		{Status: 429, Code: push.CodeRateLimited, Reason: push.ReasonPurchase}:                                  "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
-		{Status: 429, Code: push.CodeRateLimited, Reason: push.ReasonMinute, RetryAfter: time.Minute}:           "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
-		{Status: 403, Code: push.CodeTooManyConnectors}:                                                         "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
-		{Status: 402, Code: push.CodeNotSubscribed}:                                                             "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
-		{Status: 403, Code: push.CodeClosed}:                                                                    "Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.",
-		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}:                                   "Pilot Light's relay asks for a pause: try in a minute",
-		{Status: 503, Code: "busy"}: "Pilot Light's relay answered 503 busy",
-		{Status: 502}:               "Pilot Light's relay answered 502",
+		limitedBy(t, false, 36000*time.Second):                                "Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. It delivers more from 9:40 PM.",
+		limitedBy(t, false, 24*time.Hour):                                     "Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. It delivers more from 11:40 AM on 28 Oct 2026.",
+		limitedBy(t, false, time.Minute):                                      "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
+		limitedBy(t, true, 36000*time.Second):                                 "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
+		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
+		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
+		{Status: 403, Code: push.CodeClosed}:                                  "Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.",
+		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
+		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
+		{Status: 502}:                                                         "Pilot Light's relay answered 502",
 	} {
 		var ne *notifyError
 		if !errors.As(relayRefusal(e, now), &ne) || ne.Error() != want {

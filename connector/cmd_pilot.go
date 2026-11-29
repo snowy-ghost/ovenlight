@@ -320,13 +320,6 @@ var relayReasons = map[string]string{
 	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
 }
 
-// dayLimit is whether a rate_limited refusal was the day's limit. The relay's reason
-// purchase covers both of a purchase's limits, the minute's 100 and the day's 2,000, so
-// only a pause longer than the minute's says the day's were used.
-func dayLimit(reason string, retryAfter time.Duration) bool {
-	return reason == push.ReasonPurchase && retryAfter > time.Minute
-}
-
 // deliversMore is when the relay delivers notifications again after its day's are used, at
 // now: until, its Retry-After's end.
 func deliversMore(until, now time.Time) string {
@@ -447,7 +440,7 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
-		day := v.LastRefusal == push.CodeRateLimited && v.LastRefusalUntil != nil && dayLimit(v.LastRefusalReason, v.LastRefusalUntil.Sub(*v.LastRefusalAt))
+		day := v.LastRefusalReason == push.ReasonDay && v.LastRefusalUntil != nil
 		if day {
 			why = ": your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches"
 		}

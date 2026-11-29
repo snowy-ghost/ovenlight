@@ -284,8 +284,8 @@ type pilot struct {
 	// heard: only once the all-clear it owes is kept.
 	acked int64
 	// lastRefusal is the relay's last refusal of a request under the stored purchase, by
-	// its code (see refusalCode), lastRefusalAt when, and for a rate limit, lastReason which
-	// (push.Error's Reason) and lastUntil when its Retry-After ends, zero for none: the view's.
+	// its code (see refusalCode), lastRefusalAt when, lastReason push.Error's Reason, and
+	// lastUntil when its Retry-After ends, zero for none: the view's.
 	lastRefusal   string
 	lastRefusalAt time.Time
 	lastReason    string
@@ -460,9 +460,9 @@ type pilotView struct {
 	// LastRefusalAt when.
 	LastRefusal   string     `json:"lastRefusal,omitempty"`
 	LastRefusalAt *time.Time `json:"lastRefusalAt,omitempty"`
-	// LastRefusalReason is which of the relay's limits a rate_limited LastRefusal was
-	// (push.ReasonMinute or push.ReasonPurchase), and LastRefusalUntil when its Retry-After
-	// ends, by this computer's clock. Absent when the relay didn't say.
+	// LastRefusalReason is push.ReasonDay when LastRefusal was a send refused for the day's
+	// 2,000 notifications, and LastRefusalUntil when its Retry-After ends, by this
+	// computer's clock. Each is absent when it doesn't apply.
 	LastRefusalReason string     `json:"lastRefusalReason,omitempty"`
 	LastRefusalUntil  *time.Time `json:"lastRefusalUntil,omitempty"`
 	// MailboxHeldUntil is while the mailbox sends nothing, or no copies, as the relay asked
@@ -1211,7 +1211,7 @@ func relayRefusal(err error, now time.Time) error {
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
 			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
-	case e.Code == push.CodeRateLimited && dayLimit(e.Reason, e.RetryAfter):
+	case e.Reason == push.ReasonDay:
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited,
 			"Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. " + deliversMore(now.Add(e.RetryAfter), now), e.RetryAfter}
 	case e.Code == push.CodeRateLimited:

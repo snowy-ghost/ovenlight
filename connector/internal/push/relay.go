@@ -67,12 +67,11 @@ const (
 	CodeBusy              = "busy"
 )
 
-// What a rate_limited refusal of a message counts against: the purchase's messages this
-// minute, or its day's (2,000, each phone a message reaches counting one).
-const (
-	ReasonMinute   = "minute"
-	ReasonPurchase = "purchase"
-)
+// ReasonDay is a send's rate_limited refusal for the purchase's 2,000 messages a day, each
+// phone a message reaches counting one. The relay doesn't say which limit refused it, so
+// Relay.do tells it by the route and the pause: every other limit on /v1/send asks for a
+// minute or less, and another route's pause until midnight is one of that route's own.
+const ReasonDay = "day"
 
 // relayCodes are every code the relay sends: those above, and those the connector only shows.
 var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeClosed, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
@@ -85,7 +84,7 @@ type Error struct {
 	Message    string // the connector's own, for a refusal Hold answers in the relay's place
 	RetryAfter time.Duration
 	Seq        int64  // a stale answer's: the seq the relay holds, 0 when it doesn't say
-	Reason     string // a rate_limited answer's: ReasonMinute or ReasonPurchase, "" when it says neither
+	Reason     string // ReasonDay for a send refused for the day's messages, else ""
 }
 
 // WroteNothing is whether the relay answered that it wrote nothing, so still holds what it
@@ -294,17 +293,16 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		// none of the relay's own text, and a Retry-After of a day at most, its longest limit.
 		e := &Error{Status: resp.StatusCode}
 		var fields struct {
-			Code   string `json:"code"`
-			Reason string `json:"reason"`
+			Code string `json:"code"`
 		}
 		if json.Unmarshal(answer, &fields) == nil && slices.Contains(relayCodes, fields.Code) {
 			e.Code = fields.Code
-			if e.Code == CodeRateLimited && (fields.Reason == ReasonMinute || fields.Reason == ReasonPurchase) {
-				e.Reason = fields.Reason
-			}
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			e.RetryAfter = time.Duration(min(s, 24*60*60)) * time.Second
+		}
+		if path == "/v1/send" && e.Code == CodeRateLimited && e.RetryAfter > time.Minute {
+			e.Reason = ReasonDay
 		}
 		// A box PUT's stale names the seq the relay holds, a whole number within a double's
 		// exact range. Read apart from the code, so a malformed seq can't lose it.
