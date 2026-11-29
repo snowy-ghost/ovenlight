@@ -1891,7 +1891,15 @@ final class GuestCleanupTests: XCTestCase {
             repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil
             guests.router = launcher
         }
-        let membershipID = UUID().uuidString
+        // A membership in the store: a shared app with none is an orphan, which the test host's
+        // `collectOrphans` takes at the next await, before access could end.
+        let nodes = NodeManager.shared
+        let membership = Membership(invite: InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1",
+                                                       owner: "Riley", app: "recipe-box", invite: UUID().uuidString,
+                                                       host: "recipe-box.tailabc123.ts.net", name: "Recipe Box", to: "Sam"))
+        nodes.memberships.upsert(membership)
+        addTeardownBlock { @MainActor in await nodes.removeGuest(membership.id) }
+        let membershipID = membership.id
         let first = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: "recipe-box.tailabc123.ts.net", slug: "recipe-box",
                                                      membershipID: membershipID, sharedBy: "Riley"))
         let second = try XCTUnwrap(registry.addShared(name: "Interview Coach", host: "interview-coach.tailabc123.ts.net",
