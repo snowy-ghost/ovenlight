@@ -930,9 +930,10 @@ into, and the connector refuses such a folder for the app list too
 
 - `ovenlight welcome`: publishes Welcome, a ready-made first app built into the
   connector ([Publish an app](#publish-an-app)).
-- `ovenlight new "<App Name>" [--dir <parent>] [--port <n>]`: writes a starter app in a
-  new folder under `<parent>`, on a free port from 20000 to 29999 unless `--port` picks
-  one, and prints how to run and publish it.
+- `ovenlight new "<App Name>" [--dir <parent>] [--port <n>] [--slug <slug>]`: writes a
+  starter app in a new folder under `<parent>`, on a free port from 20000 to 29999 unless
+  `--port` picks one, with a hostname made from the name unless `--slug` gives one, and
+  prints how to run and publish it.
 - `ovenlight publish --port <n> --name "<App>" [--slug <slug>]`: publishes an app, or
   updates the one with that slug ([Publish an app](#publish-an-app)).
 - `ovenlight publish ... --run '<command>' [--dir <path>]`: has the connector run the app

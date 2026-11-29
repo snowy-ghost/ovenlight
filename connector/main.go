@@ -32,7 +32,7 @@ const usage = `ovenlight serves the web apps on your own computer to Ovenlight o
 
 Usage:
   ovenlight welcome                               a ready-made first app for your phone
-  ovenlight new "<App Name>" [--dir <parent>] [--port <n>]   a starter app to build on, and how to publish it
+  ovenlight new "<App Name>" [--dir <parent>] [--port <n>] [--slug <slug>]   a starter app to build on, and how to publish it
   ovenlight publish --port <n> --name "<App>" [--slug <slug>] [--shareable]
   ovenlight publish --slug <slug> --shareable     make a published app shareable
   ovenlight publish ... --run '<command>' [--dir <path>]   keep the app running (--run= stops)
