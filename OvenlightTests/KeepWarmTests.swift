@@ -2322,13 +2322,25 @@ final class TypingTests: XCTestCase {
                 a.addEventListener('beforeinput', e => { e.preventDefault(); a.textContent += e.data ?? ''; });
                 return type(a, 'milk') && a.textContent === 'milk';
                 """#]),
-            // The page's document.open() takes every listener on its window away, the watch's too.
+            // Written after document.open(): WebKit's second run of the watch carries it today,
+            // and only the observer once that run ends.
             ("afterDocumentOpen", true, [#"""
                 document.open();
                 document.write('<body><input id="a"></body>');
                 document.close();
                 await new Promise(done => setTimeout(done));
                 return type(document.getElementById('a'), 'milk');
+                """#]),
+            // Built with DOM calls after document.open(): nothing runs the watch again, so only
+            // the observer carries it.
+            ("afterDocumentOpenBuiltByScript", true, [#"""
+                document.open();
+                const html = document.appendChild(document.createElement('html'));
+                const body = html.appendChild(document.createElement('body'));
+                const a = body.appendChild(document.createElement('input'));
+                a.id = 'a';
+                await new Promise(done => setTimeout(done));
+                return type(a, 'milk');
                 """#]),
         ]
         for row in rows {

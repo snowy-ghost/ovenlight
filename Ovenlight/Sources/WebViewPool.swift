@@ -1629,7 +1629,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// `execCommand` counts as an edit, which can only keep its own copy. Both marks are on
     /// the main frame's window, which a frame from elsewhere can't reach, and end with its
     /// document. Nothing goes to Ovenlight: it reads them when it asks. `document.open()`
-    /// takes the listeners away, and the observer puts them back.
+    /// erases these listeners. Writing a new `<html>` runs this script again, but building
+    /// the page with DOM calls doesn't, and WebKit is ending the second run. The observer
+    /// puts them back.
     nonisolated static let editWatch = """
         (() => {
             const takesText = f => !!f && (f.isContentEditable || f.tagName === 'TEXTAREA' ||
