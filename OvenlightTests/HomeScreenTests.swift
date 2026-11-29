@@ -728,7 +728,31 @@ final class TapAndVoiceOverTests: XCTestCase {
         OwnerRemoval.ask(binding)
         XCTAssertTrue(asked.value, "with no alert gone just now, the ask writes in the same turn")
         asked.value = false
-        OwnerRemoval.closed = .now
+        // Sign Out's alert, closed by Cancel the way a tap on it closes it.
+        let node = try pretendOwner()
+        node.pretend(status: Self.owen)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        let host = try show(OpenedComputersPage().environmentObject(NodeManager.shared).environmentObject(Router()))
+        addTeardownBlock { @MainActor in host.presentedViewController?.dismiss(animated: false) }
+        func asking() -> UIAlertController? {
+            var top: UIViewController = host
+            while let next = top.presentedViewController { top = next }
+            return top as? UIAlertController
+        }
+        func until(seconds: Double, _ done: () -> Bool) async -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+            return done()
+        }
+        let signOut = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == "Sign Out" }, "no Sign Out")
+        XCTAssertTrue(signOut.accessibilityActivate())
+        guard await until(seconds: 5, { asking() != nil }), let alert = asking() else { return XCTFail("Sign Out asked nothing") }
+        let dismiss = NSSelectorFromString("_dismissWithAction:")
+        guard alert.responds(to: dismiss), let cancel = alert.actions.first(where: { $0.style == .cancel }) else {
+            return XCTFail("UIKit's alert has no _dismissWithAction: or no Cancel, so this test can't close it as a tap on Cancel does")
+        }
+        alert.perform(dismiss, with: cancel)
+        guard await until(seconds: 5, { asking() == nil }) else { return XCTFail("Cancel didn't close the alert") }
         OwnerRemoval.ask(binding)
         XCTAssertFalse(asked.value, "right after an alert went, the ask waits")
         let end = Date().addingTimeInterval(2)
