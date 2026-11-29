@@ -994,6 +994,14 @@ class PageScriptTests {
                 },
                 edited = true, outcome = "offers",
             ),
+            Row(
+                "editorWrittenIntoABlankFrame", "<iframe id=\"a\"></iframe>",
+                {
+                    eval("(d => { d.open(); d.write('<input id=\"f\">'); d.close(); })($a.contentDocument)")
+                    type("$a.contentDocument.getElementById('f')", "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
             Row("numberPartial", "<input id=\"a\" type=\"number\">", { type(a, "-") }, edited = true, outcome = "offers"),
             Row("spacesOnly", "<input id=\"a\">", { type(a, "   ") }, edited = true, outcome = "live"),
             // Typed and emptied beside the page's own text: a field the page filled holds it (an accepted cost), and one that takes no text, or that the person can't edit, doesn't.
