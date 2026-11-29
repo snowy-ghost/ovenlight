@@ -968,6 +968,7 @@ class PageScriptTests {
             // What a field with text is: in a textarea, an editor, an open shadow root or a frame of the app's own origin, a number's partial entry, not spaces.
             Row("textarea", "<textarea id=\"a\"></textarea>", { type(a, "Buy milk") }, edited = true, outcome = "offers"),
             Row("contentEditable", "<div id=\"a\" contenteditable></div>", { type(a, "Buy milk") }, edited = true, outcome = "offers"),
+            Row("inputInContentEditable", "<div contenteditable><input id=\"a\"></div>", { type(a, "milk") }, edited = true, outcome = "offers"),
             Row(
                 "openShadowRoot", "<div id=\"host\"></div>",
                 {
@@ -982,6 +983,14 @@ class PageScriptTests {
                     waitFor("the frame") { eval("String(!!$a.contentDocument?.getElementById('f'))") == "true" }
                     type("$a.contentDocument.getElementById('f')", "milk")
                     eval("$a.contentDocument.activeElement.blur()")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "editorInABlankFrame", "<iframe id=\"a\"></iframe>",
+                {
+                    eval("(d => { const f = d.createElement('input'); f.id = 'f'; d.body.appendChild(f); })($a.contentDocument)")
+                    type("$a.contentDocument.getElementById('f')", "milk")
                 },
                 edited = true, outcome = "offers",
             ),

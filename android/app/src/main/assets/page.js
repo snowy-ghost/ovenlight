@@ -59,9 +59,13 @@
     }
   };
   hide(window);
+  // Nor does it hear the person's typing there, in a field an editor builds by script, so this
+  // frame's listeners take it (typed).
   const frameLoaded = event => {
     try {
-      hide(apply(frameWindow, apply(eventTarget, event, []), []));
+      const frame = apply(frameWindow, apply(eventTarget, event, []), []);
+      hide(frame);
+      if (frame.location.href === "about:blank") for (let i = 0; i < TYPED.length; i++) apply(listen, frame, [TYPED[i], typed, true]);
     } catch (e) {}
   };
   const top = window.top, isMain = window === top, ownOrigin = location.origin;
