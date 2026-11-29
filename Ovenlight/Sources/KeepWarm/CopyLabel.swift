@@ -33,8 +33,10 @@ struct CopyLabel: Equatable {
         if looking {
             (text, tag) = (downApp.map(ConnectionCopy.tryingAgain) ?? ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
         } else if notSaved {
-            // Above the offer: it answers what the person just did.
+            // Above the offer: it answers what the person just did. Tapped, it still offers to
+            // go live, since the computer is back.
             (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
+            if canGoLive != nil { (hint, goesLive) = (ConnectionCopy.aboutGoLive, true) }
         } else if let canGoLive {
             (text, tag, symbol, hint, goesLive) = (ConnectionCopy.canGoLive(canGoLive), ConnectionCopy.canGoLiveTag, Self.goLiveSymbol,
                                                    ConnectionCopy.aboutGoLive, true)

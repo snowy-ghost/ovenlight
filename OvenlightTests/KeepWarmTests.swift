@@ -1209,7 +1209,8 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertTrue(goes.goesLive)
         let refused = CopyLabel(made: now, owner: nil, looking: false, notSaved: true, canGoLive: "Recipe Box", now: now)
         XCTAssertEqual(refused.tag, ConnectionCopy.notSavedTag, "a change turned down said nothing under the offer")
-        XCTAssertFalse(refused.goesLive)
+        XCTAssertEqual(refused.hint, ConnectionCopy.aboutGoLive, "Not saved over the offer said what the copy's own alert does")
+        XCTAssertTrue(refused.goesLive)
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: true, notSaved: false, canGoLive: "Recipe Box", now: now).tag, ConnectionCopy.lookingTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
         XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Saved " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
@@ -4411,7 +4412,8 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy held for what the person typed says so: its label and the handle's tag offer to go
     /// live, VoiceOver hears it once however many probes keep it, and tapping the label asks
-    /// first. Not Now keeps the copy and the text, and Go Live goes live at once. The offer
+    /// first, as it does while Not saved shows over the offer. Not Now keeps the copy and the
+    /// text, and Go Live goes live at once. The offer
     /// and its alert end at a probe that can't reach the computer. A copy whose text the
     /// person clears goes live at the next probe.
     func testAHeldCopyOffersLive() async throws {
@@ -4452,12 +4454,11 @@ final class KeepWarmSessionTests: XCTestCase {
         try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
         XCTAssertNotNil(coordinator.copyMade, "the held copy went live")
         XCTAssertEqual(offers, 1, "the offer came more than once")
-        // The handle's tag, then the capsule's label.
-        func ask() async throws {
-            let words = ConnectionCopy.canGoLive("Recipe Box")
+        // The handle's tag, then the capsule's label, as each says the offer or Not saved over it.
+        func ask(_ words: String = ConnectionCopy.canGoLive("Recipe Box"), tag shortTag: String = ConnectionCopy.canGoLiveTag) async throws {
+            let tag = "\(shortTag). Show App Menu"
+            for _ in 0..<50 where find(window, { $0 == words || $0 == tag }) == nil { try await Task.sleep(for: .milliseconds(100)) }
             if find(window, { $0 == words }) == nil {
-                let tag = "\(ConnectionCopy.canGoLiveTag). Show App Menu"
-                for _ in 0..<50 where find(window, { $0 == tag }) == nil { try await Task.sleep(for: .milliseconds(100)) }
                 let handle = try XCTUnwrap(find(window) { $0 == tag }, "the handle doesn't offer to go live")
                 XCTAssertTrue(handle.accessibilityActivate())
             }
@@ -4479,6 +4480,12 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(coordinator.copyMade, "Not Now went live")
         let kept = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
         XCTAssertEqual(kept, "milk", "Not Now lost what was typed")
+        // A change the copy turns down says Not saved over the offer, and tapped, still asks to go live.
+        _ = try await run("await fetch('/api/items', { method: 'POST', body: '{}' }).catch(() => {}); return ''", in: webView)
+        for _ in 0..<40 where coordinator.refusedWrites == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(coordinator.refusedWrites, 1, "the change turned down didn't say Not saved")
+        try await ask(ConnectionCopy.notSaved, tag: ConnectionCopy.notSavedTag)
+        try await press(ConnectionCopy.notNow)
         try await ask()
         try await press(ConnectionCopy.goLive)
         for _ in 0..<60 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
