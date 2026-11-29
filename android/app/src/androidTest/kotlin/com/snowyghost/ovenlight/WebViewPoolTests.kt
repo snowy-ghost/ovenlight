@@ -3047,7 +3047,8 @@ class WebViewPoolTests {
      * keeps the copy and its text. A change the copy turns down says Not saved, and a tap on the
      * label then still asks first, in the offer's words: the copy's own dialog would go live with
      * no word about what was typed. A probe that can't reach ends the offer and its open dialog,
-     * Go live goes live, and once the person empties the field a probe goes live by itself.
+     * Go live goes live, and once the person empties the field a probe goes live by itself. A copy
+     * of an app that was down keeps the offer past its one look, as it keeps the text.
      */
     @Test
     fun testAHeldCopyOffersLive() {
@@ -3152,6 +3153,32 @@ class WebViewPoolTests {
         typedAndHeld()
         evaluate(page.view, "(f => { f.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })(document.querySelector('input'))")
         waitFor("the live app, once the field was emptied", probes) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+
+        // A copy shown because the app was down looks once, for as long as Try again does.
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+        val appIsUp = AtomicBoolean(false)
+        val down = open(app, reachable = reachable::get, appIsUp = appIsUp::get) {
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown()
+            }
+        }
+        composeRule.runOnIdle { page = down }
+        waitFor("the down app's copy", 30_000) { onMain { down.copyMade.value != null && !down.copyLooksForLive && down.hasLoadedOnce.value } }
+        onMain { pool.onScreen = app.id }
+        val looking = SystemClock.elapsedRealtime()
+        assertEquals("true", evaluate(down.view, typeField("milk")))
+        evaluate(down.view, "document.activeElement.blur()")
+        appIsUp.set(true)
+        waitFor("the offer over the down app's copy", probes) { onMain { down.offersLive.value } }
+        // Past the look's end.
+        Thread.sleep(maxOf(0, looking + KeepWarm.lookAgain.inWholeMilliseconds + AppLoadGate.quietRetryInterval.inWholeMilliseconds + 2_000 - SystemClock.elapsedRealtime()))
+        assertNotNull("went live after the look", onMain { down.copyMade.value })
+        assertTrue("the offer ended with the look", onMain { down.offersLive.value })
     }
 
     /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */

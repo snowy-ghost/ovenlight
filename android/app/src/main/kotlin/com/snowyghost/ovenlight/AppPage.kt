@@ -478,6 +478,7 @@ class AppPage(
 
     internal fun offScreen() {
         shown = false
+        mutableOffersLive.value = false
         endLiveCheck()
         edges.takenAway()
         view.onPause()
@@ -807,12 +808,18 @@ class AppPage(
      * Probes the app behind its Can't Reach screen or its copy until it answers, Try Again starts
      * over, [until] passes, or the app closes to the launcher, after which opening it again tries
      * again. A copy goes live within seconds of the computer answering, and one that doesn't look
-     * by itself once the app on it answers too.
+     * by itself once the app on it answers too. Its offer to go live ends with the look, except
+     * one that ran out its time on screen: the copy and the text that holds it stay, so the offer
+     * does too, until the page leaves the screen ([offScreen]) or a look starts again.
      */
-    private suspend fun retryQuietly(until: TimeMark? = null) = try {
-        lookForLive(until)
-    } finally {
-        mutableOffersLive.value = false
+    private suspend fun retryQuietly(until: TimeMark? = null) {
+        var offerStays = false
+        try {
+            lookForLive(until)
+            offerStays = until?.hasPassedNow() == true && shown && copyMade.value != null
+        } finally {
+            if (!offerStays) mutableOffersLive.value = false
+        }
     }
 
     private suspend fun lookForLive(until: TimeMark?) {
