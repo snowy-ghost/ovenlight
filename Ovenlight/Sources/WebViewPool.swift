@@ -431,6 +431,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// The page's latest navigation is a link the person tapped or a form they submitted (see
     /// `isTap`), not one the page started itself.
     private var tapped = false
+    /// That navigation is a form the person submitted.
+    private var submitted = false
     /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
     /// private, for tests.
     var gateTask: Task<Void, Never>?
@@ -1722,7 +1724,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             return decisionHandler(.cancel)
         }
-        if isMainFrame { tapped = Self.isTap(action, submit: true) || notified }
+        if isMainFrame {
+            tapped = Self.isTap(action, submit: true) || notified
+            submitted = tapped && action.navigationType == .formSubmitted
+        }
         switch decision {
         case .allow where action.shouldPerformDownload:
             // `<a download>`, of the app's own pages or of a blob or data URL. Answered at once:
@@ -2352,7 +2357,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if hasLoadedOnce {
             if tapped, ns.domain == NSURLErrorDomain,
                Self.unreachable.contains(ns.code) || usesNode && Self.retryableThroughNode.contains(ns.code) {
-                if copyMade == nil, keepWarm != nil {
+                // A form keeps its page, and what was typed in it, to submit again.
+                if copyMade == nil, keepWarm != nil, !submitted {
                     // The copy instead, when there is one, opened where the link was going when
                     // it holds that page.
                     let target = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL

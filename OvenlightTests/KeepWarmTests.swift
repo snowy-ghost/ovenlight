@@ -6498,21 +6498,50 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(webView.url?.path, "/")
     }
 
-    /// A form the person submitted couldn't reach the computer, which counts as a link they
-    /// tapped: the copy opens over the live page.
-    func testASubmittedFormThatCantReachTheComputerOpensTheCopy() async throws {
+    /// A form the person submitted that couldn't reach the computer leaves the page, and what
+    /// they typed in it, with Can't Reach, to submit again once it's back: the copy would
+    /// replace both. A link they tap there opens the copy.
+    func testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy() async throws {
         try await waitOutTheLaunchSweep()
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController {
+            await withCheckedContinuation { done in presented.dismiss(animated: false) { done.resume() } }
+            top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        }
         let (app, node) = try await guestApp()
         try saveCopy(withList, in: .shared, id: app.dataStoreID)
         let (coordinator, webView, _) = page(of: app, through: node)
         defer { coordinator.stop() }
+        func alert() -> UIAlertController? { top.presentedViewController as? UIAlertController }
+        addTeardownBlock { @MainActor in top.presentedViewController?.dismiss(animated: false) }
         try await simulateLive("/home", "<p>Home</p>", in: webView)
-        try await simulateLive("/notes", "<form method='post' action='/save'><button>Save</button></form>", in: webView)
-        _ = try await run("document.querySelector('button').click(); return ''", in: webView)
-        try await Task.sleep(for: .milliseconds(300))
-        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
-        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
-        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        try await simulateLive("/notes", "<form method='post' action='/save'><input id='item'><button>Save</button></form>"
+                               + "<a id='away' href='/elsewhere'></a>", in: webView)
+        _ = try await run("window.kept = 'yes'; document.getElementById('item').value = 'milk'; return ''", in: webView)
+        coordinator.pretend(gate: .ready)
+        // The person's navigation starts, then fails as the computer can't be reached.
+        func fails(_ start: String) async throws {
+            _ = try await run("\(start); return ''", in: webView)
+            try await Task.sleep(for: .milliseconds(300))
+            webView.stopLoading()
+            coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        }
+        try await fails("document.querySelector('button').click()")
+        for _ in 0..<500 where alert() == nil && coordinator.copyOpening == nil && coordinator.copyMade == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(coordinator.copyOpening, "the copy opened over the form")
+        XCTAssertNil(coordinator.copyMade, "the copy opened over the form")
+        XCTAssertEqual(alert()?.title, ConnectionCopy.cantReach(app.name))
+        let kept = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
+        XCTAssertEqual(kept, "milk yes", "the page or its text went")
+        if let shown = alert() { await withCheckedContinuation { done in shown.dismiss(animated: false) { done.resume() } } }
+        try await fails("document.getElementById('away').click()")
+        for _ in 0..<5000 where coordinator.copyOpening == nil && coordinator.copyMade == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let opened = await coordinator.copyOpening?.value ?? (coordinator.copyMade != nil)
+        XCTAssertTrue(opened, "a link tapped there didn't open the copy")
     }
 
     /// A step Back as the copy's first page loads, after it commits and before it finishes,
