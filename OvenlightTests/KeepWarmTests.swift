@@ -6512,13 +6512,21 @@ final class KeepWarmSessionTests: XCTestCase {
         try saveCopy(withList, in: .shared, id: app.dataStoreID)
         let (coordinator, webView, _) = page(of: app, through: node)
         defer { coordinator.stop() }
+        // In Ovenlight's own window, as an open app's page is: only the screen's top page alerts.
+        webView.removeFromSuperview()
+        webView.frame = top.view.bounds
+        top.view.addSubview(webView)
         func alert() -> UIAlertController? { top.presentedViewController as? UIAlertController }
-        addTeardownBlock { @MainActor in top.presentedViewController?.dismiss(animated: false) }
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            top.presentedViewController?.dismiss(animated: false)
+        }
         try await simulateLive("/home", "<p>Home</p>", in: webView)
         try await simulateLive("/notes", "<form method='post' action='/save'><input id='item'><button>Save</button></form>"
                                + "<a id='away' href='/elsewhere'></a>", in: webView)
         _ = try await run("window.kept = 'yes'; document.getElementById('item').value = 'milk'; return ''", in: webView)
         coordinator.pretend(gate: .ready)
+        XCTAssertTrue(coordinator.isOnTop, "the page isn't the screen's top, where Can't Reach shows")
         // The person's navigation starts, then fails as the computer can't be reached.
         func fails(_ start: String) async throws {
             _ = try await run("\(start); return ''", in: webView)
