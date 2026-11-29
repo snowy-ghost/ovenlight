@@ -1359,17 +1359,8 @@ struct PilotLightView: View {
 
     // MARK: Off
 
-    /// Terms and Privacy, as App Review asks of a subscription, where the store would show its
-    /// own. They open in the page's sheet (`body`).
-    private var terms: some View {
-        Text(LocalizedStringKey(PilotLightCopy.renews + " " + Self.policies))
-            .font(.footnote)
-            .foregroundStyle(Color.secondaryText)
-            .multilineTextAlignment(.center)
-    }
-
-    /// Above the plans: the headline, what's wrong on each computer, what Pilot Light does and
-    /// its terms, the read under way, who pays and the free month, the rows to Missed This Week
+    /// Above the plans: the headline and its terms, what's wrong on each computer, what Pilot
+    /// Light does, the read under way, who pays and the free month, the rows to Missed This Week
     /// and How It Works, the computers' update line, then the small print. The plans, Try It
     /// Free and Restore stay pinned below, until the largest text sizes, where they end the scroll.
     private var subscriptionStore: some View {
@@ -1386,17 +1377,18 @@ struct PilotLightView: View {
                 VStack(spacing: 14) {
                     if covered {
                         header(store.offer(purchasing: purchasing), failing: false)
+                        PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else if store.purchaseAwaitingApproval {
                         // The wait for approval, in the pitch's place.
                         Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
+                        PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else {
                         PilotLightPitch(lines: top)
                     }
-                    terms
                     if case .plans(looking: true) = store.offer(purchasing: purchasing) {
                         Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
                             .font(.subheadline)
@@ -2314,8 +2306,20 @@ struct PilotLightLines: View {
     }
 }
 
-/// What Pilot Light does, above the store's prices: a headline and a row for each thing it
-/// does, a title and a quieter line. Its small print ends the page.
+/// Terms and Privacy, as App Review asks of a subscription, where the store would show its
+/// own. Right under the page's top, so they show above the pinned plans on a short screen.
+/// They open in the page's sheet (`PilotLightView.body`).
+struct PilotLightTerms: View {
+    var body: some View {
+        Text(LocalizedStringKey(PilotLightCopy.renews + " " + PilotLightView.policies))
+            .font(.footnote)
+            .foregroundStyle(Color.secondaryText)
+            .multilineTextAlignment(.center)
+    }
+}
+
+/// What Pilot Light does, above the store's prices: a headline, its terms, and a row for each
+/// thing it does, a title and a quieter line. Its small print ends the page.
 struct PilotLightPitch: View {
     /// What's wrong on the owner's computers, under the headline.
     var lines: [PilotLightComputers.Line] = []
@@ -2352,6 +2356,7 @@ struct PilotLightPitch: View {
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
+            PilotLightTerms()
             PilotLightLines(lines: lines)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.rows, id: \.title) { row in
