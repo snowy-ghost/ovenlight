@@ -2269,6 +2269,14 @@ final class TypingTests: XCTestCase {
                 const f = await frame('<input id="b">');
                 return type(f.contentDocument.getElementById('b'), 'milk') && focused(byId('a'));
                 """#]),
+            // A frame with no src or srcdoc keeps its first empty document, and the watch runs there too.
+            ("editorInABlankFrame", true, [#"""
+                put('<iframe id="a"></iframe>');
+                const d = byId('a').contentDocument;
+                d.body.appendChild(d.createElement('input')).id = 'b';
+                const b = inFrame(byId('a'), 'b');
+                return !!b && type(b, 'milk');
+                """#]),
             ("unreadableFrameFocus", true, [#"""
                 const f = await frame('<input value="milk">', true);
                 f.focus();
