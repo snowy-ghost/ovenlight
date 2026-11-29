@@ -19,6 +19,10 @@ launchd agent on a Mac or a systemd user service on Linux, and links
 `~/ovenlight-connector`, so leave that folder in place. On Linux, if it prints a
 `sudo loginctl enable-linger` command, give it to the person to run.
 
+If it stops on a Mac because the release index's signature couldn't be checked, tell the
+person, and with their OK run the Mac steps of
+[Install by hand](https://ovenlight.app/docs/connector#install-by-hand) instead.
+
 The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wherever
 `ovenlight` or `node` isn't found below, start the command with
 `PATH="$HOME/.local/bin:$PATH"`.
@@ -63,32 +67,50 @@ never `~`):
   `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash
 
 In Claude Code, run `claude mcp add --scope user ovenlight -- <path> mcp`. In Codex, run
-`codex mcp add ovenlight -- <path> mcp`.
+`codex mcp add ovenlight -- <path> mcp`. Ovenlight's Codex plugin adds its skill too
+([connector.md](connector.md#connect-a-coding-agent)). Tell the person, who can install
+it later.
 
 The tools appear in a new session. Until then, use the `ovenlight` command.
 
 ## 4. The starter app
 
-If the person asked for an app of their own on their phone rather than the starter, skip
-`ovenlight new`: read `ovenlight guide`, publish their app as it says, and use its name
-and slug wherever Family List and `family-list` appear below.
+If the person pointed you to an app they already have, skip `ovenlight new`: publish it
+as `ovenlight guide` says. If they asked for a new app of their own, start it with
+`ovenlight new` under that app's name in place of Family List, reshape the starter as
+`ovenlight guide` says, and run the `publish` line it prints. Skip `ovenlight new` for a
+new app only when it needs a stack other than Node. Either way, use the app's name and
+slug wherever Family List and `family-list` appear below.
+
+If Node can't be installed, run `ovenlight welcome` in place of `ovenlight new` and the
+`publish` line, and use Welcome and `ovenlight-welcome` wherever Family List and
+`family-list` appear below. It needs no Node.
 
 ```sh
 ovenlight new "Family List" --dir ~/src
 ```
+
+`--dir` names the folder to make the app's folder in. The starter goes in a new folder
+inside it, named for the app, which `new` prints: work there, and that's the folder
+`publish --dir` takes.
 
 Run the `ovenlight publish` line it prints, and give the person the login link that
 `publish` prints (step 1 below), and once they've signed in, the HTTPS link
 `ovenlight doctor` gives (step 2). Then run `ovenlight doctor` and
 `ovenlight check family-list` and fix what they report, leaving each fix marked
 `(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
-The installer's last lines also offer `ovenlight welcome`. Skip it: the app you published
-shows the same, and it's what the person agreed to.
+The installer's last lines also offer `ovenlight welcome`. Skip it when you've published
+another app: that one shows the same.
 
 ## Steps only the person can do
 
 Ask for each in plain words when it comes up, one at a time, with its link, and don't
 work around them.
+
+Once you've given the person a link, don't ask them to tell you when they're done. Run
+`ovenlight status --json` (or the `status` tool) every few seconds until the app's
+`state` is `serving` and its `certificate` is `ready`, then go on. Ask them only if it
+hasn't changed after a few minutes.
 
 1. **Sign in to Tailscale.** Publishing prints a login link, and `ovenlight status` shows
    it again. The person opens it and signs in to Tailscale, or signs up there.

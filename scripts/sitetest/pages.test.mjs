@@ -82,6 +82,13 @@ describe("_headers", () => {
     assert.equal(connect["Referrer-Policy"], "no-referrer");
   });
 
+  test("the headers docs/security.md's Check it yourself has curl show", () => {
+    const policy = (path) => headersFor(rules, path)["Content-Security-Policy"].split("; ");
+    for (const want of ["connect-src 'none'", "form-action 'none'"]) assert.ok(policy("/join").includes(want), want);
+    assert.equal(headersFor(rules, "/join")["Referrer-Policy"], "no-referrer");
+    for (const path of ["/", "/support", "/privacy"]) assert.ok(policy(path).includes("script-src 'none'"), path);
+  });
+
   test("each page's meta policy is its header's, less frame-ancestors", async () => {
     for (const page of ["connect", "join", "404"]) {
       const html = await readFile(join(SITE, `${page}.html`), "utf8");

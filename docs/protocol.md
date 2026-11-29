@@ -33,8 +33,8 @@ directions. So:
   `guest-removed-with-errors`, `guest-moved`, `guest-moved-with-errors`, `feedback`,
   `feedback-sent`, `claim`, `whoami-owner`, `whoami-guest`, `site-manifest`
   (`/.well-known/ovenlight.json`), `copy`, `pilot-light` and an `error-<code>` file for
-  each code the phone reads except `unavailable`, and `unknown_caller`, which comes only
-  as a plain-text refusal ([Other refusals](#other-refusals)).
+  each code the phone reads except `unavailable`, and `unknown_caller` and `other_node`,
+  which come only as plain-text refusals ([Other refusals](#other-refusals)).
   `go -C connector test -run TestWireFiles -update` rewrites them, but refuses to drop a
   key a file already has unless `-allow-drop` is added, which is only for a key no
   shipped build of Ovenlight needs.
@@ -545,8 +545,7 @@ leaves out whom the invite is for. Names in the claim's answer and in `whoami` a
 cleaned the same way, and one that comes out missing renames nothing.
 
 The key is a credential until it is used up: by one device, or by 10 for a review or
-group invite. It expires after 7 days (90 days for a review invite, 3 for a group
-invite).
+group invite. It expires when its invite does ([security.md](security.md#invites)).
 
 ### Starter copies
 

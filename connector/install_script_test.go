@@ -415,7 +415,9 @@ func TestInstallLeavesTheStateFolderItFinds(t *testing.T) {
 
 // Where ssh-keygen can't check the release index's signature, or there is none, the site's
 // install.sh installs nothing, on a Mac as on Linux: it downloads nothing past the index,
-// unpacks nothing and runs nothing, and says where installing by hand is. curl serves a
+// unpacks nothing and runs nothing, and says where installing by hand is: on a Mac, Install
+// by hand, since checking a download there needs macOS 14 too, and on Linux, Check a
+// download first. curl serves a
 // folder holding a whole release, and PATH holds only the stubs and the tools the script
 // needs, so the computer's own ssh-keygen stays out of reach.
 func TestSiteInstallerWithoutSignatureCheck(t *testing.T) {
@@ -473,7 +475,8 @@ func TestSiteInstallerWithoutSignatureCheck(t *testing.T) {
 			ran, _ := os.ReadFile(calls)
 			got, _ := os.ReadFile(fetched)
 			name := system + " with ssh-keygen " + keygen
-			if err == nil || len(ran) > 0 || !strings.Contains(string(out), "https://ovenlight.app/docs/connector#check-a-download-first") {
+			pointer := map[string]string{"Darwin": "https://ovenlight.app/docs/connector#install-by-hand", "Linux": "https://ovenlight.app/docs/connector#check-a-download-first"}[system]
+			if err == nil || len(ran) > 0 || !strings.Contains(string(out), pointer) {
 				t.Errorf("%s: %v, ran %q\n%s", name, err, ran, out)
 			}
 			if string(got) != "latest.json\nlatest.json.sig\n" {

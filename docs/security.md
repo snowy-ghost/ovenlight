@@ -60,6 +60,70 @@ trust too, and run only containers you trust on those devices.
 The connector's nodes send logs to Tailscale and may open a port mapping on your router:
 [What goes to Tailscale](#what-goes-to-tailscale) has the details.
 
+## Check it yourself
+
+Each of these takes a few minutes and needs nothing from us.
+
+- **Your invite never reaches ovenlight.app.** `curl -sI https://ovenlight.app/join`
+  shows the join page's policy: `connect-src 'none'` and `form-action 'none'` in its
+  Content-Security-Policy, and `Referrer-Policy: no-referrer`. The invite is in the part
+  after the `#`, which a browser never sends.
+- **The home, Support and Privacy pages run no script.** `curl -sI https://ovenlight.app/`
+  shows `script-src 'none'`, so no analytics code can run there.
+- **A download is ours.** [Check a download first](connector.md#check-a-download-first)
+  checks it against the keys in [allowed_signers](allowed_signers).
+- **No one else in your tailnet gets in.** Open one of your apps from a device signed in
+  as someone else in your tailnet: the connector answers 403, "This app is private to its
+  owner." A guest's device that hasn't joined with an invite gets "You're not invited to
+  this app." ([identity.go](../connector/identity.go) decides,
+  [proxy.go](../connector/proxy.go) answers.)
+- **A guest reaches only the apps they're invited to.** In your tailnet policy,
+  Ovenlight's rule for each app lets `tag:ovenlight-guest-<slug>` reach only
+  `tag:ovenlight-app-<slug>`, on port 443
+  ([policy.go](../connector/internal/policy/policy.go)). While any rule lets guests reach
+  more, `doctor` warns and the connector stops inviting ([below](#later-changes)).
+- **Pilot Light can't read what it delivers.** [connector/seal](../connector/seal/seal.go)
+  encrypts each message and copy on your computer, so only the phones it's meant for can
+  open it (or, for the starter copy a personal invite leaves, anyone with its invite
+  link).
+
+## Questions people ask
+
+**Why not `tailscale serve` and share the device?** That works when your friend uses
+Tailscale: they make an account, install Tailscale, accept your share and open the
+address in a browser. With Ovenlight they install one app and tap Join. Each app is its
+own device in your tailnet, so they reach that one app, on port 443, and the app is told
+who's calling.
+
+**Is the store app this code?** We build it from this code, but no one outside can check
+an App Store or Google Play build byte for byte, since the stores sign and repackage what
+they ship. [development.md](development.md) shows how to build the phone apps yourself.
+You can check the connector on your computer: its releases are signed, and
+[Check a download first](connector.md#check-a-download-first) checks one.
+
+**What if Snowy Ghost, the company behind Ovenlight, stops?** Your apps run on your
+computer and reach phones over your own Tailscale network, not through us, so apps
+you've shared keep opening on phones that have Ovenlight. Pilot Light would stop, and so would connector updates and the one-line
+installers, though the connector still builds from GitHub. Invite links open through
+ovenlight.app, so a guest would paste the link into Ovenlight instead. Everything that
+runs on your devices is under the Apache License 2.0. Ovenlight does need Tailscale.
+
+**When I stop sharing, is it gone?** The connector stops serving them at once, and
+removes their phone from that app, and from your tailnet when it has no other app of
+yours ([Revocation](#revocation)). Ovenlight on their phone removes the app and its data
+the next time it connects, though a copy Pilot Light left there can stay for up to 30
+days by the phone's clock. And no one can take back what they
+already saw, saved or screenshotted.
+
+**Isn't auto-update a backdoor?** An update installs only a release signed by one of the
+two release keys built into the connector, one behind Touch ID and one kept on paper. A
+new release waits two days, which guards against a taken-over download server, not
+against us, and one we mark as fixing a security problem installs at once.
+`ovenlight update off` stops installing, while it still checks daily and tells you when
+the release you run has a known security problem. So, as with anything that updates
+itself, you trust whoever has those keys, and you can
+[check a download](connector.md#check-a-download-first) yourself.
+
 ## Two locks
 
 Every guest request passes two independent checks:
@@ -273,19 +337,11 @@ within 30 days.
   link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
   chat, or a message forwarded from it, can join until it's full, expires or you cancel
   it. A phone that already belongs to someone joins as that person, and any other as
-  whoever types their name on it. The connector refuses a name that reads the same as one
-  a current guest goes by or an open invite was made out to, as your Tailscale display
-  name (or login, without one) or the name invites show for you, or as a device, invite
-  or person ID here. It compares the names composed (Unicode NFC), without case, without
-  invisible characters (format characters, variation selectors and the other
-  default-ignorable ones, such as the Hangul fillers), with every run of spaces as one
-  (U+2800, the blank Braille pattern, counts as a space) and trimmed, and never changes
-  the name it keeps. Any name, yours included, is refused when it's longer than 64
-  Unicode code points (an emoji can take several), or with a control character, a line or
-  paragraph separator, with no visible character, with any Unicode direction mark
-  (U+200E, U+200F and U+061C included), with `=?`, which apps would read as an encoded
-  name, or with a leading `-`. A name that merely looks like another isn't refused, so
-  apps tell you apart from guests by role, never by name. The refusal tells whoever holds
+  whoever types their name on it. The connector refuses a name that's taken here or that
+  it couldn't show safely, by the rules in
+  [protocol.md](protocol.md#post-__ovenlightclaim). A name that merely looks like another
+  isn't refused, so apps tell you apart from guests by role, never by name.
+  The refusal tells whoever holds
   the link that a name is taken here, so each phone learns that at most 3 times per link,
   and is then refused it. The link as a whole tells that at most 30 times, 3 for each of
   its places, and then takes no one new, whatever name they type: only a phone that
@@ -337,7 +393,10 @@ within 30 days.
   a newer review invite for the phone's own person: the phone moves onto it from the
   older one and takes one of its places. A review invite never becomes another person's,
   and no invite settles onto a phone whose person the owner took off that app.
-- Making an invite with `share` takes a terminal. The MCP server can't share at all.
+- Making an invite with `share` takes a terminal, and the MCP server can't share at all.
+  That guards against accidents, not intent: it keeps the MCP server and any shell without
+  a terminal from making an invite by mistake. An agent that means to share isn't stopped
+  by it, since a program running as you can do whatever you can.
 - `share --cancel <id>` withdraws an unused invite, or a review invite or group link with
   places left (devices that joined with it keep the app), and deletes its key. If the
   delete fails (an expired API token, say), the connector refuses the invite at once,
@@ -363,10 +422,9 @@ within 30 days.
 
 Ovenlight never asks you to approve a guest's phone. Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
-stamp. What protects you is the invite: it works once, for 7 days (a review invite, on
-up to 10 devices for 90 days, and a group link, on up to 10 for 3 days), and only for
-one app, since the policy lets its guest tag
-reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
+stamp. What protects you is the invite: it works once (a review invite or group link, on
+up to 10 devices), for the days given above, and only for one app, since the policy lets
+its guest tag reach that app alone. You can remove anyone at any time. If a stranger uses a forwarded
 link first, a single-use invite doesn't work for the guest you invited, and your guest
 list shows who has it, so you can remove them. An invite for someone you already share
 with (`--existing` or `--person`, or chosen in Ovenlight) makes whoever claims it that
@@ -616,7 +674,9 @@ longer.
 Pilot Light's notifications, offline alert and mailbox pass through two services that
 aren't the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push
 service (Apple's, or on Android, Google's Firebase Cloud Messaging). Neither can read
-them.
+them. The relay's code isn't public. What keeps it from reading anything is in this
+repository: the bullets below and
+[connector/seal](../connector/seal/seal.go).
 
 - **Sealed on the computer.** Each phone makes a key pair for each app and keeps the
   private keys on that phone only: an iPhone in its Keychain for this device only (under
@@ -1194,6 +1254,15 @@ them, and the steps take no index with a lower one. They trust this repository's
 `allowed_signers`, so a change pushed to master changes what they accept: the connector
 itself trusts only the keys built into it.
 
+The Claude Code and Codex plugins aren't releases. Added from this repository's
+marketplace, as the docs show, each plugin update brings what's on `master`, the skill's
+text and the script that starts the MCP server included. So the plugins trust whoever can
+push to `master`, with no release signature in between. GitHub refuses deleting `master`
+or force pushing to it, but doesn't require signed or reviewed commits there. Installed
+from Claude's plugin directory instead, the Claude Code plugin brings a version only once
+we publish it there by hand. The connector's release tags, `connector-v*`, can't be
+deleted, moved or force pushed.
+
 The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 [install.ps1](https://ovenlight.app/install.ps1), take those steps for you, with the keys
 in `allowed_signers` written into them (a test keeps them the same). They compare no
@@ -1605,10 +1674,13 @@ an image its sender chose, and any text in it is data.
 - Ovenlight builds Tailscale without its peer API server. Through it, a device of the
   same user, which an invite's sender can arrange, could ask the phone to look up names
   on the phone's own networks: its router, Private DNS or a company's DNS.
-- On iPhone, everything Ovenlight keeps but its preferences is excluded from backups,
-  iCloud's and a computer's alike: node keys, the app list, each app's web data, copies
-  and the mailbox. So node keys don't come back on another phone, and an iPhone restored
-  from a backup starts with no apps. The preferences that are backed up hold settings,
+- On iPhone, from 1.1.0, everything Ovenlight keeps but its preferences is excluded from
+  backups, iCloud's and a computer's alike: node keys, the app list, each app's web data,
+  copies and the mailbox. So node keys don't come back on another phone, and an iPhone
+  restored from a backup 1.1.0 made starts with no apps. 1.0.2 and earlier leave out only
+  the node state and the membership list, so their backups include the app list, icons and
+  each app's web data, and an iPhone restored from one starts with its apps but no node
+  keys. The preferences that are backed up hold settings,
   this phone's node name, the owner's tailnet suffix, and a few flags, counters, times
   and cached colors. Where one is filed under an ID, it's a random one that names no app.
   Apple calls its exclusion guidance to the system, not a guarantee. On Android, nothing

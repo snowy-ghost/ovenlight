@@ -248,8 +248,10 @@ ovenlight publish --slug recipe-box --keep-warm-days 7
 ```
 
 Publishing again without it keeps the limit, and `--keep-warm-days 30` sets the default
-back. Only a terminal can lengthen it while Keep Warm is `everyone`. A phone takes a new
-limit with its next copy, and until then keeps the one its current copy came with.
+back. Only a terminal can lengthen it unless Keep Warm is `off`, since guests' phones keep
+copies under `owner` too: the starter copy each personal invite leaves while Pilot Light
+is active. A phone takes a new limit with its next copy, and until then keeps the one its
+current copy came with.
 
 `status` shows any app that isn't on the default setting or limit, and `share` says with
 each invite whose phones keep a copy. `check` warns, and says why, when no phone can keep
@@ -355,7 +357,15 @@ then:
 If you install the connector after the plugin, reconnect the `ovenlight` server in
 `/mcp`.
 
-In Codex, on a Mac:
+In Codex, Ovenlight's plugin adds the same skill, which runs the connector's commands in
+your shell. In a terminal, run:
+
+```sh
+codex plugin marketplace add snowy-ghost/ovenlight
+codex plugin add ovenlight@snowy-ghost
+```
+
+To give Codex the MCP server too, on a Mac:
 
 ```sh
 codex mcp add ovenlight -- \
@@ -556,12 +566,25 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 
 `--to` takes a guest's name or ID, or your login, and again for each other person.
 `--everyone` is you and every guest. An app the connector runs sends its own
-([app-contract.md](app-contract.md#notifications)). While Pilot Light is lapsed, our
-servers deliver none of this computer's notifications. A lapse of more than about a day
-also reaches the phones: any phone that opens Ovenlight with this computer reachable
-after that, a guest's included, gets this computer's notifications (and on yours, the
-offline alert) again only once Ovenlight opens on it with this computer reachable after
-Pilot Light is back.
+([app-contract.md](app-contract.md#notifications)).
+
+To hear from a script or an agent's hook on this computer, such as when a long build
+finishes, send it to yourself with your Tailscale login, the one `ovenlight doctor` says
+the apps are logged in as:
+
+```sh
+ovenlight notify recipe-box --to sam@example.com --title "Build done" --body "All tests pass"
+```
+
+It shows on your phone under the app's name, and a tap opens that app (at `--path`, when
+you give one). From a hook or a script, send it only to yourself, never `--everyone`,
+which reaches every guest too. Like the rest, our servers deliver it with Pilot Light.
+
+While Pilot Light is lapsed, our servers deliver none of this computer's notifications.
+A lapse of more than about a day also reaches the phones: any phone that opens Ovenlight
+with this computer reachable after that, a guest's included, gets this computer's
+notifications (and on yours, the offline alert) again only once Ovenlight opens on it
+with this computer reachable after Pilot Light is back.
 
 A phone of yours that you delete from the tailnet, such as a lost one, stops getting this
 computer's notifications, alerts and copies within about 6 minutes while any of this
@@ -578,22 +601,23 @@ check-ins go missing (the computer asleep or offline, or every app signed out: i
 sign-in expired, or it lost its login or its device approval), your phone gets an alert.
 An app still waiting for its first approval counts as signed out after the connector
 restarts, since its saved login can't tell that wait from a lost approval. An app whose
-node can't start counts as signed out too, so when none of this computer's apps can
-start, your phone gets the alert. Once the computer is back, your phone gets an all-clear
-that takes the alert's place, even if you turned the alert off meanwhile. After a sleep,
-while the alert is on, that waits until the computer has been awake for 10 minutes, so a
-Mac's short wakes while it sleeps (Power Nap) bring no more alerts. When the connector
-stops for a restart or an update, its last check-in has the relay hold the alert for 15
-minutes, or until quiet hours end, and then wait for two check-ins and a minute, so a
-restart that comes back brings none. One that doesn't, such as a Mac waiting at its login
-window, brings the alert about 26 minutes after it stopped. On Windows, a computer
-restart or shutdown sends that last check-in too, but a Stop ends the connector with
-none, so after a Stop the alert comes on the usual schedule. Uninstalling the connector
-ends the watch, so no alert follows, and so does an update that fails its trial and goes
-back, until a release with Pilot Light checks in again. `ovenlight pilot-light` says when
-the relay turns this computer away, and `ovenlight doctor` warns when this computer's
-clock is more than a day behind the relay's, since the alert can then reach your phone
-with no sound or banner.
+node can't start counts as signed out too, so when no app here has a node that can start,
+your phone gets the alert. The alert watches the apps' nodes, not their programs: an app
+that crashes or stops while its node runs brings no alert. Once the computer is back,
+your phone gets an all-clear that takes the alert's place, even if you turned the alert
+off meanwhile. After a sleep, while the alert is on, that waits until the computer has
+been awake for 10 minutes, so a Mac's short wakes while it sleeps (Power Nap) bring no
+more alerts. When the connector stops for a restart or an update, its last check-in has
+the relay hold the alert for 15 minutes, or until quiet hours end, and then wait for two
+check-ins and a minute, so a restart that comes back brings none. One that doesn't, such
+as a Mac waiting at its login window, brings the alert about 26 minutes after it stopped.
+On Windows, a computer restart or shutdown sends that last check-in too, but a Stop ends
+the connector with none, so after a Stop the alert comes on the usual schedule.
+Uninstalling the connector ends the watch, so no alert follows, and so does an update
+that fails its trial and goes back, until a release with Pilot Light checks in again.
+`ovenlight pilot-light` says when the relay turns this computer away, and
+`ovenlight doctor` warns when this computer's clock is more than a day behind the
+relay's, since the alert can then reach your phone with no sound or banner.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
@@ -1022,7 +1046,10 @@ into, and the connector refuses such a folder for the app list too
 ## Install by hand
 
 Without the one-line installer, download your computer's archive, unpack it and run its
-install script.
+install script. Unlike the one-line installer, these steps check no signature. To check a
+download yourself first, follow [Check a download first](#check-a-download-first), which
+needs macOS 14 or later on a Mac, or OpenSSH 8.2 or later on Linux and 8.9 or later on
+Windows.
 
 On a Mac, in Terminal:
 

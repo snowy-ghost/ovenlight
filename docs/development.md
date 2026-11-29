@@ -843,8 +843,9 @@ App Review, for TestFlight and for the App Store, needs a way in. Make it an inv
 using the app's slug: `ovenlight share <slug> --to "App Review" --review`.
 
 It uses the same `tag:ovenlight-guest-<slug>` tag and claim step as any invite. Its key
-is reusable, so up to 10 of the reviewer's devices can claim it, and lasts 90 days,
-Tailscale's longest, since a review can take weeks. It runs only in a terminal, is
+is reusable, so up to 10 of the reviewer's devices can claim it, and lasts as long as
+Tailscale allows, since a review can take weeks ([security.md](security.md#invites) gives
+the days). It runs only in a terminal, is
 marked `review` in `guests`, `status` and the admin API's `invites`, and
 prints the link and notes to paste into App Store Connect (App Review Information,
 Notes). The app's computer has to stay on and the connector running until the review is

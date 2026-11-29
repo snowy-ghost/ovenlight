@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+)
 
 // A docs page's full address is checked as a link to its file is, in each form the site
 // serves: the page, its Markdown copy, and the .html and trailing-slash forms it redirects.
@@ -56,5 +61,47 @@ func TestOnSite(t *testing.T) {
 	}
 	if err := onSite("/support#nope", byName); err == nil || err.Error() != `site/support.html has no id="nope"` {
 		t.Errorf("/support#nope: %v", err)
+	}
+}
+
+// siteLinks reports a site page's link to an id the page lacks, an app's link to a heading
+// the docs page lacks, and a link that goes nowhere in any folder of the apps or the
+// connector, leaving test code and the join page's invite fields alone.
+func TestSiteLinks(t *testing.T) {
+	was := root
+	root = t.TempDir()
+	t.Cleanup(func() { root = was })
+	for name, src := range map[string]string{
+		"site/support.html":                 `<h2 id="contact">Contact</h2> <a href="/support#contact">Contact</a> <a href="/support#nope">`,
+		"site/privacy/android.html":         `<h2 id="data">Data</h2> <a href="#data">Data</a> <a href="#">Top</a>` + "\n" + `<a href="#gone">`,
+		"site/join.html":                    `<p>Join</p>`,
+		"Ovenlight/Sources/Links.swift":     `let docs = "https://ovenlight.app/docs/connector#no-such-heading"`,
+		"OvenlightShare/Share.swift":        `let page = "https://ovenlight.app/nope"`,
+		"connector/internal/sub/sub.go":     `const page = "https://ovenlight.app/gone"`,
+		"android/app/src/main/Links.kt":     `val docs = "https://ovenlight.app/docs/connector#install"`,
+		"connector/invite.go":               `const link = "https://ovenlight.app/join#v=1&key=..."`,
+		"OvenlightTests/LinkTests.swift":    `let page = "https://ovenlight.app/nope"`,
+		"android/app/src/test/LinkTests.kt": `val page = "https://ovenlight.app/nope"`,
+		"connector/invite_test.go":          `const page = "https://ovenlight.app/nope"`,
+	} {
+		f := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	byName := map[string]*doc{"connector": {Name: "connector", ids: map[string]bool{"install": true}}}
+	problems, err := siteLinks(byName)
+	want := []string{
+		`site/support.html:1: href="/support#nope": site/support.html has no id="nope"`,
+		`site/privacy/android.html:2: href="#gone": site/privacy/android.html has no id="gone"`,
+		`Ovenlight/Sources/Links.swift:1: https://ovenlight.app/docs/connector#no-such-heading: no such heading`,
+		`OvenlightShare/Share.swift:1: https://ovenlight.app/nope: no such page`,
+		`connector/internal/sub/sub.go:1: https://ovenlight.app/gone: no such page`,
+	}
+	if err != nil || !slices.Equal(problems, want) {
+		t.Errorf("%v\n%q", err, problems)
 	}
 }

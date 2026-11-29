@@ -97,7 +97,13 @@ Once your computer is [set up](#get-started) and your agent
 - **It's private and open source.** There's no Ovenlight account, and no ads or tracking
   code. Phones reach your computer over a Tailscale connection built into Ovenlight, so
   neither you nor your friends need a VPN or the Tailscale app. The iPhone and Android
-  apps and the connector are under the Apache License 2.0. It's made by
+  apps and the connector are under the Apache License 2.0. Pilot Light is a subscription
+  for the one service your apps use on our servers: a relay that delivers their
+  notifications and keeps copies of your apps for while your computer sleeps. Whoever
+  runs the apps pays for it, and the people they share with never do. Your computer
+  encrypts what it sends before it leaves, so the relay can't read it, and only the
+  phones it's meant for can open it (or, for the starter copy a personal invite leaves,
+  anyone with its invite link) ([how](docs/security.md#pilot-light)). It's made by
   [Dimitri Cole Restaino](https://www.dimitricole.com) at
   [Snowy Ghost](https://snowyghost.com).
 
@@ -491,6 +497,8 @@ reach an app on `127.0.0.1` directly too, so they must belong to people you trus
 [what to do](docs/security.md#if-something-goes-wrong) about a leaked link or credential,
 a lost phone, a stolen computer or a compromised app. To report a vulnerability, see
 [SECURITY.md](SECURITY.md).
+
+[How Ovenlight keeps apps private](docs/security.md#questions-people-ask)
 
 ## Build apps for Ovenlight
 
