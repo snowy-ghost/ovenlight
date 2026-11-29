@@ -2277,6 +2277,13 @@ final class TypingTests: XCTestCase {
                 const b = inFrame(byId('a'), 'b');
                 return !!b && type(b, 'milk');
                 """#]),
+            ("editorWrittenIntoABlankFrame", true, [#"""
+                put('<iframe id="a"></iframe>');
+                const d = byId('a').contentDocument;
+                d.open(); d.write('<input id="b">'); d.close();
+                const b = inFrame(byId('a'), 'b');
+                return !!b && type(b, 'milk');
+                """#]),
             ("unreadableFrameFocus", true, [#"""
                 const f = await frame('<input value="milk">', true);
                 f.focus();
