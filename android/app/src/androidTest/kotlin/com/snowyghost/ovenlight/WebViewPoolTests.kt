@@ -3744,6 +3744,8 @@ class WebViewPoolTests {
 
         override fun onPageFinished(view: WebView, url: String?) = inner.onPageFinished(view, url)
 
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = inner.doUpdateVisitedHistory(view, url, isReload)
+
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) = inner.onReceivedError(view, request, error)
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) = inner.onReceivedHttpError(view, request, response)
