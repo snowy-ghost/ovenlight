@@ -642,17 +642,17 @@ one someone shared, when its host is a `ts.net` name:
   screen, from the launcher or another app, and the computer hasn't answered 5 seconds of
   probes (one probe when it missed in the last 90 seconds, and 10 seconds for a page
   carrying a share), or its node or the phone hasn't been online for 30 seconds. One the
-  person has touched since it came back, or is typing in, stays. When the owner's own
-  node then needs a sign-in or the phone's approval in Tailscale, that screen shows over
-  the copy. The copy opens on the page the person was on, or was going to, when it holds
-  that page, and otherwise on the start page. A copy without the app's start page isn't
-  shown. The copy is served on the phone at the app's own address: on iPhone by a copy
-  server, on Android by the app's own web view ([security.md](security.md#keep-warm)).
-  Ovenlight's capsule at the top says "Saved copy from 2:14 PM". Its handle says the same
-  for 4 seconds as the copy first shows, then "Saved 2:14 PM", and VoiceOver and TalkBack
-  hear when a copy opens and when a live page has loaded again. In the launcher, an app
-  whose computer doesn't answer keeps its icon, with a clock badge, when it has a copy,
-  and dims, with no badge, when it doesn't.
+  person has touched since it came back, or with text they typed still in it, stays. When
+  the owner's own node then needs a sign-in or the phone's approval in Tailscale, that
+  screen shows over the copy. The copy opens on the page the person was on, or was going
+  to, when it holds that page, and otherwise on the start page. A copy without the app's
+  start page isn't shown. The copy is served on the phone at the app's own address: on
+  iPhone by a copy server, on Android by the app's own web view
+  ([security.md](security.md#keep-warm)). Ovenlight's capsule at the top says "Saved copy
+  from 2:14 PM". Its handle says the same for 4 seconds as the copy first shows, then
+  "Saved 2:14 PM", and VoiceOver and TalkBack hear when a copy opens and when a live page
+  has loaded again. In the launcher, an app whose computer doesn't answer keeps its icon,
+  with a clock badge, when it has a copy, and dims, with no badge, when it doesn't.
 - While the copy shows because the computer can't be reached, it looks for the computer
   every few seconds for as long as it stays on screen (on Android, also after Ovenlight
   leaves, while its node is still up). A copy shown because the app is down, or its pages
@@ -660,17 +660,21 @@ one someone shared, when its host is a `ts.net` name:
   asks the app itself each time (a `HEAD` of its start page through the connector). The
   app goes live once the computer answers (for that copy, once the app does), back on the
   page the copy replaced, or the one it opened on for a tapped link, unless the person
-  moved on to a page the copy held. Reload, or Try Again from the copy's label, looks for
-  15 seconds, saying so on the label, and restarts a node that failed. If the look gets
-  no answer, the copy stays as it was. A change the copy turns down makes the label say
-  "Not saved" for a moment, and VoiceOver and TalkBack say it too, when it comes within
-  10 seconds of the person's touch on the page or while a field they can type in has
-  focus. Any other is turned down without a word. A form that sends one stays as it was,
-  with what the person typed. Send Feedback waits for the computer. A copy whose page
-  ends shows again at once, and one that can't load gives way to an error with Try Again.
-  On Android the copy shows again on the page it replaced, or the one it opened on for a
-  tapped link, when it holds that page. One shown because the app is down or its pages
-  won't load then looks for 15 seconds as it comes on screen, back from another app too.
+  moved on to a page the copy held. It waits while the person has touched the page in the
+  last 10 seconds. While text they typed into the copy is still in a field, it waits for
+  them instead: the label says "Recipe Box can go live", and tapping it says what they
+  typed won't come along and offers Go Live. Reload, or Try Again from the copy's label,
+  looks for 15 seconds, saying so on the label, and restarts a node that failed. If the
+  look gets no answer, the copy stays as it was. A change the copy turns down makes the
+  label say "Not saved" for a moment, and VoiceOver and TalkBack say it too, when it
+  comes within 10 seconds of the person's touch on the page or of their typing in it, or
+  while text they typed is still in a field. Any other is turned down without a word. A
+  form that sends one stays as it was, with what the person typed. Send Feedback waits
+  for the computer. A copy whose page ends shows again at once, and one that can't load
+  gives way to an error with Try Again. On Android the copy shows again on the page it
+  replaced, or the one it opened on for a tapped link, when it holds that page. One shown
+  because the app is down or its pages won't load then looks for 15 seconds as it comes
+  on screen, back from another app too.
 - The copy is part of the app's data on the phone: it goes when the app does, when its
   data is cleared, when sharing ends, and once it has gone its `maxAge` (30 days at most)
   without a new one, by the phone's own clock ([security.md](security.md#keep-warm)). One

@@ -477,7 +477,8 @@ only to adjust presentation: anyone can send that string.
 before the page's own. It hides service workers, WebRTC, and the speech and barcode APIs
 listed in [What doesn't work](#what-doesnt-work), and wraps `getUserMedia`,
 `URL.createObjectURL` and clicks on `<a download>`, so it can stop streams and save
-files. Don't replace those yourself.
+files. It also notes when the person edits text in a field, so a copy holding their text
+waits for them before going live. Don't replace those yourself.
 
 ## When the computer is away
 
