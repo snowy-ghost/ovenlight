@@ -524,8 +524,8 @@ class PilotLightScreenTests {
         var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looked = true, hasOrder = true, signedOut = true, ownerModeOff = true))
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
         val starts = PilotLightCopy.startsOnceReached(only = true)
-        val ownerOff = "This phone is signed out of your computers. To see them here, tap Use my own computers in Settings and sign in again."
-        val noAccount = "This phone is signed out of your computers. Sign in again to see them here."
+        val ownerOff = "This phone isn’t signed in to your computers. To see them here, tap Use my own computers in Settings and sign in."
+        val noAccount = "This phone isn’t signed in to your computers. Sign in to see them here."
         inEveryLook {
             assertShows(PilotLightCopy.SUBSCRIBED, ownerOff, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
             assertLacks(starts, noAccount)

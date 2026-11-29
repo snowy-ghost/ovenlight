@@ -1620,12 +1620,13 @@ object PilotLightCopy {
         "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
     }
     /**
-     * In the place of [startsOnceReached] and the update lines while this phone is signed out of
-     * the owner's computers with owner mode off, where Settings has Use my own computers.
+     * In the place of [startsOnceReached] and the update lines while this phone isn't signed in to
+     * the owner's computers, as before any sign-in or after a Sign Out, with owner mode off, where
+     * Settings has Use my own computers.
      */
-    const val SIGNED_OUT_OWNER_OFF = "This phone is signed out of your computers. To see them here, tap Use my own computers in Settings and sign in again."
+    const val SIGNED_OUT_OWNER_OFF = "This phone isn’t signed in to your computers. To see them here, tap Use my own computers in Settings and sign in."
     /** As [SIGNED_OUT_OWNER_OFF], with owner mode on and no account, where Settings has no Use my own computers. */
-    const val SIGNED_OUT_NO_ACCOUNT = "This phone is signed out of your computers. Sign in again to see them here."
+    const val SIGNED_OUT_NO_ACCOUNT = "This phone isn’t signed in to your computers. Sign in to see them here."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
 
