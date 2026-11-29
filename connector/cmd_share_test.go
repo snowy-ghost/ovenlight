@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,7 +284,7 @@ func TestShareMakeShareableWaitsForNoOne(t *testing.T) {
 	if err != nil || watched != 1 || len(*opened) != 0 || took > 20*time.Second || len(f.Keys) != 1 || !strings.Contains(out, "can open Interview Coach") {
 		t.Fatalf("share: %v, asked whether a person watches %d times, opened %q, step took %v\n%s%s", err, watched, *opened, took, out, errOut)
 	}
-	for _, line := range []string{"Log this app's node in", "Waiting for", "Turn on HTTPS", "HTTPS isn't on", "Not signed in"} {
+	for _, line := range []string{"Sign in to Tailscale for this app", "Waiting for", "Turn on HTTPS", "HTTPS isn't on", "Not signed in"} {
 		if strings.Contains(out, line) {
 			t.Errorf("printed %q:\n%s", line, out)
 		}
@@ -310,6 +313,27 @@ func TestShareRefusesABadToken(t *testing.T) {
 	}
 }
 
+// A refusal's command is the one that ran, as given: a shell reads it back as the same
+// subcommand and arguments, and plain arguments stay unquoted.
+func TestTerminalCommandRunsAsGiven(t *testing.T) {
+	args := []string{"family-list", "--to", "Mom", "--config", "/Users/sam/My Apps/config.json", "--to=Sam O'Neil", "a $HOME `b` \\c", "", "--existing"}
+	line := terminalCommand("share", args)
+	rest, ok := strings.CutPrefix(line, ovenlightCommand()+" ")
+	if !ok || !strings.HasPrefix(rest, "share family-list --to Mom --config ") || !strings.HasSuffix(rest, " --existing") {
+		t.Fatalf("%q", line)
+	}
+	if runtime.GOOS == "windows" {
+		return // quoteFor's own tests cover PowerShell's quoting
+	}
+	words, err := exec.Command("/bin/sh", "-c", `printf '%s\0' `+rest).Output() // as a shell splits it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Split(string(bytes.TrimSuffix(words, []byte{0})), "\x00"); !slices.Equal(got, append([]string{"share"}, args...)) {
+		t.Errorf("%s reads as %q", line, got)
+	}
+}
+
 // Without a terminal, as an agent or a script runs it, share fails at once, whatever is
 // set up: no question, no setup step, nothing stored. A name left out isn't asked for.
 func TestShareWithoutATerminalAsksNothing(t *testing.T) {
@@ -327,7 +351,8 @@ func TestShareWithoutATerminalAsksNothing(t *testing.T) {
 				unshare(t, d)
 			}
 			out, _, err := shareCLI(t, d, state, args...)
-			if err == nil || err.Error() != "share grants access, so a person has to run it in a terminal" || out != "" {
+			command := terminalCommand("share", append([]string{"coach", "--config", d.configPath, "--state", state}, args...))
+			if err == nil || err.Error() != "share changes who can open your apps, so you run it yourself in a terminal window. Open one and run:\n  "+command || out != "" {
 				t.Errorf("%s %v: %v\n%s", name, args, err, out)
 			}
 			_, credErr := os.Stat(credentialsPath(d.configPath))

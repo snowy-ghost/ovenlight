@@ -30,8 +30,9 @@ type Registration struct {
 	Grant string `json:"grant,omitempty"`
 	Key   string `json:"key"` // the phone's public key for the app, base64
 	// Alerts is the app's notifications, Wakes a push when the phone's copy changes, and
-	// Sleep (the owner's only) the sleep alert, which is about the computer, not the app.
-	// Each needs an address.
+	// Sleep (the owner's only) the Offline Alert, which is about the computer, not the app.
+	// Each needs an address. The Offline Alert keeps its first name, sleep, on the wire and
+	// in the connector's identifiers (the phones call it sleepAlert).
 	Alerts  bool      `json:"alerts,omitempty"`
 	Wakes   bool      `json:"wakes,omitempty"`
 	Sleep   bool      `json:"sleep,omitempty"`
@@ -262,8 +263,8 @@ func (r *Registry) All() []Registration {
 	return slices.Clone(r.regs)
 }
 
-// Owners is the owner's phones that take the sleep alert, one registration for each
-// address, whichever app it came from: the most recent. The sleep alert is sealed for
+// Owners is the owner's phones that take the Offline Alert, one registration for each
+// address, whichever app it came from: the most recent. The Offline Alert is sealed for
 // that registration's key.
 func (r *Registry) Owners() []Registration {
 	r.mu.Lock()

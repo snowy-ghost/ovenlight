@@ -503,7 +503,7 @@ func TestOwnerLabelFollowsTheNameRules(t *testing.T) {
 	if _, label, err := chooseOwner("", "", saved, nil); err != nil || label != "\u3164" {
 		t.Errorf("a saved label: %q %v", label, err)
 	}
-	c := findCheck(t, sharingChecks(saved, filepath.Join(t.TempDir(), "config.json"), t.TempDir(), nil, testFence().invitee), "sharing-owner-label")
+	c := findCheck(t, sharingChecks(saved, filepath.Join(t.TempDir(), "config.json"), t.TempDir(), nil, time.Time{}, testFence().invitee), "sharing-owner-label")
 	if c.Status != statusWarn || !strings.Contains(c.Message, "no visible characters") || !strings.Contains(c.Fix, "--owner-label") {
 		t.Errorf("doctor: %+v", c)
 	}
@@ -809,7 +809,7 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 		t.Fatalf("with coach's node left: %v", err)
 	}
 
-	if msg := forgetAppNode(p, "coach"); !strings.Contains(msg, "stays in your tailnet") || !strings.Contains(msg, "admin console") {
+	if msg, deleted := forgetAppNode(p, "coach"); !strings.Contains(msg, "stays in your tailnet") || !strings.Contains(msg, "admin console") || deleted {
 		t.Errorf("without a credential: %s", msg)
 	}
 	if len(devices()) != 3 || refusal() == nil {
@@ -823,14 +823,14 @@ func TestUnpublishShareableDeletesItsNode(t *testing.T) {
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-revoked", BaseURL: f.URL()}); err != nil {
 		t.Fatal(err)
 	}
-	if msg, want := forgetAppNode(p, "coach"), "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), "+
-		"since no other app can be made shareable while it's there. "+refusedToken(p.config); msg != want || len(devices()) != 3 {
+	if msg, deleted := forgetAppNode(p, "coach"); msg != "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), "+
+		"since no other app can be made shareable while it's there. "+refusedToken(p.config) || deleted || len(devices()) != 3 {
 		t.Errorf("with a refused credential: %s", msg)
 	}
 	if err := tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials()); err != nil {
 		t.Fatal(err)
 	}
-	if msg := forgetAppNode(p, "coach"); !strings.Contains(msg, "deleted from your tailnet") {
+	if msg, deleted := forgetAppNode(p, "coach"); !strings.Contains(msg, "deleted from your tailnet") || !deleted {
 		t.Errorf("with a credential: %s", msg)
 	}
 	if left := devices(); len(left) != 2 || slices.ContainsFunc(left, func(d tsapi.Device) bool { return d.NodeID == "nCoach" }) {
@@ -924,7 +924,7 @@ func TestSameSlugOnAnotherConnector(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, slug := range []string{"notes", "plants"} {
-		if msg := forgetAppNode(p, slug); !strings.Contains(msg, "deleted from your tailnet") {
+		if msg, deleted := forgetAppNode(p, slug); !strings.Contains(msg, "deleted from your tailnet") || !deleted {
 			t.Errorf("unpublishing %s: %s", slug, msg)
 		}
 	}
@@ -942,5 +942,24 @@ func TestSameSlugOnAnotherConnector(t *testing.T) {
 	run.apps, run.known = []string{"notes"}, []string{"coach", "notes"}
 	if _, err := run.apply(t.Context()); err != nil {
 		t.Errorf("with only this connector's notes: %v", err)
+	}
+}
+
+// Without a terminal, setup-sharing and a policy change of publish's say what they change
+// and give the command to run in one, as it was given.
+func TestPolicyChangesWithoutATerminalGiveTheCommand(t *testing.T) {
+	was := fromTerminal
+	t.Cleanup(func() { fromTerminal = was })
+	fromTerminal = func() bool { return false }
+	dir := t.TempDir()
+	p := &paths{config: filepath.Join(dir, "config.json"), state: dir}
+	args := []string{"--config", p.config, "--state", p.state, "--owner-label", "Alex's apps"}
+	if err, want := cmdSetupSharing(args), "setup-sharing changes your tailnet policy, so you run it yourself in a terminal window and type yes (there is no --yes). Open one and run:\n  "+
+		terminalCommand("setup-sharing", args); err == nil || err.Error() != want {
+		t.Errorf("setup-sharing: %v\nwant %s", err, want)
+	}
+	if err, want := changeAppPolicy(p, &Config{}, "publish --shareable", "ovenlight publish coach --shareable", nil, nil, "", ""),
+		"publish --shareable changes your tailnet policy, so you run it yourself in a terminal window and type yes (there is no --yes). Open one and run:\n  ovenlight publish coach --shareable"; err == nil || err.Error() != want {
+		t.Errorf("publish --shareable: %v\nwant %s", err, want)
 	}
 }

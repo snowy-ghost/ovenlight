@@ -16,6 +16,75 @@ import (
 	"testing"
 )
 
+// The tests' computer never sleeps, unless a test says otherwise (see sleepsAs), so what
+// publish and share print doesn't turn on the setting of the computer running them.
+func init() { doctorOutput = neverSleeps }
+
+func neverSleeps(name string, arg ...string) ([]byte, error) {
+	switch strings.Join(append([]string{name}, arg...), " ") {
+	case "/usr/bin/pmset -g":
+		return []byte(" sleep                0\n"), nil
+	case "/usr/bin/pmset -g batt":
+		return []byte("Now drawing from 'AC Power'\n"), nil
+	case powercfgPath() + " /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE":
+		return []byte("Current AC Power Setting Index: 0x00000000\nCurrent DC Power Setting Index: 0x00000000\n"), nil
+	}
+	return nil, errors.New("not on the tests' computer")
+}
+
+// sleepsAs makes doctor's sleep check read a Mac with this `pmset -g` and `pmset -g batt`
+// output, for the rest of the test.
+func sleepsAs(t *testing.T, pmset, batt string) {
+	t.Helper()
+	wasGOOS, wasOutput := doctorGOOS, doctorOutput
+	t.Cleanup(func() { doctorGOOS, doctorOutput = wasGOOS, wasOutput })
+	doctorGOOS = "darwin"
+	doctorOutput = func(name string, arg ...string) ([]byte, error) {
+		switch strings.Join(append([]string{name}, arg...), " ") {
+		case "/usr/bin/pmset -g":
+			return []byte(pmset), nil
+		case "/usr/bin/pmset -g batt":
+			return []byte(batt), nil
+		}
+		return nil, errors.New("not on the tests' computer")
+	}
+}
+
+// Publish and share give doctor's sleep finding when the computer sleeps on its own, and
+// one line for a laptop whose lid puts it to sleep, which doctor counts as ok; nothing for
+// one that never sleeps, lid closed or not, for a setting that can't be read, or on Linux.
+func TestAwakeChecks(t *testing.T) {
+	const laptop, desktop = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t90%\n", "Now drawing from 'AC Power'\n"
+	for _, tc := range []struct {
+		name, pmset, batt string
+		finding, lid      bool
+	}{
+		{"sleeps", " sleep                10\n", desktop, true, false},
+		{"laptop that sleeps", " sleep                10\n", laptop, true, false},
+		{"laptop lid", " sleep                0\n", laptop, false, true},
+		{"never sleeps", " sleep                0\n", desktop, false, false},
+		{"sleep off on a laptop", " SleepDisabled\t\t1\n sleep                10\n", laptop, false, false},
+	} {
+		sleepsAs(t, tc.pmset, tc.batt)
+		got, lid := awakeChecks()
+		if want := sleepCheck(tc.pmset, tc.batt); tc.finding != (len(got) == 1) || tc.finding && got[0] != want || lid != tc.lid {
+			t.Errorf("%s: %+v, lid %v", tc.name, got, lid)
+		}
+		out, _, _ := captureOutput(t, func() error { printAwake("\n"); return nil })
+		if want := map[bool]string{true: "\nClosing this Mac's lid puts it to sleep, and your apps are offline while it sleeps.\n"}[tc.lid]; !tc.finding && out != want {
+			t.Errorf("%s: %q", tc.name, out)
+		}
+	}
+	doctorOutput = func(string, ...string) ([]byte, error) { return nil, errors.New("no pmset") }
+	if got, lid := awakeChecks(); got != nil || lid {
+		t.Errorf("unread: %+v, lid %v", got, lid)
+	}
+	doctorGOOS = "linux"
+	if got, lid := awakeChecks(); got != nil || lid {
+		t.Errorf("linux: %+v, lid %v", got, lid)
+	}
+}
+
 // The welcome app serves its page, stylesheet, script, manifest and icons, and 404 for
 // anything else, each answer with its content security policy and no cookie.
 func TestWelcomeServesItsFilesOnly(t *testing.T) {

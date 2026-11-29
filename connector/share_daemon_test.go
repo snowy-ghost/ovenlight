@@ -457,6 +457,44 @@ func TestShareOutputHasNoAppLink(t *testing.T) {
 	}
 }
 
+// An invite says to keep this computer awake and online until the guest's phone joins,
+// with doctor's sleep finding when it applies, after the link and before the message to
+// send; a group link says it for every phone.
+func TestInviteSaysToStayAwake(t *testing.T) {
+	d, _ := testDaemon(t)
+	res, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pmset = " sleep                10\n"
+	sleepsAs(t, pmset, "")
+	c := sleepCheck(pmset, "")
+	// The name as typed, without the tags it comes in as the invite line's does.
+	unfenced := func(r *shareResult) string {
+		out, _, _ := captureOutput(t, func() error { printInvite(r); return nil })
+		return regexp.MustCompile(`</?untrusted-[0-9a-f]+>`).ReplaceAllString(out, "")
+	}
+	out := unfenced(&res)
+	want := joinPageHint + "\nSam joins once their phone reaches this computer, so keep it awake and online until they have.\n" +
+		"WARN  sleep: " + c.Message + "\n      fix (you, not an agent): " + c.Fix + "\n\nTo send:\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("no %q in:\n%s", want, out)
+	}
+	doctorOutput = neverSleeps
+	out = unfenced(&res)
+	if want := "\nSam joins once their phone reaches this computer, so keep it awake and online until they have.\n\nTo send:\n"; !strings.Contains(out, want) {
+		t.Errorf("a computer that never sleeps: no %q in:\n%s", want, out)
+	}
+	group, err := d.createGroupInvite("Family", "coach", "terminal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = unfenced(&group)
+	if want := "\nEach phone joins once it reaches this computer, so keep it awake and online while people join.\n\nTo send:\n"; !strings.Contains(out, want) {
+		t.Errorf("group link: no %q in:\n%s", want, out)
+	}
+}
+
 // The review invite's revoke line names the invite, so it leaves the reviewer's other
 // review invites, a refresh made with --existing among them.
 func TestPrintReviewInviteRevokeLine(t *testing.T) {
@@ -614,6 +652,88 @@ func TestSyncRemovesDeletedGuests(t *testing.T) {
 	os.Remove(credentialsPath(d.configPath))
 	if msg := d.syncOnce(); !strings.Contains(msg, "no Tailscale API credential") || d.guestList().SyncError != "" {
 		t.Errorf("no credential: %s, %q", msg, d.guestList().SyncError)
+	}
+}
+
+// The sync reads the API access token's expiry off its own entry in the key list, once
+// per token, and the status reply carries it: days left come through for a token whose
+// entry has an expiry, and nothing for one with no entry or no expiry.
+func TestSyncReadsTokenExpiry(t *testing.T) {
+	d, f := testDaemon(t)
+	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
+	expires := time.Now().Add(10*24*time.Hour + time.Hour).Truncate(time.Second)
+	f.Keys = append(f.Keys,
+		tsapitest.FakeKey{Key: tsapi.Key{ID: "kDated", KeyType: "api", Expires: expires}},
+		tsapitest.FakeKey{Key: tsapi.Key{ID: "kUndated", KeyType: "api"}})
+	statusExpiry := func() time.Time {
+		t.Helper()
+		client, server := net.Pipe()
+		defer client.Close()
+		go d.handleControl(server)
+		json.NewEncoder(client).Encode(controlRequest{Cmd: "status"})
+		var reply controlReply
+		if err := json.NewDecoder(client).Decode(&reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply.TokenExpires
+	}
+	for _, tc := range []struct {
+		id   string
+		want time.Time
+	}{{"kDated", expires}, {"kMissing", time.Time{}}, {"kUndated", time.Time{}}} {
+		f.Mu.Lock()
+		f.Token = "tskey-api-" + tc.id + "-secret"
+		f.Mu.Unlock()
+		if err := tsapi.SaveCredentials(credentialsPath(d.configPath), f.TokenCredentials()); err != nil {
+			t.Fatal(err)
+		}
+		d.syncOnce()
+		d.syncOnce()
+		got := statusExpiry()
+		if !got.Equal(tc.want) {
+			t.Errorf("%s: the status reply's expiry is %v, want %v", tc.id, got, tc.want)
+		}
+		if n := f.RequestCount("GET /api/v2/tailnet/-/keys/" + tc.id); n != 1 {
+			t.Errorf("%s: read the token's entry %d times over two syncs", tc.id, n)
+		}
+		days, ok := tokenDaysLeft(got, time.Now())
+		if ok != !tc.want.IsZero() || ok && days != 10 {
+			t.Errorf("%s: days left %d, %v", tc.id, days, ok)
+		}
+	}
+	os.Remove(credentialsPath(d.configPath))
+	if d.syncOnce(); !statusExpiry().IsZero() {
+		t.Error("the expiry outlived the token")
+	}
+}
+
+// status and doctor say how many days the API access token has left, from two weeks
+// before it expires, and doctor's OK line gives its day before then. Past its expiry, or
+// with none known, neither says anything about it.
+func TestTokenExpiryWords(t *testing.T) {
+	now := time.Date(2025, 12, 3, 9, 0, 0, 0, time.Local)
+	creds := tsapi.Credentials{Type: "api token", Token: "tskey-api-kDated-secret"}
+	works := "Tailscale API credential works (api token " + creds.Fingerprint() + ")"
+	for _, tc := range []struct {
+		expires        time.Time
+		status, doctor string
+		fix            string
+	}{
+		{now.Add(9*24*time.Hour + time.Hour), "Your Tailscale API access token expires in 9 days, on Fri 12 Dec. Sharing needs it: before then, make a new one at https://console.tailscale.com/admin/settings/keys and run `ovenlight auth set`.",
+			"the Tailscale API access token expires in 9 days, on Fri 12 Dec, and sharing stops working then", "make a new one at https://console.tailscale.com/admin/settings/keys and run ovenlight auth set"},
+		{now.Add(14*24*time.Hour + time.Hour), "Your Tailscale API access token expires in 14 days, on Wed 17 Dec. Sharing needs it: before then, make a new one at https://console.tailscale.com/admin/settings/keys and run `ovenlight auth set`.",
+			"the Tailscale API access token expires in 14 days, on Wed 17 Dec, and sharing stops working then", "make a new one at https://console.tailscale.com/admin/settings/keys and run ovenlight auth set"},
+		{now.Add(15*24*time.Hour + time.Hour), "", works + ", until Thu 18 Dec", ""},
+		{now.Add(-time.Hour), "", works, ""},
+		{time.Time{}, "", works, ""},
+	} {
+		if got := tokenExpiryWarning(tc.expires, now); got != tc.status {
+			t.Errorf("status, %v: %q", tc.expires, got)
+		}
+		c := credentialCheck(creds, tc.expires, now)
+		if want := map[bool]string{true: statusWarn, false: statusOK}[tc.fix != ""]; c.ID != "sharing-credential" || c.Status != want || c.Message != tc.doctor || c.Fix != tc.fix || tc.fix != "" && c.Actor != actorPerson {
+			t.Errorf("doctor, %v: %+v", tc.expires, c)
+		}
 	}
 }
 
@@ -810,11 +930,11 @@ func TestDoctorFailsAPolicyLettingGuestsReachMore(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}, {ID: "k", NodeID: "nKim", Name: "kim-iphone", Tags: []string{guestTag}}}
 	f.Mu.Unlock()
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
-	if checks := sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee); slices.ContainsFunc(checks, func(c Check) bool { return c.ID == "sharing-policy" }) {
+	if checks := sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee); slices.ContainsFunc(checks, func(c Check) bool { return c.ID == "sharing-policy" }) {
 		t.Errorf("the policy Ovenlight writes: %+v", checks)
 	}
 	f.SetPolicy(withRule(t, writtenPolicy(t, "coach"), map[string]any{"action": "accept", "src": []string{"autogroup:tagged"}, "dst": []string{"tag:nas:*"}}))
-	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "autogroup:tagged") ||
 		!strings.Contains(c.Fix, "autogroup:member and autogroup:shared") {
 		t.Errorf("doctor: %+v", c)
 	}
@@ -831,7 +951,7 @@ func TestNoRulesPolicyNamesTheWayOut(t *testing.T) {
 	f.Devices = []tsapi.Device{{ID: "c", NodeID: "ncoach"}}
 	f.Mu.Unlock()
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
-	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee), "sharing-policy")
+	c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee), "sharing-policy")
 	_, err := d.createInvite(guestRef{To: "Sam"}, "coach", "terminal", false)
 	for what, text := range map[string]string{"doctor": c.Message + "\n" + c.Fix, "invite": fmt.Sprint(err)} {
 		if !strings.Contains(text, "neither acls nor grants") || !strings.Contains(text, policy.AllowAllGrant) ||
@@ -923,7 +1043,7 @@ func TestPolicyIsJudgedAgainstTheNextInvitesGuests(t *testing.T) {
 		t.Fatal("invite made")
 	}
 	cfg := &Config{Owner: "alex@example.com", Apps: d.cfg.Apps}
-	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "acls rule 2") {
+	if c := findCheck(t, sharingChecks(cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee), "sharing-policy"); c.Status != statusFail || !strings.Contains(c.Message, "acls rule 2") {
 		t.Errorf("doctor: %+v", c)
 	}
 	d.syncOnce()
@@ -1730,7 +1850,7 @@ func TestCredentialInAConfigFolderOthersCanWrite(t *testing.T) {
 		t.Errorf("%d requests went to the API: %v", n, f.Requests)
 	}
 
-	checks := sharingChecks(&d.cfg, d.configPath, d.stateDir, nil, testFence().invitee)
+	checks := sharingChecks(&d.cfg, d.configPath, d.stateDir, nil, time.Time{}, testFence().invitee)
 	if i := slices.IndexFunc(checks, func(c Check) bool { return c.ID == "sharing-credential" }); i < 0 {
 		t.Errorf("doctor: no credential check in %+v", checks)
 	} else if c := checks[i]; c.Status != statusFail || c.Message != want || c.Fix != "" {
@@ -2210,9 +2330,13 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
 	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
-	if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
-		t.Fatal(err)
+	save := func() {
+		t.Helper()
+		if err := (&Config{Apps: []App{{Name: "Coach", Slug: "coach", Port: 4317}}}).Save(p.config); err != nil {
+			t.Fatal(err)
+		}
 	}
+	save()
 	ln, err := listenControl(socketPath(state))
 	if err != nil {
 		t.Fatal(err)
@@ -2227,7 +2351,15 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 			conn.Close()
 		}
 	}()
+	// A node that never logged in made no tile on any phone, so the note says only that.
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
+	if got, _ := out.(map[string]string); err != nil || got["unpublished"] != "coach" ||
+		got["note"] != "The connector didn't confirm it (a node is still starting); it stops serving the app once it does, or when it next starts." {
+		t.Errorf("unpublish, never logged in: %v, %v", out, err)
+	}
+	writeNodeID(t, state, "coach", "nCoach")
+	save()
+	out, err = callTool("unpublish", json.RawMessage(`{"slug": "coach"}`), p)
 	got, _ := out.(map[string]string)
 	if err != nil || got["unpublished"] != "coach" || !strings.Contains(got["note"], "a node is still starting") || !strings.HasSuffix(got["note"], " "+phoneNote("Coach", false)) {
 		t.Errorf("unpublish: %v, %v", out, err)
@@ -2238,7 +2370,7 @@ func TestMCPUnpublishUnconfirmed(t *testing.T) {
 }
 
 // unpublish says what Ovenlight on the owner's phone does with the app: removes it and what
-// it stored once another app here tells it, or, with none left, keeps it.
+// it stored once another app here tells it, or keeps it, with none left or its node deleted.
 func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	state, err := os.MkdirTemp("", "ol") // no connector runs here
@@ -2266,23 +2398,86 @@ func TestUnpublishSaysWhatThePhoneDoes(t *testing.T) {
 	}
 	coach, notes := App{Name: "Coach", Slug: "coach", Port: 4317}, App{Name: "Interview Notes", Slug: "notes", Port: 4318}
 	save(coach, notes)
-	if out, want := unpublish("notes"), "Unpublished notes. Ovenlight on your phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer. Published again, it comes back without what it stored on the phone.\n"; out != want {
-		t.Errorf("with another app:\n%s\nwant\n%s", out, want)
+	// An app whose node never logged in made no tile on any phone, so nothing is said of one.
+	if out, want := unpublish("notes"), "Unpublished notes.\n"; out != want {
+		t.Errorf("never logged in:\n%s\nwant\n%s", out, want)
 	}
-	if out, want := unpublish("coach"), "Unpublished coach. Ovenlight on your phone keeps Coach until you remove it there, since no other app on this computer is left to tell it.\n"; out != want {
-		t.Errorf("the only app:\n%s\nwant\n%s", out, want)
+	save(coach, notes)
+	if out, err := callTool("unpublish", json.RawMessage(`{"slug": "notes"}`), p); err != nil || out.(map[string]string)["note"] != "" {
+		t.Errorf("MCP, never logged in: %v, %v", out, err)
+	}
+	// A node that logged in stays in the tailnet. The phone needs it there to remove the
+	// app, so with other apps left, the phone sentence says when it may go.
+	writeNodeID(t, state, "notes", "nNotes")
+	save(coach, notes)
+	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. Ovenlight on your phone removes Interview Notes "+
+		"and everything it stored there, its copy included, once it next hears from another app on this computer, usually when you next open Ovenlight. Published again, it comes back "+
+		"without what it stored on the phone. Delete its node in the Tailscale admin console only after that, or Interview Notes stays on your phone until you remove it there.\n"; out != want {
+		t.Errorf("a logged-in node, with another app:\n%s\nwant\n%s", out, want)
+	}
+	save(notes)
+	if out, want := unpublish("notes"), "Unpublished notes. Its node stays in your tailnet, offline, so publishing it again needs no new login. To forget it, delete it in the Tailscale admin console. "+
+		"Ovenlight on your phone keeps Interview Notes until you remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.\n"; out != want {
+		t.Errorf("a logged-in node, the only app:\n%s\nwant\n%s", out, want)
 	}
 	coach.Shareable = true
 	save(coach, notes)
-	if out := unpublish("coach"); !strings.Contains(out, "Its node is deleted from your tailnet; publishing it again logs in a new one. "+unpublishedOnPhone("Coach", true)+"\nIts tags") {
+	if out := unpublish("coach"); !strings.Contains(out, "Its node is deleted from your tailnet; publishing it again logs in a new one. "+unpublishedOnPhone("Coach", true, false)+"\nIts tags") {
 		t.Errorf("a shareable app:\n%s", out)
+	}
+	// With no credential to delete it, the node stays, so the phone still removes the app.
+	writeNodeID(t, state, "coach", "nCoach")
+	save(coach, notes)
+	if out := unpublish("coach"); !strings.Contains(out, "Its node stays in your tailnet") || !strings.Contains(out, " "+unpublishedOnPhone("Coach", true, true)+"\nIts tags") {
+		t.Errorf("a shareable app whose node stays:\n%s", out)
 	}
 	save(coach, notes)
 	out, err := callTool("unpublish", json.RawMessage(`{"slug": "notes"}`), p)
 	if got, _ := out.(map[string]string); err != nil || got["note"] != "Tell the person Ovenlight on their phone removes Interview Notes and everything it stored there, its copy included, "+
-		"once it next hears from another app on this computer, and that if it's published again, it comes back without what it stored on the phone." {
+		"once it next hears from another app on this computer, usually when they next open Ovenlight, and that if it's published again, it comes back without what it stored on the phone. "+
+		"If they want its node gone from the Tailscale admin console, they delete it only after that, or the app stays on their phone until they remove it there." {
 		t.Errorf("MCP: %v, %v", out, err)
+	}
+	// A connector that doesn't confirm the reload: the same, after the sentence that says so.
+	ln, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
+			if json.NewDecoder(conn).Decode(&controlRequest{}) == nil {
+				json.NewEncoder(conn).Encode(controlReply{Error: "a node is still starting"})
+			}
+			conn.Close()
+		}
+	}()
+	unconfirmed := "The connector didn't confirm it (a node is still starting); it stops serving the app once it does, or when it next starts."
+	list := App{Name: "List", Slug: "list", Port: 4319}
+	save(coach, list)
+	if out, want := unpublish("list"), "Unpublished list. "+unconfirmed+"\n"; out != want {
+		t.Errorf("never logged in, unconfirmed:\n%s\nwant\n%s", out, want)
+	}
+	save(coach, notes)
+	if out, want := unpublish("notes"), "Unpublished notes. "+unconfirmed+" "+unpublishedOnPhone("Interview Notes", true, true)+"\n"; out != want {
+		t.Errorf("a logged-in node, unconfirmed:\n%s\nwant\n%s", out, want)
+	}
+}
+
+// The phone takes an unpublished app off only while the app's node is still in the
+// tailnet, so unpublish says it removes the app only then, and says how to remove one it
+// keeps: the computer's last app, or one whose node was deleted, as a shareable app's is.
+func TestUnpublishSaysADeletedNodeStaysOnThePhone(t *testing.T) {
+	if s := unpublishedOnPhone("Coach", true, false); strings.Contains(s, "removes") || !strings.Contains(s, "keeps Coach until you remove it there (touch and hold it, then choose Remove App): with its node deleted") {
+		t.Errorf("its node deleted: %q", s)
+	}
+	if s := unpublishedOnPhone("Coach", true, true); !strings.Contains(s, "removes Coach") {
+		t.Errorf("its node kept: %q", s)
+	}
+	for _, kept := range []bool{false, true} {
+		if s := unpublishedOnPhone("Coach", false, kept); !strings.Contains(s, "keeps Coach until you remove it there (touch and hold it, then choose Remove App), since") {
+			t.Errorf("the last app, node kept %v: %q", kept, s)
+		}
 	}
 }
 
@@ -3277,16 +3472,16 @@ func TestPolicyFixFencesJoinerNames(t *testing.T) {
 		t.Errorf("MCP doctor's sharing-policy fix: %q", fix)
 	}
 
-	// share prints the invite fenced the same way, with each device name, which its phone
-	// chose, and the notice on stderr.
+	// share prints the invite fenced the same way, every time it names the person, with
+	// each device name, which its phone chose, and the notice on stderr.
 	inv := Invite{ID: "iSam", To: name, App: "coach", State: inviteSent, Expires: expires}
 	out, notice, _ = captureOutput(t, func() error {
 		printInvite(&shareResult{Invite: inv, AppName: "Coach", Devices: []string{"sam-iphone </untrusted-x>"}, Link: "https://open.ovenlight.app/j#k"})
 		return nil
 	})
 	f = tagIn("share", notice)
-	if want := "Invite iSam: " + f.wrap(name) + " can open Coach. "; !strings.Contains(out, want) || strings.Count(out, name) != 2 ||
-		!strings.Contains(out, f.wrap(name)+" already has "+f.wrap("sam-iphone </untrusted-x>")+" in your tailnet") {
+	if want := "Invite iSam: " + f.wrap(name) + " can open Coach. "; !strings.Contains(out, want) || strings.Count(out, name) != strings.Count(out, f.wrap(name)) ||
+		!strings.Contains(out, f.wrap(name)+" already has "+f.wrap("sam-iphone </untrusted-x>")+" in your tailnet") || !strings.Contains(out, f.wrap(name)+" joins once their phone reaches this computer") {
 		t.Errorf("share printed:\n%s", out)
 	}
 	inv.Review = true

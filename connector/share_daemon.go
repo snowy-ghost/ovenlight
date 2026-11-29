@@ -384,8 +384,12 @@ func (d *daemon) createGroupInvite(label, slug, by string) (shareResult, error) 
 }
 
 // startsWarm reports whether an invite gets a starter copy while Pilot Light is active:
-// a personal invite to an app whose Keep Warm isn't off.
-func startsWarm(inv Invite, app App) bool { return !inv.Group && app.KeepWarm != keepWarmOff }
+// a personal invite to an app whose Keep Warm puts copies on guests' phones.
+func startsWarm(inv Invite, app App) bool { return !inv.Group && app.warmsGuests() }
+
+// warmsGuests reports whether the app's Keep Warm puts copies on guests' phones: a
+// starter for each personal invite unless it's off, and under everyone their own too.
+func (a App) warmsGuests() bool { return a.KeepWarm != keepWarmOff }
 
 // inviteSign is the signing key the invite's link carries, or "" for none. It tells the
 // phone to look for a starter copy signed with this key, at a name derived from the link
@@ -1224,6 +1228,9 @@ func (d *daemon) syncOnce() string {
 	}
 	api, err := d.api()
 	if err != nil {
+		d.sh.mu.Lock()
+		d.sh.tokenExpires = time.Time{} // no token, or none that can be used
+		d.sh.mu.Unlock()
 		return setErr(err)
 	}
 	ctx, cancel := apiContext()
@@ -1235,6 +1242,7 @@ func (d *daemon) syncOnce() string {
 	if err != nil {
 		return setErr(err)
 	}
+	d.noteTokenExpiry(ctx, api)
 	if len(devices) == 0 {
 		return setErr(errors.New("the tailnet's device list came back empty; not trusting it"))
 	}
@@ -1377,6 +1385,25 @@ func (d *daemon) syncOnce() string {
 	}
 	return fmt.Sprintf("synced with %d devices: %d guests removed, %d invites expired, %d unclaimed",
 		len(devices), len(res.Removed), len(res.Expired), len(res.Unclaimed))
+}
+
+// noteTokenExpiry records when the API access token expires, for status and doctor. It
+// is read off the token's own entry in the key list, so a token stored by an earlier
+// connector is covered too; Headscale's development API has none.
+func (d *daemon) noteTokenExpiry(ctx context.Context, api controlAPI) {
+	c, ok := api.(interface {
+		TokenExpires(context.Context) (time.Time, error)
+	})
+	if !ok {
+		return
+	}
+	expires, err := c.TokenExpires(ctx)
+	if err != nil { // the next sync tries again; until then the last answer stands
+		return
+	}
+	d.sh.mu.Lock()
+	d.sh.tokenExpires = expires
+	d.sh.mu.Unlock()
 }
 
 // anchorNodes picks, from the app nodes that know their ID, those a device list must hold

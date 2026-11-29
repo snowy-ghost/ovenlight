@@ -646,6 +646,61 @@ var (
 	doctorOutput = func(name string, arg ...string) ([]byte, error) { return exec.Command(name, arg...).Output() }
 )
 
+// sleepFinding is doctor's sleep check on a Mac or PC, ok false elsewhere, and whether
+// closing a laptop's lid puts it to sleep, which the check counts as ok.
+func sleepFinding() (c Check, lid, ok bool) {
+	unread := func(err error) Check {
+		return Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()}
+	}
+	switch doctorGOOS {
+	case "darwin":
+		out, err := doctorOutput("/usr/bin/pmset", "-g")
+		if err != nil {
+			return unread(err), false, true
+		}
+		batt, _ := doctorOutput("/usr/bin/pmset", "-g", "batt")
+		return sleepCheck(string(out), string(batt)), internalBattery(string(batt)) && !sleepDisabled(string(out)), true
+	case "windows":
+		out, err := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE")
+		if err != nil {
+			return unread(err), false, true
+		}
+		return windowsSleepCheck(string(out)), false, true
+	}
+	return Check{}, false, false
+}
+
+// awakeChecks is doctor's sleep finding where it matters to someone who just published an
+// app or made an invite: when it warns with a fix, as for a computer that sleeps on its
+// own. lid is for a laptop whose lid puts it to sleep, which doctor counts as ok. Neither
+// comes for a setting it can't read, or on Linux, where doctor has no sleep check.
+func awakeChecks() (checks []Check, lid bool) {
+	c, lid, ok := sleepFinding()
+	if !ok {
+		return nil, false
+	}
+	if c.Fix != "" {
+		return []Check{c}, false
+	}
+	return nil, lid && c.Status == statusOK
+}
+
+// lidLine is what publish and share say of a laptop whose lid puts it to sleep.
+const lidLine = "Closing this Mac's lid puts it to sleep, and your apps are offline while it sleeps."
+
+// printAwake says, after a new app's address and in an invite, what awakeChecks found:
+// doctor's finding as doctor prints it, or lidLine, with before printed first.
+func printAwake(before string) {
+	switch checks, lid := awakeChecks(); {
+	case len(checks) > 0:
+		fmt.Print(before)
+		printChecks(checks, false)
+	case lid:
+		fmt.Print(before)
+		fmt.Println(lidLine)
+	}
+}
+
 // unreachableChecks is check's and doctor's only finding for errDaemonUnreachable.
 func unreachableChecks() []Check {
 	return []Check{{ID: "daemon", Status: statusFail, Message: errDaemonUnreachable.Error(), Actor: actorAgent}}
@@ -677,15 +732,10 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if c := updateFinding(u, v, reply != nil, now); c != nil {
 		checks = append(checks, *c)
 	}
+	if c, _, ok := sleepFinding(); ok {
+		checks = append(checks, c)
+	}
 	switch doctorGOOS {
-	case "darwin":
-		out, err := doctorOutput("/usr/bin/pmset", "-g")
-		if err != nil {
-			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
-		} else {
-			batt, _ := doctorOutput("/usr/bin/pmset", "-g", "batt")
-			checks = append(checks, sleepCheck(string(out), string(batt)))
-		}
 	case "linux":
 		// Only for the user service install.sh sets up: a connector run another way stops
 		// with whatever started it, linger or not.
@@ -696,12 +746,6 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			}
 		}
 	case "windows":
-		out, err := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE")
-		if err != nil {
-			checks = append(checks, Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()})
-		} else {
-			checks = append(checks, windowsSleepCheck(string(out)))
-		}
 		if _, err := os.Stat(stateDir); err == nil && !jsonfile.LabeledPrivate(stateDir) {
 			checks = append(checks, Check{ID: "label", Status: statusWarn, Actor: actorPerson,
 				Message: stateDir + " lacks the label that keeps programs below medium integrity from reading it, so a sandboxed program running as you could read the connector's credential and node keys",
@@ -710,7 +754,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	}
 	if len(cfg.Apps) == 0 {
 		return append(checks, Check{ID: "apps", Status: statusWarn, Message: "no apps are published",
-			Fix: `ovenlight publish --port <n> --name "<App Name>"`, Actor: actorAgent})
+			Fix: `ovenlight new "<App Name>" --dir ~/src`, Actor: actorAgent})
 	}
 	var status *controlReply // the processes the connector runs, for portHeldCheck
 	if reply != nil {
@@ -761,7 +805,11 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: awayWarning(status.Away, f.wrap), Actor: actorPerson})
 		}
 	}
-	return append(checks, sharingChecks(cfg, configPath, stateDir, reply, f.invitee)...)
+	var tokenExpires time.Time // as the connector's guest sync read it
+	if status != nil {
+		tokenExpires = status.TokenExpires
+	}
+	return append(checks, sharingChecks(cfg, configPath, stateDir, reply, tokenExpires, f.invitee)...)
 }
 
 // updateStale is how long without a verified update check doctor warns after, and
@@ -906,6 +954,21 @@ func connectorDownFix(checks []Check, app App) {
 	}
 }
 
+// credentialCheck is doctor's check of a stored credential that works: OK, with the day an
+// API access token expires when that is known, and a warning from tokenWarnDays before.
+func credentialCheck(creds tsapi.Credentials, expires, now time.Time) Check {
+	in, on, soon, ok := tokenExpiring(expires, now)
+	switch {
+	case soon:
+		return Check{ID: "sharing-credential", Status: statusWarn, Actor: actorPerson, URL: consoleKeys,
+			Message: fmt.Sprintf("the Tailscale API access token expires %s, on %s, and sharing stops working then", in, on),
+			Fix:     "make a new one at " + consoleKeys + " and run ovenlight auth set"}
+	case ok:
+		return Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + "), until " + on}
+	}
+	return Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"}
+}
+
 // nodeHost is the app node's tailnet name as the connector reports it, "" when it
 // doesn't know one.
 func nodeHost(app App, reply *controlReply) string {
@@ -917,7 +980,8 @@ func nodeHost(app App, reply *controlReply) string {
 
 // sharingChecks covers what invites need: the owner recorded, an API credential, a tailnet
 // policy that keeps guest devices to their apps, and shareable apps running as tagged nodes.
-func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply, invitee func(Invite) string) []Check {
+// tokenExpires is when the API access token expires, zero when that isn't known.
+func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply, tokenExpires time.Time, invitee func(Invite) string) []Check {
 	shareable := false
 	for _, app := range cfg.Apps {
 		shareable = shareable || app.Shareable
@@ -956,7 +1020,7 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 				Message: "the Tailscale API credential (" + creds.Type + " " + creds.Fingerprint() + ") doesn't work: " + err.Error(),
 				Fix:     "ovenlight auth set, with a new API access token if this one expired", Actor: actorPerson, URL: consoleKeys})
 		} else {
-			checks = append(checks, Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"})
+			checks = append(checks, credentialCheck(creds, tokenExpires, time.Now()))
 			checks = append(checks, policyChecks(pol.Body, devices, stateDir, cfg, invitee)...)
 		}
 	}
@@ -1054,7 +1118,7 @@ func mailboxChecks(v *pilotView, now time.Time, stateDir string) []Check {
 // made on this computer's clock and a phone keeps it its app's limit from then (see
 // App.keepFor), so behind it leaves that much early, or comes too old to keep for an app
 // whose limit it's behind by, and ahead it can stay that much late.
-// Behind, with the sleep alert on, a stamp also goes no further than relayAhead past the
+// Behind, with the Offline Alert on, a stamp also goes no further than relayAhead past the
 // computer's clock (see stampLocked), so it is that much older than it should be, on top
 // of the minutes the relay waits before it sends the alert, and the phones show an alert
 // older than alertNews quietly.

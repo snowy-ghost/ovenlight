@@ -19,7 +19,7 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
-// The sleep alert's settings, and its all-clear. The owner sets two things per computer,
+// The Offline Alert's settings, and its all-clear. The owner sets two things per computer,
 // from their phones or the CLI: whether the alert is on, which by default it is unless
 // the computer has a battery and sleeps when its lid closes, and quiet hours, one daily
 // window in this computer's time in which a sleep sounds no alert. The connector owns the
@@ -27,7 +27,7 @@ import (
 // the relay holds the alert until two check-ins and a minute after it.
 
 // quietHours is the owner's one daily window, in this computer's local time, in which
-// the sleep alert waits: From and To as "15:04", crossing midnight when To is earlier.
+// the Offline Alert waits: From and To as "15:04", crossing midnight when To is earlier.
 type quietHours struct {
 	From string `json:"from"`
 	To   string `json:"to"`
@@ -98,7 +98,7 @@ func wallTime(loc *time.Location, y int, m time.Month, d, minutes int) time.Time
 	return t
 }
 
-// alertSettings is a change to the sleep alert's settings, as `PUT
+// alertSettings is a change to the Offline Alert's settings, as `PUT
 // /v1/pilot-light/alerts` and the pilot-light command take it: each set field changes,
 // to on (nil for the default) and quiet (nil for none).
 type alertSettings struct {
@@ -147,7 +147,7 @@ func (p *pilot) setAlertSettings(s alertSettings) error {
 	})
 }
 
-// alertsOn is whether the sleep alert is on now, and whether that's its default: on,
+// alertsOn is whether the Offline Alert is on now, and whether that's its default: on,
 // unless the computer has a battery and sleeps when its lid closes.
 func (p *pilot) alertsOn() (on, byDefault bool) {
 	p.mu.Lock()
@@ -176,7 +176,7 @@ type lidWatch struct {
 // sleepsWithLid waits for the first check to end. After that a check under way holds up
 // only the caller that runs it, the others answering from the last good one, and a check
 // that fails leaves that answer standing for the hour, as a good one would. With no good
-// check yet, the answer is no: the sleep alert stays on.
+// check yet, the answer is no: the Offline Alert stays on.
 func (w *lidWatch) sleepsWithLid(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -439,8 +439,8 @@ func (p *pilot) settleAllClearLocked(id string) {
 // that it went, that the phone is gone, or that the push service failed it for good: one
 // the answer didn't reach, the relay refused, or the push service failed in a way that may
 // pass gets it again 5 minutes on and doubling, and one not reachable yet, as at a start
-// before the config is read, once it is. It skips notify's limiter: it follows a sleep alert, one a
-// check-in at most. It goes with the sleep alert turned off too, which leaves the alert
+// before the config is read, once it is. It skips notify's limiter: it follows a Offline Alert, one a
+// check-in at most. It goes with the Offline Alert turned off too, which leaves the alert
 // sent standing otherwise.
 func (d *daemon) allClear(ctx context.Context) {
 	p := d.pilot

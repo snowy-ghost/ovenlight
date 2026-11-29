@@ -156,7 +156,7 @@ if (($path -split ';') -notcontains $binDir) {
   $result = [UIntPtr]::Zero
   [Ovenlight.Env]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$result) | Out-Null
   Write-Output "added $binDir to your PATH: open a new PowerShell to run ovenlight"
-  $cmd = "& '$bin'"
+  $cmd = "& '$($bin -replace "'", "''")'" # a single quote doubled, for a folder such as O'Brien's
 }
 $envKey.Close()
 # Only a release updates itself, not a pre-release or a build from source (semver in

@@ -48,7 +48,7 @@ func cmdCheck(args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return errors.New("usage: ovenlight check <slug> [--json]")
+		return usageError("usage: ovenlight check <slug> [--json]")
 	}
 	// Both forms fence what the app served, as the MCP tool does, with the notice on stderr.
 	f := newFence(servedNotice)

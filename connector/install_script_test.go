@@ -547,6 +547,20 @@ func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 	}
 }
 
+// The command install.ps1 prints for ovenlight, before a new PowerShell has it on PATH,
+// quotes the binary's path for PowerShell with any single quote in it doubled, so it runs
+// from a profile folder such as O'Brien's. It is the only path the hints quote.
+func TestInstallPS1HintEscapesQuotes(t *testing.T) {
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, `$cmd = "& '$($bin -replace "'", "''")'"`) || regexp.MustCompile(`"[^"\n]*'\$\w+'`).MatchString(src) {
+		t.Error("install.ps1 puts a path in single quotes without doubling the quotes in it")
+	}
+}
+
 // sq quotes s for sh.
 func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 

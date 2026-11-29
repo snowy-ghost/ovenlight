@@ -18,6 +18,7 @@ import (
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"golang.org/x/term"
+	"golang.org/x/text/unicode/norm"
 )
 
 // App is one published local web app: a tailnet node named Slug that proxies to
@@ -459,8 +460,9 @@ func lockConfig(path string, f func() error) error {
 }
 
 // fromTerminal reports whether a person runs this command: an agent's shell has no
-// terminal on standard input.
-// A variable, so tests can run what a person runs.
+// terminal on standard input. It guards against accidents, an agent changing what only
+// the owner should, and is no security boundary, since any program can run a command in
+// a terminal it makes. A variable, so tests can run what a person runs.
 var fromTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 
 // discardTypedAhead drops terminal input typed or pasted before a yes prompt showed, so
@@ -565,6 +567,9 @@ func (c *Config) publishedAs(s string) string {
 	return ""
 }
 
+// slugLetters are the Latin letters NFKD leaves whole, as Slugify spells them.
+var slugLetters = map[rune]string{'ß': "ss", 'æ': "ae", 'ø': "o", 'đ': "d", 'ı': "i"}
+
 var slugPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // validName checks a name being written in place of was, the stored one, is plain text of
@@ -581,6 +586,9 @@ func validName(name, was string) error {
 	return nil
 }
 
+// slugRule is what an app's slug must be.
+const slugRule = "must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)"
+
 // Validate checks the name isn't blank, the slug is a usable DNS label (it becomes the
 // node's MagicDNS name), the port is a real TCP port, and a command comes with an
 // absolute directory.
@@ -589,7 +597,11 @@ func (a App) Validate() error {
 		return errors.New("app name is empty")
 	}
 	if !slugPattern.MatchString(a.Slug) {
-		return fmt.Errorf("slug %q must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)", a.Slug)
+		hint := ""
+		if a.Slug == "" { // a name with no letters a to z or digits
+			hint = ": pass --slug <hostname> to choose one"
+		}
+		return fmt.Errorf("slug %q %s%s", a.Slug, slugRule, hint)
 	}
 	if a.Port < 1 || a.Port > 65535 {
 		return fmt.Errorf("port %d is out of range", a.Port)
@@ -622,14 +634,19 @@ func validKeepWarmDays(days int) error {
 	return nil
 }
 
-// Slugify turns an app name into a hostname: "Interview Coach" becomes "interview-coach".
+// Slugify turns an app name into a hostname: "Interview Coach" becomes "interview-coach",
+// and "Crème brûlée" "creme-brulee", its letters' accents dropped.
 func Slugify(name string) string {
 	var b strings.Builder
 	dash := false
-	for _, r := range strings.ToLower(name) {
+	for _, r := range norm.NFKD.String(strings.ToLower(name)) {
 		switch {
+		case unicode.Is(unicode.Mn, r): // an accent NFKD took off its letter
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 			b.WriteRune(r)
+			dash = false
+		case slugLetters[r] != "":
+			b.WriteString(slugLetters[r])
 			dash = false
 		default:
 			if b.Len() > 0 && !dash {

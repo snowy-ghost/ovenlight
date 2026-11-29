@@ -24,7 +24,7 @@ type Outgoing struct {
 	To     Address `json:"to"`
 	Grant  string  `json:"grant"` // the registration's: the relay sends only if To allows it
 	Sealed string  `json:"sealed"`
-	// Collapse is the computer's alert key on its sleep alert and its all-clear, which the
+	// Collapse is the computer's alert key on its Offline Alert and its all-clear, which the
 	// relay gives APNs as apns-collapse-id, so the all-clear replaces the alert in place.
 	Collapse string `json:"collapse,omitempty"`
 }
@@ -67,6 +67,12 @@ const (
 	CodeBusy              = "busy"
 )
 
+// ReasonDay is a send's rate_limited refusal for the purchase's 2,000 messages a day, each
+// phone a message reaches counting one. The relay doesn't say which limit refused it, so
+// Relay.do tells it by the route and the pause: every other limit on /v1/send asks for a
+// minute or less, and another route's pause until midnight is one of that route's own.
+const ReasonDay = "day"
+
 // relayCodes are every code the relay sends: those above, and those the connector only shows.
 var relayCodes = []string{CodeNotSubscribed, CodeTooManyConnectors, CodeClosed, CodeRateLimited, CodeStale, CodeOverQuota, CodeNotYours, CodeTooLarge, CodeBusy,
 	"bad_request", "not_found", "unavailable"}
@@ -77,7 +83,8 @@ type Error struct {
 	Code       string
 	Message    string // the connector's own, for a refusal Hold answers in the relay's place
 	RetryAfter time.Duration
-	Seq        int64 // a stale answer's: the seq the relay holds, 0 when it doesn't say
+	Seq        int64  // a stale answer's: the seq the relay holds, 0 when it doesn't say
+	Reason     string // ReasonDay for a send refused for the day's messages, else ""
 }
 
 // WroteNothing is whether the relay answered that it wrote nothing, so still holds what it
@@ -148,8 +155,8 @@ func batched[T any](ctx context.Context, r *Relay, path, proof, connector, field
 }
 
 // The relay's line for one computer: it sends the computer's notifications to at most
-// LinePhones phones in 30 days, with SleepPlaces more kept for its sleep alerts, so the
-// sleep alert reaches SleepLinePhones. A phone's place frees up 30 days after its last.
+// LinePhones phones in 30 days, with SleepPlaces more kept for its Offline Alerts, so the
+// Offline Alert reaches SleepLinePhones. A phone's place frees up 30 days after its last.
 const (
 	LinePhones      = 15
 	SleepPlaces     = 5
@@ -165,7 +172,7 @@ type Beat struct {
 	// NotAllowed is the down messages, by index, whose phone doesn't allow their grant:
 	// the relay neither sends nor watches them, and they take no place in its line.
 	NotAllowed []int `json:"notAllowed"`
-	// AlertedAt is when the relay delivered this computer's sleep alert, in Unix seconds,
+	// AlertedAt is when the relay delivered this computer's Offline Alert, in Unix seconds,
 	// on every check-in and stop after that until one echoes it as heard: none otherwise.
 	AlertedAt int64 `json:"alertedAt"`
 	// Pass is what the relay answers a Play purchase's check-ins with for the later
@@ -175,7 +182,7 @@ type Beat struct {
 	Proof string `json:"proof"`
 }
 
-// Heartbeat checks in for the next every, with the sleep alert the relay sends if no
+// Heartbeat checks in for the next every, with the Offline Alert the relay sends if no
 // check-in follows in time. With no down messages the relay stops watching. A quietUntil
 // that isn't zero holds the alert until every twice and a minute after it. A heard that
 // isn't zero is the AlertedAt the connector last heard and keeps, which the relay then
@@ -293,6 +300,9 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		}
 		if s, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && s > 0 {
 			e.RetryAfter = time.Duration(min(s, 24*60*60)) * time.Second
+		}
+		if path == "/v1/send" && e.Code == CodeRateLimited && e.RetryAfter > time.Minute {
+			e.Reason = ReasonDay
 		}
 		// A box PUT's stale names the seq the relay holds, a whole number within a double's
 		// exact range. Read apart from the code, so a malformed seq can't lose it.

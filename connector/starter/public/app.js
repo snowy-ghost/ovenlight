@@ -1,7 +1,7 @@
 // Draws the screen the URL names, and talks to the API in server.js.
 
 const screen = document.getElementById("screen");
-const screens = { "/": listScreen, "/people": peopleScreen };
+const screens = { "/": listScreen, "/people": peopleScreen, "/share": listScreen };
 let refresh = () => {};
 // While this computer is asleep, Ovenlight shows a copy of the app made from what each
 // person last opened. Every answer then carries Ovenlight-Copy and changes are refused, so
@@ -60,6 +60,17 @@ async function listScreen() {
     required: true,
   });
   const form = h("form", { class: "add", onsubmit: add }, input, h("button", { type: "submit", class: "button primary" }, "Add"));
+
+  // A share from another app arrives as /share?text=…&url=…, either one optional, and an
+  // app may put its link in text. It goes in the add field for the person to check and
+  // add. The address then becomes /, so a reload doesn't bring the share back.
+  if (location.pathname === "/share") {
+    const shared = new URLSearchParams(location.search);
+    const text = shared.get("text") || "";
+    const url = shared.get("url") || "";
+    input.value = (text.includes(url) ? text : `${text} ${url}`).trim();
+    history.replaceState(null, "", "/");
+  }
 
   function fill({ me, items }) {
     greeting.textContent = `Hi, ${me.name}`;

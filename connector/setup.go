@@ -92,7 +92,8 @@ func backupDir(stateDir string) string { return filepath.Join(stateDir, "policy-
 const pendingSuffix = ".pending"
 
 // saveBackup writes the policy as it was before a change aside, readable only by the
-// owner, so a full disk stops the change before it is written. keepBackup files it
+// owner and flushed to disk as each saved file is, so a full disk stops the change before
+// it is written. keepBackup files it
 // where --rollback looks only once the change may be live: a change that never landed
 // leaves the last real backup the newest.
 func saveBackup(stateDir string, body []byte, now time.Time) (string, error) {
@@ -109,7 +110,7 @@ func saveBackup(stateDir string, body []byte, now time.Time) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, now.UTC().Format("20060102T150405.000Z")+".hujson"+pendingSuffix)
-	if err := os.WriteFile(path, body, 0o600); err != nil {
+	if err := jsonfile.WriteFile(path, body); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -583,6 +584,12 @@ func (s *setupRun) openKeyTags(ctx context.Context) ([]string, error) {
 	return tags, nil
 }
 
+// policyRefusal refuses a policy change without a terminal: what it does, and the command
+// to run in one.
+func policyRefusal(does, command string) error {
+	return fmt.Errorf("%s, so you run it yourself in a terminal window and type yes (there is no --yes). Open one and run:\n  %s", does, command)
+}
+
 // cmdSetupSharing is `ovenlight setup-sharing [--owner login] [--owner-label name] [--remove slug] [--rollback]`.
 // It only runs in a terminal and only applies after the owner types yes: there is no
 // --yes, so no script or agent can change the tailnet policy on its own.
@@ -596,7 +603,7 @@ func cmdSetupSharing(args []string) error {
 		return err
 	}
 	if !fromTerminal() {
-		return errors.New("setup-sharing asks you to type yes before it changes your tailnet policy, so run it in a terminal (there is no --yes)")
+		return policyRefusal("setup-sharing changes your tailnet policy", terminalCommand("setup-sharing", args))
 	}
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
@@ -761,7 +768,8 @@ func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
 // after the owner types yes. With no owner recorded, it first chooses one (see
 // applyRecordingOwner). Against a development control server (Headscale) the policy is
 // a file, so it changes nothing there.
-func changeAppPolicy(p *paths, cfg *Config, what string, apps, remove []string, ownerFlag, labelFlag string) error {
+// command is the line that ran it, for its refusal without a terminal (see terminalCommand).
+func changeAppPolicy(p *paths, cfg *Config, what, command string, apps, remove []string, ownerFlag, labelFlag string) error {
 	reply, _ := callDaemon(p.state, "status", 10*time.Second)
 	dev := reply != nil && reply.Dev
 	if dev {
@@ -775,7 +783,7 @@ func changeAppPolicy(p *paths, cfg *Config, what string, apps, remove []string, 
 		if dev {
 			change = "records the owner"
 		}
-		return fmt.Errorf("%s %s, so a person has to run it in a terminal and type yes (there is no --yes)", what, change)
+		return policyRefusal(what+" "+change, command)
 	}
 	run := &setupRun{in: bufio.NewReader(os.Stdin), out: os.Stdout, stateDir: p.state, owner: cfg.Owner}
 	if !dev {

@@ -7,7 +7,8 @@
     "online": true,
     "shareable": true,
     "guests": 3,
-    "keepWarm": "owner"
+    "keepWarm": "owner",
+    "node": "ncoach"
   },
   {
     "slug": "notes",

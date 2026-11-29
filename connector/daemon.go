@@ -32,7 +32,7 @@ type daemon struct {
 	dev        devOptions
 	sh         *sharing
 	procs      *supervisors // the apps' own processes, for apps published with --run
-	pilot      *pilot       // Pilot Light: notifications and the sleep alert (pilot.go)
+	pilot      *pilot       // Pilot Light: notifications and the Offline Alert (pilot.go)
 
 	opMu  sync.Mutex // serializes reloads and node conversions
 	tagMu sync.Mutex // serializes guest device tag changes; see retag
@@ -685,7 +685,7 @@ type controlRequest struct {
 	Group  string `json:"group,omitempty"`
 	// Notify is the notify command's message (cmd_pilot.go).
 	Notify *notifyRequest `json:"notify,omitempty"`
-	// Alerts changes this computer's sleep alert, for pilot-light, as `PUT
+	// Alerts changes this computer's Offline Alert, for pilot-light, as `PUT
 	// /v1/pilot-light/alerts` takes it; nil only reads.
 	Alerts json.RawMessage `json:"alerts,omitempty"`
 	// Index and Sig are the canary index update-now applies, and its signature.
@@ -720,6 +720,9 @@ type controlReply struct {
 	CancelErrors []string `json:"cancelErrors,omitempty"`
 	// SyncError is why the last guest sync with the tailnet failed, "" once one works.
 	SyncError string `json:"syncError,omitempty"`
+	// TokenExpires is, in a status reply, when the API access token expires, as the guest
+	// sync last read it; zero when unknown.
+	TokenExpires time.Time `json:"tokenExpires,omitzero"`
 	// PolicyWarning is what the tailnet policy lets guest devices reach beyond their apps, as
 	// of the last check (see checkPolicy).
 	PolicyWarning string `json:"policyWarning,omitempty"`
@@ -830,6 +833,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 	case "status":
 		d.sh.mu.Lock()
 		reply.SyncError, reply.PolicyWarning, reply.Away = d.sh.syncErr, policyWarning(d.sh.policyRisks), d.sh.awayLocked()
+		reply.TokenExpires = d.sh.tokenExpires
 		d.sh.mu.Unlock()
 		reply.Processes = d.procs.status()
 		reply.EnvError = d.procs.envError()

@@ -225,9 +225,21 @@ func agentRunNote(p *paths, slug string) string {
 		runNote(p, slug)
 }
 
+// The phone step a new app's needs-login answer gives an agent, which doesn't wait for the
+// sign-in: phoneStepLine in the CLI's publish, after the login link, and phoneStepNote in
+// the publish tool's note.
+const (
+	phoneStepLine = "Once you've signed in, open Ovenlight on your phone. Your app is waiting there."
+	phoneStepNote = "Give the person the sign-in link. Once they've signed in, tell them to open Ovenlight on their phone, where the app is waiting (the first time, they tap Connect My Computer and sign in with the same Tailscale account)."
+)
+
 // addressNote tells the agent where the app's address opens, for it to pass on, once
-// the app is served as the CLI's publish would say.
+// the app is served as the CLI's publish would say, and before then, for a new app that
+// needs its login, the phone step.
 func addressNote(res *publishResult) string {
+	if res.State == "needs-login" && !res.Replaced {
+		return phoneStepNote
+	}
 	if res.State != "serving" || findID(res.Problems, "certificate") != nil {
 		return ""
 	}
@@ -245,13 +257,15 @@ func keepWarmNote(name, off string) string {
 	return fmt.Sprintf("Tell the person their phone keeps a copy of %s for when this computer can't be reached (Keep Warm). To keep none: %s", name, off)
 }
 
-// phoneNote is unpublishedOnPhone for the agent to pass on.
+// phoneNote is unpublishedOnPhone for the agent to pass on. An agent never unpublishes a
+// shareable app (unpublishApp), so the node stays and only the last app is kept.
 func phoneNote(name string, others bool) string {
 	if !others {
-		return fmt.Sprintf("Tell the person Ovenlight on their phone keeps %s until they remove it there, since no other app on this computer is left to tell it.", name)
+		return fmt.Sprintf("Tell the person Ovenlight on their phone keeps %s until they remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.", name)
 	}
-	return fmt.Sprintf("Tell the person Ovenlight on their phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, "+
-		"and that if it's published again, it comes back without what it stored on the phone.", name)
+	return fmt.Sprintf("Tell the person Ovenlight on their phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, usually when they next open Ovenlight, "+
+		"and that if it's published again, it comes back without what it stored on the phone. If they want its node gone from the Tailscale admin console, they delete it only after that, "+
+		"or the app stays on their phone until they remove it there.", name)
 }
 
 // republish is the start of a command to paste that publishes the app again.
@@ -673,6 +687,9 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 		if slug == "" {
 			slug = Slugify(args.Name)
 		}
+		if slug == "" && strings.TrimSpace(args.Name) != "" { // Validate's hint names the CLI's flag
+			return nil, fmt.Errorf(`slug "" %s: set slug to choose one`, slugRule)
+		}
 		cfg, err := LoadConfig(p.config)
 		if err != nil {
 			return nil, err
@@ -777,11 +794,17 @@ func callTool(name string, raw json.RawMessage, p *paths) (any, error) {
 			return nil, err
 		}
 		out := map[string]string{"unpublished": args.Slug}
-		note := phoneNote(app.Name, len(cfg.Apps) > 1)
-		if reloadErr != nil && !errors.Is(reloadErr, errDaemonDown) {
-			note = fmt.Sprintf("The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts. ", reloadErr) + note
+		note := ""
+		// No device of its name ever joined, so no phone made a tile of it (see cmdUnpublish).
+		if nodeLoggedIn(nodeDir(p.state, args.Slug)) {
+			note = phoneNote(app.Name, len(cfg.Apps) > 1)
 		}
-		out["note"] = note
+		if reloadErr != nil && !errors.Is(reloadErr, errDaemonDown) {
+			note = strings.TrimSpace(fmt.Sprintf("The connector didn't confirm it (%v); it stops serving the app once it does, or when it next starts. ", reloadErr) + note)
+		}
+		if note != "" {
+			out["note"] = note
+		}
 		return out, nil
 	case "feedback_list":
 		limit := min(max(args.Limit, 0), 200)

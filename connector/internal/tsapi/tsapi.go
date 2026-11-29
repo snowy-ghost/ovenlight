@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,6 +30,10 @@ type Client struct {
 	tailnet string
 	http    *http.Client
 	creds   Credentials
+
+	tokenMu      sync.Mutex
+	tokenRead    bool // TokenExpires has its answer
+	tokenExpires time.Time
 }
 
 // New returns a client for the credentials. hc may be nil.
@@ -443,6 +448,27 @@ func (c *Client) Key(ctx context.Context, id string) (Key, error) {
 		return Key{}, fmt.Errorf("tailscale api: unexpected key: %w", err)
 	}
 	return k.key(), nil
+}
+
+// TokenExpires is when the client's API access token expires, from the token's own entry
+// in the key list. It is zero when the token's ID can't be read off it, the list has no
+// entry for it or the entry has no expiry. A token's expiry is set when it is made, so the
+// first answer is kept.
+func (c *Client) TokenExpires(ctx context.Context) (time.Time, error) {
+	c.tokenMu.Lock()
+	defer c.tokenMu.Unlock()
+	if c.tokenRead {
+		return c.tokenExpires, nil
+	}
+	if id := c.creds.KeyID(); id != "" {
+		k, err := c.Key(ctx, id)
+		if err != nil && !IsNotFound(err) {
+			return time.Time{}, err
+		}
+		c.tokenExpires = k.Expires
+	}
+	c.tokenRead = true
+	return c.tokenExpires, nil
 }
 
 // DeleteKey revokes an auth key.

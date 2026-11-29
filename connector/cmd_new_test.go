@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,7 +71,7 @@ func TestWriteStarterFillsInTheApp(t *testing.T) {
 		t.Errorf("server.js lacks the port")
 	}
 	// The name is quoted for this OS's shell, as quoteFor's own test checks.
-	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --port 23456 --name `+shellQuote(app.Name)+` --run 'npm start'`) {
+	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --slug zoes-list --port 23456 --name `+shellQuote(app.Name)+` --run 'npm start'`) {
 		t.Errorf("README lacks the publish command:\n%s", got)
 	}
 
@@ -382,6 +383,69 @@ func TestStarterKeepsACharacterSplitBetweenChunks(t *testing.T) {
 	}
 }
 
+// The starter reads a body it refuses to the end before answering, so a client that
+// sends all of it, as the connector's proxy does, then reads gets the answer, not a reset:
+// one too long for the API, and one it refuses before reading. The body is bigger than
+// the sockets' buffers, so an unread one stops the sending.
+func TestStarterReadsARefusedBodyBeforeAnswering(t *testing.T) {
+	port := runStarter(t)
+	body := `{"text": "` + strings.Repeat("a", 4<<20) + `"}`
+	for contentType, want := range map[string]int{"application/json": http.StatusRequestEntityTooLarge, "text/plain": http.StatusUnsupportedMediaType} {
+		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "POST /api/items HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", port, contentType, len(body))
+		// What a proxy does: send the whole body, then read the answer.
+		conn.SetDeadline(time.Now().Add(30 * time.Second))
+		_, werr := io.WriteString(conn, body)
+		res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		if werr != nil {
+			t.Errorf("%s: sending the body: %v", contentType, werr)
+		}
+		if err != nil {
+			t.Errorf("%s: %v", contentType, err)
+		} else if res.StatusCode != want {
+			t.Errorf("%s: %d, want %d", contentType, res.StatusCode, want)
+		}
+		conn.Close()
+	}
+}
+
+// The starter takes shares from other apps on the phone: its manifest declares a
+// share_target a phone can use, and the page a share lands on, which holds the shared
+// words in its address, is never cached, while its other screens stay keepable.
+func TestStarterTakesShares(t *testing.T) {
+	port := runStarter(t)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	get := func(path string) (*http.Response, []byte) {
+		t.Helper()
+		res, err := http.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res, b
+	}
+	res, b := get("/manifest.webmanifest")
+	var m webManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("%d %v\n%s", res.StatusCode, err, b)
+	}
+	manifestURL, _ := url.Parse(base + "/manifest.webmanifest")
+	target, why := m.shareTarget(manifestURL)
+	if target == nil || target.Action != "/share" || target.Method != http.MethodGet || target.Params != (ShareParams{Text: "text", URL: "url"}) {
+		t.Errorf("share target %+v, %q", target, why)
+	}
+	for path, cache := range map[string]string{"/share?text=bread&url=https%3A%2F%2Fexample.com%2F": "no-store", "/": "no-cache", "/people": "no-cache"} {
+		res, b := get(path)
+		if res.StatusCode != http.StatusOK || res.Header.Get("Cache-Control") != cache || !strings.Contains(string(b), `src="/app.js"`) {
+			t.Errorf("%s: %d, Cache-Control %q\n%s", path, res.StatusCode, res.Header.Get("Cache-Control"), b)
+		}
+	}
+}
+
 func TestStarterPortSkipsTakenPorts(t *testing.T) {
 	port := starterPort("family-list", nil)
 	if port < 20000 || port > 29999 {
@@ -467,6 +531,41 @@ func TestNewTakesTheNameAfterAFolder(t *testing.T) {
 		if out, _ := os.ReadFile(f.Name()); !strings.Contains(string(out), ovenlightCommand()+" publish"+flags+"--port ") || !strings.Contains(string(out), ovenlightCommand()+" check"+flags+slug+"\n") {
 			t.Errorf("%q printed:\n%s", name, out)
 		}
+	}
+}
+
+// A name with no letters a to z takes its hostname from --slug, checked as publish checks
+// one, and keeps its own words. The publish line new prints names the slug only when
+// publish wouldn't derive it from the name.
+func TestNewNonLatinName(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	fakeNode(t, "v22.13.0")
+	dir := t.TempDir()
+	flags := []string{"--config", filepath.Join(dir, "config.json"), "--state", filepath.Join(dir, "state"), "--dir", dir}
+	for name, slug := range map[string]string{"记账本": "ledger", "Family Notes": "family-notes"} {
+		out, _, err := captureOutput(t, func() error { return cmdNew(append([]string{name, "--slug", slug}, flags...)) })
+		if err != nil {
+			t.Fatalf("new %q --slug %s: %v", name, slug, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, slug, "package.json")); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+		named := slug != Slugify(name)
+		if !strings.Contains(out, "Created "+name+" in ") || !strings.Contains(out, " --name "+shellQuote(name)+" --run ") ||
+			strings.Contains(out, " --slug "+slug+" --port ") != named || strings.Contains(out, "--slug") != named {
+			t.Errorf("%q printed:\n%s", name, out)
+		}
+	}
+	err := cmdNew(append([]string{"记账本"}, flags...))
+	if err == nil || err.Error() != `"记账本" has no letters a to z or digits to make its hostname from: pass --slug <hostname>, such as --slug ledger` {
+		t.Errorf("no --slug: %v", err)
+	}
+	err = cmdNew(append([]string{"Notes", "--slug", "Bad_Slug"}, flags...))
+	if err == nil || err.Error() != `slug "Bad_Slug" must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)` {
+		t.Errorf("--slug Bad_Slug: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Bad_Slug")); err == nil {
+		t.Error("new wrote the app at a bad slug")
 	}
 }
 

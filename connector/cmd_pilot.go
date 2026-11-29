@@ -224,7 +224,7 @@ func cmdPilotLight(args []string) error {
 }
 
 // stopWatchHere stops the relay's watch for a connector that isn't running, as its own
-// stop would, so uninstalling one that stopped or broke brings no sleep alert.
+// stop would, so uninstalling one that stopped or broke brings no Offline Alert.
 func stopWatchHere(stateDir string) error {
 	lock, err := lockStateDir(stateDir)
 	if err != nil {
@@ -244,7 +244,7 @@ func stopWatchHere(stateDir string) error {
 }
 
 // savedWatch is the purchases the Pilot Light state saved in stateDir may have the relay
-// watching for the sleep alert under (see mayWatch), each to be stopped, the connector
+// watching for the Offline Alert under (see mayWatch), each to be stopped, the connector
 // it's for, and the relay to stop them at, with the stored purchase's pass as pilot.pass
 // gives it: the one it took a watch under, and another's check-in with no answer. It
 // reads the state and writes none, and takes no lock: openPilot would make a state where
@@ -285,7 +285,7 @@ func pilotLightRequest(pos []string) (controlRequest, error) {
 		return req, nil
 	case len(pos) == 1 && pos[0] == "uninstalling":
 		// What the uninstall scripts run before they remove the service, so the relay stops
-		// watching this computer and no sleep alert follows. It isn't in the usage.
+		// watching this computer and no Offline Alert follows. It isn't in the usage.
 		return controlRequest{Cmd: "uninstalling"}, nil
 	case len(pos) == 2 && pos[0] == "alerts" && (pos[1] == "on" || pos[1] == "off"):
 		change = map[string]bool{"on": pos[1] == "on"}
@@ -297,7 +297,7 @@ func pilotLightRequest(pos []string) (controlRequest, error) {
 		from, to, _ := strings.Cut(pos[2], "-")
 		change = map[string]quietHours{"quiet": {From: from, To: to}}
 	default:
-		return req, errors.New(pilotLightUsage)
+		return req, usageError(pilotLightUsage)
 	}
 	req.Alerts, _ = json.Marshal(change)
 	return req, nil
@@ -320,6 +320,12 @@ var relayReasons = map[string]string{
 	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
 }
 
+// deliversMore is when the relay delivers notifications again after its day's are used, at
+// now: until, its Retry-After's end.
+func deliversMore(until, now time.Time) string {
+	return "It delivers more from " + clockAt(until, now) + "."
+}
+
 // connectorLimit is the relay's limit on the computers one purchase covers.
 const connectorLimit = "in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay"
 
@@ -337,6 +343,15 @@ func computerCode(id string) string {
 	sum := sha256.Sum256([]byte("ovenlight computer code v1:" + id))
 	h := hex.EncodeToString(sum[:10])
 	return h[:4] + "-" + h[4:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:]
+}
+
+// computerCode is this computer's code, from the connector ID Pilot Light keeps, "" with
+// none.
+func (d *daemon) computerCode() string {
+	if d.pilot == nil {
+		return ""
+	}
+	return computerCode(d.pilot.connectorID())
 }
 
 // savedCode is the computer code of the connector ID saved in stateDir, "" when none reads.
@@ -410,7 +425,7 @@ func mailboxLine(v *pilotView, now time.Time, stateDir string) (line, fix string
 
 // pilotRelayLines are the relay's last answers that pilotLine leaves out, at now: a
 // paused mailbox, or copies waiting or thinned (see mailboxLine), the last refusal and
-// the last sleep-alert check-in. None for a field that isn't set.
+// the last Offline Alert check-in. None for a field that isn't set.
 func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 	if v == nil {
 		return nil
@@ -425,7 +440,14 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
+		day := v.LastRefusalReason == push.ReasonDay && v.LastRefusalUntil != nil
+		if day {
+			why = ": your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches"
+		}
 		refused := fmt.Sprintf("Pilot Light's relay last refused this computer at %s%s.", clockAt(*v.LastRefusalAt, now), why)
+		if day {
+			refused += " " + deliversMore(*v.LastRefusalUntil, now)
+		}
 		if v.LastRefusal == push.CodeClosed && (v.MailboxHeldUntil == nil || v.MailboxHeldFor != push.CodeClosed) {
 			refused += " " + closedFix(stateDir) // said once, by the mailbox's line when it holds for the same
 		}

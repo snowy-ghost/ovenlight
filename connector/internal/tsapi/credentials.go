@@ -50,6 +50,17 @@ func (c Credentials) Fingerprint() string {
 	return "sha256:" + hex.EncodeToString(sum[:])[:16]
 }
 
+// KeyID is the ID of the API access token's own entry in the tailnet's key list, read off
+// the token (tskey-api-<id>-<secret>), or "" when it isn't in that form.
+func (c Credentials) KeyID() string {
+	rest, ok := strings.CutPrefix(c.Token, "tskey-api-")
+	id, _, cut := strings.Cut(rest, "-")
+	if !ok || !cut {
+		return ""
+	}
+	return id
+}
+
 // Validate checks the credential is complete. It doesn't call the API.
 func (c Credentials) Validate() error {
 	if c.Type != TypeToken {

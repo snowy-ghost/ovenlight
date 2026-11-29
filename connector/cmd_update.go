@@ -14,7 +14,7 @@ import (
 // and remove updates-off, which the connector reads before every download and swap.
 func cmdUpdate(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: ovenlight update off|on|now --index <file>")
+		return usageError("usage: ovenlight update off|on|now --index <file>")
 	}
 	sub, rest := args[0], args[1:]
 	fs, p := newFlags("update")
@@ -50,7 +50,7 @@ func cmdUpdate(args []string) error {
 		fmt.Println(msg)
 	case "now":
 		if *index == "" {
-			return errors.New("usage: ovenlight update now --index <file>, for testing a release. To install the latest release now, run the install command again: https://ovenlight.app/docs/connector#install")
+			return usageError("usage: ovenlight update now --index <file>, for testing a release. To install the latest release now, run the install command again: https://ovenlight.app/docs/connector#install")
 		}
 		data, err := os.ReadFile(*index)
 		if err != nil {

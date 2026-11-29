@@ -10,11 +10,15 @@ is, and `ovenlight guide` prints the full guide to building for Ovenlight.
 
 - `server.js`: the server. It serves `public/` and a JSON API under `/api/`, takes who is
   calling from the headers Ovenlight sets, and keeps everything in `data/data.json`.
-- `public/index.html`: the page every screen shares (`/` and `/people`).
+- `public/index.html`: the page every screen shares (`/`, `/people`, and `/share`, where a
+  share from another app lands).
 - `public/app.js`: draws the screen the URL names and calls the API.
 - `public/styles.css`: the look, with safe areas, Dynamic Type, and light and dark.
 - `public/manifest.webmanifest`, `public/icon-512.png`, `public/apple-touch-icon.png`: the
   icon and color Ovenlight shows (the name comes from `ovenlight publish --name`).
+
+When someone shares text or a link to this app from another app on their phone, the list
+opens with it in the add field, and nothing is saved until they add it.
 
 While this computer is asleep or offline, Ovenlight shows a read-only copy of the app,
 made from what each person last opened: to you, and to your guests once you allow it.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -44,6 +45,12 @@ func parseArgs(fs *flag.FlagSet, args []string, n int) ([]string, error) {
 	return pos, nil
 }
 
+// usageError is an error in how a command was typed, as a flag error is, so the
+// connector exits with 2 for it as the flag package does.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
 // strayArgument refuses args[i], naming the flag whose value comes before it when there
 // is one. n is how many positional arguments the command takes, and words are the ones
 // typed, which a command with no --name quotes as its example. A command that takes no
@@ -58,15 +65,15 @@ func strayArgument(fs *flag.FlagSet, args []string, i, n int, words []string) er
 	}
 	if stringFlag(fs, name) {
 		// Values as typed, in plain quotes: %q would double a Windows path's backslashes.
-		return fmt.Errorf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word)
+		return usageError(fmt.Sprintf(`unexpected argument %q after %s "%s": put a value with spaces in quotes, such as %s "%s"`, word, name, value, name, value+" "+word))
 	}
 	if n == 0 && fs.Lookup("name") == nil || n == 1 && strings.Contains(commandUsage(fs.Name()), "ovenlight "+fs.Name()+" <slug>") {
-		return fmt.Errorf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n"))
+		return usageError(fmt.Sprintf("unexpected argument %q, which \"ovenlight %s\" doesn't take. Usage:\n%s", word, fs.Name(), strings.TrimRight(commandUsage(fs.Name()), "\n")))
 	}
 	if len(words) > 0 && fs.Lookup("name") == nil {
-		return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as ovenlight %s "%s"`, word, fs.Name(), strings.Join(words, " "))
+		return usageError(fmt.Sprintf(`unexpected argument %q: put a value with spaces in quotes, such as ovenlight %s "%s"`, word, fs.Name(), strings.Join(words, " ")))
 	}
-	return fmt.Errorf(`unexpected argument %q: put a value with spaces in quotes, such as --name "Brand New" or --run 'npm start'`, word)
+	return usageError(fmt.Sprintf(`unexpected argument %q: put a value with spaces in quotes, such as --name "Brand New" or --run 'npm start'`, word))
 }
 
 // afterValue reports whether args[i] directly follows a string flag's value given
@@ -90,13 +97,31 @@ func stringFlag(fs *flag.FlagSet, name string) bool {
 }
 
 // requireTerminal keeps access grants in a person's hands. It is a guard against
-// accidents, not a sandbox.
-func requireTerminal(what string) error {
+// accidents, not a sandbox. command is the line for the person to run (see
+// terminalCommand).
+func requireTerminal(what, command string) error {
 	if !fromTerminal() {
-		return fmt.Errorf("%s grants access, so a person has to run it in a terminal", what)
+		return fmt.Errorf("%s changes who can open your apps, so you run it yourself in a terminal window. Open one and run:\n  %s", what, command)
 	}
 	return nil
 }
+
+// terminalCommand is the command that was run, sub and its arguments as given, for a
+// refusal to print for the person to run in a terminal: each argument quoted for this
+// computer's shell (see shellQuote), unless every shell reads it as it is.
+func terminalCommand(sub string, args []string) string {
+	line := ovenlightCommand() + " " + sub
+	for _, a := range args {
+		if !plainArgument.MatchString(a) {
+			a = shellQuote(a)
+		}
+		line += " " + a
+	}
+	return line
+}
+
+// plainArgument is an argument POSIX shells, PowerShell and cmd.exe all read as it is.
+var plainArgument = regexp.MustCompile(`^[A-Za-z0-9_./:=+-]+$`)
 
 func daemonRequired(p *paths, err error) error {
 	if errors.Is(err, errDaemonDown) {
@@ -122,7 +147,7 @@ func cmdShare(args []string) error {
 
 	if *cancelID != "" {
 		if len(pos) > 0 {
-			return errors.New("usage: ovenlight share --cancel <id>")
+			return usageError("usage: ovenlight share --cancel <id>")
 		}
 		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share-cancel", ID: *cancelID}, time.Minute)
 		if err != nil {
@@ -144,9 +169,9 @@ func cmdShare(args []string) error {
 	}
 
 	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review) {
-		return errors.New(`usage: ovenlight share <slug> (--to "Name" [--existing] | --person <id>) [--review], or ovenlight share <slug> --group "Label"`)
+		return usageError(`usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--review], or ovenlight share <slug> --group "Label"`)
 	}
-	if err := requireTerminal("share"); err != nil {
+	if err := requireTerminal("share", terminalCommand("share", args)); err != nil {
 		return err
 	}
 	if *to == "" && *person == "" && *group == "" {
@@ -363,6 +388,12 @@ func printInvite(res *shareResult) {
 		fmt.Printf("\nLink (it's a credential until it's used, so send it privately):\n  %s\n", res.Link)
 	}
 	fmt.Println(joinPageHint)
+	if inv.Group {
+		fmt.Println("Each phone joins once it reaches this computer, so keep it awake and online while people join.")
+	} else {
+		fmt.Printf("%s joins once their phone reaches this computer, so keep it awake and online until they have.\n", fence.invitee(inv))
+	}
+	printAwake("")
 	fmt.Printf("\nTo send:\n  %s\n", inviteMessage(res))
 }
 
@@ -399,9 +430,9 @@ func cmdGuests(args []string) error {
 	}
 	if *move != "" || *to != "" || *existing || *person != "" {
 		if *move == "" || (*to == "") == (*person == "") || *existing && *person != "" {
-			return errors.New(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
+			return usageError(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
 		}
-		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing})
+		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing}, terminalCommand("guests", args))
 	}
 	if *sync {
 		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "sync"}, time.Minute)
@@ -509,8 +540,9 @@ func cmdGuests(args []string) error {
 }
 
 // moveGuestDevice puts a guest device under another person and says so, naming its apps.
-func moveGuestDevice(p *paths, device string, ref guestRef) error {
-	if err := requireTerminal("guests --move"); err != nil {
+// command is the line that ran it, for its refusal.
+func moveGuestDevice(p *paths, device string, ref guestRef, command string) error {
+	if err := requireTerminal("guests --move", command); err != nil {
 		return err
 	}
 	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "guests-move", ID: device, guestRef: ref}, time.Minute)
@@ -599,7 +631,7 @@ func cmdRevoke(args []string) error {
 		return err
 	}
 	if len(pos)+min(len(*person), 1) != 1 {
-		return errors.New("usage: ovenlight revoke (<name | device ID | invite ID> | --person <ID>) [--app <slug>]")
+		return usageError("usage: ovenlight revoke (<name | device ID | invite ID> | --person <ID>) [--app <slug>]")
 	}
 	req := controlRequest{Cmd: "revoke", App: *app, guestRef: guestRef{Person: *person}}
 	if len(pos) == 1 {

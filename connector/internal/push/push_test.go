@@ -166,6 +166,30 @@ func TestCleanCutAndPaths(t *testing.T) {
 	}
 }
 
+// Cut ends between the characters people see: it keeps a family emoji, a skin tone, an
+// accent and a Devanagari conjunct whole, or leaves each out.
+func TestCutKeepsClusters(t *testing.T) {
+	for _, c := range []struct {
+		s    string
+		max  int
+		want string
+	}{
+		{"Hi 👨\u200d👩\u200d👧 there", 6, "Hi…"}, // at the family's second joiner
+		{"Hi 👨\u200d👩\u200d👧 there", 5, "Hi…"}, // at its first
+		{"Hi 👨\u200d👩\u200d👧 there", 9, "Hi 👨\u200d👩\u200d👧…"},
+		{"ok 👍🏽 yes", 5, "ok…"},
+		{"I ❤️ it", 4, "I…"},
+		{"Cafe\u0301 au lait", 5, "Caf…"},
+		{"नमस्ते दुनिया", 4, "नम…"}, // at the virama
+		{"नमस्ते दुनिया", 5, "नम…"}, // after it, inside the conjunct
+		{"नमस्ते दुनिया", 7, "नमस्ते…"},
+	} {
+		if got := Cut(c.s, c.max); got != c.want {
+			t.Errorf("Cut(%q, %d) = %q, want %q", c.s, c.max, got, c.want)
+		}
+	}
+}
+
 func apns(token string) *Address {
 	return &Address{APNs: &APNs{Token: strings.Repeat(token, 64/len(token))}}
 }
@@ -721,6 +745,45 @@ func TestRelayRefusalIsBounded(t *testing.T) {
 		if _, err := r.Stop(context.Background(), "apple:jws", "conn", 0); !errors.As(err, &e) || e.Code != c.want || strings.Contains(e.Error(), "Ignore") ||
 			e.RetryAfter <= 0 || e.RetryAfter > 24*time.Hour {
 			t.Errorf("code %q, Retry-After %s: %#v", c.code, c.after, err)
+		}
+	}
+}
+
+// A rate_limited send whose pause runs past a minute is the day's 2,000 notifications, the
+// only limit on /v1/send that asks for longer. The relay's problem() writes error and code
+// alone, never which limit it was, so only the route and the pause say it: another route's
+// long pause is one of its own daily limits, and a send's minute or less is the minute's.
+func TestRelayRefusalNamesTheDaysLimit(t *testing.T) {
+	var after, body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", after)
+		w.WriteHeader(http.StatusTooManyRequests)
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	r := &Relay{Base: srv.URL}
+	send := func() error { _, err := r.Send(context.Background(), "apple:jws", "conn", []Outgoing{{}}); return err }
+	put := func() error {
+		_, _, _, err := r.Put(context.Background(), "apple:jws", "conn", BoxManifest, "abc", []byte("x"), 1, time.Time{})
+		return err
+	}
+	const relays = `{"error":"Too many requests. Try again later.","code":"rate_limited"}`
+	for _, c := range []struct {
+		name, after, body string
+		call              func() error
+		want              string
+	}{
+		{"a send until midnight", "36000", relays, send, ReasonDay},
+		{"a send for just over a minute", "61", relays, send, ReasonDay},
+		{"a send for a minute", "60", relays, send, ""},
+		{"a send with no pause", "", relays, send, ""},
+		{"a box PUT until midnight", "36000", relays, put, ""},
+		{"a box PUT whose body names a reason", "36000", `{"error":"Too many requests. Try again later.","code":"rate_limited","reason":"purchase"}`, put, ""},
+	} {
+		after, body = c.after, c.body
+		var e *Error
+		if err := c.call(); !errors.As(err, &e) || e.Reason != c.want {
+			t.Errorf("%s: %#v, want reason %q", c.name, err, c.want)
 		}
 	}
 }
