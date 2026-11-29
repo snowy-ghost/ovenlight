@@ -19,6 +19,8 @@ testTheShareSheetClosesOnce                     # iOS presentation only: Android
 testOnlyAShownSheetTakesItsFiles                # iOS presentation only, as above
 testAppReplacedByAppStaysOnScreen               # SwiftUI only: a replaced cover's onDismiss
 testSheetsReplaceEachOther                      # SwiftUI only: a replaced sheet's onDismiss
+testSigningOutAsksInAnAlert                     # iPhone only: Android's Confirmation has always been an AlertDialog (LauncherView.kt)
+testUseADifferentAccountAsksAgainRightAfterCancel # iPhone only: it pins how SwiftUI holds back a presentation, which Android's dialog doesn't have
 testAWaitOnANodeEndsAtTheFirstOfTwoChanges      # Combine only: objectWillChange read as an async sequence traps on a second change
 testASessionHeldAcrossAStopStillTakesRequests   # URLSession only: a request on an invalidated session ends the app; Android never invalidates its OkHttp clients
 testOnlyTheAppsOwnPagesOpenAPopupInPlace        # Android opens no popups: setSupportMultipleWindows(false)

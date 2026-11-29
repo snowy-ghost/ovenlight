@@ -205,11 +205,16 @@ private struct OwnerRemovalConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         let words = OwnerRemoval.words(signedIn: signedIn, transaction: pilotLight.transaction, willAutoRenew: pilotLight.willAutoRenew,
                                        paymentFailing: pilotLight.paymentFailing)
-        content.alert(words.title, isPresented: $isPresented) {
-            Button("Cancel", role: .cancel) {}
-            Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
-        } message: {
-            Text(words.message)
+        // An ask right after Cancel can be held back until this view next updates. Hosting the alert
+        // on its own background view narrows that window but doesn't close it, and why it helps
+        // isn't established.
+        content.background {
+            Color.clear.alert(words.title, isPresented: $isPresented) {
+                Button("Cancel", role: .cancel) {}
+                Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
+            } message: {
+                Text(words.message)
+            }
         }
     }
 }

@@ -716,6 +716,77 @@ final class TapAndVoiceOverTests: XCTestCase {
                        ["Cancel, cancel", "Sign Out, destructive"])
     }
 
+    #if OVENLIGHT_REASK_SCENE
+    /// A scene kept out of the suite: Use a Different Account on the approval card asks again the
+    /// moment Cancel has closed its alert, twenty times in a row. Cancel closes it the way a tap on
+    /// it does, through UIKit's `_dismissWithAction:`, since the alert's buttons take no
+    /// accessibility activation. Without `OwnerRemovalConfirmation`'s background host most runs
+    /// fail, and with it about one run in ten still does. Run it from the repo root with:
+    ///
+    ///     xcodebuild test -project Ovenlight.xcodeproj -scheme Ovenlight -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -only-testing:OvenlightTests/TapAndVoiceOverTests/testUseADifferentAccountAsksAgainRightAfterCancel -test-iterations 10 'OTHER_SWIFT_FLAGS=$(inherited) -D OVENLIGHT_REASK_SCENE'
+    func testUseADifferentAccountAsksAgainRightAfterCancel() async throws {
+        let node = try pretendOwner()
+        node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        await registry.mergeDiscovered([DiscoveredApp(host: "recipe-box.tailabc123.ts.net",
+                                                      manifest: OvenlightManifest(name: "Recipe Box", version: 1))])
+        XCTAssertTrue(OwnerApprovalPrompt.asksFirst(registry.apps), "no apps found on the computers, so nothing to ask")
+        let host = try show(OwnerApprovalPrompt(approve: {}).environmentObject(NodeManager.shared).environmentObject(registry))
+        func asking() -> UIAlertController? {
+            var top: UIViewController = host
+            while let next = top.presentedViewController { top = next }
+            return top as? UIAlertController
+        }
+        func still() -> Bool {
+            var at: UIViewController? = host
+            while let controller = at {
+                if controller.isBeingPresented || controller.isBeingDismissed || controller.transitionCoordinator != nil { return false }
+                at = controller.presentedViewController
+            }
+            return true
+        }
+        func until(seconds: Double, _ done: () -> Bool) async -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+            return done()
+        }
+        func ask() throws {
+            let button = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == OwnerApprovalPrompt.differentAccount },
+                                       "no \(OwnerApprovalPrompt.differentAccount) on the card")
+            XCTAssertTrue(button.accessibilityActivate())
+        }
+        let dismiss = NSSelectorFromString("_dismissWithAction:")
+        func cancel(_ alert: UIAlertController) async throws {
+            guard alert.responds(to: dismiss), let cancel = alert.actions.first(where: { $0.style == .cancel }) else {
+                XCTFail("UIKit's alert has no _dismissWithAction: or no Cancel, so this test can't close it as a tap on Cancel does")
+                throw CancellationError()
+            }
+            alert.perform(dismiss, with: cancel)
+            guard await until(seconds: 10, { asking() == nil && still() }) else {
+                XCTFail("Cancel didn't close the alert")
+                throw CancellationError()
+            }
+        }
+        addTeardownBlock { @MainActor in host.presentedViewController?.dismiss(animated: false) }
+        try ask()
+        guard await until(seconds: 10, { asking() != nil && still() }), var shown = asking() else {
+            return XCTFail("Use a Different Account asked nothing")
+        }
+        for trial in 1...20 {
+            try await cancel(shown)
+            try ask()
+            guard await until(seconds: 3, { asking() != nil }), let again = asking() else {
+                return XCTFail("trial \(trial): asked again right after Cancel, and no alert showed")
+            }
+            _ = await until(seconds: 10, still)
+            shown = again
+        }
+        try await cancel(shown)
+    }
+    #endif
+
     /// The page as Settings' row opens it, over a stand-in for Settings.
     private struct OpenedComputersPage: View {
         @State private var opened = true
