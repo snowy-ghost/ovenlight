@@ -433,6 +433,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     private var tapped = false
     /// That navigation is a form the person submitted.
     private var submitted = false
+    /// A form the person submitted couldn't reach the computer, and its page stayed with what
+    /// they typed: no look for the computer gives it up for the copy until the page goes (a new
+    /// document commits), or the person's Reload or Try Again.
+    private var keptSubmit = false
     /// The load gate, or a look for the computer behind Can't Reach or the copy. Not
     /// private, for tests.
     var gateTask: Task<Void, Never>?
@@ -621,6 +625,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Try Again, and Reload from the app menu. A page that already loaded stays on screen
     /// while the path is checked again, and so does a copy (see `lookAgain`).
     func reload() {
+        keptSubmit = false
         rendererEnds.startOver()
         // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
         dialogs.stopped = false
@@ -1549,7 +1554,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             }
             // Asked again as the copy would clear the page, since getting it ready takes a while.
             let untouched: () async -> Bool = { [weak self] in
-                guard let self else { return false }
+                guard let self, !keptSubmit else { return false }
                 return await !personIsUsing(since: cameBack)
             }
             guard let self, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen else { return }
@@ -1871,6 +1876,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        keptSubmit = false
         if let tapNavigation, tapNavigation === navigation {
             pinnedTap = nil
             self.tapNavigation = nil
@@ -2358,6 +2364,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if tapped, ns.domain == NSURLErrorDomain,
                Self.unreachable.contains(ns.code) || usesNode && Self.retryableThroughNode.contains(ns.code) {
                 // A form keeps its page, and what was typed in it, to submit again.
+                if submitted { keptSubmit = true }
                 if copyMade == nil, keepWarm != nil, !submitted {
                     // The copy instead, when there is one, opened where the link was going when
                     // it holds that page.
@@ -2896,9 +2903,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Can't Reach's words for this app, which on a node Tailnet Lock keeps out say how to let it in.
     var cantReachDetail: String { ConnectionCopy.cantReachDetail(for: app, lockedOut: node?.isLockedOut == true) }
 
-    /// Tells the person that their Reload, or a link they tapped, couldn't reach the app's
-    /// computer; the page already on screen stays. Never over another alert, so they can't
-    /// stack.
+    /// Tells the person that their Reload, a link they tapped, or a form they sent, couldn't
+    /// reach the app's computer; the page already on screen stays. Never over another alert,
+    /// so they can't stack.
     private func alertCantReach(_ message: String? = nil) {
         guard !(topController is UIAlertController) else { return }
         let alert = UIAlertController(title: ConnectionCopy.cantReach(app.name), message: message ?? cantReachDetail,

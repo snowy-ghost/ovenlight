@@ -6500,7 +6500,8 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A form the person submitted that couldn't reach the computer leaves the page, and what
     /// they typed in it, with Can't Reach, to submit again once it's back: the copy would
-    /// replace both. A link they tap there opens the copy.
+    /// replace both. Back in front and through the lock it stays. A link they tap there opens
+    /// the copy.
     func testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy() async throws {
         try await waitOutTheLaunchSweep()
         var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
@@ -6544,6 +6545,31 @@ final class KeepWarmSessionTests: XCTestCase {
         let kept = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
         XCTAssertEqual(kept, "milk yes", "the page or its text went")
         if let shown = alert() { await withCheckedContinuation { done in shown.dismiss(animated: false) { done.resume() } } }
+        // Back in front, then through the lock, with the computer still away: the look for it
+        // leaves the kept page alone.
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        computerAway(node, answering: nil)
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        for locked in [false, true] {
+            if locked {
+                overlay.update(isLocked: true, isActive: false)
+                overlay.update(isLocked: true, isActive: true)
+                overlay.update(isLocked: false, isActive: true)
+                // As the pool tells its pages at the unlock, which this one isn't among.
+                coordinator.pageAppeared()
+            } else {
+                coordinator.pageAppeared(cameToFront: true)
+            }
+            await (try XCTUnwrap(coordinator.liveCheck, "no look for the computer")).value
+            let way = locked ? "through the lock" : "back in front"
+            XCTAssertNil(coordinator.copyOpening, "the copy opened over the form \(way)")
+            XCTAssertNil(coordinator.copyMade, "the copy opened over the form \(way)")
+            let still = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
+            XCTAssertEqual(still, "milk yes", "the page or its text went \(way)")
+        }
         try await fails("document.getElementById('away').click()")
         for _ in 0..<5000 where coordinator.copyOpening == nil && coordinator.copyMade == nil {
             try await Task.sleep(for: .milliseconds(1))
