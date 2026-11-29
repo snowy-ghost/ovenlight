@@ -994,17 +994,21 @@ final class FocusReturn {
     /// is: the page's focused field gets the focus again from one.
     func giveBack() {
         field?.becomeFirstResponder()
-        // Seen on iOS 26 and 27 only: there is no iOS 18 simulator to check it on.
-        guard #available(iOS 26, *), let page else { return }
-        page.evaluateJavaScript(Self.focusAgain(before: .now + 0.5), in: nil, in: .defaultClient)
+        // Seen on iOS 26 and 27. On iOS 18 it is read from WebKit's source, not run there.
+        page?.evaluateJavaScript(Self.focusAgain(before: .now + 0.5), in: nil, in: .defaultClient)
     }
 
-    /// Focuses again what has the focus in the page, which fires no event there, since it has it
-    /// already. Not after `deadline`: a page held up that long might run it under the lock.
+    /// Focuses again the field that has the focus in the page, which fires no event there, since
+    /// it has it already. The walk goes down through open shadow roots and the page's own frames
+    /// to the field itself, as `typedScript` does, and leaves a frame it can't read alone:
+    /// focusing the frame would take the focus from the field inside. Not after `deadline`: a
+    /// page held up that long might run it under the lock.
     static func focusAgain(before deadline: Date) -> String {
         "Date.now() < \(Int(deadline.timeIntervalSince1970 * 1000)) && (() => { let e = document.activeElement; "
-            + "while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; "
-            + "if (e && e !== document.body) e.focus({ preventScroll: true }); })()"
+            + "while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') { "
+            + "if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; } "
+            + "let inner = null; try { inner = e.contentDocument?.activeElement; } catch {} if (!inner) return; e = inner; } "
+            + "if (e && e !== e.ownerDocument.body) e.focus(); })()"
     }
 }
 

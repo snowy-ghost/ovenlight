@@ -873,6 +873,22 @@ final class PageOverSheetsTests: XCTestCase {
     }
 }
 
+/// The keyboard's frame on the screen, as UIKit last announced it.
+@MainActor
+private final class KeyboardFrame {
+    var frame = CGRect.null
+    private var watch: NSObjectProtocol?
+
+    init() {
+        watch = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+            let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
+            MainActor.assumeIsolated { self?.frame = end ?? .null }
+        }
+    }
+
+    deinit { watch.map(NotificationCenter.default.removeObserver) }
+}
+
 /// After Ovenlight's own unlock, a field that had the keyboard as the lock came up has it back
 /// (`FocusReturn`), as it does after the phone's own lock.
 @MainActor
@@ -904,14 +920,14 @@ final class UnlockFocusTests: XCTestCase {
     private static let form = "<input id=f value=milk>"
 
     /// A page on the top controller, first responder, and its WebKit view that takes the keys.
-    private func page() async throws -> (webView: WKWebView, content: UIView) {
+    private func page(_ html: String = form) async throws -> (webView: WKWebView, content: UIView) {
         let webView = WKWebView(frame: top.view.bounds)
         top.view.addSubview(webView)
         addTeardownBlock { @MainActor in
             webView.resignFirstResponder()
             webView.removeFromSuperview()
         }
-        try await load(Self.form, in: webView)
+        try await load(html, in: webView)
         XCTAssertTrue(webView.becomeFirstResponder())
         let content = try XCTUnwrap(webView.scrollView.subviews.first { $0 is UITextInput })
         return (webView, content)
@@ -921,15 +937,15 @@ final class UnlockFocusTests: XCTestCase {
         webView.loadHTMLString(html, baseURL: URL(string: "https://notes.tail1234.ts.net/"))
         for _ in 0..<100 {
             try await Task.sleep(for: .milliseconds(50))
-            if !webView.isLoading, try await webView.callAsyncJavaScript("return document.getElementById('f') != null", contentWorld: .page) as? Bool == true { return }
+            if !webView.isLoading, try await webView.callAsyncJavaScript("return document.readyState === 'complete'", contentWorld: .page) as? Bool == true { return }
         }
         XCTFail("the page didn't load")
     }
 
-    /// The page's field takes the focus. With the simulator's hardware keyboard, a focus in a
-    /// page that is first responder opens its input session.
-    private func focusField(in page: (webView: WKWebView, content: UIView)) async throws {
-        _ = try await page.webView.callAsyncJavaScript("document.getElementById('f').focus()", contentWorld: .page)
+    /// The page's field `f`, in `root`, takes the focus. The test's own script counts as the
+    /// person, so a focus in a page that is first responder opens its input session.
+    private func focusField(in page: (webView: WKWebView, content: UIView), root: String = "document") async throws {
+        _ = try await page.webView.callAsyncJavaScript("\(root).getElementById('f').focus()", contentWorld: .page)
         for _ in 0..<40 where (page.content as? UITextInput)?.isEditable != true { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual((page.content as? UITextInput)?.isEditable, true, "the field has no input session")
     }
@@ -980,14 +996,97 @@ final class UnlockFocusTests: XCTestCase {
 
     /// With no hardware keyboard, the keyboard itself comes back, not only the caret.
     func testAPageFieldHasItsKeyboardBackWithNoHardwareKeyboard() async throws {
+        try await theFieldHasItsKeyboardBack(in: Self.form)
+    }
+
+    func testAFieldInAShadowRootHasItsKeyboardBack() async throws {
+        try await theFieldHasItsKeyboardBack(
+            in: "<div id=h></div><script>h.attachShadow({ mode: 'open' }).innerHTML = '<input id=f value=milk>'</script>",
+            root: "document.getElementById('h').shadowRoot")
+    }
+
+    /// A field in a frame of the page's own keeps its focus and caret, and has its keyboard back.
+    func testAFieldInAFrameHasItsKeyboardBack() async throws {
+        try await theFieldHasItsKeyboardBack(in: "<iframe id=i srcdoc='<input id=f value=milk>'></iframe>", root: "document.getElementById('i').contentDocument")
+    }
+
+    /// The field `f` in `html`, inside `root`, had the keyboard as the lock came, with no
+    /// hardware keyboard.
+    private func theFieldHasItsKeyboardBack(in html: String, root: String = "document") async throws {
         try withoutHardwareKeyboard()
-        let page = try await page()
-        try await focusField(in: page)
+        let page = try await page(html)
+        try await focusField(in: page, root: root)
         lock()
         try await unlock()
         XCTAssertTrue(page.content.isFirstResponder)
+        let focus = try await page.webView.callAsyncJavaScript("return \(root).activeElement?.id ?? null", contentWorld: .page) as? String
+        XCTAssertEqual(focus, "f", "the field lost the focus")
         for _ in 0..<40 where (page.content as? UITextInput)?.isEditable != true { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual((page.content as? UITextInput)?.isEditable, true, "focus and caret back, but no input session")
+    }
+
+    /// A field in a frame from elsewhere (a sandboxed one has an origin of its own), which the
+    /// return can't read, keeps the focus it had.
+    func testAFieldInAFrameFromElsewhereKeepsItsFocus() async throws {
+        let page = try await page("""
+            <iframe id=i sandbox=allow-scripts srcdoc="<input id=f value=milk><script>\
+            onmessage = e => e.data === 'focus' ? f.focus() : parent.postMessage(document.activeElement.id, '*')</script>"></iframe>\
+            <script>onmessage = e => window.heard = e.data</script>
+            """)
+        _ = try await page.webView.callAsyncJavaScript("document.getElementById('i').contentWindow.postMessage('focus', '*')", contentWorld: .page)
+        for _ in 0..<40 where (page.content as? UITextInput)?.isEditable != true { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual((page.content as? UITextInput)?.isEditable, true, "the frame's field has no input session")
+        lock()
+        try await unlock()
+        XCTAssertTrue(page.content.isFirstResponder)
+        let focus = try await page.webView.callAsyncJavaScript("""
+            window.heard = null;
+            document.getElementById('i').contentWindow.postMessage('where', '*');
+            for (let i = 0; i < 100 && window.heard == null; i++) await new Promise(r => setTimeout(r, 20));
+            return window.heard;
+            """, contentWorld: .page) as? String
+        XCTAssertEqual(focus, "f", "the frame's field lost the focus")
+    }
+
+    /// The return does nothing past its deadline: a page held up that long might run it under a
+    /// lock that came since.
+    func testTheKeyboardReturnDoesNothingPastItsDeadline() async throws {
+        try withoutHardwareKeyboard()
+        let page = try await page()
+        try await focusField(in: page)
+        XCTAssertTrue(page.content.resignFirstResponder())
+        XCTAssertTrue(page.content.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual((page.content as? UITextInput)?.isEditable, false, "the caret came back with its input session")
+        page.webView.evaluateJavaScript(FocusReturn.focusAgain(before: .distantPast), in: nil, in: .defaultClient)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual((page.content as? UITextInput)?.isEditable, false, "the keyboard came back past the deadline")
+        page.webView.evaluateJavaScript(FocusReturn.focusAgain(before: .now + 0.5), in: nil, in: .defaultClient)
+        for _ in 0..<40 where (page.content as? UITextInput)?.isEditable != true { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual((page.content as? UITextInput)?.isEditable, true, "nor before it")
+    }
+
+    /// A field at the bottom of the screen comes back above the keyboard, as after a tap on it.
+    /// At 16 pixels WebKit doesn't zoom in on it.
+    func testAFieldAtTheBottomComesBackAboveTheKeyboard() async throws {
+        try withoutHardwareKeyboard()
+        let keyboard = KeyboardFrame()
+        let page = try await page("<meta name=viewport content='width=device-width, initial-scale=1'><body style='margin:0'><input id=f value=milk style='position:absolute;bottom:0;width:100%;font-size:16px'>")
+        try await focusField(in: page)
+        let screen = try XCTUnwrap(page.webView.window).bounds
+        for _ in 0..<40 where !keyboard.frame.intersects(screen) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(keyboard.frame.intersects(screen), "no keyboard on the screen")
+        lock()
+        try await unlock()
+        var field = CGRect.null
+        for _ in 0..<40 where !(keyboard.frame.intersects(screen) && field.maxY <= keyboard.frame.minY) {
+            try await Task.sleep(for: .milliseconds(50))
+            let at = try await page.webView.callAsyncJavaScript(
+                "const r = document.getElementById('f').getBoundingClientRect(); return [r.left + scrollX, r.top + scrollY, r.width, r.height]",
+                contentWorld: .page) as? [Double] ?? []
+            if at.count == 4 { field = page.content.convert(CGRect(x: at[0], y: at[1], width: at[2], height: at[3]), to: nil) }
+        }
+        XCTAssertTrue(keyboard.frame.intersects(screen) && field.maxY <= keyboard.frame.minY, "the field came back under the keyboard: \(field), keyboard \(keyboard.frame)")
     }
 
     func testTheFieldWaitsForTheLockScreenToGo() async throws {
