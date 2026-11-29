@@ -1511,8 +1511,9 @@ fun AppChromeHost(
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }
-    // The label offers to go live unless it's looking already or says Not saved ([CopyLabel.of]).
-    val goLive = offersLive && !(looking && online) && !notSaved
+    // The label offers to go live unless it's looking already ([CopyLabel.of]). Saying Not saved,
+    // it still does: the copy's own dialog would go live with no word about what was typed.
+    val goLive = offersLive && !(looking && online)
     val canReachComputer = copyMade == null && !calls.failing && nodeAction == null
     AppChrome(
         app, icon, loaded,

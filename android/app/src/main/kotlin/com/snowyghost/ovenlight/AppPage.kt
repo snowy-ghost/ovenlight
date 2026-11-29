@@ -200,7 +200,8 @@ class AppPage(
     /**
      * While the copy on screen stays though its computer answers, for the person's own text in
      * it, touched or not, so its label can offer to go live ([retryQuietly]). A probe that can't
-     * go live ends it, and so does the copy going.
+     * go live ends it, and so does the copy going. It is set only while the page is on screen
+     * and unlocked, since what TalkBack says of it names the app.
      */
     private val mutableOffersLive = MutableStateFlow(false)
     val offersLive: StateFlow<Boolean> = mutableOffersLive
@@ -865,7 +866,8 @@ class AppPage(
                     Reach.Unreachable -> Unit
                 }
             }
-            mutableOffersLive.value = offers
+            // The lock may have come while the probe was out.
+            mutableOffersLive.value = offers && shown
             // A copy the mailbox brought meanwhile stands in for Can't Reach.
             if (mutableGate.value == AppLoadGate.Unreachable && copyMade.value == null && keepWarm?.hasCopy == true && showCopy()) continue
             if (until?.hasPassedNow() == true) return

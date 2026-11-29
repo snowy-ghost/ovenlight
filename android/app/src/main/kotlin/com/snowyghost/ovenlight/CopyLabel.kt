@@ -69,8 +69,8 @@ data class CopyLabel(
         /**
          * [downApp] names the app when the computer answers and the app on it is what doesn't.
          * [goLive] names it while the copy stays for the person's own text though its computer
-         * answers ([AppPage.offersLive]). [spelledOut] holds only for the copy's own label:
-         * the others already say more.
+         * answers ([AppPage.offersLive]), and Not saved over it still offers it when tapped.
+         * [spelledOut] holds only for the copy's own label: the others already say more.
          */
         fun of(
             made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(),
@@ -78,7 +78,7 @@ data class CopyLabel(
         ) = when {
             looking -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
             // A moment's answer to the person's own change, over the offer.
-            notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
+            notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag, clickLabel = if (goLive != null) ConnectionCopy.aboutGoLive else ConnectionCopy.aboutCopy)
             goLive != null -> CopyLabel(ConnectionCopy.canGoLive(goLive), ConnectionCopy.goLive, goLiveIcon, ConnectionCopy.aboutGoLive)
             else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24), spelledOut = spelledOut)
         }

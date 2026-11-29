@@ -928,7 +928,7 @@ class PageScriptTests {
             Row("pageFocusedEmpty", "<input id=\"a\">", { eval("$a.focus()") }, edited = false, outcome = "live"),
             Row("untouchedEmpty", "<input>", edited = false, outcome = "live"),
             Row("pageOwnEvents", "<input id=\"a\">", { eval(pageOwnEvents(a)) }, edited = false, outcome = "live"),
-            // Chromium sends execCommand no beforeinput, so the editor's own writing is pinned with keys by WebViewPoolTests' testAnEditorThatWritesItsOwnTextHoldsTheCopy.
+            // Chromium sends execCommand no beforeinput, so here the editor's own writing comes as the input event it would cancel.
             Row(
                 "editorWritesItsOwnText", "<div id=\"a\" contenteditable></div>",
                 {
