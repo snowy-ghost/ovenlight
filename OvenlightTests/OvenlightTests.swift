@@ -1016,6 +1016,20 @@ final class UnlockFocusTests: XCTestCase {
         XCTAssertFalse(field.isFirstResponder)
     }
 
+    /// Sign-in, the owner's approval or a stuck node that came up under the lock puts the node's
+    /// screen over the page, which takes no keys under it.
+    func testAPageUnderTheNodesScreenGetsNothingBack() async throws {
+        let page = try await page()
+        let coordinator = WebCoordinator(app: WebApp(name: "Notes", startURL: URL(string: "https://notes.tail1234.ts.net/")!, discovered: true), node: nil)
+        page.webView.navigationDelegate = coordinator
+        coordinator.webView = page.webView
+        try await focusField(in: page)
+        lock()
+        coordinator.nodeCovered = true
+        try await unlock()
+        XCTAssertFalse(page.content.isFirstResponder)
+    }
+
     /// A page that is first responder with no field's input session: one it focused by script
     /// with the software keyboard, or one whose keyboard the person put down.
     func testAPageWithoutAnInputSessionGetsNothingBack() async throws {

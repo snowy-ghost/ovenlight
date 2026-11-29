@@ -957,6 +957,7 @@ final class FocusReturn {
     var routed = false
     /// The field's page loaded since: a navigation, a reload or a Keep Warm copy going live.
     private var reloaded = false
+    private weak var page: WKWebView?
     private var loading: NSKeyValueObservation?
 
     /// The first responder in `window`, when it has an input session. WebKit's `isEditable`
@@ -968,16 +969,18 @@ final class FocusReturn {
         }
         guard let field = firstResponder(in: window), let input = field as? UITextInput, input.isEditable != false else { return nil }
         self.field = field
-        var page = field.superview
-        while let view = page, !(view is WKWebView) { page = view.superview }
-        loading = (page as? WKWebView)?.observe(\.isLoading) { [weak self] webView, _ in
+        var view = field.superview
+        while let next = view, !(next is WKWebView) { view = next.superview }
+        page = view as? WKWebView
+        loading = page?.observe(\.isLoading) { [weak self] webView, _ in
             MainActor.assumeIsolated { if webView.isLoading { self?.reloaded = true } }
         }
     }
 
-    /// With nothing routed, the page as it was, and nothing presented over the field.
+    /// With nothing routed, the page as it was, and nothing over the field: no sheet, and no
+    /// node's screen over its page, which takes no keys (`nodeCovered`).
     func mayReturn(in window: UIWindow) -> Bool {
-        guard !routed, !reloaded, let field else { return false }
+        guard !routed, !reloaded, let field, (page?.navigationDelegate as? WebCoordinator)?.nodeCovered != true else { return false }
         var top = window.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top.map { field.isDescendant(of: $0.view) } ?? false
