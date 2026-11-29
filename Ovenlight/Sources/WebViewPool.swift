@@ -808,6 +808,20 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // A copy whose computer answers goes live only once the app does too: the
                     // connector answers the probe itself, the app up or not.
                     if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
+                    // Not under the person's hands, unless they asked for live (Try Again or
+                    // Reload): the first probe after they stop typing and touching goes live.
+                    // Typing holds only while text is at stake (`typingTextScript`), so an empty
+                    // field the page focused itself doesn't hold the copy for good. Accepted: a
+                    // field the page focuses itself, beside or inside text it filled itself,
+                    // holds the copy until the person taps elsewhere, leaves the field or
+                    // chooses Try Again (most often a remembered name beside a message box
+                    // focused on load). Nothing in a page's fields tells that from a person; the
+                    // soft keyboard being up could, which is another design and needs a run.
+                    // Lost: text in a closed shadow root, and a select picker left open past
+                    // the touch's 10 seconds.
+                    // A copy whose page hasn't loaded goes live at once: no one has typed into it.
+                    if copyMade != nil, hasLoadedOnce, !lookingForLive,
+                       await personIsUsing(since: Date.now - Self.touchHolds, typing: Self.typingTextScript) { break }
                     // The copy may have gone off screen while the probe was out.
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
@@ -1532,10 +1546,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 }
             }
             // Asked again as the copy would clear the page, since getting it ready takes a while.
-            // The touch is read last, so one that comes while the page answers counts.
             let untouched: () async -> Bool = { [weak self] in
                 guard let self else { return false }
-                return await !Self.isTyping(in: webView) && lastTouch < cameBack
+                return await !personIsUsing(since: cameBack)
             }
             guard let self, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen else { return }
             if await showCopy(stillWanted: untouched) { watchForLive() }
@@ -1546,16 +1559,28 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// few seconds of their touch on the page, or while they type in it. The page's own
     /// requests pass without a word, such as a read an app sends as a POST.
     private func refused() async {
-        if Date.now.timeIntervalSince(lastTouch) >= 10, !(await Self.isTyping(in: webView)) { return }
+        guard await personIsUsing(since: Date.now - Self.touchHolds) else { return }
         refusedWrites += 1
+    }
+
+    /// How long after a touch on the page the person still counts as using it.
+    static let touchHolds: TimeInterval = 10
+
+    /// Whether the person is using the page, which neither switch between live and copy takes
+    /// from them: typing in it, or touching it at `since` or later. The touch is read again
+    /// last, so one that comes while the page answers counts. `typing` is the page's question.
+    private func personIsUsing(since: Date, typing script: String = typingScript) async -> Bool {
+        if lastTouch >= since { return true }
+        let typing = await Self.isTyping(in: webView, script: script)
+        return typing || lastTouch >= since
     }
 
     /// Whether the person is typing in the page (see `typingScript`). A page that doesn't answer
     /// within 2 seconds, held by a long task or a dialog, counts as not typing.
-    static func isTyping(in webView: WKWebView?) async -> Bool {
+    static func isTyping(in webView: WKWebView?, script: String = typingScript) async -> Bool {
         guard let webView else { return false }
         let first = FirstResult<Bool>()
-        Task { first.offer((try? await webView.callAsyncJavaScript(typingScript, contentWorld: .defaultClient)) as? Bool ?? false) }
+        Task { first.offer((try? await webView.callAsyncJavaScript(script, contentWorld: .defaultClient)) as? Bool ?? false) }
         let timer = Task {
             try? await Task.sleep(for: .seconds(2))
             first.offer(false)
@@ -1566,18 +1591,49 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Whether a field that takes text has focus, in the page, a web component or a frame
     /// of its own. A frame from elsewhere with focus may hold one too.
-    static let typingScript = """
-            let e = document.activeElement;
-            while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
-                if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
-                let inner = null;
-                try { inner = e.contentDocument?.activeElement; } catch {}
-                if (!inner) return true;
-                e = inner;
-            }
-            return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
-                !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
-            """
+    nonisolated static let typingScript = focusedField(holding: "true")
+
+    /// As `typingScript`, while text is at stake: the focused field's own, if the person can
+    /// edit it, or any other text field's in its document, down into open shadow roots but not
+    /// other frames, hidden ones included. Text is a character besides spaces, or a number
+    /// field's partial entry, such as "-". Fields a picker fills (`pickedTypes`) never count
+    /// as another field, nor readonly or disabled ones.
+    nonisolated static let typingTextScript = focusedField(holding: """
+        ((own) => {
+            const text = f => f.tagName === 'INPUT' || f.tagName === 'TEXTAREA'
+                ? f.value.trim() !== '' || !!f.validity?.badInput
+                : (f.textContent ?? '').trim() !== '';
+            const editable = f => !f.readOnly && !f.disabled;
+            if (editable(own) && text(own)) return true;
+            const field = f => f.tagName === 'TEXTAREA' ||
+                f.tagName === 'INPUT' && !\(takesNoText).includes(f.type) && !\(pickedTypes).includes(f.type) ||
+                f.tagName !== 'INPUT' && f.isContentEditable && !f.parentElement?.isContentEditable;
+            const holds = root => [...root.querySelectorAll('*')].some(f =>
+                f !== own && editable(f) && field(f) && text(f) || !!f.shadowRoot && holds(f.shadowRoot));
+            return holds(own.ownerDocument);
+        })(e)
+        """)
+
+    /// Input types that take no text.
+    nonisolated private static let takesNoText = "['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']"
+    /// Date and time types, which a picker fills and a page often sets to today.
+    nonisolated private static let pickedTypes = "['date', 'time', 'datetime-local', 'month', 'week']"
+
+    nonisolated private static func focusedField(holding: String) -> String {
+        """
+        let e = document.activeElement;
+        while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') {
+            if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; }
+            let inner = null;
+            try { inner = e.contentDocument?.activeElement; } catch {}
+            if (!inner) return true;
+            e = inner;
+        }
+        return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
+            !\(takesNoText).includes(e.type)) &&
+            \(holding);
+        """
+    }
 
     /// Try Again or Reload over a copy: looks for the computer at once and for a while, as the
     /// copy's label says, and goes live once it answers. If it doesn't, the copy stays as it
@@ -2670,9 +2726,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         UIAccessibility.post(notification: .announcement, argument: text)
         noticeTask?.cancel()
         noticeTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            guard (try? await Task.sleep(for: .seconds(Self.noticeStays(for: text)))) != nil else { return }
             self?.notice = nil
         }
+    }
+
+    /// How long a notice stays, which can't be held: long enough for a slow reader, 6 s and
+    /// more for each word.
+    nonisolated static func noticeStays(for text: String) -> TimeInterval {
+        6 + 0.3 * Double(text.split(whereSeparator: \.isWhitespace).count)
     }
 
     /// Shows this app's finished files in one share sheet once its page is on screen,

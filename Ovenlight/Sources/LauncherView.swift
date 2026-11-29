@@ -381,7 +381,7 @@ struct TailnetBanner: View {
     static let couldNotConnect = (title: "Couldn’t Connect", button: "Try Again")
     static var couldNotConnectBody: String { "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale." }
     static let signedInTitle = "You’re Signed In"
-    static let signedInBody = "Apps you publish on your computer show up here on their own."
+    static let signedInBody = "Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account."
     static let signedInAs = "Signed in as"
     static func signedInAs(_ account: String) -> String { "\(signedInAs) \(account)" }
 
@@ -450,7 +450,7 @@ struct TailnetBanner: View {
                             }
                         }
                         .font(.footnote)
-                        .foregroundStyle(Color.secondaryText)
+                        .foregroundStyle(.primary)
                     }
                     prominent("Set Up My Computer", action: setUp)
                     DifferentAccountButton()
@@ -1153,6 +1153,9 @@ struct SettingsView: View {
                     }
                     .ovenlightRows()
                     .ownerRemovalConfirmation($confirming, signedIn: false) { stopUsingMyOwnComputers() }
+                }
+                // Kept while Apple still tries to charge, which StoreKit lists with no purchase.
+                if Self.showsPilotLight(ownerEnabled: node.ownerEnabled, subscribed: pilotLight.transaction != nil || pilotLight.isLapsing) {
                     Section {
                         NavigationLink { PilotLightView() } label: {
                             LabeledContent {
@@ -1268,7 +1271,11 @@ struct SettingsView: View {
 
     /// Your Computers opens its page while an account is signed in, node up or not, and Stop
     /// Using My Own Computers shows before one.
-    private var signedIn: Bool { !node.ownerHasNoAccount }
+    private var signedIn: Bool { node.ownerSignedIn }
+
+    /// Pilot Light stays in Settings while this phone holds a subscription, signed in to its
+    /// computers or not: signing out leaves the way to manage it where the tap was.
+    static func showsPilotLight(ownerEnabled: Bool, subscribed: Bool) -> Bool { ownerEnabled || subscribed }
 
     private var computersSummary: String { Self.computersSummary(node.owner) }
 
@@ -1346,7 +1353,7 @@ struct YourComputersView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Signed out, or asked to sign in again, there's no account to show, and Settings'
         // row has gone back to its sign-in.
-        .onChange(of: node.ownerEnabled && !node.ownerHasNoAccount) { _, signedIn in
+        .onChange(of: node.ownerSignedIn) { _, signedIn in
             if !signedIn { dismiss() }
         }
     }

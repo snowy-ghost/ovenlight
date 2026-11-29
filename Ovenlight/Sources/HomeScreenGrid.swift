@@ -120,16 +120,14 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                 let order = displayed
                 VStack(spacing: 0) {
                     header
-                    VStack(alignment: .leading, spacing: 14) {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: layout.columns),
-                                  spacing: HomeGridLayout.rowGap) {
-                            if apps.isEmpty && ownerEnabled {
-                                EmptyHomeSlot(size: layout.iconSize, action: addApp)
-                                    .frame(width: layout.tileSize.width, height: layout.tileSize.height, alignment: .top)
-                            }
-                            ForEach(Array(order.enumerated()), id: \.element.id) { index, app in
-                                tile(app, index: index, in: order, layout: layout)
-                            }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: layout.columns),
+                              spacing: HomeGridLayout.rowGap) {
+                        if apps.isEmpty && ownerEnabled {
+                            EmptyHomeSlot(size: layout.iconSize, action: addApp)
+                                .frame(width: layout.tileSize.width, height: layout.tileSize.height, alignment: .top)
+                        }
+                        ForEach(Array(order.enumerated()), id: \.element.id) { index, app in
+                            tile(app, index: index, in: order, layout: layout)
                         }
                     }
                     .padding(.horizontal, layout.sideMargin)

@@ -19,6 +19,8 @@ struct AdminApp: Decodable, Equatable, Identifiable {
     /// Whose iPhones keep a Keep Warm copy: owner, everyone or off. Nil from a connector
     /// that predates Keep Warm.
     var keepWarm: String? = nil
+    /// Tailscale's stable node ID of the app's node, nil while the app is stopped or starting.
+    var node: String? = nil
 
     var id: String { slug }
     var guestsKeepCopies: Bool { keepWarm == "everyone" }
@@ -44,9 +46,10 @@ extension AdminApp {
         shareable = (try? c.decodeIfPresent(Bool.self, forKey: .shareable)) ?? false
         guests = (try? c.decodeIfPresent(Int.self, forKey: .guests)) ?? 0
         keepWarm = try? c.decodeIfPresent(String.self, forKey: .keepWarm)
+        node = (try? c.decodeIfPresent(String.self, forKey: .node)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private enum CodingKeys: String, CodingKey { case slug, name, url, online, shareable, guests, keepWarm }
+    private enum CodingKeys: String, CodingKey { case slug, name, url, online, shareable, guests, keepWarm, node }
 }
 
 struct AdminInvite: Decodable, Equatable, Identifiable {
@@ -466,6 +469,16 @@ enum AdminAPI {
     static let header = "X-Ovenlight-Request"
     /// The connector's version, on each of its answers.
     static let versionHeader = "Ovenlight-Connector-Version"
+    /// The answering computer's code (connector/cmd_pilot.go `computerCode`), on each of its
+    /// admin answers: what `OwnerSharing.unpublished` keys a computer's listing by.
+    static let computerHeader = "Ovenlight-Computer"
+
+    /// The computer code `response` states, nil when it states none or one of another shape.
+    static func computer(_ response: HTTPURLResponse?) -> String? {
+        response?.value(forHTTPHeaderField: computerHeader).flatMap {
+            $0.range(of: #"^[0-9a-f]{4}(-[0-9a-f]{4}){4}\z"#, options: .regularExpression) != nil ? $0 : nil
+        }
+    }
 
     /// Go's time.Time JSON: RFC 3339 with up to nine fractional digits.
     static func parseDate(_ text: String) -> Date? {
@@ -628,7 +641,10 @@ struct AdminClient {
 
     /// `body` goes as JSON, or `json` as it is.
     func send<T: Decodable>(_ method: String, _ path: String, body: [String: String]? = nil, json: Data? = nil, as type: T.Type) async throws -> T {
-        let data = try await raw(method, path, json: json ?? body.flatMap { try? JSONEncoder().encode($0) })
+        try Self.decode(T.self, from: try await raw(method, path, json: json ?? body.flatMap { try? JSONEncoder().encode($0) }))
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
             return try AdminAPI.decoder.decode(T.self, from: data.shallowJSON())
         } catch {
@@ -636,9 +652,12 @@ struct AdminClient {
         }
     }
 
-    /// Sends a request. A lost first WireGuard handshake shows up as a connection
-    /// failure; a GET retries those, a change only when it can't have been sent.
-    func raw(_ method: String, _ path: String, json: Data? = nil) async throws -> Data {
+    func raw(_ method: String, _ path: String, json: Data? = nil) async throws -> Data { try await answer(method, path, json: json).data }
+
+    /// Sends a request, for its body and the answer it came in. A lost first WireGuard
+    /// handshake shows up as a connection failure; a GET retries those, a change only when it
+    /// can't have been sent.
+    private func answer(_ method: String, _ path: String, json: Data? = nil) async throws -> (data: Data, response: HTTPURLResponse?) {
         guard let request = AdminAPI.request(host: host, method: method, path: path, json: json) else { throw AdminError.unreachable }
         let retryable = method == "GET" ? Self.retryable : Self.retryableSafely
         var attempt = 0
@@ -648,7 +667,7 @@ struct AdminClient {
                 let (data, response) = try await session.cappedData(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 switch status {
-                case 200: return data
+                case 200: return (data, response as? HTTPURLResponse)
                 case 403 where ConnectorError(response, body: data) == .ownerOnly:
                     throw AdminError.notOwner
                 case 404 where ConnectorError(response, body: data) == .notFound:
@@ -664,8 +683,12 @@ struct AdminClient {
         }
     }
 
-    /// With the positions of entries this version can't read, which leave the listing in doubt.
-    func apps() async throws -> EachDecoded<AdminApp> { try await send("GET", "/v1/apps", as: EachDecoded<AdminApp>.self) }
+    /// With the positions of entries this version can't read, which leave the listing in doubt,
+    /// and the code of the computer that answered (`AdminAPI.computer`).
+    func apps() async throws -> (computer: String?, apps: EachDecoded<AdminApp>) {
+        let (data, response) = try await answer("GET", "/v1/apps")
+        return (AdminAPI.computer(response), try Self.decode(EachDecoded<AdminApp>.self, from: data))
+    }
     func guests() async throws -> AdminGuestList { try await send("GET", "/v1/guests", as: AdminGuestList.self) }
     func feedback(limit: Int = 100) async throws -> [AdminFeedback] {
         try await send("GET", "/v1/feedback?limit=\(limit)", as: EachDecoded<AdminFeedback>.self).elements
@@ -733,37 +756,35 @@ final class OwnerSharing: ObservableObject {
         }
     }
 
-    /// One computer's answer to its app listing, as `unpublished` reads it: each app's host
-    /// with its slug, the slugs listed with no address yet (an app node still starting), and
-    /// whether every entry could be read.
+    /// One computer's answer to its app listing, as `unpublished` reads it: the code it
+    /// stated (`AdminAPI.computer`), each app with the host and node it stated, none for an
+    /// app stopped or still starting, and whether every entry could be read.
     struct Listing {
         var adminHost: String
-        var hosts: [String: String]
-        var unaddressed: Set<String>
+        var computer: String?
+        var apps: [LastListing.ListedApp]
         var complete: Bool
 
-        init(adminHost: String, hosts: [String: String] = [:], unaddressed: Set<String> = [], complete: Bool = true) {
-            (self.adminHost, self.hosts, self.unaddressed, self.complete) = (adminHost, hosts, unaddressed, complete)
+        init(adminHost: String, computer: String?, apps: [LastListing.ListedApp], complete: Bool = true) {
+            (self.adminHost, self.computer, self.apps, self.complete) = (adminHost, computer, apps, complete)
         }
 
-        init(adminHost: String, _ answer: EachDecoded<AdminApp>) {
-            self.init(adminHost: adminHost, complete: answer.skipped.isEmpty)
-            for app in answer.elements {
-                if let host = app.host { hosts[host] = app.slug } else { unaddressed.insert(app.slug) }
-            }
+        init(adminHost: String, computer: String?, _ answer: EachDecoded<AdminApp>) {
+            self.init(adminHost: adminHost, computer: computer, apps: answer.elements.map { .init(slug: $0.slug, host: $0.host, node: $0.node) },
+                      complete: answer.skipped.isEmpty)
         }
     }
 
-    /// What a computer listed the last time it answered in full: the host it answered on and
-    /// each app's slug and host, none while its node is still starting.
+    /// What a computer listed, by its code, the last time `unpublished` took its answer: each
+    /// app's slug, with the host and node it stated, or a stopped app's last ones.
     struct LastListing: Codable, Hashable {
         struct ListedApp: Codable, Hashable {
             var slug: String
             var host: String?
+            var node: String?
         }
-        var adminHost: String
+        var computer: String
         var apps: [ListedApp]
-        var hosts: Set<String> { Set([adminHost] + apps.compactMap(\.host)) }
     }
 
     @Published private(set) var machines: [Machine] = []
@@ -893,8 +914,8 @@ final class OwnerSharing: ObservableObject {
             for host in round where !covered.contains(host) {
                 switch listings[host] {
                 case .success(let answer):
-                    answers.append(Listing(adminHost: host, answer))
-                    let listing = Self.vouched(answer.elements, ownersHosts: owners)
+                    answers.append(Listing(adminHost: host, computer: answer.computer, answer.apps))
+                    let listing = Self.vouched(answer.apps.elements, ownersHosts: owners)
                     covered.insert(host)
                     covered.formUnion(listing.covered)
                     listed.append(Machine(adminHost: host, apps: listing.apps))
@@ -932,45 +953,78 @@ final class OwnerSharing: ObservableObject {
         // A pass that only failed doesn't count as fresh: the next menu asks again.
         if !found.isEmpty || failedHosts.isEmpty { lastRefresh = .now }
         problem = found.isEmpty ? Self.problem(failed: failedHosts, lockedOut: nodes.owner.isLockedOut) : nil
-        let unpublished = Self.unpublished(answers, previous: Self.listings.ownerComputerListings)
+        // Read now, after the last answer: the polled map can be from before an app moved.
+        let map = await nodes.owner.currentStatus()
+        guard !Task.isCancelled else { return }
+        let unpublished = Self.unpublished(answers, previous: Self.listings.ownerComputerListings, map: map, owners: owners)
         Self.listings.ownerComputerListings = unpublished.listed
         if !unpublished.gone.isEmpty { GuestManager.shared.unpublished(unpublished.gone) }
     }
 
     /// The hosts the owner's computers stopped publishing, and what each listed, for next time.
-    /// A host goes when a computer that answered in full no longer lists it, by host or by its
-    /// slug, though it did the last time it answered, and no answer in this pass lists it.
-    /// That computer is the one from before whose hosts its answer shares, when exactly one is.
-    /// Silence and doubt take nothing: a computer that didn't answer keeps what it listed, an
-    /// answer with an entry that didn't read leaves the one before, and a first answer, or one
-    /// that shares hosts with two computers from before, has nothing to compare. A computer's
-    /// last app never goes: only app nodes answer, and unpublishing it takes its node down.
-    nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing]) -> (gone: Set<String>, listed: [LastListing]) {
-        let named = Set(answers.flatMap { [$0.adminHost] + $0.hosts.keys })
-        let matches = answers.map { answer in
-            previous.indices.filter { !previous[$0].hosts.isDisjoint(with: [answer.adminHost] + answer.hosts.keys) }
+    /// Host H of computer C goes only when every entry of every answer read, C answered under
+    /// its code, alone, continuing its last listing (a node it states now is among that
+    /// listing's), C's answer no longer lists H by host or by slug, no answer lists H (one with
+    /// no code included), and `map`, the owner's status read after the last answer and loaded,
+    /// has H's name at exactly the node C stated for H, offline. In that order: named by an
+    /// answer with no code, H is carried in C's listing; by another computer's, it leaves C's;
+    /// with the map not loaded, it's carried; at C's stated node online, it's carried, since the
+    /// map may be from before a move (an unpublished app's node closes); at another node or
+    /// none, it leaves C's listing and stays.
+    /// Anything else removes nothing, and an answer with no code is kept as nothing. An answer
+    /// that continues nothing is a first answer: it replaces its code's listing and compares
+    /// with nothing. Only apps on the `owners` hosts are kept, as `vouched` keeps them. A
+    /// listing stays until its code answers again, and goes once another code states one of its
+    /// nodes. A computer's last app never goes: only app nodes answer.
+    nonisolated static func unpublished(_ answers: [Listing], previous: [LastListing], map: TailnetStatus?,
+                                        owners: Set<String>) -> (gone: Set<String>, listed: [LastListing]) {
+        guard answers.allSatisfy(\.complete) else { return ([], previous) }
+        func hosts(_ answers: [Listing]) -> Set<String> { Set(answers.flatMap { [$0.adminHost] + $0.apps.compactMap(\.host) }) }
+        let uncoded = hosts(answers.filter { $0.computer == nil })
+        let codes = answers.compactMap(\.computer)
+        let alone: [(code: String, answer: Listing)] = answers.compactMap { answer in
+            answer.computer.flatMap { code in codes.filter { $0 == code }.count == 1 ? (code: code, answer: answer) : nil }
+        }
+        let nodes: [String: TailnetStatus.Peer]? = map.flatMap { status in
+            NodePins.isLoaded(status) ? Dictionary(status.peers.map { (Discovery.normalizedHost($0.dnsName), $0) }) { _, last in last } : nil
         }
         var gone = Set<String>()
-        var replaced = Set<Int>()
         var listed: [LastListing] = []
-        for (answer, before) in zip(answers, matches) where answer.complete {
-            replaced.formUnion(before)
-            var now = answer.hosts
-            var unaddressed = answer.unaddressed
-            if before.count == 1, let i = before.first, matches.filter({ $0.contains(i) }).count == 1 {
-                for app in previous[i].apps {
-                    guard let host = app.host, answer.hosts[host] == nil else { continue }
-                    // Listed without its address, it's still published: its host carries over.
-                    if answer.unaddressed.contains(app.slug) {
-                        now[host] = app.slug
-                        unaddressed.remove(app.slug)
-                    } else if !named.contains(host) { gone.insert(host) }
+        for (code, answer) in alone {
+            // Only the other answers name H: C may answer from H's own node, between dropping
+            // it from its config and closing it.
+            let named = hosts(answers.filter { $0.computer != code })
+            // An answer that states none of its code's last nodes (all rebuilt, or none stated
+            // last time) continues nothing: it's a first answer, kept in place of that listing.
+            let stated = Set(answer.apps.compactMap(\.node))
+            let before: LastListing? = previous.first { $0.computer == code }.flatMap { stated.isDisjoint(with: $0.apps.compactMap(\.node)) ? nil : $0 }
+            // Listed stopped, an app keeps its last host, and its last node unless it states one.
+            var apps: [LastListing.ListedApp] = answer.apps.map { app in
+                guard app.host == nil, let last = before?.apps.first(where: { $0.slug == app.slug }) else { return app }
+                return .init(slug: app.slug, host: last.host, node: app.node ?? last.node)
+            }
+            for app in before?.apps ?? [] {
+                guard let host = app.host, !answer.apps.contains(where: { $0.slug == app.slug || $0.host == host }) else { continue }
+                if uncoded.contains(host) {
+                    apps.append(app)
+                } else if named.contains(host) {
+                    continue
+                } else if let nodes {
+                    guard let node = app.node, let peer = nodes[host], peer.id == node else { continue }
+                    if peer.online { apps.append(app) } else { gone.insert(host) }
+                } else {
+                    apps.append(app)
                 }
             }
-            let apps = now.map { LastListing.ListedApp(slug: $1, host: $0) } + unaddressed.map { LastListing.ListedApp(slug: $0) }
-            listed.append(LastListing(adminHost: answer.adminHost, apps: apps.sorted { ($0.slug, $0.host ?? "") < ($1.slug, $1.host ?? "") }))
+            apps = apps.filter { $0.host.map(owners.contains) ?? true }
+            listed.append(LastListing(computer: code, apps: apps.sorted { ($0.slug, $0.host ?? "") < ($1.slug, $1.host ?? "") }))
         }
-        return (gone, listed + previous.indices.filter { !replaced.contains($0) }.map { previous[$0] })
+        let claims = answers.compactMap { answer in answer.computer.map { (code: $0, nodes: Set(answer.apps.compactMap(\.node))) } }
+        let all = listed + previous.filter { before in !listed.contains { $0.computer == before.computer } }
+        let kept = all.filter { listing in
+            !claims.contains { $0.code != listing.computer && !$0.nodes.isDisjoint(with: listing.apps.compactMap(\.node)) }
+        }
+        return (gone, kept.sorted { $0.computer < $1.computer })
     }
 
     /// Why a pass found no computer: on a node Tailnet Lock keeps out, the lock, asked or not;
@@ -1023,9 +1077,10 @@ final class OwnerSharing: ObservableObject {
 }
 
 extension UnbackedRecord {
-    /// What each of the owner's computers listed the last time it answered in full, written
-    /// after every pass and forgotten at Sign Out, so the first answer after Ovenlight starts
-    /// again is compared with it (`OwnerSharing.unpublished`). Android keeps the same.
+    /// What each of the owner's computers listed, by its code, written after every pass and
+    /// forgotten at Sign Out, so the first answer after Ovenlight starts again is compared with
+    /// it (`OwnerSharing.unpublished`). One kept before computer codes reads as none. Android
+    /// keeps its own in another shape, and neither phone's file mirrors the other's.
     var ownerComputerListings: [OwnerSharing.LastListing] {
         get { read().flatMap { try? JSONDecoder().decode([OwnerSharing.LastListing].self, from: $0) } ?? [] }
         nonmutating set { write(newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)) }

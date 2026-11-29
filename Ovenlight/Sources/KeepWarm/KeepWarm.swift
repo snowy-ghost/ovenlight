@@ -496,7 +496,7 @@ extension ConnectionCopy {
     /// for the person's own app, adds the command that stops keeping a copy.
     static func copyDetail(app: String, owner: String?, made: Date, now: Date = .now, offline: Bool = false, appDown: Bool = false,
                            ownSlug: String? = nil) -> String {
-        let seeing = "you’re seeing a saved copy of \(app) from \(copyTime(made, now: now)). You can look around, but changes won’t save until"
+        let seeing = "you’re seeing a saved copy of \(app) from \(copyTime(made, now: now)). You can look around, but changes made here aren’t saved. Make them once"
         let detail: String
         if offline {
             detail = "This \(device) is offline, so \(seeing) you’re back online."

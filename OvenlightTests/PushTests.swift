@@ -3282,7 +3282,7 @@ extension PushGrantTests {
         CopyMisses(directory: folder).note(.none, for: chores.host)
         registration.answered(.registered(notifies: true), for: chores.host, body: body, misses: nil)
         UnbackedRecord(file: folder.appendingPathComponent("owner-listings.json")).ownerComputerListings =
-            [OwnerSharing.LastListing(adminHost: chores.host, apps: [.init(slug: "chores", host: chores.host)])]
+            [OwnerSharing.LastListing(computer: "1111-1111-1111-1111-1111", apps: [.init(slug: "chores", host: chores.host, node: "n1")])]
         XCTAssertNotNil(registration.pinnedNode(of: chores.host))
         registration.forget(chores, now: false)
         XCTAssertEqual(left(), [])

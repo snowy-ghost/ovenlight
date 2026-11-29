@@ -178,16 +178,46 @@ private struct MailComposeView: UIViewControllerRepresentable {
     }
 }
 
+/// What Sign Out, or Stop Using My Own Computers before a sign-in, asks first.
+enum OwnerRemoval {
+    /// Where Pilot Light stays after it (`SettingsView.showsPilotLight`): with Settings'
+    /// "Payment Problem" (`PilotLightStore.paymentFailing`, billing retry), the message says the
+    /// App Store keeps trying; while this phone's subscription renews, a grace period included,
+    /// that it keeps renewing. A canceled one that hasn't ended ends by itself, and gets neither.
+    static func words(signedIn: Bool, transaction: String?, willAutoRenew: Bool, paymentFailing: Bool) -> (title: String, message: String) {
+        let removes = "This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device). The apps stay on your computers, and signing in again with this account brings them back, without what they stored here."
+        let title = signedIn ? "Sign Out of Your Computers?" : "Stop Using Your Own Computers?"
+        if paymentFailing {
+            return (title, removes + " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there.")
+        }
+        let renewing = transaction != nil && willAutoRenew
+        return (title, renewing ? removes + " Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there." : removes)
+    }
+}
+
+/// `ownerRemovalConfirmation`, watching the subscription its message names.
+private struct OwnerRemovalConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    let signedIn: Bool
+    let confirm: () -> Void
+    @ObservedObject private var pilotLight = PilotLightStore.shared
+
+    func body(content: Content) -> some View {
+        let words = OwnerRemoval.words(signedIn: signedIn, transaction: pilotLight.transaction, willAutoRenew: pilotLight.willAutoRenew,
+                                       paymentFailing: pilotLight.paymentFailing)
+        content.confirmationDialog(words.title, isPresented: $isPresented, titleVisibility: .visible) {
+            Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
+        } message: {
+            Text(words.message)
+        }
+    }
+}
+
 extension View {
     /// Asks before Sign Out, or Stop Using My Own Computers before a sign-in, takes the apps
     /// found on the owner's computers with their data.
     func ownerRemovalConfirmation(_ isPresented: Binding<Bool>, signedIn: Bool, confirm: @escaping () -> Void) -> some View {
-        confirmationDialog(signedIn ? "Sign Out of Your Computers?" : "Stop Using Your Own Computers?",
-                           isPresented: isPresented, titleVisibility: .visible) {
-            Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
-        } message: {
-            Text("This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device). The apps stay on your computers, and signing in again with this account brings them back, without what they stored here.")
-        }
+        modifier(OwnerRemovalConfirmation(isPresented: isPresented, signedIn: signedIn, confirm: confirm))
     }
 
     /// Asks before leaving someone's apps, then leaves: their apps and data go, and the

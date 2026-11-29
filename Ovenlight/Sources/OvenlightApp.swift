@@ -313,7 +313,7 @@ final class Router: ObservableObject {
         appsChanged(apps())
     }
 
-    /// The trial reminder's tap, and a sleep alert's: the Pilot Light screen, once nothing
+    /// The trial reminder's tap, and an Offline Alert's: the Pilot Light screen, once nothing
     /// holds the screen.
     func openPilotLight() {
         guard holds.isEmpty else {
@@ -833,12 +833,30 @@ final class OverlayPresenter: ObservableObject {
         // And comes down on it: a sheet iOS shows over Tailscale's sign-in page, a passkey's or
         // an Apple Account's, can come and go with no phase change SwiftUI reports, and the
         // cover would then stay over the launcher with nothing to take it away.
-        NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: scene, queue: .main) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: UIScene.didActivateNotification, object: scene, queue: .main) { [weak self, weak lock] _ in
+            MainActor.assumeIsolated { self?.didActivate(lock: lock) }
+        }
+        NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: scene, queue: .main) { [weak self, weak lock] _ in
             MainActor.assumeIsolated {
-                guard let self else { return }
-                self.update(isLocked: self.isLocked, isActive: true)
+                guard let lock else { return }
+                self?.willEnterForeground(lock: lock)
             }
         }
+    }
+
+    /// Back from the background, a lock that's due comes up at once: iOS gives the page under
+    /// the cover its focus back, and hands it the keys typed, before Ovenlight is active and
+    /// `RootView` locks.
+    func willEnterForeground(lock: LockManager) {
+        guard lock.lockIsDue else { return }
+        lock.willBecomeActive()
+        update(isLocked: lock.isLocked, isActive: false)
+    }
+
+    /// A lock that came due on the way back comes up before the page's window is keyed.
+    func didActivate(lock: LockManager?) {
+        if let lock { willEnterForeground(lock: lock) }
+        update(isLocked: isLocked, isActive: true)
     }
 
     /// Face ID's prompt for an owner's change held the cover back (see `RootView`). One the

@@ -127,15 +127,20 @@ struct AppChrome: View {
                 // the handle. Centered as the handle is, its arrow points up at the handle's middle.
                 if Self.showsTip(due: tipDue, away: tipAway, teaches: teachesHandle, loaded: isLoaded, covered: isCovered,
                                 tucked: !isShown, voiceOver: voiceOver) {
-                    TipView(tip, arrowEdge: .top)
-                        // Raised off any page, light or dark, its arrow included.
-                        .tipBackground(Color(uiColor: .tertiarySystemBackground))
-                        .compositingGroup()
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-                        .frame(maxWidth: 360)
-                        .padding(.horizontal, 16)
-                        .padding(.top, Self.tipTop(band: band, tagged: label != nil))
-                        .transition(.opacity)
+                    // It doesn't scroll on its own: at the largest sizes, in landscape, the tip
+                    // would lose its last lines.
+                    ViewThatFits(in: .vertical) {
+                        TipView(tip, arrowEdge: .top)
+                        ScrollView { TipView(tip, arrowEdge: .top) }
+                    }
+                    // Raised off any page, light or dark, its arrow included.
+                    .tipBackground(Color(uiColor: .tertiarySystemBackground))
+                    .compositingGroup()
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+                    .frame(maxWidth: 360)
+                    .padding(.horizontal, 16)
+                    .padding(.top, Self.tipTop(band: band, tagged: label != nil))
+                    .transition(.opacity)
                 }
             }
         }
