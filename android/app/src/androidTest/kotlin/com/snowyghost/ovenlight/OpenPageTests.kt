@@ -1049,12 +1049,12 @@ class OpenPageTests {
     /** Whether Android shows the soft keyboard over Ovenlight's window. */
     private fun keyboardShows() = onMain { ViewCompat.getRootWindowInsets(page.view)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
 
-    /** Taps the page's field, types in it and waits for the soft keyboard over it. */
-    private fun typeInTheField() {
+    /** Taps the page's field (or the element [id] that holds one), types in it and waits for the soft keyboard over it. */
+    private fun typeInTheField(id: String = "field") {
         lateinit var window: Window
         scenario.onActivity { window = it.window }
-        tap(element("field"))
-        waitFor("the field focused") { evaluate("document.activeElement.id") == "\"field\"" }
+        tap(element(id))
+        waitFor("the field focused") { evaluate("document.activeElement.id") == "\"$id\"" }
         onMain { WindowCompat.getInsetsController(window, page.view).show(WindowInsetsCompat.Type.ime()) }
         waitFor("the keyboard", millis = 30_000) { keyboardShows() }
         evaluate("document.getElementById('field').value = 'milk'")
@@ -1111,6 +1111,43 @@ class OpenPageTests {
             unlock()
             waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
             assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+        }
+    }
+
+    /** A field in an open shadow root that had the keyboard gets it back, and the next key lands in it. */
+    @Test
+    fun testAFieldInAShadowRootHasItsKeyboardBack() {
+        evaluate(
+            "{ const host = document.createElement('div'); host.id = 'outer'; host.attachShadow({ mode: 'open' }).innerHTML = " +
+                "\"<input id=inner style='font-size:24px;width:100%;height:80px;box-sizing:border-box'>\"; " +
+                "document.getElementById('field').before(host); }",
+        )
+        theInnerFieldHasItsKeyboardBack("document.getElementById('outer').shadowRoot")
+    }
+
+    /** A field in a frame of the page's own that had the keyboard gets it back, and the next key lands in it. */
+    @Test
+    fun testAFieldInAFrameHasItsKeyboardBack() {
+        evaluate(
+            "{ const f = document.createElement('iframe'); f.id = 'outer'; f.style.cssText = 'display:block;border:0;width:80%;height:80px'; " +
+                "f.srcdoc = \"<body style='margin:0'><input id=inner style='font-size:24px;width:100%;height:80px;box-sizing:border-box'>\"; " +
+                "document.getElementById('field').before(f); }",
+        )
+        waitFor("the frame's field") { evaluate("!!document.getElementById('outer').contentDocument?.getElementById('inner')") == "true" }
+        theInnerFieldHasItsKeyboardBack("document.getElementById('outer').contentDocument")
+    }
+
+    /** Types in the field inside the page's element `outer`, whose own root is [inside], then leaves, comes back locked and unlocks. */
+    private fun theInnerFieldHasItsKeyboardBack(inside: String) {
+        withSoftKeyboard {
+            typeInTheField("outer")
+            waitFor("the inner field focused") { evaluate("$inside.activeElement?.id") == "\"inner\"" }
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            press(KeyEvent.KEYCODE_S)
+            waitFor("the key in the inner field") { evaluate("$inside.getElementById('inner').value") == "\"s\"" }
         }
     }
 
