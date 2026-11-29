@@ -476,6 +476,13 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
     var lastTouch: Long? = null
         private set
 
+    /**
+     * Up by one as the view moves to a page (a new one, a reload, or the page's own move within
+     * its history) and as a notification's tap asks it for one (AppPage.open): a keyboard comes
+     * back after the unlock only to the page it was up on ([LockGate]).
+     */
+    var pageChanges = 0
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (OvenlightCovers.up) {
             down = null
