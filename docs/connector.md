@@ -248,8 +248,10 @@ ovenlight publish --slug recipe-box --keep-warm-days 7
 ```
 
 Publishing again without it keeps the limit, and `--keep-warm-days 30` sets the default
-back. Only a terminal can lengthen it while Keep Warm is `everyone`. A phone takes a new
-limit with its next copy, and until then keeps the one its current copy came with.
+back. Only a terminal can lengthen it unless Keep Warm is `off`, since guests' phones keep
+copies under `owner` too: the starter copy each personal invite leaves while Pilot Light
+is active. A phone takes a new limit with its next copy, and until then keeps the one its
+current copy came with.
 
 `status` shows any app that isn't on the default setting or limit, and `share` says with
 each invite whose phones keep a copy. `check` warns, and says why, when no phone can keep
