@@ -1095,10 +1095,26 @@ final class UnlockFocusTests: XCTestCase {
     func testAReturnWithinTheDelayDoesNotLock() async throws {
         let field = field()
         overlay.update(isLocked: false, isActive: false)
-        overlay.willEnterForeground(lock: backgroundedLock(delay: 60))
+        let lock = backgroundedLock(delay: 60)
+        overlay.willEnterForeground(lock: lock)
+        overlay.didActivate(lock: lock)
         XCTAssertFalse(overlay.isLocked)
         XCTAssertTrue(field.isFirstResponder)
         XCTAssertEqual(field.window?.isKeyWindow, true)
+    }
+
+    /// A lock that comes due between the return and activation comes up as Ovenlight becomes
+    /// active, before the page's window is keyed.
+    func testALockThatCameDueOnTheWayComesUpAsOvenlightBecomesActive() async throws {
+        let field = field()
+        overlay.update(isLocked: false, isActive: false)
+        let lock = backgroundedLock(delay: 60)
+        overlay.willEnterForeground(lock: lock)
+        lock.lockAfterSeconds = 0
+        overlay.didActivate(lock: lock)
+        XCTAssertTrue(overlay.isLocked)
+        XCTAssertFalse(field.isFirstResponder, "the field takes keys under the lock")
+        XCTAssertEqual(field.window?.isKeyWindow, false, "the page's window takes the keys")
     }
 }
 
