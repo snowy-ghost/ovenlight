@@ -196,6 +196,7 @@ testTheConnectCardShowsASignInInProgress        # Android's cards already show a
 testAPurchaseShowsOnBeforeItsHandOffs           # iPhone only: Android's take sets the purchase at once and forward runs after it (PilotLight.updated)
 testRemovingSeveralAppsClearsEachBeforeRetryingAny  # iPhone only: WebKit won't remove a data store still in use, so the iPhone clears every store before retrying any. Android deletes each profile once and queues a failure for the next start (AppStores.kt:78-80), with nothing to wait on between apps
 testAccessEndingForSeveralAppsClearsEachBeforeRetryingAny  # iPhone only, as above, for a guest's apps: GuestManager's loops remove each through AppRegistry.remove (GuestManager.kt:625, 647, 670, 687), which never retries
+testACookieWrittenAsItsAppGoesLeavesNoStore  # iPhone only: a WebKit session can make a removed store's folder again (AppRegistry.removeDataStores). Android deletes a profile this process loaded at the next start, before any profile loads (AppStores.kt:20-25)
 testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # iPhone only in 1.1.0: WebView's own error page takes a failed form's page before Ovenlight acts (AppPage.kt:1046-1048). On the 1.2.0 list
 testAFormsAnswerThatBreaksOffOpensTheCopy  # iPhone only in 1.1.0: it pins that a form's answer which breaks off clears the iPhone's kept form, which Android doesn't have (see the line above).
 EOF
