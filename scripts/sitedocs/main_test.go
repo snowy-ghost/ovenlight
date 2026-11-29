@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -65,13 +66,21 @@ func TestOnSite(t *testing.T) {
 }
 
 // siteLinks reports a site page's link to an id the page lacks, an app's link to a heading
-// the docs page lacks, and a link that goes nowhere in any folder of the apps or the
-// connector, leaving test code and the join page's invite fields alone.
+// the docs page lacks, and a link that goes nowhere in any file of the apps or the
+// connector that git doesn't ignore, leaving test code, a build's output and the join
+// page's invite fields alone.
 func TestSiteLinks(t *testing.T) {
 	was := root
 	root = t.TempDir()
 	t.Cleanup(func() { root = was })
+	git := func(args ...string) {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
 	for name, src := range map[string]string{
+		".gitignore":                        "build/\n",
 		"site/support.html":                 `<h2 id="contact">Contact</h2> <a href="/support#contact">Contact</a> <a href="/support#nope">`,
 		"site/privacy/android.html":         `<h2 id="data">Data</h2> <a href="#data">Data</a> <a href="#">Top</a>` + "\n" + `<a href="#gone">`,
 		"site/join.html":                    `<p>Join</p>`,
@@ -83,6 +92,8 @@ func TestSiteLinks(t *testing.T) {
 		"OvenlightTests/LinkTests.swift":    `let page = "https://ovenlight.app/nope"`,
 		"android/app/src/test/LinkTests.kt": `val page = "https://ovenlight.app/nope"`,
 		"connector/invite_test.go":          `const page = "https://ovenlight.app/nope"`,
+		"android/app/build/tmp/Links.kt":    `val page = "https://ovenlight.app/nope"`,
+		"Ovenlight/Sources/Gone.swift":      `let page = "https://ovenlight.app/nope"`,
 	} {
 		f := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
@@ -91,6 +102,11 @@ func TestSiteLinks(t *testing.T) {
 		if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Some files tracked and some not, and a tracked one deleted with its deletion unstaged.
+	git("add", "Ovenlight")
+	if err := os.Remove(filepath.Join(root, "Ovenlight", "Sources", "Gone.swift")); err != nil {
+		t.Fatal(err)
 	}
 	byName := map[string]*doc{"connector": {Name: "connector", ids: map[string]bool{"install": true}}}
 	problems, err := siteLinks(byName)

@@ -17,9 +17,11 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -403,37 +405,36 @@ func siteLinks(byName map[string]*doc) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Every file of the phone apps and the connector's Go, leaving out test code: Swift test
-	// targets, Android's test source sets and Go tests.
-	apps, err := filepath.Glob(filepath.Join(root, "Ovenlight*"))
+	// Every file of the phone apps and the connector's Go that git doesn't ignore, so never a
+	// build's output, leaving out test code: Swift test targets, Android's test source sets
+	// and Go tests.
+	ls := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "Ovenlight*", "android", "connector")
+	ls.Dir, ls.Stderr = root, os.Stderr
+	listed, err := ls.Output()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing the apps' and the connector's files: %w", err)
 	}
-	connector := filepath.Join(root, "connector")
+	// In path order, since git lists untracked files apart from tracked ones.
+	files := strings.FieldsFunc(string(listed), func(r rune) bool { return r == 0 })
+	slices.Sort(files)
 	var sources []string
-	for _, dir := range append(apps, filepath.Join(root, "android"), connector) {
-		err := filepath.WalkDir(dir, func(f string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			name := d.Name()
-			inSrc := filepath.Base(filepath.Dir(f)) == "src"
-			switch {
-			case d.IsDir() && (strings.HasSuffix(name, "Tests") || inSrc && strings.HasSuffix(strings.ToLower(name), "test")):
-				return filepath.SkipDir
-			case !d.IsDir() && !strings.HasSuffix(name, "_test.go") && (dir != connector || filepath.Ext(name) == ".go"):
-				sources = append(sources, f)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+	for _, f := range files {
+		skip := strings.HasSuffix(f, "_test.go") || strings.HasPrefix(f, "connector/") && path.Ext(f) != ".go"
+		dirs := strings.Split(path.Dir(f), "/")
+		for i, d := range dirs {
+			skip = skip || strings.HasSuffix(d, "Tests") || i > 0 && dirs[i-1] == "src" && strings.HasSuffix(strings.ToLower(d), "test")
+		}
+		if !skip {
+			sources = append(sources, filepath.Join(root, filepath.FromSlash(f)))
 		}
 	}
 
 	var problems []string
 	check := func(f string, re *regexp.Regexp) error {
 		src, err := os.ReadFile(f)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // git still lists a file deleted from the tree until the deletion is staged
+		}
 		if err != nil {
 			return err
 		}
