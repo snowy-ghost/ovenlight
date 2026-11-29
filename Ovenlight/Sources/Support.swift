@@ -205,7 +205,8 @@ private struct OwnerRemovalConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         let words = OwnerRemoval.words(signedIn: signedIn, transaction: pilotLight.transaction, willAutoRenew: pilotLight.willAutoRenew,
                                        paymentFailing: pilotLight.paymentFailing)
-        content.confirmationDialog(words.title, isPresented: $isPresented, titleVisibility: .visible) {
+        content.alert(words.title, isPresented: $isPresented) {
+            Button("Cancel", role: .cancel) {}
             Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
         } message: {
             Text(words.message)

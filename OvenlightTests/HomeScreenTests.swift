@@ -690,6 +690,32 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertFalse(labels(awaiting).contains { $0 == "Sign Out" || $0.hasPrefix("Status") }, "\(labels(awaiting))")
     }
 
+    /// Sign Out asks in an alert, in the middle of the screen with Cancel beside it, not in an
+    /// action sheet's bubble. Every way to remove the owner's apps asks through the same modifier.
+    func testSigningOutAsksInAnAlert() throws {
+        let node = try pretendOwner()
+        node.pretend(status: Self.owen)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        let host = try show(OpenedComputersPage().environmentObject(NodeManager.shared).environmentObject(Router()))
+        let signOut = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == "Sign Out" }, "no Sign Out")
+        XCTAssertTrue(signOut.accessibilityActivate())
+        func asking() -> UIAlertController? {
+            var top: UIViewController = host
+            while let next = top.presentedViewController { top = next }
+            return top as? UIAlertController
+        }
+        for _ in 0..<20 where asking() == nil { settle() }
+        let ask = try XCTUnwrap(asking(), "Sign Out asked nothing")
+        addTeardownBlock { @MainActor in ask.presentingViewController?.dismiss(animated: false) }
+        let words = OwnerRemoval.words(signedIn: true, transaction: PilotLightStore.shared.transaction,
+                                       willAutoRenew: PilotLightStore.shared.willAutoRenew, paymentFailing: PilotLightStore.shared.paymentFailing)
+        XCTAssertEqual(ask.preferredStyle, .alert)
+        XCTAssertEqual(ask.title, words.title)
+        XCTAssertEqual(ask.message, words.message)
+        XCTAssertEqual(Set(ask.actions.map { "\($0.title ?? ""), \($0.style == .cancel ? "cancel" : $0.style == .destructive ? "destructive" : "default")" }),
+                       ["Cancel, cancel", "Sign Out, destructive"])
+    }
+
     /// The page as Settings' row opens it, over a stand-in for Settings.
     private struct OpenedComputersPage: View {
         @State private var opened = true
