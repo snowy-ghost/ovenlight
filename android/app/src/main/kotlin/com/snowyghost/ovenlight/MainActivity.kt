@@ -8,7 +8,11 @@ import android.os.Build
 import android.os.Bundle
 import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
+import android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -374,19 +378,31 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
  * The page's focused field gets the focus anew ([FOCUS_AGAIN]), and the WebView brings its
  * keyboard up as for any field a page focuses after the person has tapped in it. Out of its
  * window, the WebView forgot that the field has the focus, and the page doesn't always tell it
- * again, so a keyboard shown from here alone would type into nothing.
+ * again, so a keyboard shown from here alone would type into nothing. A page that moved gets
+ * none, not even the one Android brings back by itself.
  */
 @Composable
 private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock) {
+    val window = LocalActivity.current?.window
     LaunchedEffect(locked) {
         if (locked) return@LaunchedEffect
         val page = keyboard.page ?: return@LaunchedEffect
         val pageChanges = keyboard.pageChanges
         keyboard.page = null
-        withTimeoutOrNull(KEYBOARD_BACK_MILLIS) {
-            // The lock's window fades out first, and Ovenlight's own gets the focus once it has gone.
-            while (!(page.pageChanges == pageChanges && page.hasWindowFocus() && page.isFocused)) delay(50)
-            page.evaluateJavascript(FOCUS_AGAIN, null)
+        // A keyboard that was up as the window left may come back by itself as the window gets the
+        // focus again, to whatever field has it by then: Android's own, unless the window asks for
+        // none, and the WebView's, when it still knows its field.
+        val mode = window?.attributes?.softInputMode?.takeIf { page.pageChanges != pageChanges }
+        if (mode != null) window.setSoftInputMode(mode and SOFT_INPUT_MASK_STATE.inv() or SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        try {
+            withTimeoutOrNull(KEYBOARD_BACK_MILLIS) {
+                // The lock's window fades out first, and Ovenlight's own gets the focus once it has gone.
+                while (!(page.hasWindowFocus() && page.isFocused)) delay(50)
+                if (page.pageChanges == pageChanges) page.evaluateJavascript(FOCUS_AGAIN, null)
+                else page.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
+            }
+        } finally {
+            if (mode != null) window.setSoftInputMode(mode)
         }
     }
 }
@@ -394,8 +410,13 @@ private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock) {
 /** How long after an unlock the keyboard may still come back: the lock's fade and the window's focus take a moment. */
 private const val KEYBOARD_BACK_MILLIS = 1_000L
 
-/** Takes the focus from what has it in the page and gives it straight back, without scrolling. */
-private const val FOCUS_AGAIN = "(() => { const e = document.activeElement; if (e && e !== document.body) { e.blur(); e.focus({ preventScroll: true }); } })()"
+/**
+ * Takes the focus from what has it in the page and gives it back without scrolling, a frame later
+ * so that the WebView sees the field go and come back in that order.
+ */
+private const val FOCUS_AGAIN =
+    "(() => { const e = document.activeElement; if (e && e !== document.body) { e.blur(); " +
+        "requestAnimationFrame(() => requestAnimationFrame(() => e.focus({ preventScroll: true }))); } })()"
 
 /**
  * The lock screen, in a window of its own, added as the lock comes. A window added later stacks
