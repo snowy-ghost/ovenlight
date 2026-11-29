@@ -2873,15 +2873,18 @@ class WebViewPoolTests {
             assertEquals("true", evaluate(page.view, focusField("milk")))
             val loads = liveLoads.get()
 
-            onMain {
+            // The test's composition moves only as it waits for idle.
+            composeRule.runOnIdle {
                 lock.lock()
                 locked.value = true
             }
-            waitFor("the page out of its window") { onMain { !page.view.isAttachedToWindow } }
+            composeRule.waitForIdle()
+            assertFalse("the page stayed in its window under the lock", onMain { page.view.isAttachedToWindow })
             reachable.set(true)
             runBlocking { lock.unlock(fingerprint) }
             onMain { locked.value = false }
-            waitFor("the page back in its window") { onMain { page.view.isAttachedToWindow } }
+            composeRule.waitForIdle()
+            assertTrue("the page isn't back in its window", onMain { page.view.isAttachedToWindow })
             // Past two probes.
             Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
             assertNotNull("the copy went live after the lock", onMain { page.copyMade.value })
