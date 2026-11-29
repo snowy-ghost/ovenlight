@@ -548,6 +548,7 @@ struct MoveDeviceSheet: View {
                         .accessibilityLabel("Name")
                         .textContentType(.name)
                         .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
                         .submitLabel(.done)
                         .onChange(of: name) {
                             if !name.isEmpty { chosen = nil }

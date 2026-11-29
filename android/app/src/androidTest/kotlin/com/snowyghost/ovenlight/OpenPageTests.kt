@@ -1318,6 +1318,33 @@ class OpenPageTests {
     }
 
     /**
+     * Sign-in, the owner's approval or a stuck node that came up under the lock puts the node's
+     * screen over the page, which takes no keys under it: no keyboard and no focus come back. Here
+     * it is the sign-in, as the owner's tailnet is forgotten.
+     */
+    @Test
+    fun testAPageUnderTheNodesScreenGetsNothingBack() {
+        val suffix = onMain { model.nodes.owner.magicDNSSuffixSeen }
+        withSoftKeyboard {
+            try {
+                typeInTheField()
+                leaveAndComeBackLocked()
+                closeThePrompt()
+                onMain { model.nodes.rememberOwnerSuffix(null) }
+                unlock()
+                waitFor("the node's screen over the page") {
+                    onMain { page.view.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+                }
+                assertFalse("the keyboard over the node's screen, if only for a moment", keyboardShowsAtAllFor(4_000))
+                assertTrue("Ovenlight's window focused again", onMain { page.view.hasWindowFocus() })
+                assertFalse("the page focused under the node's screen", onMain { page.view.isFocused })
+            } finally {
+                onMain { model.nodes.rememberOwnerSuffix(suffix) }
+            }
+        }
+    }
+
+    /**
      * A share that arrived under the lock shows its picker after the unlock in the app's place,
      * and the keyboard stays down then and once the person opens the app again.
      */

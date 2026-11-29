@@ -743,6 +743,9 @@ final class MembershipNode: ObservableObject {
 
     /// The node's status, read from the node now rather than at the last poll.
     func currentStatus() async -> TailnetStatus? {
+        #if DEBUG
+        if let readNow { return readNow() }
+        #endif
         guard let node, let data = try? await node.statusJSON() else { return nil }
         return TailnetStatus.decode(data)
     }
@@ -1131,6 +1134,10 @@ final class MembershipNode: ObservableObject {
 
     /// For tests: the tailnet as `status` lists it.
     func pretend(status: TailnetStatus?) { self.status = status }
+
+    /// For tests: what `currentStatus` reads from the node now, nil for the node itself.
+    func pretend(readNow: (() -> TailnetStatus?)?) { self.readNow = readNow }
+    private var readNow: (() -> TailnetStatus?)?
 
     /// For tests: a poll that read `status`, as far as `StaleNode` goes.
     func pretend(polled status: TailnetStatus) async {
@@ -1811,10 +1818,18 @@ final class NodeManager: ObservableObject {
     /// Owner mode is on and no account is signed in: the node asks for a login, or it has
     /// never been in a tailnet. A signed-in node has no status while it restarts, but its
     /// tailnet is remembered, so that doesn't count.
-    var ownerHasNoAccount: Bool {
+    var ownerHasNoAccount: Bool { ownerEnabled && !ownerSignedIn }
+
+    /// Owner mode is on and an account is signed in: Settings' Sign Out and Pilot Light's
+    /// page both read it.
+    var ownerSignedIn: Bool {
+        Self.ownerSignedIn(ownerEnabled: ownerEnabled, state: owner.state, hasAccount: status?.account != nil, tailnetSeen: owner.magicDNSSuffixSeen != nil)
+    }
+
+    static func ownerSignedIn(ownerEnabled: Bool, state: NodeState, hasAccount: Bool, tailnetSeen: Bool) -> Bool {
         guard ownerEnabled else { return false }
-        if case .needsLogin = owner.state { return true }
-        return status?.account == nil && owner.magicDNSSuffixSeen == nil
+        if case .needsLogin = state { return false }
+        return hasAccount || tailnetSeen
     }
 
     private static let ownerEnabledKey = "ownTailnetEnabled"
@@ -1833,6 +1848,8 @@ final class NodeManager: ObservableObject {
         guard !defaults.bool(forKey: signOutPendingKey), hasNoLogin(in: directory) else { return true }
         try? FileManager.default.removeItem(at: directory)
         defaults.removeObject(forKey: ownerEnabledKey)
+        // A restored backup's, or a lost state folder's: this phone isn't signed in to it.
+        defaults.removeObject(forKey: MembershipNode.ownerSuffixKey)
         return false
     }
 

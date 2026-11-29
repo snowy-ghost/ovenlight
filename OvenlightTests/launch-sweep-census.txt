@@ -21,7 +21,7 @@ file Library/Application%20Support/Ovenlight/pilot-light-notifies.json host name
 file Library/Application%20Support/Ovenlight/pilot-light-off.json host names, decoded with try?
 file Library/Application%20Support/Ovenlight/pilot-light-registered.json host names, decoded with try?
 file Library/Application%20Support/Ovenlight/pilot-light-pending-off.json written by Ovenlight alone, decoded with try? into Dates and data never counted on
-file Library/Application%20Support/Ovenlight/owner-listings.json host names and slugs, decoded with try?, read only after a sharing pass
+file Library/Application%20Support/Ovenlight/owner-listings.json computer codes, host names, slugs and node IDs, decoded with try?, read only after a sharing pass
 file Library/Application%20Support/Ovenlight/pilot-light-on.json Dates and strings, decoded with try?, which hold any number a decode takes
 file Library/Application%20Support/Ovenlight/pilot-light-test-sent.json purchase IDs, decoded with try? and compared as strings
 file Library/Application%20Support/Ovenlight/tailscale/** the Go core's state, outside Ovenlight's own code

@@ -3526,9 +3526,11 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// How It Works, the same page with Pilot Light off or on, shows the agent's line in full,
-    /// once, and its one button copies exactly it.
+    /// once, under the answer that ends by introducing it, and its one button copies exactly it.
     @MainActor
     func testHowItWorksShowsTheAgentLineToEveryoneAndCopiesIt() throws {
+        XCTAssertEqual(PilotLightHowItWorks.answers(freeMonth: false, cancelInSettings: true).first { $0.question == PilotLightHowItWorks.notificationsQuestion }?.answer,
+                       "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:")
         XCTAssertEqual(PilotLightCopy.agentLine,
                        "Add Ovenlight notifications to my apps for the moments someone should hear about, like a chore assigned to them.")
         let (shown, window) = try elements(PilotLightCopy.agentLine, in: PilotLightHowItWorks())
@@ -3770,13 +3772,18 @@ final class PilotLightActivationTests: XCTestCase {
         let three = ["a", "b", "c"]
         for update in [PilotLightStore.Update.itself, .install] {
             XCTAssertEqual(line(["a"], ["a": .tooOld(update)]), PilotLightCopy.update(update, computers: 1, owned: 1) + starts)
-            XCTAssertEqual(line(three, ["a": .tooOld(update), "b": .tooOld(update), "c": .tooOld(update)]),
-                           PilotLightCopy.update(update, computers: 3, owned: 3) + starts)
+            let all: [String: PilotLightStore.Computer] = ["a": .tooOld(update), "b": .tooOld(update), "c": .tooOld(update)]
+            XCTAssertEqual(line(three, all), PilotLightCopy.update(update, computers: 3, owned: 3) + starts)
+            XCTAssertEqual(line(three, all, freeMonth: false), PilotLightCopy.update(update, computers: 3, owned: 3), "all, no free month")
             XCTAssertEqual(line(["a"], ["a": .tooOld(update)], freeMonth: false), PilotLightCopy.update(update, computers: 1, owned: 1), "no free month")
             XCTAssertEqual(line(three, ["a": .tooOld(update)]), PilotLightCopy.update(update, computers: 1, owned: 3), "one of several")
         }
-        XCTAssertEqual(line(["a", "b"], ["a": .tooOld(.install), "b": .tooOld(.itself)]), PilotLightCopy.updateBothKinds(computers: 2, owned: 2) + starts)
-        XCTAssertEqual(line(three, ["a": .tooOld(.install), "b": .tooOld(.itself)]), PilotLightCopy.updateBothKinds(computers: 2, owned: 3), "2 of 3")
+        let bothKinds: [String: PilotLightStore.Computer] = ["a": .tooOld(.install), "b": .tooOld(.itself)]
+        XCTAssertEqual(line(["a", "b"], bothKinds), PilotLightCopy.updateBothKinds(computers: 2, owned: 2) + starts)
+        XCTAssertEqual(line(["a", "b"], bothKinds, freeMonth: false), PilotLightCopy.updateBothKinds(computers: 2, owned: 2), "both kinds, no free month")
+        XCTAssertEqual(line(three, bothKinds), PilotLightCopy.updateBothKinds(computers: 2, owned: 3), "2 of 3")
+        XCTAssertEqual(line(three, ["a": .tooOld(.itself), "b": .tooOld(.itself)]), PilotLightCopy.update(.itself, computers: 2, owned: 3),
+                       "2 of 3, a single kind")
     }
 
     /// The subscriber's line for a computer that needs an Ovenlight update names it by its apps,
@@ -3817,7 +3824,7 @@ final class PilotLightActivationTests: XCTestCase {
         let one = "Pilot Light starts once this phone reaches your computer, which happens while Ovenlight is open and your computer is awake."
         let several = "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
         func coming(own: Bool = true, computerHasIt: Bool = false, lookFinished: Bool = true, refused: Bool = false, only: Bool = true) -> String? {
-            PilotLightComputers.coming(own: own, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
+            PilotLightComputers.coming(own: own, signedIn: true, ownerEnabled: true, computerHasIt: computerHasIt, lookFinished: lookFinished, refused: refused, only: only)
         }
         XCTAssertEqual(coming(), one)
         XCTAssertEqual(coming(only: false), several)
@@ -3825,6 +3832,72 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(coming(computerHasIt: true), "under Pilot Light Is On")
         XCTAssertNil(coming(lookFinished: false), "its hand-off not yet ended")
         XCTAssertNil(coming(refused: true), "this phone reached the computer that refuses it, whose stopped line says so")
+    }
+
+    /// Signed out of its computers, a subscriber's page says so under "You’re Subscribed", in
+    /// place of when Pilot Light starts, which nothing reaches until it signs in again. With owner
+    /// mode off it says where to sign in; on with no account, Settings shows the way already. Not
+    /// for a purchase this phone doesn't hold.
+    @MainActor
+    func testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
+        let signedOut = "This phone is signed out of your computers. To see them here, tap Use My Own Computers in Settings and sign in again."
+        let signInAgain = "This phone is signed out of your computers. Sign in again to see them here."
+        func coming(own: Bool = true, ownerEnabled: Bool = false, computerHasIt: Bool = false, lookFinished: Bool = true,
+                    refused: Bool = false) -> String? {
+            PilotLightComputers.coming(own: own, signedIn: false, ownerEnabled: ownerEnabled, computerHasIt: computerHasIt,
+                                       lookFinished: lookFinished, refused: refused, only: true)
+        }
+        XCTAssertEqual(coming(), signedOut, "owner mode off")
+        XCTAssertEqual(coming(ownerEnabled: true), signInAgain, "owner mode on with no account")
+        XCTAssertEqual(coming(lookFinished: false), signedOut, "no look to wait for while signed out")
+        XCTAssertEqual(coming(computerHasIt: true, refused: true), signedOut, "what it last heard of its computers")
+        XCTAssertNil(coming(own: false), "covered by a computer's purchase")
+        // The page reads signed in as Settings' Sign Out does: owner mode on with an account.
+        let login = NodeState.needsLogin(URL(string: "https://login.tailscale.com/a/test")!)
+        XCTAssertFalse(NodeManager.ownerSignedIn(ownerEnabled: true, state: login, hasAccount: false, tailnetSeen: true), "a login that expired")
+        XCTAssertFalse(NodeManager.ownerSignedIn(ownerEnabled: true, state: .idle, hasAccount: false, tailnetSeen: false), "a sign-in never finished")
+        XCTAssertFalse(NodeManager.ownerSignedIn(ownerEnabled: false, state: .idle, hasAccount: false, tailnetSeen: true), "signed out")
+        XCTAssertTrue(NodeManager.ownerSignedIn(ownerEnabled: true, state: .idle, hasAccount: false, tailnetSeen: true), "restarting, its tailnet remembered")
+        XCTAssertTrue(NodeManager.ownerSignedIn(ownerEnabled: true, state: .ready, hasAccount: true, tailnetSeen: false))
+    }
+
+    /// Settings keeps Pilot Light while this phone holds a subscription, signed in to its
+    /// computers or not, so Manage Subscription and Request a Refund stay a tap away.
+    @MainActor
+    func testSettingsKeepsPilotLightForASignedOutSubscriber() {
+        XCTAssertTrue(SettingsView.showsPilotLight(ownerEnabled: false, subscribed: true), "signed out, subscribed")
+        XCTAssertFalse(SettingsView.showsPilotLight(ownerEnabled: false, subscribed: false), "signed out, not subscribed")
+        XCTAssertTrue(SettingsView.showsPilotLight(ownerEnabled: true, subscribed: false), "signed in")
+        XCTAssertTrue(SettingsView.showsPilotLight(ownerEnabled: true, subscribed: true), "signed in, subscribed")
+    }
+
+    /// Sign Out, and Stop Using My Own Computers before a sign-in, say a subscription this phone
+    /// holds keeps renewing and where Pilot Light stays, only while it renews: a canceled one
+    /// ends by itself. With a payment failing (billing retry), they say the App Store keeps
+    /// trying instead; a grace period, still covered, keeps the renewing sentence.
+    @MainActor
+    func testSigningOutNamesARenewingSubscription() {
+        let renews = " Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
+        let failing = " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there."
+        for (signedIn, title) in [(true, "Sign Out of Your Computers?"), (false, "Stop Using Your Own Computers?")] {
+            let plain = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true, paymentFailing: false)
+            XCTAssertEqual(plain.title, title)
+            XCTAssertFalse(plain.message.contains("Pilot Light"), "not subscribed: \(plain.message)")
+            let renewing = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true, paymentFailing: false)
+            XCTAssertEqual(renewing.title, title)
+            XCTAssertEqual(renewing.message, plain.message + renews, title)
+            let canceled = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: false, paymentFailing: false)
+            XCTAssertEqual(canceled.message, plain.message, "canceled, not yet ended: \(title)")
+            // Billing retry: StoreKit lists no purchase, and Settings says Payment Problem.
+            let retrying = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true,
+                                              paymentFailing: PilotLightStore.paymentFailing(active: false, lapsing: true))
+            XCTAssertEqual(retrying.title, title)
+            XCTAssertEqual(retrying.message, plain.message + failing, "billing retry: \(title)")
+            // A grace period: the purchase still covers, so it renews as before.
+            let grace = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true,
+                                           paymentFailing: PilotLightStore.paymentFailing(active: true, lapsing: true))
+            XCTAssertEqual(grace.message, plain.message + renews, "grace period: \(title)")
+        }
     }
 
     /// The Missed list names each computer, by its own name or else its apps, only once two have
@@ -4749,6 +4822,20 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(served.contains { !$0.get && $0.host == owed }, "the hand-off still goes: \(served)")
     }
 
+    /// A person who reads dates in the Hijri calendar sees the day the App Store's Gregorian
+    /// month ends, not a Hijri month's.
+    func testFreeMonthEndsIsGregorian() throws {
+        var hijri = Calendar(identifier: .islamicUmmAlQura)
+        hijri.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Riyadh"))
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = hijri.timeZone
+        let start = try XCTUnwrap(gregorian.date(from: DateComponents(year: 2027, month: 1, day: 31, hour: 21)))
+        let ends = try XCTUnwrap(PilotLightStore.freeMonthEnds(adding: 1, .month, to: start, in: hijri))
+        let day = gregorian.dateComponents([.year, .month, .day, .hour], from: ends)
+        XCTAssertEqual([day.year, day.month, day.day, day.hour], [2027, 2, 28, 21])
+        XCTAssertNotEqual(ends, hijri.date(byAdding: .month, value: 1, to: start), "the dates don't tell the calendars apart")
+    }
+
     /// The plans' free-month line shows only while this Apple Account can still take the free
     /// month: it ends the day the App Store ends the free month it sells, and once a purchase
     /// has used it there's none.
@@ -4780,6 +4867,14 @@ final class PilotLightStoreKitTests: XCTestCase {
             used = await PilotLightStore.freeMonth()
         }
         XCTAssertNil(used, "no second free month")
+    }
+
+    /// The trial reminder comes at its instant, wherever the phone is by then.
+    func testTrialReminderCarriesInstant() throws {
+        let date = Date(timeIntervalSince1970: 1_801_000_000)
+        let when = TrialReminder.trigger(at: date).dateComponents
+        XCTAssertNotNil(when.timeZone, "a clock time, not an instant")
+        XCTAssertEqual(when.date, date)
     }
 
     /// The plan line says when this iPhone's free month ends, and the reminder comes two days

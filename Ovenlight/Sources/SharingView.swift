@@ -786,7 +786,7 @@ struct InviteComposer: View {
                                     Button { Task { await create(person) } } label: {
                                         LabeledContent {
                                             Text(adds ? "Add a Device" : person.guests.isEmpty ? "Invited" : person.devices)
-                                                .foregroundStyle(adds && !working ? AnyShapeStyle(Color.ember) : AnyShapeStyle(.secondary))
+                                                .foregroundStyle(adds && !working ? Color.ember : Color.secondaryText)
                                         } label: {
                                             Text(person.name)
                                         }
@@ -848,6 +848,7 @@ struct InviteComposer: View {
                 .accessibilityLabel("Name")
                 .textContentType(.name)
                 .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
                 .submitLabel(.done)
                 .focused($focused)
                 .onChange(of: name) { if failure?.group == false { failure = nil } }

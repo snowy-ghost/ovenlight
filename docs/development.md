@@ -582,6 +582,10 @@ apps:
 xcodebuild test -scheme OvenlightUITests -destination "platform=iOS Simulator,name=iPhone 17,OS=latest"
 ```
 
+`Ovenlight/e2e/early-lock.zsh` checks on a simulator that nothing typed while Ovenlight
+comes back with the lock due reaches the page before Face ID. Its header says how to build
+for it and what it needs.
+
 ### Debug launch arguments
 
 Debug builds take these as launch arguments:
