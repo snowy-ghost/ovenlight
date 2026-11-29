@@ -1202,10 +1202,14 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertTrue(copy.tag.hasPrefix("Saved "))
         XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley’s computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
-        // Offering to go live comes after Looking and before Not saved.
-        let goes = CopyLabel(made: now, owner: nil, looking: false, notSaved: true, canGoLive: "Recipe Box", now: now)
+        // Offering to go live comes after Looking and Not saved, which answers what the person
+        // just did, and before the copy's time.
+        let goes = CopyLabel(made: now, owner: nil, looking: false, notSaved: false, canGoLive: "Recipe Box", now: now)
         XCTAssertEqual([goes.text, goes.tag, goes.hint], [ConnectionCopy.canGoLive("Recipe Box"), ConnectionCopy.canGoLiveTag, ConnectionCopy.aboutGoLive])
         XCTAssertTrue(goes.goesLive)
+        let refused = CopyLabel(made: now, owner: nil, looking: false, notSaved: true, canGoLive: "Recipe Box", now: now)
+        XCTAssertEqual(refused.tag, ConnectionCopy.notSavedTag, "a change turned down said nothing under the offer")
+        XCTAssertFalse(refused.goesLive)
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: true, notSaved: false, canGoLive: "Recipe Box", now: now).tag, ConnectionCopy.lookingTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
         XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Saved " + lastYear.formatted(.dateTime.month(.abbreviated).day()),

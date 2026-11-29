@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// What the chrome says while a page shows its app's Keep Warm copy: when the copy was
-/// made, or that Ovenlight is looking for the computer, or that the app can go live, or that
-/// a change wasn't saved. Or,
+/// made, or that Ovenlight is looking for the computer, or that a change wasn't saved, or that
+/// the app can go live. Or,
 /// over a live page, that its calls can't reach its computer. The capsule says it in full,
 /// and its handle in short, so it shows as one whether the capsule is out or tucked away,
 /// and nothing covers the app's own controls. As either goes because the app is live again,
@@ -32,11 +32,12 @@ struct CopyLabel: Equatable {
          now: Date = .now) {
         if looking {
             (text, tag) = (downApp.map(ConnectionCopy.tryingAgain) ?? ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
+        } else if notSaved {
+            // Above the offer: it answers what the person just did.
+            (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
         } else if let canGoLive {
             (text, tag, symbol, hint, goesLive) = (ConnectionCopy.canGoLive(canGoLive), ConnectionCopy.canGoLiveTag, Self.goLiveSymbol,
                                                    ConnectionCopy.aboutGoLive, true)
-        } else if notSaved {
-            (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
         } else {
             (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
             self.spelledOut = spelledOut
