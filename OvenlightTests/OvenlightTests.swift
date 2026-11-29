@@ -3752,14 +3752,9 @@ final class AppRegistryTests: XCTestCase {
                 WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
             }
         }
-        // WebKit can go on listing a store after its removal reports success, for over ten seconds
-        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
-        let deadline = ContinuousClock.now + .seconds(60)
-        var after = await stores()
-        while after.contains(first.dataStoreID), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            after = await stores()
-        }
+        // A store can come back after its removal reports success (see `removeDataStores`).
+        await registry.removalRounds?.value
+        let after = await stores()
         XCTAssertFalse(after.contains(first.dataStoreID), "the first store's retries ended before the second app's data went")
     }
 
