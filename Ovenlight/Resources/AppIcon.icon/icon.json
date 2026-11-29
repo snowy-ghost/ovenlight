@@ -45,7 +45,15 @@
         {
           "name": "Apps",
           "glass": true,
-          "image-name": "apps.svg"
+          "image-name": "apps.svg",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
