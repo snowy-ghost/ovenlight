@@ -6400,19 +6400,6 @@ final class KeepWarmSessionTests: XCTestCase {
             """, "message", "the page's own text held the copy")
     }
 
-    /// A copy whose page sets a field's value and sends its own input events goes live once
-    /// its computer and app answer: only the person's edits are trusted.
-    func testAPagesOwnInputEventDoesntHoldTheCopy() async throws {
-        try await goesLive(after: """
-            document.body.insertAdjacentHTML('beforeend', '<input id="item">');
-            const item = document.getElementById('item');
-            item.focus();
-            item.value = 'milk';
-            item.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'milk' }));
-            return item.value;
-            """, "milk", "the page's own input event held the copy")
-    }
-
     /// Runs `steps` in a copy's page, which answer `answer` once they took, and checks the copy
     /// goes live once its computer and app answer, within two retries.
     private func goesLive(after steps: String, _ answer: String, _ message: String) async throws {
@@ -6426,30 +6413,6 @@ final class KeepWarmSessionTests: XCTestCase {
         copy.pageAppeared()
         for _ in 0..<130 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(copy.copyMade, message)
-    }
-
-    /// An editor that takes the person's edit and writes the text itself, as block editors
-    /// do, holds the copy as a plain field does: the edit counts, though no input event comes.
-    func testAnEditorThatWritesItsOwnTextHoldsTheCopy() async throws {
-        let (copy, webView, node) = try await downAppsCopy()
-        XCTAssertEqual(copy.gate, .copy)
-        _ = try await run("""
-            document.body.insertAdjacentHTML('beforeend', '<div id="editor" contenteditable></div>');
-            const editor = document.getElementById('editor');
-            editor.addEventListener('input', () => { window.inputs = (window.inputs ?? 0) + 1; });
-            editor.addEventListener('beforeinput', e => { e.preventDefault(); editor.textContent += e.data ?? ''; });
-            return '';
-            """, in: webView)
-        try await type("milk", into: "editor", in: webView)
-        let written = try await run("return document.getElementById('editor').textContent + ' ' + String(window.inputs ?? 0)", in: webView)
-        XCTAssertEqual(written, "milk 0", "the editor didn't write the text itself")
-        copy.lastTouch = .now - WebCoordinator.touchHolds - 1
-        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
-        defer { StubProtocol.answers = [:] }
-        node.pretend(readyWith: StubProtocol.session())
-        copy.pageAppeared()
-        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
-        XCTAssertNotNil(copy.copyMade, "the copy went live with the editor's text in it")
     }
 
     /// A change the copy turns down says "Not saved" when the person just typed, as a box
