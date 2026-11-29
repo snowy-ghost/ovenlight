@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inspector.WindowInspector
+import android.webkit.WebResourceResponse
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -29,7 +30,9 @@ import java.net.URI
 import java.time.Instant
 import java.util.Base64
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -1038,6 +1041,248 @@ class OpenPageTests {
             assertTrue("the same lock window", lockWindow() === before)
         } finally {
             shell("settings put system font_scale 1.0")
+        }
+    }
+
+    // The keyboard after the unlock
+
+    /** Whether Android shows the soft keyboard over Ovenlight's window. */
+    private fun keyboardShows() = onMain { ViewCompat.getRootWindowInsets(page.view)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
+
+    /** Taps the page's field, types in it and waits for the soft keyboard over it. */
+    private fun typeInTheField() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        tap(element("field"))
+        waitFor("the field focused") { evaluate("document.activeElement.id") == "\"field\"" }
+        onMain { WindowCompat.getInsetsController(window, page.view).show(WindowInsetsCompat.Type.ime()) }
+        waitFor("the keyboard", millis = 30_000) { keyboardShows() }
+        evaluate("document.getElementById('field').value = 'milk'")
+    }
+
+    /** The page back in the window with its field focused, then a wait past the keyboard's time to come back. */
+    private fun waitOutTheKeyboard() {
+        waitFor("the page focused in a focused window") { onMain { page.view.hasWindowFocus() && page.view.isFocused } }
+        Thread.sleep(3_000)
+    }
+
+    /** A field that had the keyboard as the person locked Ovenlight gets it back once they unlock, with what they typed. */
+    @Test
+    fun testAFieldThatHadTheKeyboardHasItBackAfterTheUnlock() {
+        withSoftKeyboard {
+            typeInTheField()
+            lock()
+            closeThePrompt()
+            assertFalse("the keyboard under the lock", keyboardShows())
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+            assertEquals("milk", evaluate("document.getElementById('field').value")?.trim('"'))
+        }
+    }
+
+    /** A field that had the keyboard as Ovenlight left gets it back once the person unlocks, with what they typed. */
+    @Test
+    fun testAFieldThatHadTheKeyboardAsOvenlightLeftHasItBack() {
+        withSoftKeyboard {
+            typeInTheField()
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            Thread.sleep(2_000)
+            assertFalse("the keyboard under the lock", keyboardShows())
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+            assertEquals("milk", evaluate("document.getElementById('field').value")?.trim('"'))
+        }
+    }
+
+    /** The keyboard that comes back after the unlock types into the field, where it left off. */
+    @Test
+    fun testAPageFieldThatHadTheKeyboardHasItsCaretBack() {
+        withSoftKeyboard {
+            typeInTheField()
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            press(KeyEvent.KEYCODE_S)
+            waitFor("the key in the field") { evaluate("document.getElementById('field').value") == "\"milks\"" }
+        }
+    }
+
+    /** The field gets the focus back only once the lock's window has gone and Ovenlight's has the focus. */
+    @Test
+    fun testTheFieldWaitsForTheLockScreenToGo() {
+        withSoftKeyboard {
+            typeInTheField()
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            val focusedAt = AtomicLong()
+            scenario.onActivity {
+                it.window.decorView.viewTreeObserver.addOnWindowFocusChangeListener { has ->
+                    if (has) focusedAt.compareAndSet(0, System.currentTimeMillis())
+                }
+            }
+            // The page's own document.hasFocus() can't tell: the WebView says it has the focus while the lock's window does.
+            evaluate(
+                "window.touchedAt = 0; { const f = document.getElementById('field'); for (const m of ['blur', 'focus']) " +
+                    "{ const was = f[m]; f[m] = function (...a) { window.touchedAt = window.touchedAt || Date.now(); return was.apply(this, a); }; } }",
+            )
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            val touchedAt = number("window.touchedAt").toLong()
+            assertTrue("the field untouched", touchedAt > 0)
+            assertTrue("the field touched with the lock's window up", focusedAt.get() in 1..touchedAt)
+        }
+    }
+
+    /**
+     * Coming back to the lock, nothing of the page takes the focus or a key, whatever the person
+     * presses: the page is out of the window from the start.
+     */
+    @Test
+    fun testTheLockComesUpAsOvenlightComesBack() {
+        withSoftKeyboard {
+            evaluate("window.focuses = 0; addEventListener('focus', () => { window.focuses++; }, true)")
+            typeInTheField()
+            evaluate("window.focuses = 0; window.keys = 0")
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            for (key in listOf(KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_B, KeyEvent.KEYCODE_ENTER)) press(key)
+            Thread.sleep(2_000)
+            assertFalse("the page in the window under the lock", onMain { page.view.isAttachedToWindow })
+            assertEquals("the page focused under the lock", 0.0, number("window.focuses"), 0.0)
+            assertEquals("a key reached the page under the lock", 0.0, number("window.keys"), 0.0)
+            assertFalse("the keyboard under the lock", keyboardShows())
+        }
+    }
+
+    /** A field still focused whose keyboard the person put down gets none after the unlock. */
+    @Test
+    fun testAPageWithoutAnInputSessionGetsNothingBack() {
+        withSoftKeyboard {
+            typeInTheField()
+            press(KeyEvent.KEYCODE_BACK)
+            waitFor("the keyboard down") { !keyboardShows() }
+            assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitOutTheKeyboard()
+            assertFalse("a keyboard put down came back", keyboardShows())
+        }
+    }
+
+    /** A cancelled or failed unlock leaves the keyboard down with the lock up, and the unlock after it brings it back. */
+    @Test
+    fun testAFailedUnlockGivesNothingBack() {
+        val failing = object : Authenticator {
+            override suspend fun authenticate() = Authenticator.Result.Failed("Not recognized")
+        }
+        withSoftKeyboard {
+            typeInTheField()
+            leaveAndComeBackLocked()
+            // Closing the system's prompt cancels it.
+            closeThePrompt()
+            runBlocking { model.lock.unlock(failing) }
+            Thread.sleep(2_000)
+            assertTrue("locked", onMain { model.lock.isLocked.value })
+            assertFalse("the page in the window", onMain { page.view.isAttachedToWindow })
+            assertFalse("the keyboard after a failed unlock", keyboardShows())
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+        }
+    }
+
+    /**
+     * A page that moves under the lock gets no keyboard after the unlock, though its field keeps
+     * the focus. Here it moves within its own history, as a single-page app does: a new page, a
+     * reload or a Keep Warm copy going live is a move too.
+     */
+    @Test
+    fun testAPageThatLoadedUnderTheLockGivesNothingBack() {
+        withSoftKeyboard {
+            typeInTheField()
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            evaluate("history.pushState(null, '', '/elsewhere'); const f = document.getElementById('field'); f.blur(); f.focus()")
+            assertEquals("/elsewhere", evaluate("location.pathname")?.trim('"'))
+            unlock()
+            waitOutTheKeyboard()
+            assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+            assertFalse("a page that moved got the keyboard", keyboardShows())
+        }
+    }
+
+    /**
+     * A notification tapped under the lock for the open app leads to its page after the unlock,
+     * with no keyboard, not even on the page before it while the new one is on its way.
+     */
+    @Test
+    fun testAnUnlockThatLeadsElsewhereGivesNothingBack() {
+        val arrives = CountDownLatch(1)
+        page.testAnswers = { request ->
+            if (!request.isForMainFrame || request.url.path != "/inbox") null
+            else {
+                arrives.await(30, TimeUnit.SECONDS)
+                WebResourceResponse("text/html", "utf-8", "<title>inbox</title>".byteInputStream())
+            }
+        }
+        try {
+            withSoftKeyboard {
+                typeInTheField()
+                leaveAndComeBackLocked()
+                closeThePrompt()
+                onMain { model.router.openNotification(app.host, "/inbox", "laptop") }
+                unlock()
+                waitOutTheKeyboard()
+                assertEquals("the page before the notification's", "ready", evaluate("document.title")?.trim('"'))
+                assertFalse("the keyboard while the notification's page is on its way", keyboardShows())
+                arrives.countDown()
+                waitFor("the notification's page") { evaluate("document.title") == "\"inbox\"" }
+                Thread.sleep(2_000)
+                assertFalse("the keyboard after a notification", keyboardShows())
+            }
+        } finally {
+            arrives.countDown()
+            page.testAnswers = null
+        }
+    }
+
+    /**
+     * A share that arrived under the lock shows its picker after the unlock in the app's place,
+     * and the keyboard stays down then and once the person opens the app again.
+     */
+    @Test
+    fun testAFieldUnderSomethingNewGivesNothingBack() {
+        withSoftKeyboard {
+            try {
+                typeInTheField()
+                leaveAndComeBackLocked()
+                closeThePrompt()
+                onMain {
+                    model.shareHandoff.write(ShareItem(text = "Soup"))
+                    model.shareMayShow()
+                }
+                runBlocking { model.lock.unlock(fingerprint) }
+                waitFor("the picker past the lock") { onMain { model.router.sheet.value == RootSheet.Share } }
+                Thread.sleep(2_000)
+                assertFalse("the keyboard over the picker", keyboardShows())
+                onMain {
+                    model.router.sheet.value = null
+                    model.shareHandoff.delete()
+                }
+                // The picker took the app's place: the person opens it again.
+                onMain { model.router.open(app) }
+                waitOutTheKeyboard()
+                assertFalse("the keyboard once the app opened again", keyboardShows())
+            } finally {
+                onMain {
+                    model.router.sheet.value = null
+                    model.shareHandoff.delete()
+                }
+            }
         }
     }
 
