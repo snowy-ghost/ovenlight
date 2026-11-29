@@ -31,9 +31,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -1752,7 +1759,7 @@ class WebViewPoolTests {
 
     /**
      * As a copy's page first shows, the handle spells out when the copy was saved for 4 seconds,
-     * then says its short tag. Looking and Not saved keep their own tags.
+     * then says its short tag. Looking, Not saved and the offer to go live keep their own tags.
      */
     @Test
     fun testACopysTagSpellsItselfOutAtFirst() {
@@ -1769,6 +1776,8 @@ class WebViewPoolTests {
         assertEquals(spelled.text, spelled.handleTag)
         assertEquals(ConnectionCopy.lookingTag, CopyLabel.of(made, null, looking = true, notSaved = false, hours24 = false, spelledOut = true).handleTag)
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(made, null, looking = false, notSaved = true, hours24 = false, spelledOut = true).handleTag)
+        // The offer to go live never spells itself out in the handle.
+        assertEquals(ConnectionCopy.goLive, CopyLabel.of(made, null, looking = false, notSaved = false, hours24 = false, spelledOut = true, goLive = app.name).handleTag)
     }
 
     /**
@@ -3006,6 +3015,95 @@ class WebViewPoolTests {
         reachable.set(true)
         waitFor("the offer", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.offersLive.value } }
         assertNotNull("went live over the editor's text", onMain { page.copyMade.value })
+    }
+
+    /**
+     * A copy held for what the person typed offers to go live: in the handle's tag and the pill,
+     * with its hint, said once however many probes it stays, and its dialog asks first. Not now
+     * keeps the copy and its text, a probe that can't reach ends the offer and its open dialog,
+     * Go live goes live, and once the person empties the field a probe goes live by itself.
+     */
+    @Test
+    fun testAHeldCopyOffersLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        fun opened() = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        var page by mutableStateOf(opened())
+        // The pill's one-time tip would keep the chrome out, with no handle to tap.
+        PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
+        composeRule.setContent {
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, covered = false) }
+        }
+        val probes = 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000
+        fun typedAndHeld() {
+            onMain { pool.onScreen = app.id }
+            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+            assertEquals("true", evaluate(page.view, typeField("milk")))
+            evaluate(page.view, "document.activeElement.blur()")
+            reachable.set(true)
+            waitFor("the offer", probes) { onMain { page.offersLive.value } }
+        }
+        val said = SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(ConnectionCopy.canGoLiveSaid(app.name)))
+        fun saying() = composeRule.onAllNodes(said).fetchSemanticsNodes().isNotEmpty()
+        val dialog = composeRule.onNodeWithText(ConnectionCopy.goLiveTitle)
+        val handle = composeRule.onNodeWithContentDescription("${ConnectionCopy.goLive}. ", substring = true)
+        fun pillShown() = composeRule.onAllNodesWithContentDescription(ConnectionCopy.canGoLive(app.name)).fetchSemanticsNodes().isNotEmpty()
+        fun openDialog() {
+            // The handle says Go live, and brings the pill out with the label in full.
+            if (!pillShown()) handle.performClick()
+            composeRule.onNodeWithContentDescription(ConnectionCopy.canGoLive(app.name))
+                .assert(SemanticsMatcher("the hint") { it.config.getOrNull(SemanticsActions.OnClick)?.label == ConnectionCopy.aboutGoLive })
+                .performClick()
+            dialog.assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.goLiveDetail(app.name)).assertIsDisplayed()
+        }
+
+        typedAndHeld()
+        composeRule.waitUntil(5_000) { saying() }
+        // The announcer's 5 seconds run on the test's clock.
+        composeRule.mainClock.advanceTimeBy(6_000)
+        assertFalse("still said", saying())
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds)
+        composeRule.waitForIdle()
+        assertFalse("said again on a later probe", saying())
+        val loads = liveLoads.get()
+
+        openDialog()
+        composeRule.onNodeWithText(context.getString(R.string.not_now)).performClick()
+        dialog.assertDoesNotExist()
+        Thread.sleep(AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("Not now went live", onMain { page.copyMade.value })
+        assertEquals("what was typed went", "milk", evaluate(page.view, "document.querySelector('input')?.value ?? ''"))
+
+        // The computer goes again with the dialog open.
+        openDialog()
+        reachable.set(false)
+        waitFor("the offer ends", probes) { onMain { !page.offersLive.value } }
+        composeRule.waitForIdle()
+        dialog.assertDoesNotExist()
+        assertFalse("the label still offers", pillShown())
+        handle.assertDoesNotExist()
+
+        reachable.set(true)
+        waitFor("the offer again", probes) { onMain { page.offersLive.value } }
+        assertEquals("a live load over what was typed", loads, liveLoads.get())
+        openDialog()
+        composeRule.onNode(hasText(ConnectionCopy.goLive) and hasAnyAncestor(isDialog())).performClick()
+        waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertFalse(onMain { page.offersLive.value })
+
+        // Typed again in a copy opened again, then emptied.
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+        reachable.set(false)
+        val again = opened()
+        composeRule.runOnIdle { page = again }
+        typedAndHeld()
+        evaluate(page.view, "(f => { f.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })(document.querySelector('input'))")
+        waitFor("the live app, once the field was emptied", probes) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
     }
 
     /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */

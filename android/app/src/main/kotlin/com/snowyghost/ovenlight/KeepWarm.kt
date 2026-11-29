@@ -558,6 +558,17 @@ fun ConnectionCopy.lookingFor(owner: String?) = "Looking for ${computer(owner)}�
 fun ConnectionCopy.tryingAgain(app: String) = "Trying $app again…"
 
 val ConnectionCopy.lookingTag get() = "Looking…"
+
+// While a copy stays for what the person typed in it though its computer answers: the label,
+// the handle's tag and the dialog's button, what TalkBack hears once as the label shows, the
+// label's click label, and the dialog that asks before going live.
+fun ConnectionCopy.canGoLive(app: String) = "$app can go live"
+val ConnectionCopy.goLive get() = "Go live"
+fun ConnectionCopy.canGoLiveSaid(app: String) = "$app can go live. What you typed here won’t come along."
+val ConnectionCopy.aboutGoLive get() = "Show what going live does"
+val ConnectionCopy.goLiveTitle get() = "Go live?"
+fun ConnectionCopy.goLiveDetail(app: String) =
+    "$app can be reached again. Going live loads the page fresh, so what you typed in this saved copy won’t come along. Copy anything you want to keep first."
 val ConnectionCopy.notSaved get() = "Not saved: this is a copy"
 val ConnectionCopy.notSavedTag get() = "Not saved"
 
