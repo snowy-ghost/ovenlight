@@ -3,7 +3,8 @@
 // (see hide); keeps
 // the tracks getUserMedia hands out, so Ovenlight can stop them on lock and on close; and
 // reports clicks on <a download>, with the name they give, and a blob's bytes, read at the
-// click since pages often revoke a blob URL right after it.
+// click since pages often revoke a blob URL right after it; and reports the person's own edits
+// and keys in a field that takes text (see typed).
 //
 // Ovenlight hands the main frame alone a MessagePort, posted to the window, which this script
 // takes before any page script can listen. No frame has anything else to reach Ovenlight with,
@@ -36,6 +37,8 @@
   const windowPost = window.postMessage;
   const ownNames = Object.getOwnPropertyNames, eventTarget = getter(Event, "target");
   const frameWindow = getter(HTMLIFrameElement, "contentWindow");
+  const tagName = getter(Element, "tagName"), inputType = getter(HTMLInputElement, "type"), isEditable = getter(HTMLElement, "isContentEditable");
+  const includes = Array.prototype.includes;
 
   // What goes from every frame. Service workers, which iOS doesn't run either. APIs that hand a
   // page's data to Google rather than the app's computer: speech recognition streams the
@@ -94,15 +97,21 @@
       budget -= size;
     }
     if (!isMain) return relay(message);
-    if (port) apply(portPost, port, [message]);
+    if (!port) return false;
+    apply(portPost, port, [message]);
+    return true;
   };
   // A frame's report goes to the main frame, which puts it through its own send().
   const relay = message => {
     try {
       apply(windowPost, top, [{ [RELAY]: message }, { targetOrigin: ownOrigin, transfer: typeof message === "string" ? [] : [message] }]);
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
   };
   const report = message => send(apply(stringify, undefined, [message]));
+  const TYPED = ["beforeinput", "input", "paste", "keydown"];
 
   // Tracks a page takes past these wrappers are the system check's to catch (PageCapture.kt).
   const tracks = new Set();
@@ -179,10 +188,39 @@
       }
     }
   };
+  // The person's own edits in a field that takes text, and their keys there: Ovenlight keeps a
+  // copy they typed in when its computer answers, and says Not saved for a change they just made
+  // (AppPage.personIsUsing). Only trusted events count, which a page can't make: setting a
+  // field's value fires none, and an event it dispatches is untrusted. The first edit in a
+  // document is reported once, and keys and later edits at most once a second. A page can still
+  // forge a report through the relay, which only keeps its own copy or says Not saved for it.
+  const NO_TEXT = __NO_TEXT__;
+  const takesText = node => {
+    try {
+      const tag = apply(tagName, node, []);
+      if (tag === "TEXTAREA") return true;
+      if (tag === "INPUT") return !apply(includes, NO_TEXT, [apply(inputType, node, [])]);
+      return apply(isEditable, node, []);
+    } catch (e) {
+      return false;
+    }
+  };
+  let edited = false, keyAt = -Infinity;
+  const typed = event => {
+    if (!event.isTrusted || !takesText(apply(composedPath, event, [])[0])) return;
+    const at = apply(now, clock, []);
+    if (!edited && apply(eventType, event, []) !== "keydown") {
+      edited = report({ t: "edit" });
+      if (edited) keyAt = at;
+    } else if (at - keyAt >= 1000 && report({ t: "key" })) {
+      keyAt = at;
+    }
+  };
   // A load event never reaches the window, so the frames' go to the document.
   const listenFirst = () => {
     apply(listen, window, ["message", heard, true]);
     apply(listen, document, ["load", frameLoaded, true]);
+    for (let i = 0; i < TYPED.length; i++) apply(listen, window, [TYPED[i], typed, true]);
   };
   listenFirst();
   // document.open() takes every listener off the window and the document, this script's too, so

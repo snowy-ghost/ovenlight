@@ -2777,10 +2777,8 @@ class WebViewPoolTests {
     }
 
     /**
-     * A copy the person is using stays when its computer answers, since going live would clear
-     * what they typed: it goes live at the first probe after their touch is past the window. Past
-     * the window, a field they filled holds it while it has focus, and so does an empty one
-     * focused beside it.
+     * A copy the person is touching stays when its computer answers, since going live would clear
+     * what they're doing: it goes live at the first probe after their touch is past the window.
      */
     @Test
     fun testCopyWaitsWhileTypingBeforeGoingLive() {
@@ -2799,41 +2797,16 @@ class WebViewPoolTests {
         assertTrue("still within the touch's window", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
         assertNotNull("went live under the person's touch", onMain { page.copyMade.value })
         assertEquals("a live load under the person's touch", loads, liveLoads.get())
+        assertFalse("a touch alone offers to go live", onMain { page.offersLive.value })
         waitFor("the live app, once the touch aged", 30_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         assertTrue("went live within the touch's window", SystemClock.elapsedRealtime() - touched >= AppPage.TOUCH_WINDOW_MILLIS)
-
-        // A field with a few characters in it, focused by script, in a page opened again, which
-        // nobody touched.
-        onMain {
-            pool.onScreen = null
-            pool.discard(app.id)
-        }
-        reachable.set(false)
-        val typed = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
-        onMain { pool.onScreen = app.id }
-        waitFor("the copy again") { onMain { typed.copyMade.value != null && typed.hasLoadedOnce.value } }
-        assertEquals("true", evaluate(typed.view, focusField("milk")))
-        val typedLoads = liveLoads.get()
-        reachable.set(true)
-        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
-        assertNotNull("went live while a filled field had focus", onMain { typed.copyMade.value })
-        assertEquals("a live load while a filled field had focus", typedLoads, liveLoads.get())
-        // The caret in an empty field beside the filled one.
-        assertEquals("true", evaluate(typed.view, focusField("")))
-        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
-        assertNotNull("went live while the caret waited beside typed text", onMain { typed.copyMade.value })
-        assertEquals("a live load while the caret waited beside typed text", typedLoads, liveLoads.get())
-        evaluate(typed.view, "document.activeElement.blur()")
-        waitFor("the live app, once the field lost focus", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) {
-            onMain { typed.copyMade.value == null && typed.hasLoadedOnce.value }
-        }
     }
 
     /**
-     * A copy with text in its focused field keeps it through Ovenlight's lock: unlocked, it stays
-     * while its computer and app answer, probe after probe. The page is hosted as the app's screen
-     * hosts it, under [LockGate], which takes it out of the window while locked: the field stays
-     * the page's active element, which the hold reads, though the page loses focus.
+     * A copy with text the person typed in its focused field keeps it through Ovenlight's lock:
+     * unlocked, it stays while its computer and app answer, probe after probe. The page is hosted
+     * as the app's screen hosts it, under [LockGate], which takes it out of the window while
+     * locked, and the page loses focus.
      */
     @Test
     fun testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() {
@@ -2870,7 +2843,7 @@ class WebViewPoolTests {
                 }
             }
             waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
-            assertEquals("true", evaluate(page.view, focusField("milk")))
+            assertEquals("true", evaluate(page.view, typeField("milk")))
             val loads = liveLoads.get()
 
             // The test's composition moves only as it waits for idle.
@@ -2942,9 +2915,126 @@ class WebViewPoolTests {
         waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
     }
 
+    /** A copy whose page fills and focuses its own field, with nobody there, goes live when its computer answers. */
+    @Test
+    fun testACopyWhosePageFillsAndFocusesItsOwnFieldGoesLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, focusField("Sam")))
+        reachable.set(true)
+        waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A copy whose page sets a field's text and dispatches the events typing would goes live
+     * when its computer answers: only the person's own edits hold it.
+     */
+    @Test
+    fun testAPagesOwnInputEventDoesntHoldTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, focusField("milk")))
+        evaluate(
+            page.view,
+            "(f => { f.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: 'milk' })); f.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'milk' })); })(document.activeElement)",
+        )
+        reachable.set(true)
+        waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A copy with text the person typed stays when its computer answers, after they've left the
+     * field and their touch has aged, as after Done or a Save tap, and its label offers to go
+     * live. The text is still there.
+     */
+    @Test
+    fun testTextTypedThenLeftKeepsTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.activeElement.blur()")
+        val loads = liveLoads.get()
+        reachable.set(true)
+        waitFor("the offer", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.offersLive.value } }
+        // Past two probes more.
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("went live over what was typed", onMain { page.copyMade.value })
+        assertEquals("a live load over what was typed", loads, liveLoads.get())
+        assertTrue(onMain { page.offersLive.value })
+        assertEquals("what was typed went", "milk", evaluate(page.view, "document.querySelector('input')?.value ?? ''"))
+    }
+
+    /**
+     * A copy whose editor cancels each `beforeinput` and writes the text itself, as rich text
+     * editors do, stays when its computer answers, after the person types there with the keyboard.
+     */
+    @Test
+    fun testAnEditorThatWritesItsOwnTextHoldsTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        inWindow(page, app)
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val editor = """
+            (() => {
+                const editor = document.createElement('div');
+                editor.contentEditable = 'true';
+                editor.addEventListener('beforeinput', event => {
+                    event.preventDefault();
+                    if (event.data) editor.textContent += event.data;
+                });
+                document.body.append(editor);
+                editor.focus();
+                return document.activeElement === editor;
+            })()
+        """.trimIndent()
+        assertEquals("true", evaluate(page.view, editor))
+        InstrumentationRegistry.getInstrumentation().sendStringSync("milk")
+        waitFor("the editor's own text") { evaluate(page.view, "document.activeElement.textContent") == "milk" }
+        // The keys' activation, which holds the copy by itself, has run out.
+        Thread.sleep(6_000)
+        reachable.set(true)
+        waitFor("the offer", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.offersLive.value } }
+        assertNotNull("went live over the editor's text", onMain { page.copyMade.value })
+    }
+
     /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */
     private fun focusField(text: String) =
         "(() => { const field = document.createElement('input'); field.value = ${JSONObject.quote(text)}; document.body.append(field); field.focus(); return document.activeElement === field; })()"
+
+    /** A script that adds an empty text field to the page and types [text] in it, as a trusted edit, answering whether it holds the text. */
+    private fun typeField(text: String) =
+        "(() => { const field = document.createElement('input'); document.body.append(field); field.focus(); document.execCommand('insertText', false, ${JSONObject.quote(text)}); return field.value === ${JSONObject.quote(text)}; })()"
+
+    /** [page] in the test's window, as the app's screen hosts it and focused, so it takes keys. */
+    private fun inWindow(page: AppPage, app: WebApp) {
+        composeRule.setContent {
+            DisposableEffect(page) {
+                pool.onScreen = app.id
+                onDispose {
+                    if (pool.onScreen == app.id) pool.onScreen = null
+                    (page.view.parent as? ViewGroup)?.removeView(page.view)
+                    page.detach()
+                }
+            }
+            AndroidView(
+                { context -> page.attach(context); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
+                Modifier.fillMaxSize(),
+                update = { it.coveredBy(Cover.None) },
+            )
+        }
+        waitFor("the page in the window") { onMain { page.view.hasFocus() } }
+    }
 
     /** Try again over a copy the person is using goes live at once: they asked for it. */
     @Test
@@ -3385,6 +3475,59 @@ class WebViewPoolTests {
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
         onMain { page.appeared() }
         waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A live page whose computer goes keeps its place as it comes back on screen while text the
+     * person typed is still in it, focus kept or not. Once they've emptied the field, the next
+     * return gives way to the copy, though the field still has focus.
+     */
+    @Test
+    fun testALivePageTypedInStaysWhenItsComputerGoes() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.activeElement.blur()")
+        reachable.set(false)
+        onMain { page.appeared() }
+        waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("gave way to the copy over what was typed", onMain { page.copyMade.value })
+        evaluate(page.view, "(f => { f.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })(document.querySelector('input'))")
+        onMain { page.appeared() }
+        waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A change the copy turns down just after the person typed says Not saved, though they've
+     * emptied the field as a send does, and so does one just after a key that edits nothing. Long
+     * after either, it passes without a word. The rest of the rule is testNotSavedFollowsItsTable's.
+     */
+    @Test
+    fun testAWriteRightAfterTypingSaysNotSaved() {
+        val app = recipes()
+        val page = open(app, online = false, reachable = { false }) { null }
+        inWindow(page, app)
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        // A save the copy turns down, and whether it said Not saved, which it decides once the page has its answer.
+        fun saveSaysNotSaved(): Boolean {
+            val before = onMain { page.refusedWrites.value }
+            evaluate(page.view, "window.saved = undefined; fetch('/api/recipes', { method: 'POST', body: '{}' }).then(r => window.saved = r.status, () => window.saved = 'failed'); 0")
+            waitFor("the copy's answer") { evaluate(page.view, "String(window.saved)") != "undefined" }
+            Thread.sleep(1_000)
+            return onMain { page.refusedWrites.value } > before
+        }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.execCommand('selectAll'); document.execCommand('delete'); 0")
+        assertTrue("just after they typed and emptied the field", saveSaysNotSaved())
+        Thread.sleep(AppPage.TOUCH_WINDOW_MILLIS + 1_000)
+        assertFalse("long after it", saveSaysNotSaved())
+        // Enter in a field that takes one line, which edits nothing.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
+        // The key's activation, which says Not saved by itself, has run out.
+        Thread.sleep(6_000)
+        assertTrue("within 10 seconds of their key", saveSaysNotSaved())
     }
 
     /**

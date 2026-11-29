@@ -19,6 +19,8 @@ class PageBridgeTests {
     @Test
     fun testReadsOnlyTheMessagesThePageScriptSends() {
         assertEquals(PageMessage.Capture, PageMessage.parse("""{"t":"capture"}"""))
+        assertEquals(PageMessage.Edit, PageMessage.parse("""{"t":"edit"}"""))
+        assertEquals(PageMessage.Key, PageMessage.parse("""{"t":"key"}"""))
         assertEquals(PageMessage.Click("blob:https://a.example/1", "x.csv"), PageMessage.parse("""{"t":"click","href":"blob:https://a.example/1","name":"x.csv"}"""))
         assertNull("no name", PageMessage.parse("""{"t":"click","href":"https://a.example/x"}"""))
         assertNull("a number for a name", PageMessage.parse("""{"t":"click","href":"https://a.example/x","name":3}"""))
