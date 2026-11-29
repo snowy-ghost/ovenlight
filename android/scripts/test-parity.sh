@@ -190,7 +190,6 @@ testTheCoverAloneLeavesTheKeyboardAlone  # iPhone only: the privacy cover is a w
 testAPageFieldHasItsKeyboardBackWithNoHardwareKeyboard  # iPhone only: it turns off UIKit's hardware keyboard mode in the test, which WebKit reads before it brings a page's keyboard back. Android's keyboard return is tested by testAPageFieldThatHadTheKeyboardHasItsCaretBack
 testAFieldInAFrameFromElsewhereKeepsItsFocus  # iPhone only for now: Android's FOCUS_AGAIN stops at the same frame, with no test of it
 testTheKeyboardReturnDoesNothingPastItsDeadline  # iPhone only: the deadline is in the iPhone's script, and Android's FOCUS_AGAIN has none
-testAFieldAtTheBottomComesBackAboveTheKeyboard  # iPhone only: WebKit shows the field above the keyboard only for a focus without preventScroll. Android's is testTheKeyboardKeepsTheFocusedFieldInView
 testATextFileTooLongToReadWholeIsTooLongToSend  # iPhone only: Android reads no shared file as text. A share with a file in it is refused as a file (ShareActivity.intake)
 testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so PushSeen's record in the app's preferences never leaves the phone
 testHostKeyedRecordsStayOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so its records of each app's notifications in the app's preferences never leave the phone
