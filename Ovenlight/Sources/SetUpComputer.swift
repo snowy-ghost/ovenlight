@@ -344,7 +344,7 @@ struct SetUpComputerSheet: View {
     /// the sheet stays, back at its first step.
     private func stop() {
         if registry.apps.contains(where: { !$0.isShared && $0.discovered }) {
-            stopping = true
+            OwnerRemoval.ask($stopping)
         } else {
             Task { await node.disableOwner() }
         }

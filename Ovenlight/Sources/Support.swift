@@ -193,6 +193,35 @@ enum OwnerRemoval {
         let renewing = transaction != nil && willAutoRenew
         return (title, renewing ? removes + " Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there." : removes)
     }
+
+    /// How long after one of these alerts goes an ask waits before it writes its binding. An ask
+    /// written in the moments after can build its alert and never present it, leaving the binding
+    /// true and the button dead until its view next updates. Counted on simulators with quick
+    /// re-asks: 1 stuck in 597 on iOS 27.0, and 1 in 386 on iOS 26.5. Those still stick at least
+    /// half a second after the last close, cause unknown.
+    static let reaskGap: Duration = .milliseconds(500)
+    /// When the last one went: SwiftUI writes its binding false as the close ends.
+    @MainActor static var closed: ContinuousClock.Instant?
+
+    /// Every ask goes through here: at once, in the same turn, unless one of these alerts went
+    /// inside `reaskGap`, when it writes once the rest has passed, and only if the screen it was
+    /// asked on is still in front. Otherwise it's dropped, and a tap asks again. A second ask in
+    /// the wait writes the same true, so one alert shows.
+    @MainActor static func ask(_ isPresented: Binding<Bool>) {
+        let wait = closed.map { $0 + reaskGap - .now } ?? .zero
+        guard wait > .zero else { return isPresented.wrappedValue = true }
+        Task { [weak screen = front()] in
+            try? await Task.sleep(for: wait)
+            if screen === front() { isPresented.wrappedValue = true }
+        }
+    }
+
+    /// The controller in front on the key window.
+    @MainActor private static func front() -> UIViewController? {
+        var top = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top
+    }
 }
 
 /// `ownerRemovalConfirmation`, watching the subscription its message names.
@@ -205,16 +234,14 @@ private struct OwnerRemovalConfirmation: ViewModifier {
     func body(content: Content) -> some View {
         let words = OwnerRemoval.words(signedIn: signedIn, transaction: pilotLight.transaction, willAutoRenew: pilotLight.willAutoRenew,
                                        paymentFailing: pilotLight.paymentFailing)
-        // An ask right after Cancel can be held back until this view next updates. Hosting the alert
-        // on its own background view narrows that window on iOS 26 but doesn't close it, and why it
-        // helps isn't established. On the iOS 27.0 simulator it doesn't help.
-        content.background {
-            Color.clear.alert(words.title, isPresented: $isPresented) {
-                Button("Cancel", role: .cancel) {}
-                Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
-            } message: {
-                Text(words.message)
-            }
+        content.alert(words.title, isPresented: Binding(get: { isPresented }, set: { shown in
+            if !shown { OwnerRemoval.closed = .now }
+            isPresented = shown
+        })) {
+            Button("Cancel", role: .cancel) {}
+            Button(signedIn ? "Sign Out" : "Stop Using My Own Computers", role: .destructive, action: confirm)
+        } message: {
+            Text(words.message)
         }
     }
 }

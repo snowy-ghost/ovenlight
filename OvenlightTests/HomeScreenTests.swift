@@ -716,13 +716,103 @@ final class TapAndVoiceOverTests: XCTestCase {
                        ["Cancel, cancel", "Sign Out, destructive"])
     }
 
+    /// An ask writes its binding at once, unless one of these alerts went just now: then it
+    /// writes once `OwnerRemoval.reaskGap` has passed.
+    func testAnAskRightAfterAnAlertWentWaits() async throws {
+        let closed = OwnerRemoval.closed
+        addTeardownBlock { @MainActor in OwnerRemoval.closed = closed }
+        final class Asked { var value = false }
+        let asked = Asked()
+        let binding = Binding(get: { asked.value }, set: { asked.value = $0 })
+        OwnerRemoval.closed = nil
+        OwnerRemoval.ask(binding)
+        XCTAssertTrue(asked.value, "with no alert gone just now, the ask writes in the same turn")
+        asked.value = false
+        OwnerRemoval.closed = .now
+        OwnerRemoval.ask(binding)
+        XCTAssertFalse(asked.value, "right after an alert went, the ask waits")
+        let end = Date().addingTimeInterval(2)
+        while !asked.value, Date() < end { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(asked.value, "and writes once the wait is out")
+    }
+
+    /// An ask waiting out `OwnerRemoval.reaskGap` shows nothing once its screen has gone: not
+    /// when the sheet it was asked in closes, and not when a sheet opens over the screen it was
+    /// asked on, which then asks again once it's back in front.
+    func testAWaitingAskLandsOnlyOnTheScreenItWasAskedOn() async throws {
+        let closed = OwnerRemoval.closed
+        addTeardownBlock { @MainActor in OwnerRemoval.closed = closed }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        await registry.mergeDiscovered([DiscoveredApp(host: "recipe-box.tailabc123.ts.net",
+                                                      manifest: OvenlightManifest(name: "Recipe Box", version: 1))])
+        let screen = AskingScreen()
+        let host = try show(ScreenWithASheet(screen: screen, registry: registry))
+        addTeardownBlock { @MainActor in host.presentedViewController?.dismiss(animated: false) }
+        func asking() -> UIAlertController? {
+            var top: UIViewController = host
+            while let next = top.presentedViewController { top = next }
+            return top as? UIAlertController
+        }
+        func until(seconds: Double, _ done: () -> Bool) async -> Bool {
+            let end = Date().addingTimeInterval(seconds)
+            while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+            return done()
+        }
+        let gap = OwnerRemoval.reaskGap.components, pastTheWait = Double(gap.seconds) + Double(gap.attoseconds) / 1e18 + 1
+
+        // Asked in the Set Up sheet's Use a Different Account, which closes in the wait.
+        screen.sheet = true
+        guard await until(seconds: 5, { host.presentedViewController?.isBeingPresented == false }),
+              let sheet = host.presentedViewController else { return XCTFail("no sheet") }
+        let button = try XCTUnwrap(elements(in: sheet.view).first { $0.accessibilityLabel == OwnerApprovalPrompt.differentAccount },
+                                   "no \(OwnerApprovalPrompt.differentAccount) in the sheet")
+        OwnerRemoval.closed = .now
+        XCTAssertTrue(button.accessibilityActivate())
+        screen.sheet = false
+        _ = await until(seconds: pastTheWait) { asking() != nil }
+        XCTAssertNil(host.presentedViewController, "the ask landed over the screen beneath the sheet it was asked in")
+
+        // Asked on the screen, with a sheet opening over it in the wait.
+        OwnerRemoval.closed = .now
+        OwnerRemoval.ask(Binding(get: { screen.asking }, set: { screen.asking = $0 }))
+        screen.sheet = true
+        _ = await until(seconds: pastTheWait) { asking() != nil }
+        XCTAssertNil(asking(), "the ask landed over the sheet that opened over its screen")
+        screen.sheet = false
+        guard await until(seconds: 5, { host.presentedViewController == nil }) else { return XCTFail("the sheet didn't close") }
+        OwnerRemoval.closed = nil
+        OwnerRemoval.ask(Binding(get: { screen.asking }, set: { screen.asking = $0 }))
+        let shown = await until(seconds: 3) { asking() != nil }
+        XCTAssertTrue(shown, "back in front, the screen's ask showed nothing")
+    }
+
+    private final class AskingScreen: ObservableObject {
+        @Published var asking = false
+        @Published var sheet = false
+    }
+
+    /// A screen that asks, under a sheet holding Use a Different Account, as the Set Up sheet does.
+    private struct ScreenWithASheet: View {
+        @ObservedObject var screen: AskingScreen
+        let registry: AppRegistry
+        var body: some View {
+            Color.clear
+                .ownerRemovalConfirmation($screen.asking, signedIn: true) {}
+                .sheet(isPresented: $screen.sheet) {
+                    DifferentAccountButton().environmentObject(NodeManager.shared).environmentObject(registry)
+                }
+        }
+    }
+
     #if OVENLIGHT_REASK_SCENE
     /// A scene kept out of the suite: Use a Different Account on the approval card asks again the
     /// moment Cancel has closed its alert, twenty times in a row. Cancel closes it the way a tap on
     /// it does, through UIKit's `_dismissWithAction:`, since the alert's buttons take no
-    /// accessibility activation. On iOS 26, without `OwnerRemovalConfirmation`'s background host
-    /// most runs fail, and with it about one run in ten still does. On iOS 27.0 every run fails
-    /// either way, at about one re-ask in four. Run it from the repo root with:
+    /// accessibility activation. Counted on simulators with `OwnerRemoval.reaskGap`, in runs of
+    /// ten: 1 re-ask stuck in 597 on iOS 27.0, against about 1 in 4 without the gap, and 1 in 386
+    /// on iOS 26.5, against about 1 in 6. Run it from the repo root with:
     ///
     ///     xcodebuild test -project Ovenlight.xcodeproj -scheme Ovenlight -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -only-testing:OvenlightTests/TapAndVoiceOverTests/testUseADifferentAccountAsksAgainRightAfterCancel -test-iterations 10 'OTHER_SWIFT_FLAGS=$(inherited) -D OVENLIGHT_REASK_SCENE'
     func testUseADifferentAccountAsksAgainRightAfterCancel() async throws {

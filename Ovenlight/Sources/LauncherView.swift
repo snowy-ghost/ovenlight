@@ -244,7 +244,7 @@ struct LauncherView: View {
               let label = TailnetBanner.wayBack(signedInBefore: node.owner.magicDNSSuffixSeen != nil, toWelcome: undoLandsOnWelcome)
         else { return nil }
         return (label, {
-            if OwnerApprovalPrompt.asksFirst(registry.apps) { undoingOwner = true } else { undoOwner() }
+            if OwnerApprovalPrompt.asksFirst(registry.apps) { OwnerRemoval.ask($undoingOwner) } else { undoOwner() }
         })
     }
 
@@ -580,7 +580,7 @@ struct DifferentAccountButton: View {
     @State private var height: CGFloat = 44
 
     var body: some View {
-        Button { if OwnerApprovalPrompt.asksFirst(registry.apps) { confirming = true } else { useDifferentAccount() } } label: {
+        Button { if OwnerApprovalPrompt.asksFirst(registry.apps) { OwnerRemoval.ask($confirming) } else { useDifferentAccount() } } label: {
             Text(OwnerApprovalPrompt.differentAccount)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
                 .frame(maxWidth: fullWidth ? .infinity : nil).minimumHitArea()
@@ -1140,7 +1140,7 @@ struct SettingsView: View {
                         if !signedIn {
                             Button {
                                 if registry.apps.contains(where: { !$0.isShared && $0.discovered }) {
-                                    confirming = true
+                                    OwnerRemoval.ask($confirming)
                                 } else {
                                     stopUsingMyOwnComputers()
                                 }
@@ -1343,7 +1343,7 @@ struct YourComputersView: View {
                 .ovenlightRows()
             }
             Section {
-                Button("Sign Out", role: .destructive) { confirming = true }
+                Button("Sign Out", role: .destructive) { OwnerRemoval.ask($confirming) }
             }
             .ovenlightRows()
         }
