@@ -881,7 +881,7 @@ class AppChromeTests {
 
     /** The offer to go live is said each time it starts to show, once however long it stays, and not while the lock is up. */
     @Test
-    fun testCanGoLiveIsSaidOnceEachTimeItShows() {
+    fun testAndroidOnlyCanGoLiveIsSaidOnceEachTimeItShows() {
         val announcer = CopyAnnouncer()
         val offers = MutableStateFlow(false)
         val locked = MutableStateFlow(false)
@@ -1095,11 +1095,13 @@ class AppChromeTests {
         assertTrue(placed(LABEL_TAG))
         assertFalse(placed(LABEL_FULL))
         node(long.text).assertIsDisplayed()
-        // An app whose name leaves the offer no room says Go live.
-        label = CopyLabel.of(Instant.now(), null, looking = false, notSaved = false, hours24 = false, goLive = "The Whole Family’s Weekly Recipe Planner")
+        // An app whose name leaves the offer no room says Go live, and its button the offer in full.
+        val planner = "The Whole Family’s Weekly Recipe Planner"
+        label = CopyLabel.of(Instant.now(), null, looking = false, notSaved = false, hours24 = false, goLive = planner)
         composeRule.waitForIdle()
         assertTrue(placed(LABEL_TAG))
         assertFalse(placed(LABEL_FULL))
+        node(ConnectionCopy.canGoLive(planner)).assertIsDisplayed()
         composeRule.checkAccessibility()
     }
 
