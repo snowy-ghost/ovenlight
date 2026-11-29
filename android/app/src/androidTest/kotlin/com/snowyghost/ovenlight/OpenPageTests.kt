@@ -1047,6 +1047,13 @@ class OpenPageTests {
     // The keyboard after the unlock
 
     /** Whether Android shows the soft keyboard over Ovenlight's window. */
+    /** Whether the soft keyboard shows over the page at any moment in the next [millis]. */
+    private fun keyboardShowsAtAllFor(millis: Long): Boolean {
+        val until = SystemClock.uptimeMillis() + millis
+        while (SystemClock.uptimeMillis() < until) if (keyboardShows()) return true else Thread.sleep(20)
+        return false
+    }
+
     private fun keyboardShows() = onMain { ViewCompat.getRootWindowInsets(page.view)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
 
     /** Taps the page's field (or the element [id] that holds one), types in it and waits for the soft keyboard over it. */
@@ -1251,21 +1258,27 @@ class OpenPageTests {
 
     /**
      * A page that moves under the lock gets no keyboard after the unlock, though its field keeps
-     * the focus. Here it moves within its own history, as a single-page app does: a new page, a
-     * reload or a Keep Warm copy going live is a move too.
+     * the focus, and the window's keyboard setting is as it was. Here it moves within its own
+     * history, as a single-page app does: a new page, a reload or a Keep Warm copy going live is a
+     * move too.
      */
     @Test
     fun testAPageThatLoadedUnderTheLockGivesNothingBack() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
         withSoftKeyboard {
             typeInTheField()
+            val mode = onMain { window.attributes.softInputMode }
             leaveAndComeBackLocked()
             closeThePrompt()
             evaluate("history.pushState(null, '', '/elsewhere'); const f = document.getElementById('field'); f.blur(); f.focus()")
             assertEquals("/elsewhere", evaluate("location.pathname")?.trim('"'))
             unlock()
+            assertFalse("a page that moved got the keyboard, if only for a moment", keyboardShowsAtAllFor(4_000))
             waitOutTheKeyboard()
             assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
             assertFalse("a page that moved got the keyboard", keyboardShows())
+            assertEquals("the window's keyboard setting", mode, onMain { window.attributes.softInputMode })
         }
     }
 
