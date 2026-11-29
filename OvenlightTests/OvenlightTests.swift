@@ -3104,7 +3104,9 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.forgetting, "signing in again can start it")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")
-        // A store can come back after its removal reports success (see `removeDataStores`).
+        // A store can come back after its removal reports success (see `removeDataStores`). To see
+        // this fail, keep the rounds' pauses and drop only their removals: with no rounds at all
+        // there's nothing to wait for, and the listing is read before any store comes back.
         await registry.removalRounds?.value
         let after = await stores()
         XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted")
