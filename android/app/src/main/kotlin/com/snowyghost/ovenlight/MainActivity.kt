@@ -417,7 +417,7 @@ private const val KEYBOARD_BACK_MILLIS = 1_000L
 /**
  * Takes the focus from what has it in the page and gives it back without scrolling, a frame later
  * so that the WebView sees the field go and come back in that order. The walk goes down through
- * open shadow roots and same-origin frames to the field itself, as AppPage's focusedField does, and
+ * open shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and
  * stops at a frame it can't see into.
  */
 private const val FOCUS_AGAIN =
