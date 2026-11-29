@@ -839,6 +839,21 @@ final class OverlayPresenter: ObservableObject {
                 self.update(isLocked: self.isLocked, isActive: true)
             }
         }
+        NotificationCenter.default.addObserver(forName: UIScene.willEnterForegroundNotification, object: scene, queue: .main) { [weak self, weak lock] _ in
+            MainActor.assumeIsolated {
+                guard let lock else { return }
+                self?.willEnterForeground(lock: lock)
+            }
+        }
+    }
+
+    /// Back from the background, a lock that's due comes up at once: iOS gives the page under
+    /// the cover its focus back, and hands it the keys typed, before Ovenlight is active and
+    /// `RootView` locks.
+    func willEnterForeground(lock: LockManager) {
+        guard lock.lockIsDue else { return }
+        lock.willBecomeActive()
+        update(isLocked: lock.isLocked, isActive: false)
     }
 
     /// Face ID's prompt for an owner's change held the cover back (see `RootView`). One the
