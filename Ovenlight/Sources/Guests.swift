@@ -95,7 +95,8 @@ enum JoinError: Error, Equatable {
         switch self {
         case .keyUsed, .usedOnAnotherDevice: "Each invite works once. Ask \(owner) for a new one."
         case .expired: "Invites expire, and each works only once. Ask \(owner) for a new one."
-        case .keyRefused, .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
+        case .keyRefused: "It may have been used already, canceled or expired. Ask \(owner) for a new one."
+        case .notInvited: "\(owner) may have canceled it. Ask \(owner) for a new one."
         case .someoneElses: "This \(ConnectionCopy.device) already joined \(owner)’s apps under another name. Ask \(owner) to invite that name instead."
         case .network: "Check that you’re online. \(owner)’s computer may also be asleep or offline. Try again in a moment, or let \(owner) know."
         case .lockedOut: ConnectionCopy.signThis(owner: owner)
@@ -488,6 +489,11 @@ final class GuestManager: ObservableObject {
         if let key = key(inviteID, in: membershipID) { phases[key] = phase }
     }
 
+    /// Whether this phone registered with the invite's key, which may then not work again.
+    func registered(with invite: InviteLink) -> Bool {
+        store.memberships.contains { $0.matches(invite) && $0.pendingClaims.contains { $0.invite.invite == invite.invite && $0.registeredNode == true } }
+    }
+
     /// The app added from the invite's starter copy, while its claim waits.
     func starterApp(for invite: InviteLink) -> WebApp? {
         guard let id = membershipID(for: invite) else { return nil }
@@ -595,7 +601,7 @@ final class GuestManager: ObservableObject {
         var membership = self.membership(for: invite) ?? Membership(invite: invite)
         membership.trial = membership.trial || invite.isTrial
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
-            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: .now, name: name))
+            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: now(), name: name))
         }
         store.upsert(membership)
         await start(invite.invite, in: membership.id)
@@ -633,6 +639,27 @@ final class GuestManager: ObservableObject {
         await start(invite.invite, in: id)
     }
 
+    /// The seconds a claim for `inviteID` says it waited: since the person accepted it, by
+    /// the date, however many tries and launches came between.
+    func claimWaited(_ inviteID: String, in membershipID: String) -> Int? {
+        let accepted = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.accepted
+        return Claim.waited(since: accepted ?? now(), now: now())
+    }
+
+    /// The wall clock an invite's accept and its claim's wait are read on.
+    private func now() -> Date {
+        #if DEBUG
+        if let pretendedNow { return pretendedNow() }
+        #endif
+        return .now
+    }
+
+    #if DEBUG
+    /// For tests: the wall clock `now` reads, nil for the real one.
+    func pretend(now: (() -> Date)?) { pretendedNow = now }
+    private var pretendedNow: (() -> Date)?
+    #endif
+
     /// Withdraws from an invite that hasn't finished. A membership left with nothing leaves;
     /// one that keeps another invite stops a node registering with this one's key (the
     /// next start registers with the next invite's).
@@ -647,7 +674,7 @@ final class GuestManager: ObservableObject {
         phases[JoinKey(inviteID, in: membership)] = nil
         let starter = registry?.apps.first { $0.starterInvite == inviteID && $0.membershipID == id }
         store.update(id) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
-        if let starter { await registry?.remove(starter.id) }
+        if let starter { await registry?.remove([starter.id]) }
         await collectOrphans()
         if store[id] != nil, GuestCleanup.isRegistering(membership, with: inviteID) { await nodes.guestNode(id)?.stop() }
         // A group claim that waited for this one goes on.
@@ -661,7 +688,7 @@ final class GuestManager: ObservableObject {
     /// can't open it again: like any app someone shared, it takes a new invite to come back.
     func remove(_ app: WebApp) async {
         if let invite = app.starterInvite, let id = app.membershipID { await cancel(invite, in: id) }
-        await registry?.remove(app.id)
+        await registry?.remove([app.id])
     }
 
     /// Finishes joins interrupted by a relaunch or a lost connection.
@@ -800,8 +827,7 @@ final class GuestManager: ObservableObject {
         // left one, opens meanwhile.
         if node.isListedOffline(invite.host) { await openStarter(inviteID, in: membershipID, status: status) }
         let pending = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }
-        let outcome = await claim(invite, at: hosts, through: node, waited: Claim.waited(since: pending?.accepted ?? .now),
-                                  name: pending?.name)
+        let outcome = await claim(invite, at: hosts, through: node, waited: claimWaited(inviteID, in: membershipID), name: pending?.name)
         // After a claim through another app, the app can open once its host joins the peers.
         if case .claimed = outcome, hosts.first != invite.host {
             await Claim.waitForHost(invite.host) { await node.currentStatus() }
@@ -920,7 +946,7 @@ final class GuestManager: ObservableObject {
         if store[membershipID]?.joined == false { await node.stop() }
         if error.keepsInvite { return }
         store.update(membershipID) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
-        if let starter { await registry?.remove(starter.id) }
+        if let starter { await registry?.remove([starter.id]) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
         if existing == nil, let invite, let notice = GuestNotice.joinFailed(error, invite: invite, screenShown: shownJoins.contains(JoinKey(invite))) {
             show(notice)
@@ -1020,7 +1046,7 @@ final class GuestManager: ObservableObject {
         let told = apps.filter { !isClaiming($0) }
         let notice = told.first.map { GuestNotice.accessEnded(owner: $0.sharedBy ?? "Its owner", apps: told.map(\.name)) }
         return Task {
-            for app in apps { await registry?.remove(app.id) }
+            await registry?.remove(apps.map(\.id))
             await collectOrphans()
             // An alert can't present over the app's cover or a sheet.
             if let notice { show(notice) }
@@ -1040,7 +1066,7 @@ final class GuestManager: ObservableObject {
         closePages(of: apps)
         let notice = GuestNotice.unpublished(apps: apps.map(\.name))
         return Task {
-            for app in apps { await registry?.remove(app.id, dismissing: false) }
+            await registry?.remove(apps.map(\.id), dismissing: false)
             show(notice)
         }
     }
@@ -1070,9 +1096,7 @@ final class GuestManager: ObservableObject {
         defer { leaving.remove(membershipID) }
         for claim in store[membershipID]?.pendingClaims ?? [] { phases[JoinKey(claim.invite)] = nil }
         store.update(membershipID) { $0.pendingClaims = [] }
-        for app in (registry?.apps ?? []) where app.membershipID == membershipID {
-            await registry?.remove(app.id)
-        }
+        if let registry { await registry.remove(registry.apps.filter { $0.membershipID == membershipID }.map(\.id)) }
         if !PushRegistration.shared.owes(through: membershipID) { await nodes.removeGuest(membershipID) }
         await collectOrphans()
     }
@@ -1085,9 +1109,8 @@ final class GuestManager: ObservableObject {
         // With either list unread, or an entry of one, what it names would look orphaned.
         guard let registry, registry.readInFull, store.readInFull else { return }
         // A shared app whose membership is gone can't be reached or checked any more.
-        for app in registry.apps where app.isShared && app.membershipID.flatMap({ store[$0] }) == nil {
-            await registry.remove(app.id)
-        }
+        let unreachable = registry.apps.filter { $0.isShared && $0.membershipID.flatMap({ store[$0] }) == nil }
+        await registry.remove(unreachable.map(\.id))
         let apps = registry.apps
         // A join whose app is gone is over, however it went: its invite, opened again, asks
         // to join again rather than saying the app is ready.

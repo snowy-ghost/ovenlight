@@ -38,6 +38,20 @@ struct JoinFlowView: View {
         return Self.offersCancel(phase: guests.phase(for: invite), alreadyAdded: added)
     }
 
+    private var cancelLabel: String {
+        guard case .success(let invite) = request.invite else { return "Cancel" }
+        return Self.cancelLabel(phase: guests.phase(for: invite))
+    }
+
+    /// A failed join waits for Try Again, and a taken name for another, so their button only
+    /// closes the sheet: the page's Stop Joining gives the invite up.
+    static func cancelLabel(phase: JoinPhase?) -> String {
+        switch phase {
+        case .failed, .nameTaken: "Close"
+        default: "Cancel"
+        }
+    }
+
     /// Cancel before a join runs, or after it stopped (failed, or a group name taken), when
     /// leaving gives it up. Once it runs Done only closes the sheet: the join goes on, and the
     /// page's own Stop Joining stops it. An app already here, or joined, has nothing to give up.
@@ -79,7 +93,7 @@ struct JoinFlowView: View {
             .ovenlightGroupedBackground()
             .toolbar {
                 if offersCancel {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) { Button(cancelLabel) { dismiss() } }
                 } else {
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
@@ -244,6 +258,7 @@ private struct JoinInviteView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The name typed for a group invite, which starts as the one this phone has with its owner.
     @State private var name = ""
+    @State private var confirmingStop = false
 
     private var preview: WebApp {
         WebApp(name: invite.name, startURL: invite.appURL)
@@ -289,6 +304,18 @@ private struct JoinInviteView: View {
             default: nil
             }
         }
+        .alert(ConnectionCopy.stopJoiningTitle(invite.name), isPresented: $confirmingStop) {
+            Button("Keep Waiting", role: .cancel) {}
+            Button("Stop Joining", role: .destructive) { Task { await guests.cancel(invite); close() } }
+        } message: {
+            Text(ConnectionCopy.stopJoiningDetail(invite.owner))
+        }
+    }
+
+    /// Stops joining, asking first once this phone registered with the invite's key, which
+    /// may not work again.
+    private func stopJoining() {
+        if guests.registered(with: invite) { confirmingStop = true } else { Task { await guests.cancel(invite); close() } }
     }
 
     /// What VoiceOver hears as joining moves on: the screen's title, and why it failed.
@@ -405,6 +432,7 @@ private struct JoinInviteView: View {
                 .accessibilityLabel(ConnectionCopy.yourName)
                 .textContentType(.name)
                 .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
                 .submitLabel(.join)
                 .onSubmit(join)
                 .padding(.horizontal, 16)
@@ -446,7 +474,7 @@ private struct JoinInviteView: View {
                 } else {
                     primary("Try Again") { Task { await guests.retry(invite) } }
                 }
-                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive, action: stopJoining) { Text("Stop Joining").minimumHitArea() }
             case (.failed, _), (nil, .refused):
                 primary("Done", action: close)
             case (.joining, _), (.claiming, _):
@@ -456,7 +484,7 @@ private struct JoinInviteView: View {
             case (.nameTaken, _):
                 primary("Join", action: join)
                     .disabled(InviteLink.guestName(name) == nil || takenName != nil)
-                Button(role: .destructive) { Task { await guests.cancel(invite); close() } } label: { Text("Stop Joining").minimumHitArea() }
+                Button(role: .destructive, action: stopJoining) { Text("Stop Joining").minimumHitArea() }
             case (nil, .ready):
                 primary("Join", action: join)
                     .disabled(invite.isGroup && InviteLink.guestName(name) == nil)

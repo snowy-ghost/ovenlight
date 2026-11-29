@@ -50,7 +50,9 @@ struct HTTPReply {
 
     /// The reply as sent: a HEAD's without its body.
     func encoded(head: Bool) -> Data {
-        var text = "HTTP/1.1 \(status) \(HTTPURLResponse.localizedString(forStatusCode: status).capitalized)\r\n"
+        // No reason phrase, as HTTP allows: a saved copy keeps only its answer's status, and
+        // `HTTPURLResponse`'s phrases are in the phone's language.
+        var text = "HTTP/1.1 \(status) \r\n"
         for (name, value) in headers { text += "\(name): \(value)\r\n" }
         if Self.bodiless(status) { return Data((text + "\r\n").utf8) }
         text += "Content-Length: \(body.count)\r\n"
@@ -84,7 +86,7 @@ struct CopyResponder {
             ?? (head.headers["sec-fetch-dest"] == "document" || head.headers["accept"]?.contains("text/html") == true)
         guard head.method == "GET" || head.method == "HEAD" else {
             return navigation ? notSaved()
-                : json(503, code: "read_only", "This is a saved copy of \(appName), so changes won’t save until it’s live again.")
+                : json(503, code: "read_only", "This is a saved copy of \(appName), which doesn’t save changes. Make them once \(appName) is live again.")
         }
         if head.headers["upgrade"] != nil {
             return json(503, code: "unavailable", "This is a copy of \(appName), and a copy can’t keep a connection open.")

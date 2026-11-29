@@ -333,7 +333,7 @@ enum ConnectionCopy {
         "\(owner) moved this \(device) to \(name ?? "another person"), so Ovenlight closed \(app). Open it again to use it as \(name ?? "that person")."
     }
     static let joinWithInvite = "Join with Invite"
-    static let invitePrompt = "Paste the invite link you were sent, or scan its code."
+    static let invitePrompt = "Go back to your message and tap the invite link again. Or paste it here, or scan its code."
     static let feedbackSent = "Feedback Sent"
     static func feedbackSentDetail(to owner: String?) -> String {
         owner.map { "\($0) will see it." } ?? "It’s in your feedback in People & Sharing."
@@ -346,6 +346,10 @@ enum ConnectionCopy {
     /// Settings' Shared with You row: who shared, by name for one or two people, then how many.
     static func sharedSummary(_ owners: [String]) -> String {
         owners.count > 2 ? "\(owners.count) People" : ListFormatter.localizedString(byJoining: owners)
+    }
+    static func stopJoiningTitle(_ app: String) -> String { "Stop Joining \(app)?" }
+    static func stopJoiningDetail(_ owner: String) -> String {
+        "\(owner)’s invite may not work again after this. If it doesn’t, ask \(owner) for a new one."
     }
     static func leaveApps(_ owner: String) -> String { "Leave \(owner)’s Apps" }
     static func leaveTitle(_ owner: String) -> String { "Leave \(owner)’s Apps?" }

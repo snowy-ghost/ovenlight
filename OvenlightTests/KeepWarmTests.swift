@@ -869,7 +869,7 @@ final class CopyResponderTests: XCTestCase {
         // A script reads why, naming whose computer the copy waits for. A plain form gets no
         // page, so the person stays on theirs.
         let fetched = r.reply(to: request("/api/recipes", ["accept": "application/json"], method: "POST"))
-        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, so changes won’t save until it’s live again"))
+        XCTAssertTrue(String(decoding: fetched.body, as: UTF8.self).contains("Recipe Box, which doesn’t save changes. Make them once Recipe Box is live again."))
         let form = r.reply(to: request("/recipes", ["sec-fetch-mode": "navigate", "sec-fetch-dest": "document", "accept": "text/html"], method: "POST"))
         XCTAssertEqual(form.status, 204)
         XCTAssertEqual(form.header("Ovenlight-Error"), "read_only")
@@ -938,6 +938,18 @@ final class CopyResponderTests: XCTestCase {
 }
 
 final class HTTPHeadTests: XCTestCase {
+    /// The copy's status line carries no reason phrase, so none in the phone's language: a
+    /// saved copy may hold any status.
+    func testStatusLineIsWireText() {
+        func line(_ status: Int) -> String {
+            String(decoding: HTTPReply(status: status, headers: [], body: Data()).encoded(head: true), as: UTF8.self)
+                .components(separatedBy: "\r\n")[0]
+        }
+        for status in [200, 204, 299, 304, 404, 421, 503] {
+            XCTAssertEqual(line(status), "HTTP/1.1 \(status) ")
+        }
+    }
+
     func testParsesARequestHead() throws {
         let head = try XCTUnwrap(HTTPHead.parse(Data("GET /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept: b\r\nConnection: keep-alive, close".utf8)))
         XCTAssertEqual(head.target, "/a?b=1")
@@ -1176,7 +1188,7 @@ final class KeepWarmTrustTests: XCTestCase {
                        "Saved copy from " + now.addingTimeInterval(-60).formatted(date: .omitted, time: .shortened))
         XCTAssertFalse(ConnectionCopy.copyFrom(now.addingTimeInterval(-3 * 86_400), now: now).contains(":"), "an older copy gives its day")
         XCTAssertEqual(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now),
-                       "Riley’s computer can’t be reached, so you’re seeing a saved copy of Recipe Box from \(now.formatted(date: .omitted, time: .shortened)). You can look around, but changes won’t save until it’s back.")
+                       "Riley’s computer can’t be reached, so you’re seeing a saved copy of Recipe Box from \(now.formatted(date: .omitted, time: .shortened)). You can look around, but changes made here aren’t saved. Make them once it’s back.")
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: nil, made: now, now: now).hasPrefix("Your computer"))
         XCTAssertTrue(ConnectionCopy.copyDetail(app: "Recipe Box", owner: "Riley", made: now, now: now, offline: true)
             .hasPrefix("This iPhone is offline"), "an offline iPhone doesn't blame the computer")
@@ -2148,6 +2160,115 @@ final class TypingTests: XCTestCase {
         XCTAssertFalse(held)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
     }
+
+    /// The hold over a copy (`typingTextScript`), row by row as the B12-1 table has it, with
+    /// no touch: each page is built by script and focused, then asked as the hold asks. Try
+    /// Again and a touch are pinned by `testTryAgainGoesLiveWhileTyping` and
+    /// `testCopyWaitsWhileTypingBeforeGoingLive`.
+    func testTheHoldFollowsItsTable() async throws {
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        window.rootViewController = UIViewController()
+        window.rootViewController?.view.addSubview(webView)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        webView.loadHTMLString("<body></body>", baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        // Each page starts empty; it answers whether focus landed where its row says.
+        let start = """
+            document.activeElement?.blur();
+            document.body.innerHTML = '';
+            const put = html => document.body.insertAdjacentHTML('beforeend', html);
+            const byId = id => document.getElementById(id);
+            const focused = f => { f.focus(); return document.activeElement === f; };
+            const frame = (srcdoc, sandboxed) => new Promise(done => {
+                const f = document.createElement('iframe');
+                if (sandboxed) f.setAttribute('sandbox', '');
+                f.srcdoc = srcdoc;
+                f.onload = () => done(f);
+                document.body.append(f);
+            });
+            const inFrame = (f, id) => {
+                const field = f.contentDocument.getElementById(id);
+                field.focus();
+                return document.activeElement === f && f.contentDocument.activeElement === field;
+            };
+            const component = (html, mode) => {
+                const host = document.createElement('div');
+                document.body.append(host);
+                const root = host.attachShadow({ mode: mode ?? 'open' });
+                root.innerHTML = html;
+                return { host, root };
+            };
+            const inComponent = (c, id) => {
+                const field = c.root.getElementById(id);
+                field.focus();
+                return document.activeElement === c.host && c.root.activeElement === field;
+            };
+
+            """
+        let milk = #"put('<input value="milk">');"#
+        let rows: [(name: String, holds: Bool, pages: [String])] = [
+            ("noFocus", false, [milk + " return document.activeElement === document.body;"]),
+            ("nonTextFocus", false, [#"<button id="x">Save</button>"#, #"<input id="x" type="checkbox">"#,
+                                     #"<input id="x" type="radio">"#, #"<select id="x"><option>One</option></select>"#]
+                .map { milk + " put('\($0)'); return focused(byId('x'));" }),
+            ("pageFocusedEmpty", false, [#"put('<input id="a">'); return focused(byId('a'));"#]),
+            ("focusedWithText", true, [#"put('<input id="a" value="milk">'); return focused(byId('a'));"#]),
+            ("twoFieldsOneFilled", true, [#"put('<input value="milk"><input id="b">'); return focused(byId('b'));"#,
+                                          #"put('<input type="number" value="12"><input id="b">'); return focused(byId('b'));"#]),
+            ("textareaEmptyBesideText", true, [milk + #" put('<textarea id="b"></textarea>'); return focused(byId('b'));"#]),
+            ("textareaWithText", true, [#"put('<textarea id="a">Buy milk</textarea>'); return focused(byId('a'));"#]),
+            ("spacesOnly", false, [#"put('<input id="a" value="   ">'); return focused(byId('a'));"#]),
+            ("spacesOnlyElsewhere", false, [#"put('<input value="   "><input id="b">'); return focused(byId('b'));"#]),
+            ("numberPartial", true, [#"""
+                put('<input id="a" type="number">');
+                const a = byId('a');
+                if (!focused(a)) return false;
+                document.execCommand('insertText', false, '-');
+                return a.value === '' && a.validity.badInput;
+                """#]),
+            ("contentEditableWithText", true, [#"put('<div id="a" contenteditable>Buy milk</div>'); return focused(byId('a'));"#]),
+            ("contentEditableEmpty", false, [#"put('<div id="a" contenteditable></div>'); return focused(byId('a'));"#]),
+            ("contentEditableEmptyBesideInput", true, [milk + #" put('<div id="b" contenteditable></div>'); return focused(byId('b'));"#]),
+            ("otherContentEditableText", true, [#"put('<div contenteditable>The note</div><input id="b">'); return focused(byId('b'));"#]),
+            ("blockEditorNewBlock", true, [#"put('<div><div contenteditable>First paragraph</div><div id="b" contenteditable></div></div>'); return focused(byId('b'));"#]),
+            ("inputInContentEditable", true, [#"put('<div contenteditable><input id="a" value="milk"></div>'); return focused(byId('a'));"#]),
+            ("frameFieldBesideFrameText", true, [#"return inFrame(await frame('<input value="milk"><input id="b">'), 'b');"#]),
+            ("frameFieldBesideParentText", false, [milk + #" return inFrame(await frame('<input id="b">'), 'b');"#,
+                                                   #"put('<input id="a">'); await frame('<input value="milk">'); return focused(byId('a'));"#]),
+            ("crossOriginFrame", true, [#"""
+                const f = await frame('<input value="milk">', true);
+                f.focus();
+                return document.activeElement === f && f.contentDocument === null;
+                """#]),
+            ("webComponents", true, [#"component('<input value="milk">'); return inComponent(component('<input id="b">'), 'b');"#]),
+            ("closedShadowRoot", false, [#"return inComponent(component('<input id="a" value="milk">', 'closed'), 'a');"#]),
+            ("readOnlyFilled", false, [#"put('<input readonly value="milk"><input id="b">'); return focused(byId('b'));"#,
+                                       #"put('<input disabled value="milk"><input id="b">'); return focused(byId('b'));"#]),
+            ("readOnlyFocused", false, [#"put('<input id="a" readonly value="https://example.com/s/4f2a">'); byId('a').select(); return focused(byId('a'));"#]),
+            ("readOnlyFocusedBesideText", true, [milk + #" put('<input id="b" readonly value="https://example.com/s/4f2a">'); return focused(byId('b'));"#]),
+            ("hiddenInput", false, [#"put('<input type="hidden" value="milk"><input id="b">'); return focused(byId('b'));"#]),
+            ("hiddenStepText", true, [#"put('<div style="display: none"><input value="milk"></div><input id="b">'); return focused(byId('b'));"#]),
+            ("pageFilledFocused", true, [#"put('<input id="a" value="Sam">'); return focused(byId('a'));"#]),
+            ("pageFocusedBesidePageFilled", true, [#"put('<input value="Sam"><textarea id="b"></textarea>'); return focused(byId('b'));"#]),
+            // Week too: the iPhone's WebKit has week fields (InputTypeWeekEnabled is on for iOS in
+            // WebKit's UnifiedWebPreferences.yaml), so one reads back as "week", not "text", which
+            // the row checks.
+            ("pageFocusedBesideDefaultDate", false, [("date", "2026-11-28"), ("time", "09:30"), ("datetime-local", "2026-11-28T09:30"),
+                                                      ("month", "2026-11"), ("week", "2026-W48")]
+                .map { #"put('<input id="d" type="\#($0.0)" value="\#($0.1)"><input id="b">'); return byId('d').type === '\#($0.0)' && focused(byId('b'));"# }),
+        ]
+        for row in rows {
+            for (index, page) in row.pages.enumerated() {
+                let took = try await webView.callAsyncJavaScript(start + page, contentWorld: .page) as? Bool ?? false
+                XCTAssertTrue(took, "\(row.name) \(index): the page didn't take its focus")
+                let holds = try await webView.callAsyncJavaScript(WebCoordinator.typingTextScript, contentWorld: .defaultClient) as? Bool ?? false
+                XCTAssertEqual(holds, row.holds, "\(row.name) \(index)")
+            }
+        }
+    }
 }
 
 /// An app's coordinator, driving a real web view, ends its first load whatever WebKit
@@ -2853,6 +2974,14 @@ final class CoordinatorLoadTests: XCTestCase {
         XCTAssertEqual(pool.waitingDownloads[app.id] ?? [], [], "a file that ended under the floor was offered")
         XCTAssertEqual(folders(), before, "its file stayed")
         XCTAssertEqual(coordinator.notice, DownloadPolicy.failedNotice("export.csv", full: true))
+    }
+
+    /// A notice stays long enough for a slow reader to read it, longer for longer text.
+    func testNoticeStaysForItsText() {
+        let short = DownloadPolicy.failedNotice("report.pdf")
+        let full = DownloadPolicy.failedNotice("report.pdf", full: true)
+        XCTAssertGreaterThanOrEqual(WebCoordinator.noticeStays(for: short), 6)
+        XCTAssertGreaterThan(WebCoordinator.noticeStays(for: full), WebCoordinator.noticeStays(for: short))
     }
 
     /// A download the person started that the phone's free space stops says why, so they don't
@@ -4207,21 +4336,6 @@ final class KeepWarmSessionTests: XCTestCase {
     private func simulateLive(_ path: String, _ body: String, in webView: WKWebView) async throws {
         webView.loadSimulatedRequest(URLRequest(url: URL(string: "https://\(appHost)\(path)")!), responseHTML: body)
         try await waitForPage(in: webView) { $0.path == path }
-    }
-
-    /// Waits until the launch's sweep has removed the copies of apps not on its list, a test's
-    /// among them (see `sweepUnusedDataStores`). It runs 5 seconds after Ovenlight's first
-    /// screen, which a cold simulator can bring up well after Ovenlight starts. A launch with
-    /// no sweep waits until 30 seconds after the start.
-    private func waitOutTheLaunchSweep() async throws {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.size
-        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-        XCTAssertEqual(sysctl(&name, 4, &info, &size, nil, 0), 0)
-        let started = Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
-        while !AppRegistry.swept, started.addingTimeInterval(30).timeIntervalSinceNow > 0 {
-            try await Task.sleep(for: .milliseconds(100))
-        }
     }
 
     /// A live page's check that its computer is still there ends once the page closes to the
@@ -5730,7 +5844,7 @@ final class KeepWarmSessionTests: XCTestCase {
         // Without the copy, the fetch would wait on the computer, which never answers.
         guard coordinator.copyMade != nil else { return }
         let said = try await run("return (await (await fetch('/api/recipes', { method: 'POST', body: '{}' })).json()).error", in: webView)
-        XCTAssertEqual(said, "This is a saved copy of Family Recipes, so changes won’t save until it’s live again.")
+        XCTAssertEqual(said, "This is a saved copy of Family Recipes, which doesn’t save changes. Make them once Family Recipes is live again.")
     }
 
     /// An app showing its copy, its computer down, is no app that opened for the rating
@@ -5919,6 +6033,142 @@ final class KeepWarmSessionTests: XCTestCase {
         copy.pageAppeared()
         for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(copy.copyMade, "unlocked, the copy doesn't go live")
+    }
+
+    /// A copy the person is using stays while its computer and app answer, probe after probe,
+    /// and goes live at the first probe after they stop: what they typed isn't cleared under
+    /// their hands. Touching holds it, and so does typing, which touches nothing: a field with
+    /// text in it, focused, or an empty one focused beside it.
+    func testCopyWaitsWhileTypingBeforeGoingLive() async throws {
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        copy.lastTouch = .now
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        // The first probe at once and the next one a retry later, both answered.
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the person touched it")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the person touched the copy")
+
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="note" value="Buy milk">');
+            document.getElementById('note').focus();
+            """, contentWorld: .page)
+        copy.lastTouch = .now - WebCoordinator.touchHolds - 1
+        // A new look, as a return to the page starts, with two probes in it.
+        copy.pageAppeared()
+        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the person typed in it")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the person typed in the copy")
+
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="memo">');
+            document.getElementById('memo').focus();
+            """, contentWorld: .page)
+        copy.pageAppeared()
+        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live while the caret waited beside typed text")
+        XCTAssertEqual(copy.gate, .copy, "a live load started while the caret waited beside typed text")
+
+        _ = try await webView.callAsyncJavaScript("document.activeElement.blur()", contentWorld: .page)
+        for _ in 0..<150 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
+    }
+
+    /// Text in the focused field keeps the copy through a trip to the Home Screen and Ovenlight's
+    /// lock: unlocked, it stays while its computer and app answer, probe after probe. The field
+    /// is focused by script, so the lock ends no input session here. The hold reads
+    /// document.activeElement and its text, never hasFocus(), and a real tap's field stays
+    /// activeElement with its text through the lock and Face ID on both phones, though the
+    /// iPhone's caret and hasFocus() don't come back
+    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md).
+    func testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        let main = try XCTUnwrap(OverlayPresenter.pageWindow, "no Ovenlight window")
+        let holder = webView.superview
+        main.addSubview(webView)
+        defer { holder?.addSubview(webView) }
+        XCTAssertTrue(webView.becomeFirstResponder(), "the page didn't take the keys")
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="note" value="milk">');
+            document.getElementById('note').focus();
+            """, contentWorld: .page)
+        let typing = await WebCoordinator.isTyping(in: webView)
+        XCTAssertTrue(typing, "the field didn't take focus")
+        copy.lastTouch = .now - WebCoordinator.touchHolds - 1
+
+        // To the Home Screen, back to the lock screen, and unlocked.
+        overlay.update(isLocked: true, isActive: false)
+        overlay.update(isLocked: true, isActive: true)
+        overlay.update(isLocked: false, isActive: true)
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        // As the pool tells its pages at the unlock, which this one isn't among.
+        copy.pageAppeared()
+        try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(copy.copyMade, "the copy went live after the lock")
+        XCTAssertEqual(copy.gate, .copy, "a live load started after the lock")
+        let typed = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
+        XCTAssertEqual(typed, "milk", "what was typed went")
+    }
+
+    /// A copy whose page hasn't loaded goes live once its computer and app answer, under the
+    /// person's touch too: no one has typed into it, and its page isn't asked.
+    func testACopyWhosePageHasntLoadedGoesLiveUnderATouch() async throws {
+        let (copy, _, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        // As when the computer answers before the copy's page has loaded.
+        copy.hasLoadedOnce = false
+        // A touch that never stops holding: only the page not having loaded lets the copy go.
+        copy.lastTouch = .distantFuture
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        for _ in 0..<100 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "a copy whose page hadn't loaded waited for the person")
+    }
+
+    /// A copy whose page focuses its own empty field, as a chat box or a search box does on
+    /// load, goes live once its computer and app answer: nobody is typing.
+    func testACopyWhosePageFocusesItsOwnFieldGoesLive() async throws {
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        _ = try await webView.callAsyncJavaScript("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="ask" autofocus>');
+            document.getElementById('ask').focus();
+            """, contentWorld: .page)
+        let focused = await WebCoordinator.isTyping(in: webView)
+        XCTAssertTrue(focused, "the field didn't take focus")
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        // Within two retries.
+        for _ in 0..<130 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "an empty field the page focused held the copy")
+    }
+
+    /// Try Again over a copy the person is using goes live at once: they asked for it.
+    func testTryAgainGoesLiveWhileTyping() async throws {
+        let (copy, _, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        copy.lastTouch = .now
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.reload()
+        XCTAssertTrue(copy.lookingForLive, "Try Again doesn't look")
+        // Within a retry, so the first probe went live, with the touch still holding.
+        for _ in 0..<50 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "Try Again didn't go live while the person used the copy")
+        XCTAssertGreaterThan(copy.lastTouch, .now - WebCoordinator.touchHolds, "the touch no longer held")
     }
 
     /// Live again comes only where the copy's label could have shown: a copy left before its
@@ -6248,21 +6498,109 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(webView.url?.path, "/")
     }
 
-    /// A form the person submitted couldn't reach the computer, which counts as a link they
-    /// tapped: the copy opens over the live page.
-    func testASubmittedFormThatCantReachTheComputerOpensTheCopy() async throws {
+    /// A form the person submitted that couldn't reach the computer leaves the page, and what
+    /// they typed in it, with Can't Reach, to submit again once it's back: the copy would
+    /// replace both. Back in front and through the lock it stays. A link they tap there opens
+    /// the copy.
+    func testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy() async throws {
+        try await waitOutTheLaunchSweep()
+        var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController {
+            await withCheckedContinuation { done in presented.dismiss(animated: false) { done.resume() } }
+            top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        }
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        // In Ovenlight's own window, as an open app's page is: only the screen's top page alerts.
+        webView.removeFromSuperview()
+        webView.frame = top.view.bounds
+        top.view.addSubview(webView)
+        func alert() -> UIAlertController? { top.presentedViewController as? UIAlertController }
+        addTeardownBlock { @MainActor in
+            webView.removeFromSuperview()
+            top.presentedViewController?.dismiss(animated: false)
+        }
+        try await simulateLive("/home", "<p>Home</p>", in: webView)
+        try await simulateLive("/notes", "<form method='post' action='/save'><input id='item'><button>Save</button></form>"
+                               + "<a id='away' href='/elsewhere'></a>", in: webView)
+        _ = try await run("window.kept = 'yes'; document.getElementById('item').value = 'milk'; return ''", in: webView)
+        coordinator.pretend(gate: .ready)
+        XCTAssertTrue(coordinator.isOnTop, "the page isn't the screen's top, where Can't Reach shows")
+        // The person's navigation starts, then fails as the computer can't be reached.
+        func fails(_ start: String) async throws {
+            _ = try await run("\(start); return ''", in: webView)
+            try await Task.sleep(for: .milliseconds(300))
+            webView.stopLoading()
+            coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
+        }
+        try await fails("document.querySelector('button').click()")
+        for _ in 0..<500 where alert() == nil && coordinator.copyOpening == nil && coordinator.copyMade == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(coordinator.copyOpening, "the copy opened over the form")
+        XCTAssertNil(coordinator.copyMade, "the copy opened over the form")
+        XCTAssertEqual(alert()?.title, ConnectionCopy.cantReach(app.name))
+        let kept = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
+        XCTAssertEqual(kept, "milk yes", "the page or its text went")
+        if let shown = alert() { await withCheckedContinuation { done in shown.dismiss(animated: false) { done.resume() } } }
+        // Back in front, then through the lock, with the computer still away: the look for it
+        // leaves the kept page alone.
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        computerAway(node, answering: nil)
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        for locked in [false, true] {
+            let before = coordinator.liveCheck
+            let way = locked ? "through the lock" : "back in front"
+            if locked {
+                overlay.update(isLocked: true, isActive: false)
+                overlay.update(isLocked: true, isActive: true)
+                overlay.update(isLocked: false, isActive: true)
+                // As the pool tells its pages at the unlock, which this one isn't among.
+                coordinator.pageAppeared()
+            } else {
+                coordinator.pageAppeared(cameToFront: true)
+            }
+            XCTAssertNotEqual(coordinator.liveCheck, before, "no new look for the computer \(way)")
+            await (try XCTUnwrap(coordinator.liveCheck, "no look for the computer")).value
+            XCTAssertNil(coordinator.copyOpening, "the copy opened over the form \(way)")
+            XCTAssertNil(coordinator.copyMade, "the copy opened over the form \(way)")
+            let still = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
+            XCTAssertEqual(still, "milk yes", "the page or its text went \(way)")
+        }
+        try await fails("document.getElementById('away').click()")
+        for _ in 0..<5000 where coordinator.copyOpening == nil && coordinator.copyMade == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let opened = await coordinator.copyOpening?.value ?? (coordinator.copyMade != nil)
+        XCTAssertTrue(opened, "a link tapped there didn't open the copy")
+    }
+
+    /// A form's answer that comes but breaks off part way, as a connection lost mid-answer
+    /// does, opens the copy as a link's would: the page the person typed in is already gone.
+    func testAFormsAnswerThatBreaksOffOpensTheCopy() async throws {
         try await waitOutTheLaunchSweep()
         let (app, node) = try await guestApp()
         try saveCopy(withList, in: .shared, id: app.dataStoreID)
         let (coordinator, webView, _) = page(of: app, through: node)
         defer { coordinator.stop() }
-        try await simulateLive("/home", "<p>Home</p>", in: webView)
-        try await simulateLive("/notes", "<form method='post' action='/save'><button>Save</button></form>", in: webView)
-        _ = try await run("document.querySelector('button').click(); return ''", in: webView)
+        try await simulateLive("/notes", "<form method='post' action='/save'><input id='item'><button>Save</button></form>", in: webView)
+        coordinator.pretend(gate: .ready)
+        // The person's Save, whose answer commits and then breaks off.
+        _ = try await run("document.getElementById('item').value = 'milk'; document.querySelector('button').click(); return ''", in: webView)
         try await Task.sleep(for: .milliseconds(300))
-        coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
-        for _ in 0..<5000 where coordinator.copyMade == nil { try await Task.sleep(for: .milliseconds(1)) }
-        XCTAssertNotNil(coordinator.copyMade, "no copy")
+        webView.stopLoading()
+        coordinator.webView(webView, didCommit: nil)
+        coordinator.webView(webView, didFail: nil, withError: URLError(.networkConnectionLost))
+        for _ in 0..<5000 where coordinator.copyOpening == nil && coordinator.copyMade == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let opened = await coordinator.copyOpening?.value ?? (coordinator.copyMade != nil)
+        XCTAssertTrue(opened, "a form's answer that broke off didn't open the copy")
     }
 
     /// A step Back as the copy's first page loads, after it commits and before it finishes,
@@ -6683,12 +7021,15 @@ final class StarterCopyTests: XCTestCase {
         let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
         CopyStore.shared.remove(storeID)
         XCTAssertEqual(CopyStore.shared.person(of: storeID), "guest:p-sam", "the copy's removal keeps the record")
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
     }
 
     /// Stopping sharing deletes the app's website data store, and the copy kept with it, at once.
     func testRemovingASharedAppDeletesItsDataStore() async throws {
+        // The launch's sweep removes stores no app of the host's own uses: one overlapping this
+        // test's removal can leave the store listed until the next launch.
+        try await waitOutTheLaunchSweep()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -6704,7 +7045,7 @@ final class StarterCopyTests: XCTestCase {
         }
         let before = await stores()
         XCTAssertTrue(before.contains(storeID))
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
         // WebKit can go on listing a store after its removal reports success, for over ten seconds
         // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.

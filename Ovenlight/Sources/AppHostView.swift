@@ -452,6 +452,8 @@ struct WebViewContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
+        // As the cover leaves, once: VoiceOver moves into the page it can now reach.
+        if webView.accessibilityElementsHidden, !covered { UIAccessibility.post(notification: .layoutChanged, argument: webView) }
         webView.accessibilityElementsHidden = covered
     }
 

@@ -42,7 +42,7 @@ final class PushRegistration: NSObject, ObservableObject {
     private var pendingTap: Tap?
 
     /// What a notification's tap opens: an app's page, or the Pilot Light screen for the
-    /// trial's reminder and for a computer's sleep alert and all-clear.
+    /// trial's reminder and for a computer's Offline Alert and all-clear.
     enum Tap: Equatable {
         /// `sealed`: the message, opened again as it's tapped, and `node` the app node it was
         /// shown for (`open(host:path:sealed:node:opening:)`).
@@ -51,9 +51,9 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// Only Ovenlight's own reminder, never a remote push, carries the trial's marker: a remote
-    /// one opens only what an app's key opens, as every other push. A sleep alert or its
+    /// one opens only what an app's key opens, as every other push. An Offline Alert or its
     /// all-clear, once an owner's key opens it, opens the Pilot Light screen, whose row for the
-    /// computer leads to its Sleep Alert switch and quiet hours. Only the sealed kind counts.
+    /// computer leads to its Offline Alert switch and quiet hours. Only the sealed kind counts.
     nonisolated static func tap(of userInfo: [AnyHashable: Any], remote: Bool, keys: [PushKeys.AppKey]) -> Tap? {
         if !remote, userInfo[TrialReminder.marker] as? Bool == true { return .pilotLight }
         if let target = PushRendering.target(of: userInfo, keys: keys) {
@@ -422,7 +422,7 @@ final class PushRegistration: NSObject, ObservableObject {
     /// opens, and so do the notifications it showed in Notification Center. Its connector is
     /// told to forget this iPhone for it, now or each time Ovenlight looks until it can be: a
     /// computer asleep when the app goes would otherwise keep notifying, and would seal the
-    /// sleep alert for the key that's gone.
+    /// Offline Alert for the key that's gone.
     /// `now`: its removal goes now, and else only once something sends what's owed.
     func forget(_ app: WebApp, now: Bool = true) {
         forget(host: app.host, telling: app.hasConnector, through: app.membershipID, now: now)
@@ -1147,7 +1147,7 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// A registration: the app's key, this iPhone's address and the app's grant once the relay
-    /// holds it, and its switches. `alerts` sends the app's notifications, `sleep` the computer's sleep alert
+    /// holds it, and its switches. `alerts` sends the app's notifications, `sleep` the computer's Offline Alert
     /// (read only from the owner), and wakes are always on, since a background push needs no
     /// permission.
     nonisolated static func body(key: String, to: (token: String, grant: String)?, alerts: Bool, sleep: Bool) -> Data {

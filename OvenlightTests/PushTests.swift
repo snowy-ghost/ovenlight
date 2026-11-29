@@ -1599,12 +1599,12 @@ final class PushRegistrationTests: XCTestCase {
         let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: again.id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
         XCTAssertNotNil(registration.due(app), "held back by a removal another device owes")
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         XCTAssertTrue(registration.owes(through: again.id), "its own removal")
         XCTAssertTrue(registration.owes(through: left), "the second removal took the first's place")
         let back = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: again.id, sharedBy: "Riley"))
         XCTAssertNil(registration.due(back), "a registration the removal still owed through its node would undo")
-        await registry.remove(back.id)
+        await registry.remove([back.id])
     }
 
     func testANotificationsPageStaysOnItsApp() throws {
@@ -3282,7 +3282,7 @@ extension PushGrantTests {
         CopyMisses(directory: folder).note(.none, for: chores.host)
         registration.answered(.registered(notifies: true), for: chores.host, body: body, misses: nil)
         UnbackedRecord(file: folder.appendingPathComponent("owner-listings.json")).ownerComputerListings =
-            [OwnerSharing.LastListing(adminHost: chores.host, apps: [.init(slug: "chores", host: chores.host)])]
+            [OwnerSharing.LastListing(computer: "1111-1111-1111-1111-1111", apps: [.init(slug: "chores", host: chores.host, node: "n1")])]
         XCTAssertNotNil(registration.pinnedNode(of: chores.host))
         registration.forget(chores, now: false)
         XCTAssertEqual(left(), [])

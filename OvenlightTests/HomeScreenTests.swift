@@ -1,5 +1,7 @@
 import StoreKitTest
 import SwiftUI
+import TipKit
+import WebKit
 import XCTest
 @testable import Ovenlight
 
@@ -289,6 +291,31 @@ final class FooterContrastTests: XCTestCase {
         }
     }
 
+    /// No text takes the system's secondary style, about 3.4:1 on the rows in light mode: it
+    /// takes `Color.secondaryText`. Only these glyphs do, each file's count of them with why.
+    /// This reads the app's source.
+    private static let secondaryGlyphs: [String: (count: Int, why: String)] = [
+        "AppChrome.swift": (1, "the pill's chevron beside the app's name"),
+        "AppHostView.swift": (2, "the symbols over Can’t Open and the node's screen, hidden from VoiceOver under words that say the same"),
+        "HomeScreenChrome.swift": (1, "the empty slot's plus, hidden from VoiceOver"),
+    ]
+
+    func testNoTextTakesTheSystemsSecondaryStyle() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let secondary = try NSRegularExpression(pattern: #"\.foregroundStyle\(\s*\.secondary\s*\)|AnyShapeStyle\(\s*\.secondary\s*\)"#)
+        var found: [String: Int] = [:]
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent("Ovenlight"), includingPropertiesForKeys: nil))
+        for case let file as URL in files where file.pathExtension == "swift" {
+            for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+                let code = line.trimmingCharacters(in: .whitespaces)
+                guard !code.hasPrefix("//") else { continue }
+                found[file.lastPathComponent, default: 0] += secondary.numberOfMatches(in: code, range: NSRange(code.startIndex..., in: code))
+            }
+        }
+        XCTAssertEqual(found.filter { $0.value > 0 }, Self.secondaryGlyphs.mapValues { $0.count },
+                       "the system's secondary style past the glyphs allowed: \(Self.secondaryGlyphs.mapValues { $0.why })")
+    }
+
     /// The share picker's lines under an app's name, and its "Can’t be reached", on the rows.
     func testTheSharePickersRowDetailsReadAtFourPointFiveToOneInLightMode() throws {
         let row = Text("Can’t be reached. Your own computer, shared with Sam.").font(.footnote).foregroundStyle(SharePicker.detail)
@@ -296,6 +323,28 @@ final class FooterContrastTests: XCTestCase {
             .background(Color.groupedRow)
         XCTAssertGreaterThanOrEqual(try contrast(of: row, style: .light, scanning: 1), 4.5)
     }
+}
+
+/// Shared by the tests of the owner's screens.
+fileprivate extension XCTestCase {
+    /// Owner mode on with no account (`MembershipNode.pretend(status:)` then signs one in),
+    /// all put back after the test.
+    @MainActor
+    func pretendOwner() throws -> MembershipNode {
+        let nodes = NodeManager.shared, node = nodes.owner
+        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
+        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
+        let enabled = nodes.ownerEnabled
+        addTeardownBlock { @MainActor in
+            nodes.pretend(ownerEnabled: enabled)
+            node.pretend(status: nil)
+            node.pretend(.stop)
+        }
+        nodes.pretend(ownerEnabled: true)
+        return node
+    }
+
+    static let owen = TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@example.com","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8))
 }
 
 /// What VoiceOver and a finger find on a screen, from its accessibility elements as laid out
@@ -452,24 +501,6 @@ final class TapAndVoiceOverTests: XCTestCase {
         return found.sorted { $0.accessibilityFrame.minY < $1.accessibilityFrame.minY }
     }
 
-    /// Owner mode on with no account (`MembershipNode.pretend(status:)` then signs one in),
-    /// all put back after the test.
-    private func pretendOwner() throws -> MembershipNode {
-        let nodes = NodeManager.shared, node = nodes.owner
-        try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
-        try XCTSkipIf(UserDefaults.standard.string(forKey: MembershipNode.ownerSuffixKey) != nil, "this run remembers a tailnet")
-        let enabled = nodes.ownerEnabled
-        addTeardownBlock { @MainActor in
-            nodes.pretend(ownerEnabled: enabled)
-            node.pretend(status: nil)
-            node.pretend(.stop)
-        }
-        nodes.pretend(ownerEnabled: true)
-        return node
-    }
-
-    private static let owen = TailnetStatus.decode(Data(#"{"BackendState":"Running","CurrentTailnet":{"Name":"owen@example.com","MagicDNSSuffix":"tailabc123.ts.net"},"Self":{"DNSName":"phone.tailabc123.ts.net.","OS":"iOS","UserID":1},"User":{"1":{"LoginName":"owen@example.com","DisplayName":"Owen"}}}"#.utf8))
-
     private func settings(_ dir: URL) -> some View {
         SettingsView()
             .environmentObject(NodeManager.shared)
@@ -601,6 +632,34 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(try row(), "Pilot Light, On")
     }
 
+    /// Signed out, Settings keeps Pilot Light while Apple still tries to charge (billing retry,
+    /// which StoreKit lists with no purchase), saying Payment Problem, so the page that fixes it
+    /// is a tap away. With no purchase and no payment failing, the row goes.
+    func testASignedOutOwnerKeepsPilotLightWhileItsPaymentFails() throws {
+        let store = PilotLightStore.shared, push = PushRegistration.shared, nodes = NodeManager.shared
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        let enabled = nodes.ownerEnabled, denied = push.denied
+        addTeardownBlock { @MainActor in
+            store.pretend(purchase: nil, lapsing: false)
+            store.pretend(awaitingApproval: false, looking: false)
+            nodes.pretend(ownerEnabled: enabled)
+            push.authorizationRead(denied ? .denied : .authorized)
+        }
+        nodes.pretend(ownerEnabled: false)
+        push.authorizationRead(.authorized)
+        store.pretend(purchase: nil, lapsing: true)
+        store.pretend(awaitingApproval: false, looking: false)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Each state on a Settings of its own: a row the list removed can linger in its views.
+        func row() throws -> NSObject? {
+            elements(in: try show(settings(dir)).view).first { $0.accessibilityLabel?.hasPrefix("Pilot Light") == true }
+        }
+        XCTAssertEqual(try said(XCTUnwrap(row(), "signed out, its payment failing")), "Pilot Light, Payment Problem")
+        store.pretend(purchase: nil, lapsing: false)
+        XCTAssertNil(try row(), "signed out, nothing to manage")
+    }
+
     /// The Your Computers page, top to bottom: the connection's details, Approve while the
     /// iPhone waits for it, Reconnect with what it's for, and Sign Out last. Signed out, it
     /// goes back by itself.
@@ -708,6 +767,30 @@ final class TapAndVoiceOverTests: XCTestCase {
         host.rootView = TailnetStatusPill(state: .failed("Can’t connect."), shown: false, retry: {})
         settle()
         XCTAssertEqual(said, [])
+    }
+
+    /// VoiceOver reads each Pilot Light pitch row's title first, not its symbol's name.
+    func testThePitchRowsReadTitleFirst() throws {
+        let found = elements(in: try show(PilotLightPitch()).view).compactMap(\.accessibilityLabel)
+        for row in PilotLightPitch.rows {
+            let label = try XCTUnwrap(found.first { $0.contains(row.detail) }, "\(found)")
+            XCTAssertTrue(label.hasPrefix(row.title), label)
+        }
+    }
+
+    /// The Pilot Light page's title is said as it changes, from subscribed to on, and not as the
+    /// page opens.
+    func testThePilotLightTitleIsSaidAsItChanges() throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        let host = try show(PilotLightOnTitle(on: false))
+        settle()
+        XCTAssertEqual(said, [], "said as the page opens")
+        host.rootView = PilotLightOnTitle(on: true)
+        settle()
+        XCTAssertEqual(said, [PilotLightCopy.isOn])
     }
 
     /// The top bar's failure and the invites banner's go unsaid under Settings, People & Sharing,
@@ -1134,6 +1217,61 @@ final class FitTests: XCTestCase {
         try await assertInside(SignInCopy.connect, welcome)
     }
 
+    /// The handle's tip at the largest text, on a phone on its side: none of its message is lost.
+    /// Its message ends on the screen at the height it takes with room to spare, or the tip
+    /// scrolls to it.
+    func testTheHandleTipFitsTheLargestTextOnItsSide() async throws {
+        try XCTSkipUnless(ChromeTip().shouldDisplay, "the handle's tip was closed on this simulator: it's due again on a fresh install")
+        // A 393-point-tall phone on its side, the status bar hidden.
+        let side = UIEdgeInsets(top: 0, left: 59, bottom: 21, right: 59)
+        let edges = EdgeInsets(top: side.top, leading: side.left, bottom: side.bottom, trailing: side.right)
+        let webView = WKWebView()
+        let chrome = AppChrome(app: WebApp(name: "Chores", startURL: URL(string: "https://chores.tail0000.ts.net/")!), icon: nil,
+                               webView: webView, isLoaded: true, isCovered: false, header: .white,
+                               actions: AppChromeActions(home: {}, reload: {}, reportProblem: {}, lock: {}),
+                               band: AppChrome.bandBelowSafeArea(edges, isCopy: false, voiceOver: false),
+                               belowStatusBarTaps: AppChrome.belowStatusBarTaps(edges), teachesHandle: true)
+            .environment(\.dynamicTypeSize, .accessibility5)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        func open(_ size: CGSize) throws -> UIWindow {
+            let window = UIWindow(windowScene: scene)
+            let host = UIHostingController(rootView: chrome)
+            window.rootViewController = host
+            window.frame = CGRect(origin: .zero, size: size)
+            window.makeKeyAndVisible()
+            windows.append(window)
+            window.layoutIfNeeded()
+            let screen = host.view.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: side.top - screen.top, left: side.left - screen.left,
+                                                         bottom: side.bottom - screen.bottom, right: side.right - screen.right)
+            host.view.layoutIfNeeded()
+            XCTAssertEqual(host.view.safeAreaInsets, side, "the phone's insets on its side")
+            return window
+        }
+        let words = "Tap here to switch apps"
+        // With room to spare, the message's whole height.
+        let tall = try open(CGSize(width: 852, height: 2000))
+        let natural = try await frames(words, in: tall).map(\.height).max() ?? 0
+        tall.isHidden = true
+
+        let window = try open(CGSize(width: 852, height: 393))
+        let clear = window.bounds.inset(by: side)
+        func scrollViews(_ view: UIView) -> [UIScrollView] {
+            ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+        }
+        for frame in try await frames(words, in: window) {
+            print("FIT 852x393 accessibility5: the tip's message \(frame), \(natural) with room, the screen ends \(clear.maxY)")
+            XCTAssertGreaterThanOrEqual(frame.height, natural - 1, "the tip's message lost lines")
+            guard frame.maxY > clear.maxY else { continue }
+            let scrolls = scrollViews(window).contains { scroll in
+                let shown = scroll.convert(scroll.bounds, to: nil)
+                return !scroll.isDescendant(of: webView) && scroll.contentSize.height > scroll.bounds.height
+                    && (shown.minX...shown.maxX).contains(frame.midX) && shown.maxY <= clear.maxY + 1
+            }
+            XCTAssertTrue(scrolls, "the tip's message ends at \(frame.maxY), past the screen's \(clear.maxY), with no scroll to it")
+        }
+    }
+
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
     /// whole stopped line, the plans and Try It Free fit at both sizes (`assertPlansFit`), and
     /// the Missed This Week row has its fact, which the plans pick from what Pilot Light fixes.
@@ -1176,24 +1314,42 @@ final class FitTests: XCTestCase {
 
     /// The plans for computers that need an Ovenlight update: each of the eight lines, and the
     /// second of two that opens with another, holds three lines at 358 and 343 points (a 390 and
-    /// a 375 phone's text width). With the longest, the page's top fits at both sizes as with no
-    /// line (`assertPlansFit`).
+    /// a 375 phone's text width). While a free month is offered and every computer is too old,
+    /// the free month's sentence ends the line in two lines more at most. With the longest, the
+    /// page's top fits at both sizes as with no line (`assertPlansFit`).
     func testThePlansFitWithAComputerThatNeedsTheUpdate() async throws {
-        let three = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 3.5
-        let four = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight * 4.5
+        // Halfway from n lines in the line's font to a line more: Text sets its lines farther
+        // apart than the font's line height.
+        func atMost(_ count: Int) -> CGFloat {
+            func height(_ count: Int) -> CGFloat {
+                UIHostingController(rootView: Text(Array(repeating: "A", count: count).joined(separator: "\n")).font(.subheadline))
+                    .sizeThatFits(in: CGSize(width: 358, height: CGFloat.greatestFiniteMagnitude)).height
+            }
+            return (height(count) + height(count + 1)) / 2
+        }
+        let three = atMost(3), four = atMost(4), five = atMost(5), six = atMost(6)
         let lines = [PilotLightStore.Update.itself, .install].flatMap { update in
             [(1, 1), (1, 3), (2, 3), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) }
         }
         // Both kinds at once take a line more, in place of two lines' paragraphs.
         let bothKinds = [(2, 3), (3, 3)].map { PilotLightCopy.updateBothKinds(computers: $0, owned: $1) }
-        for line in lines + bothKinds {
-            for width: CGFloat in [358, 343] {
-                let height = UIHostingController(rootView: Text(PilotLightCopy.linkingDocs(line)).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
-                XCTAssertLessThanOrEqual(height, lines.contains(line) ? three : four, "a line too many at \(width): \(line)")
+        // The free month's sentence, where every computer is too old (`PilotLightComputers.warnings`).
+        let starts = " " + PilotLightCopy.freeMonthStarts
+        let free = [PilotLightStore.Update.itself, .install].flatMap { update in
+            [(1, 1), (3, 3)].map { PilotLightCopy.update(update, computers: $0, owned: $1) + starts }
+        }
+        let freeBothKinds = [PilotLightCopy.updateBothKinds(computers: 3, owned: 3) + starts]
+        let limits = [(lines, three), (bothKinds, four), (free, five), (freeBothKinds, six)]
+        for (forms, limit) in limits {
+            for line in forms {
+                for width: CGFloat in [358, 343] {
+                    let height = UIHostingController(rootView: Text(PilotLightCopy.linkingDocs(line)).font(.subheadline)).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                    XCTAssertLessThanOrEqual(height, limit, "a line too many at \(width): \(line)")
+                }
             }
         }
-        let longest = bothKinds[0]
-        XCTAssertEqual(longest.count, (lines + bothKinds).map(\.count).max())
+        let longest = freeBothKinds[0]
+        XCTAssertEqual(longest.count, limits.flatMap { $0.0 }.map(\.count).max())
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1212,10 +1368,12 @@ final class FitTests: XCTestCase {
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
-            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself), "riley-pc.tail1.ts.net": .tooOld(.install)],
+            // Every computer too old, of both kinds, with the session's free month offered.
+            store.took(["riley-mac.tail1.ts.net": .tooOld(.itself), "riley-pc.tail1.ts.net": .tooOld(.install),
+                        "riley-mini.tail1.ts.net": .tooOld(.itself)],
                        proof: "apple:2000000123456789", asked: store.alertAnswers)
             let line = try await frames(longest, in: paid)
-            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, four, "the line in four lines at \(size)")
+            XCTAssertLessThanOrEqual(line.map(\.height).max() ?? .infinity, six, "the line in six lines at \(size)")
             // Where the line eases in to.
             try await Task.sleep(for: .milliseconds(600))
             try await assertPlansFit(paid)
@@ -1348,6 +1506,8 @@ final class FitTests: XCTestCase {
         let mac = "riley-mac.tail1.ts.net", pc = "riley-pc.tail1.ts.net"
         try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
         addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false); store.ownerForgotten(); sharing.forget() }
+        // Signed in: signed out, the page says so in place of when Pilot Light starts.
+        try pretendOwner().pretend(status: Self.owen)
         func app(_ name: String) -> AdminApp {
             AdminApp(slug: name.lowercased(), name: name, url: "https://\(name.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
         }

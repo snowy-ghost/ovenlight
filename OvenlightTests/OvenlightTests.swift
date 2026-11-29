@@ -3029,7 +3029,7 @@ final class AppRegistryTests: XCTestCase {
         await registry.mergeDiscovered([coach])
         XCTAssertEqual(registry.apps.map(\.name), ["Interview Coach"])
         XCTAssertTrue(registry.apps[0].discovered)
-        await registry.remove(registry.apps[0].id)
+        await registry.remove([registry.apps[0].id])
         await registry.mergeDiscovered([coach])
         XCTAssertEqual(registry.apps, [])
 
@@ -3049,12 +3049,15 @@ final class AppRegistryTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false) // nothing can be written there
 
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         let dismissed = try JSONDecoder().decode([String].self, from: Data(contentsOf: dir.appendingPathComponent("dismissed-hosts.json")))
         XCTAssertEqual(dismissed, ["notes.tailabc123.ts.net"])
     }
 
     func testSigningOutRemovesTheAppsFoundOnYourComputers() async throws {
+        // The launch's sweep removes stores no app of the host's own uses: one overlapping this
+        // test's removal can leave the store listed until the next launch.
+        try await waitOutTheLaunchSweep()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let defaults = UserDefaults.standard
@@ -3080,7 +3083,7 @@ final class AppRegistryTests: XCTestCase {
                                   manifest: OvenlightManifest(name: "Interview Coach", version: 1))
         let recipes = DiscoveredApp(host: "recipe-box.tailabc123.ts.net", manifest: OvenlightManifest(name: "Recipe Box", version: 1))
         await registry.mergeDiscovered([coach, recipes])
-        await registry.remove(try XCTUnwrap(registry.apps.first { $0.name == "Recipe Box" }).id)
+        await registry.remove([try XCTUnwrap(registry.apps.first { $0.name == "Recipe Box" }).id])
         let handAdded = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
         let shared = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
                                                       membershipID: "m1", sharedBy: "Riley"))
@@ -3285,6 +3288,25 @@ final class AppRegistryTests: XCTestCase {
     /// A launch reads the saved switch and the saved login together (`savedOwnerMode`). A
     /// back-out writes neither, so Ovenlight quit anywhere in an attempt or a back-out leaves the
     /// switch on with a login, owner mode on, or with none, which goes with no logout.
+    /// A restored iPhone brings back the switch and the tailnet's name, but no login: both go,
+    /// so a phone that never signed in doesn't read as signed in before.
+    func testALaunchWithNoSavedLoginForgetsTheSavedTailnet() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = NodeManager.stateDirectory(for: Membership.ownerID)
+        let aside = dir.appendingPathComponent("owner")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: state, to: aside)
+        defer { try? FileManager.default.moveItem(at: aside, to: state) }
+        defaults.set(true, forKey: "ownTailnetEnabled")
+        defaults.set("tail1234.ts.net", forKey: MembershipNode.ownerSuffixKey)
+        XCTAssertFalse(NodeManager.savedOwnerMode(defaults))
+        XCTAssertNil(defaults.string(forKey: MembershipNode.ownerSuffixKey), "the restored tailnet stayed")
+    }
+
     func testALaunchReadsTheSwitchAndTheSavedLoginTogether() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -3578,6 +3600,92 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("apps.json").path))
         let unknown = UUID()
         XCTAssertEqual(registry.unusedDataStores(among: [registry.apps[0].dataStoreID, unknown]), [unknown])
+    }
+
+    /// A removal whose list didn't save keeps the app's data store, since the next launch lists the
+    /// app again; once a later save drops it, the launch sweep deletes the store. A removal that
+    /// saved deletes it at once.
+    func testRemoveKeepsTheStoreWhenTheListDidNotSave() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = makeRegistry(dir)
+        // A store's person record goes only with the store, at once (`removeDataStores`), so it
+        // shows whether the store went. The launch's sweep takes any record no app of the host's
+        // own uses, so the records come after it.
+        try await waitOutTheLaunchSweep()
+        var records: [UUID] = []
+        defer { for id in records { CopyStore.shared.removePerson(of: id) } }
+        func record(_ app: WebApp) {
+            records.append(app.dataStoreID)
+            CopyStore.shared.see("guest:p-sam", for: app.dataStoreID)
+        }
+        let notes = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
+        record(notes)
+        let file = dir.appendingPathComponent("apps.json")
+        try FileManager.default.removeItem(at: file)
+        // Nothing can be written there: a write's rename can't replace a folder that holds one.
+        try FileManager.default.createDirectory(at: file.appendingPathComponent("held"), withIntermediateDirectories: true)
+        await registry.remove([notes.id])
+        XCTAssertEqual(CopyStore.shared.person(of: notes.dataStoreID), "guest:p-sam", "the list didn't save")
+
+        try FileManager.default.removeItem(at: file)
+        let chores = registry.add(url: URL(string: "https://chores.tailabc123.ts.net/")!)
+        record(chores)
+        let relaunched = makeRegistry(dir)
+        XCTAssertEqual(relaunched.apps.map(\.host), ["chores.tailabc123.ts.net"])
+        XCTAssertEqual(relaunched.unusedDataStores(among: [notes.dataStoreID, chores.dataStoreID]), [notes.dataStoreID],
+                       "the sweep after a save that dropped it")
+
+        await relaunched.remove([chores.id])
+        XCTAssertNil(CopyStore.shared.person(of: chores.dataStoreID), "a removal that saved")
+    }
+
+    /// Removing several apps at once clears every one's data before any store's removal is
+    /// retried: a store still in use holds back no other app's data, and its removal is retried
+    /// once it comes free.
+    func testRemovingSeveralAppsClearsEachBeforeRetryingAny() async throws {
+        // The launch's sweep takes any store or record no app of the host's own uses.
+        try await waitOutTheLaunchSweep()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = makeRegistry(dir)
+        await registry.mergeDiscovered([
+            DiscoveredApp(host: "recipe-box.tailabc123.ts.net", manifest: OvenlightManifest(name: "Recipe Box", version: 1)),
+            DiscoveredApp(host: "interview-coach.tailabc123.ts.net", manifest: OvenlightManifest(name: "Interview Coach", version: 1)),
+        ])
+        let found = registry.apps.filter(\.discovered)
+        XCTAssertEqual(found.count, 2)
+        let (first, second) = (try XCTUnwrap(found.first), try XCTUnwrap(found.last))
+        for app in found { CopyStore.shared.see("guest:p-sam", for: app.dataStoreID) }
+        defer { for app in found { CopyStore.shared.removePerson(of: app.dataStoreID) } }
+        // The first app's store stays in use, as behind a page still closing, so its removal fails
+        // and is retried.
+        var held: WKWebsiteDataStore? = WKWebsiteDataStore(forIdentifier: first.dataStoreID)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: first.host, .path: "/", .name: "session", .value: "1"]))
+        await held?.httpCookieStore.setCookie(cookie)
+        let removal = Task { await registry.removeDiscovered() }
+        // The second app's data goes before the first store's retries end: they can't end while
+        // the store is held, so its removal comes free only once the second app's data is gone.
+        for _ in 0..<3000 where CopyStore.shared.person(of: second.dataStoreID) != nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(CopyStore.shared.person(of: second.dataStoreID), "the second app's data stayed")
+        held = nil
+        await removal.value
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
+        }
+        // WebKit can go on listing a store after its removal reports success, for over ten seconds
+        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
+        var after = await stores()
+        while after.contains(first.dataStoreID), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(first.dataStoreID), "the first store's retries ended before the second app's data went")
     }
 
     func testAnUnreadableFileIsNeverSavedOverOrSwept() throws {
@@ -5416,6 +5524,24 @@ extension UserDefaults {
     }
 }
 
+extension XCTestCase {
+    /// Waits until the launch's sweep has removed the copies of apps not on its list, a test's
+    /// among them (see `sweepUnusedDataStores`). It runs 5 seconds after Ovenlight's first
+    /// screen, which a cold simulator can bring up well after Ovenlight starts. A launch with
+    /// no sweep waits until 30 seconds after the start.
+    @MainActor
+    func waitOutTheLaunchSweep() async throws {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.size
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        XCTAssertEqual(sysctl(&name, 4, &info, &size, nil, 0), 0)
+        let started = Date(timeIntervalSince1970: TimeInterval(info.kp_proc.p_starttime.tv_sec))
+        while !AppRegistry.swept, started.addingTimeInterval(30).timeIntervalSinceNow > 0 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+}
+
 extension URL {
     /// A folder of the test's own, for what the app keeps in files; gone when the test ends.
     static func throwaway(for test: XCTestCase) -> URL {
@@ -5765,9 +5891,27 @@ final class SignInIntentTests: XCTestCase {
     func testAFailedNodeOrNoNetworkGivesUpAtOnce() {
         var intent = SignInIntent()
         _ = intent.start(ownerEnabled: false, state: .idle, now: start)
-        XCTAssertEqual(SignInShown.of(intent, offline: true), .failed)
         intent.follow(.failed(ConnectionCopy.stuck))
         XCTAssertEqual(intent.phase, .failed)
+    }
+
+    /// Offline while the sign-in starts, the button keeps working with the failure's line under
+    /// it, since a tap would start nothing. Try Again comes once the attempt fails, offline or not.
+    func testOfflineWhileStartingKeepsTheButtonWorking() {
+        var intent = SignInIntent()
+        _ = intent.start(ownerEnabled: false, state: .idle, now: start)
+        let starting = SignInShown.of(intent, offline: true)
+        XCTAssertTrue(starting.isWorking, "Try Again while a tap would start nothing")
+        XCTAssertEqual(starting.working, SignInCopy.starting)
+        XCTAssertEqual(starting.line, SignInCopy.failed)
+        XCTAssertEqual(SignInShown.of(intent, offline: false).line, nil, "online, no line")
+        intent.follow(.failed(ConnectionCopy.stuck))
+        for offline in [true, false] {
+            let failed = SignInShown.of(intent, offline: offline)
+            XCTAssertEqual(failed, .failed, "offline: \(offline)")
+            XCTAssertFalse(failed.isWorking, "Try Again takes the tap, offline: \(offline)")
+            XCTAssertEqual(failed.line, SignInCopy.failed)
+        }
     }
 
     /// The manager hands the node's first page to the screen once, and never one the node
@@ -6653,7 +6797,7 @@ final class OwnerEmptyStateTests: XCTestCase {
         XCTAssertEqual(TailnetBanner.couldNotConnectBody, "Your apps show up here once this \(ConnectionCopy.device) reaches Tailscale.")
         XCTAssertEqual(TailnetBanner.couldNotConnect.button, "Try Again")
         XCTAssertEqual(TailnetBanner.signedInTitle, "You’re Signed In")
-        XCTAssertEqual(TailnetBanner.signedInBody, "Apps you publish on your computer show up here on their own.")
+        XCTAssertEqual(TailnetBanner.signedInBody, "Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account.")
         XCTAssertEqual(TailnetBanner.signedInAs("riley@example.com"), "Signed in as riley@example.com")
         XCTAssertEqual(SetUpComputerSheet.signedIn("riley@example.com"), "Signed in as riley@example.com")
         XCTAssertEqual(SetUpComputerSheet.signedIn(nil), "Signed in")
