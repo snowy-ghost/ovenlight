@@ -672,8 +672,12 @@ class MembershipNode(
             return preferences.getString(NodeManager.OWNER_SUFFIX_KEY)
         }
 
+    /** For tests: what [readStatus] reads now, with no suspension, in place of the node. Debug builds only: a release leaves it out. */
+    internal var testReadsNow: (() -> TailnetStatus?)? = null
+
     /** The node's status, read from the node now. */
     suspend fun readStatus(): TailnetStatus? {
+        if (BuildConfig.DEBUG) testReadsNow?.let { return it() }
         val node = node ?: return null
         return withContext(io) { runCatching { node.statusJSON() }.getOrNull() }?.let(TailnetStatus::decode)
     }
@@ -1109,6 +1113,8 @@ class NodeManager(
         if (preferences.getBoolean(SIGN_OUT_PENDING_KEY) || !hasNoLogin(directory)) return true
         directory.deleteRecursively()
         preferences.remove(OWNER_ENABLED_KEY)
+        // A lost state folder's: this phone isn't signed in to it.
+        preferences.remove(OWNER_SUFFIX_KEY)
         return false
     }
 
@@ -1230,9 +1236,10 @@ class NodeManager(
     }
 
     /**
-     * Use a different account, from the wait for this phone's approval: a Sign Out with owner mode
-     * on again from its start, so its end starts the owner's node afresh for a new sign-in
-     * ([enableOwner] during a Sign Out). The Sign Out runs up to its mark before the tap.
+     * Use a different account, from the wait for this phone's approval or from Set up my computer
+     * for an owner signed in: a Sign Out with owner mode on again from its start, so its end
+     * starts the owner's node afresh for a new sign-in ([enableOwner] during a Sign Out). The
+     * Sign Out runs up to its mark before the tap.
      */
     suspend fun useDifferentAccount() = coroutineScope {
         launch(start = CoroutineStart.UNDISPATCHED) { disableOwner() }

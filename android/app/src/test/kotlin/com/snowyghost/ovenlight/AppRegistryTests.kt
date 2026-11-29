@@ -57,10 +57,21 @@ class AppRegistryTests {
         registry.mergeDiscovered(listOf(DiscoveredApp(notes, OvenlightManifest(name = "Notes", version = 1)), DiscoveredApp(chores, OvenlightManifest(name = "Chores", version = 1))))
         registry.add(URI("https://$chores/"))
         assertEquals("both are a connector's apps", listOf(true, true), registry.apps.map { it.discovered })
-        fun listed(vararg slugs: String) = slugs.map { AdminApp(slug = it, name = it, url = "https://$it.tail0000.ts.net/", online = true) }
-        val before = listOf(OwnerSharing.LastListing.of(OwnerSharing.Machine(adminHost = "desk.tail0000.ts.net", apps = listed("notes", "chores", "desk"))))
-        val answers = mapOf("desk.tail0000.ts.net" to EachDecoded(listed("desk")))
-        assertEquals("an app added by its address went", emptyList<WebApp>(), OwnerSharing.unpublished(before, answers, registry.apps))
+        val code = "aaaa-1111-aaaa-1111-aaaa"
+        val slugs = listOf("notes", "chores", "desk")
+        val before = mapOf(code to OwnerSharing.LastListing(slugs.map { OwnerSharing.LastListing.ListedApp(it, "$it.tail0000.ts.net", "node-$it") }))
+        val answers = mapOf("desk.tail0000.ts.net" to OwnerSharing.Answer(code, EachDecoded(listOf(AdminApp(slug = "desk", name = "desk", url = "https://desk.tail0000.ts.net/", online = true, node = "node-desk")))))
+        // Each still at the node its computer stated, closed, as it would be for an app that went.
+        val map = TailnetStatus.decode(
+            status(
+                "Running",
+                self = """"Self":{"HostName":"phone","DNSName":"phone.tail0000.ts.net.","OS":"android","Online":true,"UserID":1},""",
+                peers = slugs.joinToString(",") { """"$it":{"HostName":"$it","DNSName":"$it.tail0000.ts.net.","OS":"linux","Online":${it == "desk"},"ID":"node-$it"}""" },
+                suffix = "tail0000.ts.net",
+            ),
+        )
+        val owners = slugs.map { "$it.tail0000.ts.net" }.toSet()
+        assertEquals("an app added by its address went", emptyList<WebApp>(), OwnerSharing.unpublished(before, answers, map, registry.apps, owners).gone)
         assertEquals("the mark is saved", listOf(true, true), offlineRegistry(dir).apps.map { it.addedByAddress })
     }
 
@@ -183,6 +194,46 @@ class AppRegistryTests {
         registry.remove(app.id)
         val dismissed = ovenlightJSON.decodeFromString<List<String>>(File(dir, "dismissed-hosts.json").readText())
         assertEquals(listOf("notes.tailabc123.ts.net"), dismissed)
+    }
+
+    /**
+     * A removal whose list didn't save keeps the app's data store, since the next launch lists the
+     * app again; once a later save drops it, the launch sweep deletes the store. A removal that
+     * saved deletes it at once.
+     */
+    @Test
+    fun testRemoveKeepsTheStoreWhenTheListDidNotSave() = runTest {
+        val wiped = mutableListOf<UUID>()
+        val stores = mutableListOf<UUID>()
+        fun registry() = AppRegistry(
+            dir, session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) { wiped += store }
+                override suspend fun delete(store: UUID) { wiped += store; stores -= store }
+                override suspend fun stores() = stores.toList()
+            },
+            iconPNG = { null }, scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        val registry = registry()
+        val notes = registry.add(URI("https://notes.tailabc123.ts.net/"))
+        stores += notes.dataStoreID
+        val file = File(dir, "apps.json")
+        assertTrue(file.delete())
+        assertTrue(file.mkdir()) // nothing can be written there
+        registry.remove(notes.id)
+        assertEquals("the list didn't save", emptyList<UUID>(), wiped)
+
+        assertTrue(file.delete())
+        val chores = registry.add(URI("https://chores.tailabc123.ts.net/"))
+        val relaunched = registry()
+        assertEquals(listOf("chores.tailabc123.ts.net"), relaunched.apps.map { it.host })
+        relaunched.sweepUnusedDataStores()
+        assertEquals("the sweep after a save that dropped it", listOf(notes.dataStoreID), wiped)
+
+        wiped.clear()
+        relaunched.remove(chores.id)
+        assertEquals("a removal that saved", listOf(chores.dataStoreID, chores.dataStoreID), wiped)
     }
 
     @Test

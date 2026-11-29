@@ -944,8 +944,8 @@ object FileChoice {
      * crash on every tap. The camera goes only where a photo or
      * video would do. [filesForMedia] offers files for every photo or video input, beside the
      * photo picker for images and in its place for video: before Android 11 the photo picker is
-     * Play services' own, a module it downloads on first use, and where that can't download,
-     * files are the way in.
+     * Play services' backport, which the manifest doesn't ask Play to install (no
+     * ModuleDependencies entry), so it may not be there, and files are the way in.
      */
     fun kind(accept: List<String>, capture: Boolean, mimeType: (String) -> String?, filesForMedia: Boolean = false): Kind {
         val tokens = accept.flatMap { it.split(',') }.map { it.trimmingWhitespace().lowercase() }.filter { it.isNotEmpty() }

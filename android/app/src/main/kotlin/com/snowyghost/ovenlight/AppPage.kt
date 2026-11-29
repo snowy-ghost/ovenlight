@@ -97,8 +97,11 @@ class AppPage(
     /** The copy the page this one replaces showed: this one opens it at once as it was, when it has one. */
     private val copyBefore: ShownCopy? = null,
 ) {
-    /** What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]). */
-    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?, val tap: PinnedTap? = null)
+    /**
+     * What a copy on screen knew, for the page that replaces its own (see [WebViewPool.replace]):
+     * [seen], whether its page had loaded, so it could have shown.
+     */
+    data class ShownCopy(val looksForLive: Boolean, val returnTo: String?, val seen: Boolean, val tap: PinnedTap? = null)
 
     /** A tapped notification's page (its address without the fragment) and the app node it may load from alone (see [open]). */
     data class PinnedTap(val page: String, val node: String)
@@ -323,6 +326,12 @@ class AppPage(
      * have shown, its page loaded as it left (see [leaveCopy]).
      */
     private var liveAgainDue = false
+
+    /**
+     * Whether the first live page says Live again for the copy the page before showed (see
+     * [runGate]), whatever [returnTo] is.
+     */
+    private var liveAgainCarried = false
 
     /**
      * The page the next live load opens: one a tapped notification names (see [open]), or where
@@ -666,8 +675,6 @@ class AppPage(
         // The page before this one showed its copy, and this one goes on from there.
         if (copyBefore != null) {
             returnTo = copyBefore.returnTo
-            // The copy showed in the page before, if this one's copy doesn't open.
-            liveAgainDue = true
             pinnedTap = copyBefore.tap
             if (showCopy(lookingForLive = copyBefore.looksForLive)) {
                 // A page on screen came on before its copy opened, when appeared() had nothing to
@@ -676,6 +683,8 @@ class AppPage(
                 if (shown) appeared() else if (copyBefore.looksForLive) retryQuietly()
                 return
             }
+            // The copy showed in the page before, if its page had loaded, when this one's copy doesn't open.
+            liveAgainCarried = copyBefore.seen
         }
         // An invite still being claimed opens as its starter copy at once: until the claim lands,
         // its computer answers only that this phone isn't invited.
@@ -796,6 +805,18 @@ class AppPage(
                 // The connector answers that probe itself, so a copy shown because the app on the
                 // computer is down stays while it's still down.
                 if (reach == Reach.Reached && copyMade.value != null && !copyLooksForLive && !node.appAnswers(app)) reach = Reach.Unreachable
+                // Nor while the person is using it, since going live clears what they typed: the
+                // first probe after they stop goes live. Typing holds only while text is at stake
+                // ([typingScript]), so an empty field the page focused itself doesn't hold the
+                // copy for good. Try again and Reload go live at once. Accepted: a field the page
+                // focuses itself, beside or inside text it filled itself, holds the copy until
+                // the person taps elsewhere, leaves the field or chooses Try again (most often a
+                // remembered name beside a message box focused on load). Nothing in a page's
+                // fields tells that from a person; the soft keyboard being up could, which is
+                // another design and needs a run. Lost: text in a closed shadow root, and a
+                // select picker left open past the touch's 10 seconds. A copy whose page hasn't
+                // loaded goes live at once: no one has typed into it.
+                if (reach == Reach.Reached && copyMade.value != null && loaded.value && !mutableLookingForLive.value && personIsUsing(typed = true)) reach = Reach.Unreachable
                 when (reach) {
                     Reach.Reached -> {
                         if (mutableGate.value != AppLoadGate.Unreachable && mutableGate.value != AppLoadGate.Copy) return
@@ -1335,9 +1356,8 @@ class AppPage(
                     }
                 }
             }
-            // Asked again as the copy would clear the page, since getting it ready takes a while. The
-            // touch is read last, so one that comes while the page answers whether it's acting counts.
-            val untouched: suspend () -> Boolean = { !isActing(view) && view.lastTouch?.let { it >= back } != true }
+            // Asked again as the copy would clear the page, since getting it ready takes a while.
+            val untouched: suspend () -> Boolean = { !personIsUsing(since = back) }
             if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || !untouched()) return@launch
             if (showCopy(stillWanted = untouched)) watchForLive()
         }
@@ -1361,8 +1381,19 @@ class AppPage(
      * own requests pass without a word, such as a read an app sends as a POST.
      */
     private suspend fun refused() {
-        if (!view.touched() && !isActing(view)) return
+        if (!personIsUsing()) return
         mutableRefusedWrites.value += 1
+    }
+
+    /**
+     * Whether the person is using the page: acting in it ([actingScript], or with [typed] its
+     * [typingScript]), or touched it at [since] or after, by default under [TOUCH_WINDOW_MILLIS]
+     * ago. The touch is read first, so a touch answers without waiting on a busy page, and
+     * again last, so one that comes while the page answers counts.
+     */
+    private suspend fun personIsUsing(since: Long = SystemClock.elapsedRealtime() - TOUCH_WINDOW_MILLIS + 1, typed: Boolean = false): Boolean {
+        fun touched() = view.lastTouch?.let { it >= since } == true
+        return touched() || isActing(view, typed) || touched()
     }
 
     /**
@@ -1756,8 +1787,9 @@ class AppPage(
                     // A POST's own answer is no page to load again, nor the share's.
                     if (byGet && landed == null) livePage = url
                     if (lostLoads > 0 && cameBack == null) cameBack = SystemClock.elapsedRealtime()
-                    if (returnTo != null && liveAgainDue) mutableBackLive.value += 1
+                    if (returnTo != null && liveAgainDue || liveAgainCarried) mutableBackLive.value += 1
                     returnTo = null
+                    liveAgainCarried = false
                     firstPage = null
                     // Its redirects included.
                     if (item?.originalUrl?.let(::withoutFragment) == pinnedTap?.page) endTap()
@@ -1829,7 +1861,7 @@ class AppPage(
             failShare()
             // Downloads need no renderer, and replacing the view would end them and their route.
             // A copy's page starts over in its copy.
-            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo, pinnedTap) }
+            val copy = copyMade.value?.let { ShownCopy(copyLooksForLive, returnTo, seen = loaded.value, tap = pinnedTap) }
             // Off screen, locked or away it starts over at the next open, so only an end the person saw counts.
             pool.rendererEnds.ended(app.id, seen = edges.visible)
             if (isDownloading && !shown) {
@@ -1903,7 +1935,41 @@ class AppPage(
          * that takes text has focus, in the page, a web component or a frame of its own. A frame
          * from elsewhere with focus may hold one too.
          */
-        val actingScript = """
+        val actingScript = focusedField(holding = "true")
+
+        /**
+         * As [actingScript], while text is at stake: the focused field's own, if the person can
+         * edit it, or any other text field's in its document, down into open shadow roots but not
+         * other frames, hidden ones included. Text is a character besides spaces, or a number
+         * field's partial entry, such as "-". Fields a picker fills ([PICKED_TYPES]) never count
+         * as another field, nor readonly or disabled ones.
+         */
+        val typingScript = focusedField(
+            holding = """
+                ((own) => {
+                    const text = f => f.tagName === 'INPUT' || f.tagName === 'TEXTAREA'
+                        ? f.value.trim() !== '' || !!f.validity?.badInput
+                        : (f.textContent ?? '').trim() !== '';
+                    const editable = f => !f.readOnly && !f.disabled;
+                    if (editable(own) && text(own)) return true;
+                    const field = f => f.tagName === 'TEXTAREA' ||
+                        f.tagName === 'INPUT' && !$TAKES_NO_TEXT.includes(f.type) && !$PICKED_TYPES.includes(f.type) ||
+                        f.tagName !== 'INPUT' && f.isContentEditable && !f.parentElement?.isContentEditable;
+                    const holds = root => [...root.querySelectorAll('*')].some(f =>
+                        f !== own && editable(f) && field(f) && text(f) || !!f.shadowRoot && holds(f.shadowRoot));
+                    return holds(own.ownerDocument);
+                })(e)
+            """.trimIndent(),
+        )
+
+        /** Input types that take no text. */
+        private const val TAKES_NO_TEXT = "['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit']"
+
+        /** Date and time types, which a picker fills and a page often sets to today. */
+        private const val PICKED_TYPES = "['date', 'time', 'datetime-local', 'month', 'week']"
+
+        /** The walk both scripts share, to the focused field, which counts while [holding] holds of it, `e`. */
+        private fun focusedField(holding: String) = """
             (() => {
                 if (navigator.userActivation?.isActive) return true;
                 let e = document.activeElement;
@@ -1915,13 +1981,14 @@ class AppPage(
                     e = inner;
                 }
                 return !!e && (e.isContentEditable || e.tagName === 'TEXTAREA' || e.tagName === 'INPUT' &&
-                    !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(e.type));
+                    !$TAKES_NO_TEXT.includes(e.type)) &&
+                    $holding;
             })()
         """.trimIndent()
 
-        /** Whether the person is acting in [view]'s page (see [actingScript]). A page that doesn't answer within 2 seconds, busy with a long task, counts as not. */
-        internal suspend fun isActing(view: WebView): Boolean = withTimeoutOrNull(2.seconds) {
-            suspendCancellableCoroutine { done -> view.evaluateJavascript(actingScript) { done.resume(it == "true") } }
+        /** Whether the person is acting in [view]'s page (see [actingScript], or with [typed] [typingScript]). A page that doesn't answer within 2 seconds, busy with a long task, counts as not. */
+        internal suspend fun isActing(view: WebView, typed: Boolean = false): Boolean = withTimeoutOrNull(2.seconds) {
+            suspendCancellableCoroutine { done -> view.evaluateJavascript(if (typed) typingScript else actingScript) { done.resume(it == "true") } }
         } ?: false
 
         // WebView's codes for a path through the proxy that didn't connect: -11 for a tunnel the

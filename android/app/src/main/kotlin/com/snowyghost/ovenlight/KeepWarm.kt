@@ -590,7 +590,7 @@ fun ConnectionCopy.copyTime(made: Instant, now: Instant = Instant.now(), hours24
  * person's own app, null for a shared one: it adds how to stop keeping a copy.
  */
 fun ConnectionCopy.copyDetail(app: String, owner: String?, made: Instant, now: Instant = Instant.now(), hours24: Boolean, offline: Boolean = false, appDown: Boolean = false, ownSlug: String? = null): String {
-    val copy = "you’re seeing a saved copy of $app from ${copyTime(made, now, hours24)}. You can look around, but changes won’t save until"
+    val copy = "you’re seeing a saved copy of $app from ${copyTime(made, now, hours24)}. You can look around, but changes made here aren’t saved. Make them once"
     val detail = when {
         offline -> "This phone is offline, so $copy you’re back online."
         appDown -> "$app isn’t responding on ${computer(owner)}, so $copy it’s back."

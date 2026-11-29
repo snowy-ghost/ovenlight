@@ -93,8 +93,8 @@ class MainActivity : ComponentActivity() {
         val handled = savedInstanceState?.getBoolean(HANDLED_LAUNCH) ?: false
         if (!handled && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
         // A screen kept through process death comes back, unless something is already up. The
-        // sign-in's tab is none of them: back out of it after process death behind it, and no
-        // sign-in is waiting to undo, so owner mode stays on with the Connect card.
+        // sign-in's tab is none of them: after process death behind it, the launch finds no
+        // saved login, so owner mode goes off and the welcome shows ([NodeManager.ownerEnabled]).
         RootSheet.restored(savedInstanceState)?.let { if (model.router.sheet.value == null) model.router.present(it) }
         setContent { Root(model, onUnlock = { lifecycleScope.launch { lock.unlock(unlockPrompt) } }) }
     }
@@ -263,7 +263,7 @@ class MainActivity : ComponentActivity() {
     /** A link: an App Link to an invite, `ovenlight://join` or `ovenlight://open`, held while locked. */
     private fun receive(intent: Intent) {
         DebugLaunch.receive(this, intent)
-        // A tapped notification: Ovenlight, and the app it names, or for a sleep alert Pilot Light, when a key opens it.
+        // A tapped notification: Ovenlight, and the app it names, or for an Offline Alert Pilot Light, when a key opens it.
         if (intent.action == AndroidNotices.OPEN_NOTIFICATION) {
             AndroidNotices.sealed(intent)?.let { model.openNotification(it, AndroidNotices.node(intent)) }
             return

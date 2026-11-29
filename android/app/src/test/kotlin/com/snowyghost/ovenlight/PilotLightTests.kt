@@ -2065,6 +2065,10 @@ class PilotLightTests {
             refundAnswer = answer
             val restores = billing!!.restores
             assertEquals(line, store.refund())
+            assertEquals("held for the screen", line, store.refundSaid.value)
+            assertFalse("no request out", store.refunding.value)
+            store.refundShown()
+            assertNull(store.refundSaid.value)
             assertEquals("Play isn't asked again", restores, billing!!.restores)
             assertEquals(Coverage.Own, store.coverage())
             assertNotNull("the row stays", store.purchase.value)
@@ -2123,6 +2127,28 @@ class PilotLightTests {
 
         assertEquals(List(5) { "play:t1" to "GPA.1" } + ("play:t2" to "GPA.2"), refundRequests)
         assertTrue("no computer is handed the order", computers.puts.none { "GPA." in it.second })
+    }
+
+    /**
+     * A refund of this phone's purchase while another store's purchase on a computer covers the
+     * owner: before it, the store says another purchase covers, which the question reads, and its
+     * answer says Pilot Light stays on. With no other purchase, Pilot Light is off.
+     */
+    @Test
+    fun testARefundBesideAnotherSubscriptionSaysPilotLightStaysOn() = runTest {
+        for (beside in listOf(true, false)) {
+            val other = if (beside) PilotLightStatus(active = true, proof = "apple:jws", expires = wall.plus(Duration.ofDays(30))) else off
+            // A launch of its own, with nothing remembered from the other.
+            val store = store(FakeComputers("a.ts.net" to off, "b.ts.net" to other), preferences = MemoryStore())
+            owned = listOf(purchase("t1").copy(order = "GPA.1"))
+            store.opened(emptyList())
+            runCurrent()
+            assertEquals(Coverage.Own, store.coverage())
+            assertEquals("another purchase covers, at the question", beside, store.coveredBesideThisPhone)
+            refundAnswer = "refunded"
+            assertEquals(if (beside) PilotLightCopy.REFUND_DONE_BESIDE else PilotLightCopy.REFUND_DONE, store.refund())
+            assertEquals(if (beside) Coverage.Elsewhere else Coverage.None, store.coverage())
+        }
     }
 
     /** A refusal at purchase isn't asked again by a later launch that restores the same purchase. */

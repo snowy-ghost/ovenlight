@@ -472,6 +472,23 @@ for m in re.finditer(r"(?<![\w-])(?:text|content-desc)=(?:\"([^\"]*)\"|\x27([^\x
     if value: print(value)
 '
 }
+# The phone's time, as logcat's -T takes it, with a mark of it logged under OvenlightE2E at that
+# moment, which log_since looks for.
+phone_now() {
+  local t
+  t=$(a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r')
+  a shell "log -t OvenlightE2E 'mark $t'"
+  printf '%s\n' "$t"
+}
+# What Ovenlight logged since $1, a phone_now, under its own tag or $2, for absent: a failed
+# capture fails the check, and so does one without $1's mark, since the ring buffer rotated
+# past it and a line logged since could be gone.
+log_since() {
+  local out
+  out=$(a logcat -d -T "$1" -s ${2:-Ovenlight} OvenlightE2E) || return 1
+  LC_ALL=C grep -F -- "mark $1" <<<"$out" >/dev/null || { echo "logcat no longer holds the mark of $1" >&2; return 1; }
+  printf '%s\n' "$out"
+}
 # Fails with $1 when the grep arguments up to -- match the output of the command after it.
 # The producer is captured first, so one that fails fails the check instead of passing it, and an
 # empty screen dump (it now and then comes back empty while the screen animates) is retried as
@@ -1207,11 +1224,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       return_to_front
     fi
   }
-  phone_now() { a shell "date '+%m-%d %H:%M:%S.000'" | tr -d '\r'; }
   # Whether Ovenlight logged a line holding $2 since $1, under its own tag or $3.
   logged() { a logcat -d -T "$1" -s ${3:-Ovenlight} 2>/dev/null | LC_ALL=C grep -F -- "$2" >/dev/null; }
-  # What Ovenlight logged since $1, under its own tag or $2, for absent: a failed capture fails the check.
-  log_since() { a logcat -d -T "$1" -s ${2:-Ovenlight}; }
   # The store folders Ovenlight keeps copies in.
   copies() { listing no_backup/Ovenlight/copies; }
   # Ovenlight started afresh, with the extras given.
@@ -1250,7 +1264,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     until_ok 120 registration owner $token 0 $owner_keys || fail "no registration for the owner's phone at token $token: $(cat $D/st/push.json 2>/dev/null)"
     key=$(registration owner $token 0 $owner_keys)
     if [[ $token == - ]]; then
-      absent "Ovenlight started Firebase with no Play services" -F "notifications: Firebase started" -- a logcat -d -T "$since_open" -s Ovenlight
+      absent "Ovenlight started Firebase with no Play services" -F "notifications: Firebase started" -- log_since "$since_open"
       note "registered in $((SECONDS - start)) s after the launch: a key and wakes, no address, alerts and the sleep alert off"
     else
       logged "$since_open" "notifications: Firebase started" || fail "no reply said push: $(a logcat -d -T "$since_open" -s Ovenlight 2>/dev/null | tail -10)"
@@ -1459,6 +1473,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       absent "the phone deleted its Firebase registration after the refund, while the connector still answers push" \
         -F "notifications: Firebase's registration deleted" -- log_since "$since_refund"
     done
+    # The connector's own record, which holds whatever the log does.
+    registration owner $owner_token 1 || fail "the registration changed after the refund: $(cat $D/st/push.json)"
     say "the phone kept its Firebase registration 2 minutes after coming back to the front"
     say "PASSED in $((SECONDS - mode_start)) s"
     exit 0
@@ -2076,10 +2092,11 @@ EOF
     note "the page has the camera after Ovenlight's prompt"
     clients=$(camera_clients) || fail "couldn't read the camera service's clients"
     [[ -n $clients ]] || fail "the camera service lists no client while the page captures, so it can't show one closing: $(a shell dumpsys media.camera | grep -A5 'Active Camera Clients')"
+    since_lock=$(phone_now)
     lock_now
     sleep 3
     absent "the camera is still open under the lock" . -- camera_clients
-    absent "the page script didn't stop the camera, so the view went" 'still capturing after the stop' -- a logcat -d -s Ovenlight
+    absent "the page script didn't stop the camera, so the view went" 'still capturing after the stop' -- log_since "$since_lock"
     unlock_now
     await_text 20 "Camera ended" || fail "after the unlock the page isn't the one that captured: $(screen_text | tr '\n' '|')"
     note "the lock stopped the page's track, the camera closed, and the same page came back"

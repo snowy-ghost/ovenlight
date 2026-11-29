@@ -175,6 +175,8 @@ data class JoinState(
     val borrowsAName: (InviteLink) -> Boolean = { false },
     /** Stop joining: withdraws from the invite, then calls its second argument. */
     val cancel: (InviteLink, () -> Unit) -> Unit = { _, done -> done() },
+    /** Whether the invite's key registered this phone ([GuestManager.registered]): then Stop joining asks first. */
+    val registered: (InviteLink) -> Boolean = { false },
     val open: (WebApp) -> Unit = {},
 )
 
@@ -207,6 +209,7 @@ fun JoinFlowView(model: AppModel, request: JoinRequest, onClose: () -> Unit) {
             retry = { scope.launch { guests.retry(it) } },
             starterApp = guests::starterApp,
             borrowsAName = guests::borrowsAName,
+            registered = guests::registered,
             cancel = { invite, done ->
                 scope.launch {
                     guests.cancel(invite)
@@ -448,6 +451,16 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
     // The keyboard is up: on a phone on its side the actions go into what scrolls, so the name field keeps the room.
     @OptIn(ExperimentalLayoutApi::class)
     val imeVisible = WindowInsets.isImeVisible
+    // Once the invite's key registered this phone, withdrawing may spend a single-use invite, so
+    // Stop joining asks first, as Leave does. Before then the invite still works, so it withdraws at once.
+    var asksToStop by rememberSaveable(JoinKey(invite)) { mutableStateOf(false) }
+    val stop: () -> Unit = { if (state.registered(invite)) { asksToStop = true } else { state.cancel(invite, close) } }
+    if (asksToStop) {
+        Confirmation(
+            ConnectionCopy.stopJoiningTitle(invite.name), ConnectionCopy.stopJoiningDetail(invite.owner), stringResource(R.string.join_stop),
+            onDismiss = { asksToStop = false }, cancel = stringResource(R.string.join_keep_waiting), action = { state.cancel(invite, close) },
+        )
+    }
     val actions: @Composable () -> Unit = {
         Column(Modifier.padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             guard.Reason()
@@ -478,13 +491,13 @@ private fun JoinInvite(invite: InviteLink, state: JoinState, close: () -> Unit) 
                     } else {
                         primary(stringResource(R.string.try_again)) { state.retry(invite) }
                     }
-                    TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    TextButton(onClick = stop, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
                 }
                 phase is JoinPhase.NameTaken -> {
                     primary(stringResource(R.string.join_join), enabled = typed != null && taken == null, joins = true, action = join)
-                    TextButton(onClick = { state.cancel(invite, close) }, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
+                    TextButton(onClick = stop, colors = ButtonDefaults.textButtonColors(contentColor = colors.error)) {
                         Text(stringResource(R.string.join_stop))
                     }
                 }
@@ -764,15 +777,27 @@ object LauncherWelcome {
 
 /** What Connect my computer, or Set up my computer's Sign in, shows as its sign-in goes ([NodeManager.signIn]). */
 enum class SignInButton {
-    Idle, Starting, Slow, Failed;
+    /** [Offline] is the phone offline while the attempt still works: the button keeps working, since a tap would start nothing, and the failure's line says why. Try again waits for [Failed]. */
+    Idle, Starting, Slow, Offline, Failed;
 
-    val busy: Boolean get() = this == Starting || this == Slow
+    val busy: Boolean get() = this == Starting || this == Slow || this == Offline
+
+    /** Under the button: it's slow, or what failed. */
+    val line: String? get() = when (this) {
+        Slow -> LauncherWelcome.slow
+        Offline, Failed -> LauncherWelcome.failed
+        Idle, Starting -> null
+    }
+
+    /** The line is said as a problem. */
+    val problem: Boolean get() = this == Offline || this == Failed
 
     companion object {
-        /** With the page open it goes on starting; with the phone offline the sign-in can't get anywhere. Back from the page, it's idle again. */
+        /** With the page open it goes on starting. Back from the page, it's idle again. */
         fun of(stage: NodeManager.SignInStage, phoneOffline: Boolean): SignInButton = when {
             stage == NodeManager.SignInStage.None || stage == NodeManager.SignInStage.Closing -> Idle
-            stage == NodeManager.SignInStage.Failed || phoneOffline -> Failed
+            stage == NodeManager.SignInStage.Failed -> Failed
+            phoneOffline -> Offline
             stage == NodeManager.SignInStage.Slow -> Slow
             else -> Starting
         }
@@ -810,7 +835,7 @@ internal fun SignInButtonView(
         }
         val text = when (button) {
             SignInButton.Idle -> label
-            SignInButton.Starting, SignInButton.Slow -> SignInButton.busyWords(landed)
+            SignInButton.Starting, SignInButton.Slow, SignInButton.Offline -> SignInButton.busyWords(landed)
             SignInButton.Failed -> stringResource(R.string.try_again)
         }
         Text(text, style = textStyle, textAlign = TextAlign.Center)
@@ -820,11 +845,7 @@ internal fun SignInButtonView(
 /** Under the sign-in button: it's slow, or what failed. Said as it changes. */
 @Composable
 internal fun SignInLine(button: SignInButton, modifier: Modifier = Modifier, color: Color = Color.Unspecified, textAlign: TextAlign? = null) {
-    val line = when (button) {
-        SignInButton.Slow -> LauncherWelcome.slow
-        SignInButton.Failed -> LauncherWelcome.failed
-        else -> return
-    }
+    val line = button.line ?: return
     Text(line, modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall, color = color, textAlign = textAlign)
 }
 
@@ -866,7 +887,7 @@ fun LauncherWelcome(
             // The slow or failure line's slot, kept while empty so the block never jumps when it shows.
             val line = with(LocalDensity.current) { MaterialTheme.typography.bodySmall.lineHeight.toDp() }
             Row(Modifier.padding(top = 8.dp).heightIn(min = line), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (button == SignInButton.Failed) Icon(painterResource(R.drawable.ic_error), contentDescription = null, Modifier.size(16.dp), tint = colors.error)
+                if (button.problem) Icon(painterResource(R.drawable.ic_error), contentDescription = null, Modifier.size(16.dp), tint = colors.error)
                 SignInLine(button, Modifier.weight(1f, fill = false), overLight, TextAlign.Center)
             }
             Spacer(Modifier.height(12.dp))

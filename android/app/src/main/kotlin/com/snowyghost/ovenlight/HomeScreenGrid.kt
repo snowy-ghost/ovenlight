@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -454,9 +455,17 @@ fun HomeScreenGrid(
                                     .size(tileSize.width.dp, tileSize.height.dp)
                                     // Where the app grows from as it opens, and shrinks back into.
                                     .onGloballyPositioned { launcherIcons[app.id] = it.positionInRoot() + Offset(it.size.width / 2f, (layout.iconSize * density.density / 2).toFloat()) }
-                                    // A keyboard reaches each app: Enter opens it, the menu key or Shift+F10 shows its menu.
+                                    // A keyboard reaches each app: Enter opens it, the menu key or Shift+F10 shows its menu,
+                                    // and Ctrl+Left or Ctrl+Right moves it one place, as TalkBack's actions do. A move
+                                    // goes as the arrow goes down, before focus would follow it to the next tile.
                                     .onFocusChanged { focused = it.isFocused }
                                     .onKeyEvent { event ->
+                                        if (event.isCtrlPressed && (event.key == Key.DirectionLeft || event.key == Key.DirectionRight)) {
+                                            if (event.type == KeyEventType.KeyDown) {
+                                                if ((event.key == Key.DirectionLeft) != rtl) before?.let { move(app.id, index - 1) } else after?.let { move(app.id, index + 1) }
+                                            }
+                                            return@onKeyEvent true
+                                        }
                                         if (event.type != KeyEventType.KeyUp) return@onKeyEvent false
                                         when {
                                             event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.DirectionCenter -> open(app)

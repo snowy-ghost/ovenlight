@@ -158,7 +158,7 @@ data class LauncherState(
     val cancelSignIn: () -> Unit = {},
     /** Undoes [signIn] before a sign-in, as Settings' Stop using my own computers does. */
     val stopOwner: () -> Unit = {},
-    /** Signs out of an account waiting for this phone's approval, back to the Connect card ([NodeManager.useDifferentAccount]). */
+    /** Signs out of the owner's account, waiting for this phone's approval or signed in, back to the Connect card ([NodeManager.useDifferentAccount]). */
     val useDifferentAccount: () -> Unit = {},
     val move: (UUID, Int) -> Unit = { _, _ -> },
     val rename: (UUID, String) -> Unit = { _, _ -> },
@@ -183,6 +183,10 @@ data class LauncherState(
     val pilotLightCard: String? = null,
     val pilotLightCardShown: () -> Unit = {},
     val closePilotLightCard: () -> Unit = {},
+    /** This phone's purchase renews, which the sign-out questions say ([PilotLightStore.renewsHere]). */
+    val pilotLightRenews: Boolean = false,
+    /** This account's subscription is paused or on hold, which the sign-out questions say too ([PilotLightStore.onHold]). */
+    val pilotLightOnHold: Boolean = false,
 ) {
     val signInPending: Boolean get() = signInStage != NodeManager.SignInStage.None
 
@@ -309,7 +313,8 @@ fun LauncherView(model: AppModel) {
     // Read in every recomposition, as Settings does, since the grace window moves with the clock.
     // Reading Play's answers recomposes the launcher when they change. A held or paused
     // subscription covers nothing, so the card shows what was missed and leads to the line to resume it.
-    for (input in listOf(model.pilotLight.purchase, model.pilotLight.onHold)) input.collectAsState().value
+    model.pilotLight.purchase.collectAsState().value
+    val pilotLightOnHold by model.pilotLight.onHold.collectAsState()
     val pilotLightCard = if (!ownerEnabled || !pilotLightDue || model.pilotLight.coverage() != Coverage.None) null else {
         PilotLightCard.line(pilotLightComputers) { slug, host -> machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name ?: slug }
     }
@@ -368,6 +373,8 @@ fun LauncherView(model: AppModel) {
             pilotLightCard = pilotLightCard,
             pilotLightCardShown = model.pilotLight::cardShown,
             closePilotLightCard = model.pilotLight::cardClosed,
+            pilotLightRenews = model.pilotLight.renewsHere,
+            pilotLightOnHold = pilotLightOnHold,
         ),
     )
 }
@@ -728,7 +735,7 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
                 AnnotatedString(stringResource(if (again) R.string.launcher_sign_in_again_body else R.string.launcher_connect_body)),
                 when (button) {
                     SignInButton.Idle -> stringResource(if (again) R.string.app_sign_in else R.string.launcher_connect)
-                    SignInButton.Starting, SignInButton.Slow -> SignInButton.busyWords(state.ownerState.landed)
+                    SignInButton.Starting, SignInButton.Slow, SignInButton.Offline -> SignInButton.busyWords(state.ownerState.landed)
                     SignInButton.Failed -> stringResource(R.string.try_again)
                 },
                 modifier, busy = button.busy,
@@ -740,7 +747,7 @@ private fun OwnerCard(card: OwnerEmptyState, state: LauncherState) {
             )
             confirming?.let { undo ->
                 val stop = stringResource(R.string.settings_stop_using_my_own_computers)
-                Confirmation(stringResource(R.string.settings_stop_using_title), stringResource(R.string.settings_sign_out_detail), stop, onDismiss = { confirming = null }, action = undo)
+                Confirmation(stringResource(R.string.settings_stop_using_title), signOutDetail(state.pilotLightRenews, state.pilotLightOnHold), stop, onDismiss = { confirming = null }, action = undo)
             }
         }
         OwnerEmptyState.Approve -> LauncherCard(
@@ -785,7 +792,7 @@ private fun UseDifferentAccount(state: LauncherState, modifier: Modifier = Modif
     }
     if (confirming) {
         Confirmation(
-            stringResource(R.string.settings_sign_out_title), stringResource(R.string.settings_sign_out_detail), stringResource(R.string.settings_sign_out),
+            stringResource(R.string.settings_sign_out_title), signOutDetail(state.pilotLightRenews, state.pilotLightOnHold), stringResource(R.string.settings_sign_out),
             onDismiss = { confirming = false }, action = state.useDifferentAccount,
         )
     }

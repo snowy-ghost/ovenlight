@@ -210,6 +210,10 @@ class GuestManager(
         return Claim.borrowsAName(invite, shares)
     }
 
+    /** Whether the invite's key registered this phone ([PendingClaim.registeredNode]), so withdrawing may spend it. */
+    fun registered(invite: InviteLink): Boolean =
+        store.memberships.any { m -> m.matches(invite) && m.pendingClaims.any { it.invite.invite == invite.invite && it.registeredNode == true } }
+
     /** The membership whose claim waits on this invite. */
     fun membershipID(invite: InviteLink): String? =
         store.memberships.firstOrNull { m -> m.matches(invite) && m.pendingClaims.any { it.invite.invite == invite.invite } }?.id
@@ -629,9 +633,12 @@ class GuestManager(
      * Takes the owner's apps off this phone that their computer no longer publishes
      * ([OwnerSharing.unpublished]), as [accessEnded] takes a guest's: closes them, wipes their
      * data and says so once. Their hosts stay undismissed, so publishing one again brings it back.
+     * Each is read from the list as it is now: one shared, or added by its address
+     * ([WebApp.addedByAddress]) since the pass began, stays.
      */
     fun unpublished(apps: List<WebApp>) {
-        val gone = apps.filter { app -> app.id !in unpublishing && registry.apps.any { it.id == app.id } }
+        val ids = apps.map { it.id }.toSet()
+        val gone = registry.apps.filter { it.id in ids && it.id !in unpublishing && !it.isShared && it.discovered && !it.addedByAddress }
         if (gone.isEmpty()) return
         log("unpublished ${gone.joinToString(", ") { it.host }}")
         unpublishing += gone.map { it.id }

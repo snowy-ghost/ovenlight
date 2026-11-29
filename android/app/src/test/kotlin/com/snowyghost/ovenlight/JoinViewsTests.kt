@@ -23,6 +23,7 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -549,6 +550,42 @@ class JoinViewsTests {
         tap("Stop joining")
         assertEquals(listOf(invite), canceled)
         assertEquals("closed once the invite is withdrawn", 1, closed)
+    }
+
+    /**
+     * Once the invite's key registered this phone, Stop joining asks first, since withdrawing may
+     * spend the invite: Keep waiting keeps it, and Stop joining in the question withdraws.
+     */
+    @Test
+    fun testStopJoiningAsksOnceThePhoneRegisteredWithTheInvite() {
+        val canceled = mutableListOf<InviteLink>()
+        state = JoinState(
+            phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.Network)), registered = { true },
+            cancel = { invite, done ->
+                canceled += invite
+                done()
+            },
+        )
+        show()
+        tap("Stop joining")
+        inEveryLook(ConnectionCopy.stopJoiningTitle("Echo Board"), ConnectionCopy.stopJoiningDetail("Riley"), "Keep waiting")
+        tap("Keep waiting")
+        composeRule.onNodeWithText(ConnectionCopy.stopJoiningTitle("Echo Board")).assertDoesNotExist()
+        assertEquals(emptyList<InviteLink>(), canceled)
+        tap("Stop joining")
+        composeRule.onNode(hasText("Stop joining") and hasAnyAncestor(isDialog())).performClick()
+        assertEquals(listOf(invite), canceled)
+        assertEquals("closed once the invite is withdrawn", 1, closed)
+    }
+
+    /** A key the control server refused may have been used, canceled or expired; one the connector didn't take was canceled. */
+    @Test
+    fun testARefusedKeyMayHaveBeenUsedCanceledOrExpired() {
+        state = JoinState(phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.KeyRefused)))
+        show()
+        inEveryLook(JoinError.KeyRefused.title("Riley", "Echo Board"), "It may have been used already, canceled or expired. Ask Riley for a new one.")
+        state = state.copy(phases = mapOf(JoinKey(invite) to JoinPhase.Failed(JoinError.NotInvited)))
+        inEveryLook(JoinError.NotInvited.title("Riley", "Echo Board"), "Riley may have canceled it. Ask Riley for a new one.")
     }
 
     /**

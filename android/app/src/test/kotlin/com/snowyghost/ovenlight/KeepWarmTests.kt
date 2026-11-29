@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Looper
 import android.security.keystore.UserNotAuthenticatedException
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import androidx.activity.ComponentActivity
@@ -1213,7 +1215,7 @@ class KeepWarmTests {
         assertEquals("unavailable", socket.header("Ovenlight-Error"))
         // A script reads why. A plain form gets no page, so the person stays on theirs.
         val fetched = r.reply(request("/api/recipes", mapOf("accept" to "application/json"), method = "POST"))
-        assertTrue(fetched.text.contains("Recipe Box, so changes won’t save until it’s live again"))
+        assertTrue(fetched.text.contains("Recipe Box, which doesn’t save changes. Make them once Recipe Box is live again"))
         val form = r.reply(request("/recipes", mapOf("accept" to "text/html"), method = "POST", mainFrame = true))
         assertEquals(204, form.status)
         assertEquals("read_only", form.header("Ovenlight-Error"))
@@ -1384,7 +1386,7 @@ class KeepWarmTests {
     fun testASavedCopyOfYourOwnAppSaysHowToStopKeepingOne() {
         val now = Instant.now()
         val stop = "\n\nTo stop keeping a copy, run ovenlight publish --slug recipe-box --keep-warm off on your computer."
-        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, ownSlug = "recipe-box").endsWith("until it’s back.$stop"))
+        assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, ownSlug = "recipe-box").endsWith("You can look around, but changes made here aren’t saved. Make them once it’s back.$stop"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, offline = true, ownSlug = "recipe-box").endsWith("you’re back online.$stop"))
         assertTrue(ConnectionCopy.copyDetail("Recipe Box", null, now, now, hours24 = false, appDown = true, ownSlug = "recipe-box").endsWith("it’s back.$stop"))
     }
@@ -2110,6 +2112,8 @@ class KeepWarmTests {
         val id = phone.app.dataStoreID
         phone.person = "guest:p-annie"
         phone.nodes.rediscover()
+        // The ask follows the drop's removal of Sam's copy, so the test doesn't end under it.
+        assertTrue("the look asked for no copy of Annie's", phone.asked())
         assertEquals("guest:p-annie", CopyStore.shared.person(id))
         phone.person = null
         phone.nodes.rediscover()
@@ -2423,6 +2427,30 @@ class KeepWarmTests {
             page.coveredBy(Cover.None)
             assertTrue("the page didn't have its focus back once $cover went", page.hasFocus())
         }
+    }
+
+    /** Under TalkBack, the page takes TalkBack's focus once as each cover leaves, since it was on the cover. */
+    @Test
+    fun testCoverLeavingFocusesPage() {
+        val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+        val page = EditText(activity).also(activity::setContentView)
+        shadowOf(Looper.getMainLooper()).idle()
+        val manager = shadowOf(activity.getSystemService(AccessibilityManager::class.java))
+        manager.setEnabled(true)
+        manager.setTouchExplorationEnabled(true)
+        fun focused() = page.createAccessibilityNodeInfo().isAccessibilityFocused
+        page.coveredBy(Cover.None)
+        assertFalse("focused with no cover leaving", focused())
+        page.coveredBy(Cover.Placeholder)
+        page.coveredBy(Cover.None)
+        assertTrue("the page didn't take TalkBack's focus as the cover went", focused())
+        page.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS, null)
+        page.coveredBy(Cover.None)
+        assertFalse("focused again with no cover leaving", focused())
+        manager.setTouchExplorationEnabled(false)
+        page.coveredBy(Cover.Placeholder)
+        page.coveredBy(Cover.None)
+        assertFalse("focused without TalkBack", focused())
     }
 
     /**

@@ -722,6 +722,69 @@ class SettingsViewTests {
         assertLacks("Subscribed")
     }
 
+    /** Signed out, a phone that holds a purchase keeps its Pilot Light row, which opens the page, and one that doesn't has none. */
+    @Test
+    fun testSettingsKeepsPilotLightForASignedOutSubscriber() {
+        var state by mutableStateOf(
+            SettingsState(
+                pilotLightOn = true, pilotLightSubscribed = true, pilotLightHeldHere = true,
+                pilotLight = { onBack -> TextButton(onClick = onBack) { Text("Pilot Light page") } },
+            ),
+        )
+        show { state }
+        inEveryLook { assertShows("Use my own computers", "Pilot Light", "Subscribed") }
+        row("Pilot Light").performClick()
+        composeRule.onNodeWithText("Pilot Light page").performClick()
+        assertShows("Require screen lock")
+        state = state.copy(pilotLightOn = false, pilotLightSubscribed = false, pilotLightHeldHere = false)
+        assertLacks("Pilot Light")
+    }
+
+    /** Signed out, a subscription Play holds for a payment it couldn't take keeps its row, which says so and opens the page. */
+    @Test
+    fun testASignedOutOwnerKeepsPilotLightWhileItsPaymentFails() {
+        var state by mutableStateOf(SettingsState(pilotLightOnHold = true, pilotLight = { onBack -> TextButton(onClick = onBack) { Text("Pilot Light page") } }))
+        show { state }
+        inEveryLook { assertShows("Use my own computers", "Pilot Light", "Paused or on hold") }
+        row("Pilot Light").performClick()
+        composeRule.onNodeWithText("Pilot Light page").performClick()
+        assertShows("Require screen lock")
+        state = state.copy(pilotLightOnHold = false)
+        assertLacks("Pilot Light", "Paused or on hold")
+    }
+
+    /**
+     * Every sign-out question says, after what goes, that a renewing subscription goes on, one in
+     * Play's grace period included, and that one paused or on hold may renew later. It says
+     * nothing of one that does neither.
+     */
+    @Test
+    fun testSigningOutNamesARenewingSubscription() {
+        val detail = "This removes the apps found on your computers and everything they stored on this phone. The apps stay on your computers, and signing in again with this account brings them back, without what they stored here."
+        val renewing = "Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
+        val onHold = "Your Pilot Light subscription is paused, or a payment didn’t go through. Either way, Google Play can renew it on its own later. Pilot Light stays in Settings, so you can manage or cancel it there."
+        var renews by mutableStateOf(true)
+        var held by mutableStateOf(false)
+        var owner by mutableStateOf(OwnerSettings(NodeState.Ready, account = dimitri, deviceName = "pixel-9"))
+        show { SettingsState(owner = owner, pilotLightOn = !held, pilotLightHeldHere = !held, pilotLightRenews = renews, pilotLightOnHold = held) }
+        fun ask(open: () -> Unit, row: String, title: String) {
+            open()
+            // Renewing (a grace period is too, as Play says it), paused or on hold, then neither.
+            for ((on, hold, said) in listOf(Triple(true, false, "$detail $renewing"), Triple(false, true, "$detail $onHold"), Triple(false, false, detail))) {
+                renews = on
+                held = hold
+                row(row).performClick()
+                inDialog(title).assertIsDisplayed()
+                inDialog(said).assertIsDisplayed()
+                inDialog("Cancel").performClick()
+            }
+        }
+        ask({ openComputers() }, "Sign out", "Sign out of your computers?")
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        owner = OwnerSettings(NodeState.NeedsLogin(URI("https://login.example.com/a/1234")), hasNoAccount = true, deviceName = "pixel-9", hasFoundApps = true)
+        ask({}, "Stop using my own computers", "Stop using your own computers?")
+    }
+
     /** Opened alone, from the launcher's card, Pilot Light's back goes to the launcher. */
     @Test
     fun testPilotLightFromTheCardClosesOnBack() {

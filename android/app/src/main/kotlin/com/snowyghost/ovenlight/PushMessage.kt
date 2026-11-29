@@ -12,7 +12,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * A Pilot Light notification once opened: what a connector sealed for this phone
- * (connector/internal/push). An app's message, the sleep alert (`down`), which the relay sends
+ * (connector/internal/push). An app's message, the Offline Alert (`down`), which the relay sends
  * when a computer stops checking in, or its all-clear (`up`), which the computer sends once it's
  * back. [at]: when it was sealed, in Unix seconds.
  */
@@ -28,7 +28,7 @@ data class PushMessage(
     val title: String? = null,
     val body: String? = null,
     val path: String? = null,
-    // The sleep alert: the apps it names, and how many more there are.
+    // The Offline Alert: the apps it names, and how many more there are.
     val computer: String? = null,
     val apps: List<String>? = null,
     val more: Int? = null,
@@ -37,7 +37,7 @@ data class PushMessage(
     /** The end of the owner's quiet hours the relay held the alert to, in Unix seconds. */
     val until: Long? = null,
 ) {
-    /** When a sleep alert is news from: its [at], or for one held to the end of quiet hours, its [until]. */
+    /** When an Offline Alert is news from: its [at], or for one held to the end of quiet hours, its [until]. */
     val newsFrom: Instant get() = Instant.ofEpochSecond(maxOf(at, until ?: at))
 
     companion object {
@@ -66,17 +66,17 @@ data class PushPresentation(
     companion object {
         /**
          * How old a message may be and still interrupt: a day for an app's, which waits at Google
-         * while the phone is off, and 53 minutes for the sleep alert, which is sealed at the
+         * while the phone is off, and 53 minutes for the Offline Alert, which is sealed at the
          * computer's last check-in, or held to the end of quiet hours ([PushMessage.newsFrom]).
-         * The 53 is the sleep alert's worst case, just over 50 minutes, plus 2 for delivery, rounded
-         * up, derived in docs/protocol.md's sleep alert section.
+         * The 53 is the Offline Alert's worst case, just over 50 minutes, plus 2 for delivery, rounded
+         * up, derived in docs/protocol.md's Offline Alert section.
          */
         val appNews: Duration = 24.hours
         val alertNews: Duration = 53.minutes
 
         /**
          * The slack a relay's clock may be ahead of the phone's: how long before the end of quiet
-         * hours a sleep alert may sound (one that comes earlier, from a relay that didn't hold it,
+         * hours an Offline Alert may sound (one that comes earlier, from a relay that didn't hold it,
          * comes quietly, as the owner asked), and how far ahead a message may be sent and still
          * count as sent then ([PushSeen.shown]).
          */
@@ -170,7 +170,7 @@ class PushSeen(private val preferences: KeyValueStore) {
 object PushRendering {
     /**
      * The message a sealed notification holds, from the app whose key opens it: an app's message
-     * only when it names that app's host, and the sleep alert only when that app is the owner's
+     * only when it names that app's host, and the Offline Alert only when that app is the owner's
      * own, and its all-clear too. A connector holds only its own apps' keys, so it can't pass a message off as another
      * app's. The test notification opens only with this phone's own key ([PushKeys.SELF_HOST]),
      * which no connector holds.
@@ -191,7 +191,7 @@ object PushRendering {
 
     /**
      * Where a tap on a notification opens: the app and page its sealed message names, once that
-     * app's own key opens it, or for the sleep alert and its all-clear, once one of the owner's
+     * app's own key opens it, or for the Offline Alert and its all-clear, once one of the owner's
      * own apps' keys opens it, Pilot Light's screen, where its switch and quiet hours are. A
      * host, path or kind the relay could add in the clear counts for nothing, so a relay can't
      * choose what a tap opens.
@@ -214,7 +214,7 @@ object PushRendering {
     }
 }
 
-/** The sleep alert's words, and the channels'. */
+/** The Offline Alert's words, and the channels'. */
 object PushCopy {
     fun unreachableTitle(computer: String) = "$computer can’t be reached"
 
@@ -262,7 +262,7 @@ object PushCopy {
 /** A notification channel as Android's settings list it: its name, its one line, and the group it sits in. */
 data class PushChannel(val name: String, val description: String, val group: String)
 
-/** Pilot Light's notification channels: one for each app with a connector, named after it, and one for the sleep alert. */
+/** Pilot Light's notification channels: one for each app with a connector, named after it, and one for the Offline Alert. */
 object PushChannels {
     const val COMPUTERS = "computers"
     const val PILOT_LIGHT = "pilot-light"
@@ -276,7 +276,7 @@ object PushChannels {
 
     /**
      * The channels [apps] want, by ID, with their names: a shared app's names whose it is, as its
-     * tile does. The sleep alert's and Pilot Light's own only on an owner's phone.
+     * tile does. The Offline Alert's and Pilot Light's own only on an owner's phone.
      */
     fun of(apps: List<WebApp>): Map<String, PushChannel> {
         val connected = apps.filter { it.hasConnector }

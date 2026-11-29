@@ -59,6 +59,7 @@ class AdminAPITests {
                     assertEquals(count(data), apps.size)
                     assertEquals(listOf("coach.tail1.ts.net", null), apps.map { it.host })
                     assertEquals(listOf("owner", "owner"), apps.map { it.keepWarm })
+                    assertEquals(listOf("ncoach", null), apps.map { it.node })
                 }
                 name == "guests" -> {
                     val list = AdminAPI.decode(AdminGuestList.decoder, data)
@@ -378,48 +379,158 @@ class AdminAPITests {
         )
     }
 
+    private val k1 = "aaaa-1111-aaaa-1111-aaaa"
+    private val k2 = "bbbb-2222-bbbb-2222-bbbb"
+    private val k3 = "cccc-3333-cccc-3333-cccc"
+    private val k9 = "9999-9999-9999-9999-9999"
+
+    private fun listedApp(slug: String, node: String? = null, url: Boolean = true, host: String = slug) =
+        AdminApp(slug = slug, name = slug, url = if (url) "https://$host.t.ts.net/" else null, online = true, node = node)
+
+    private fun kept(slug: String, node: String? = null, host: String? = slug) = OwnerSharing.LastListing.ListedApp(slug, host?.let { "$it.t.ts.net" }, node)
+
+    private fun stated(code: String?, vararg apps: AdminApp, skipped: List<Int> = emptyList()) = OwnerSharing.Answer(code, EachDecoded(apps.toList(), skipped))
+
+    /** The owner's map: each app node by slug, its stable ID and whether it's online. */
+    private fun map(vararg nodes: Triple<String, String, Boolean>, loaded: Boolean = true) = TailnetStatus.decode(
+        status(
+            "Running",
+            self = """"Self":{"HostName":"phone","DNSName":"phone.t.ts.net.","OS":"android","Online":$loaded,"UserID":1},""",
+            peers = nodes.joinToString(",") { (slug, id, online) -> """"$slug":{"HostName":"$slug","DNSName":"$slug.t.ts.net.","OS":"linux","Online":$online,"ID":"$id"}""" },
+            suffix = "t.ts.net",
+        ),
+    )
+
+    private fun at(slug: String, id: String, online: Boolean = true) = Triple(slug, id, online)
+
     /**
-     * The owner's app is unpublished when a computer that answered no longer lists it, by host or
-     * slug, and no other answer does. Never on silence or doubt.
+     * The removals table (fixes/STATUS.md), one row each: the Mac states K1 and last listed Chores
+     * (c1) and Notes (n1), the PC K2 and Coach (k1). The map is the owner's status read after the
+     * answers. Only a found app goes, never one added by hand or shared at the same address.
      */
     @Test
     fun testAnAppItsComputerNoLongerListsWasUnpublished() {
-        fun app(slug: String, url: Boolean = true) = AdminApp(slug = slug, name = slug, url = if (url) "https://$slug.t.ts.net/" else null, online = true)
-        fun answer(vararg apps: AdminApp, skipped: List<Int> = emptyList()) = EachDecoded(apps.toList(), skipped)
         fun phone(slug: String) = WebApp(name = slug, startURL = URI("https://$slug.t.ts.net/"), discovered = true)
-        val coach = phone("coach")
         val notes = phone("notes")
-        val echo = phone("echo")
-        val phoneApps = listOf(coach, notes, echo, WebApp(name = "web", startURL = URI("https://web.t.ts.net/")), WebApp(name = "shared", startURL = URI("https://shared.t.ts.net/"), discovered = true, membershipID = "m1"))
-        val mac = OwnerSharing.Machine(adminHost = "notes.t.ts.net", apps = listOf(app("coach"), app("notes"), app("web"), app("shared")))
-        val pc = OwnerSharing.Machine(adminHost = "echo.t.ts.net", apps = listOf(app("echo")))
-        val before = listOf(mac, pc).map(OwnerSharing.LastListing::of)
-        val cases = listOf(
-            Triple("coach unpublished", mapOf("notes.t.ts.net" to answer(app("notes"), app("web"), app("shared"))), listOf(coach)),
-            Triple("answered on another host", mapOf("coach.t.ts.net" to answer(app("coach"), app("web"), app("shared"))), listOf(notes)),
-            Triple("only found apps: one added by hand or shared stays", mapOf("notes.t.ts.net" to answer(app("notes"))), listOf(coach)),
-            Triple("everything still listed", mapOf("notes.t.ts.net" to answer(app("coach"), app("notes"), app("web"), app("shared"))), emptyList()),
-            Triple("a stopped app is listed by its slug", mapOf("notes.t.ts.net" to answer(app("coach", url = false), app("notes"), app("web"), app("shared"))), emptyList()),
-            Triple("another computer lists it now", mapOf("notes.t.ts.net" to answer(app("notes")), "echo.t.ts.net" to answer(app("echo"), app("coach"))), emptyList<WebApp>()),
-            Triple("an entry that couldn't be read might be it", mapOf("notes.t.ts.net" to answer(app("notes"), skipped = listOf(1))), emptyList()),
-            Triple("one unreadable answer anywhere is doubt", mapOf("notes.t.ts.net" to answer(app("notes")), "echo.t.ts.net" to answer(app("echo"), skipped = listOf(0))), emptyList()),
-            Triple("both computers, each against its own last answer", mapOf("notes.t.ts.net" to answer(app("notes"), app("web"), app("shared")), "echo.t.ts.net" to answer(app("echo"), app("other"))), listOf(coach)),
-            Triple("a first answer has nothing to compare", mapOf("new.t.ts.net" to answer(app("new"))), emptyList()),
+        val phoneApps = listOf(
+            phone("chores"), notes, phone("coach"), phone("blog"),
+            WebApp(name = "by hand", startURL = URI("https://notes.t.ts.net/")),
+            WebApp(name = "shared", startURL = URI("https://notes.t.ts.net/"), discovered = true, membershipID = "m1"),
         )
-        for ((case, answers, gone) in cases) assertEquals(case, gone, OwnerSharing.unpublished(before, answers, phoneApps))
-        // One that answers sharing hosts with both computers of last time: which one it is, is doubt.
-        assertEquals(emptyList<WebApp>(), OwnerSharing.unpublished(before, mapOf("notes.t.ts.net" to answer(app("notes"), app("echo"))), phoneApps))
-        assertEquals("with nothing known, nothing goes", emptyList<WebApp>(), OwnerSharing.unpublished(emptyList(), mapOf("notes.t.ts.net" to answer(app("notes"))), phoneApps))
+        val owners = listOf("chores", "notes", "coach", "blog", "family-notes").map { "$it.t.ts.net" }.toSet()
+        val mac = OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))
+        val pc = OwnerSharing.LastListing(listOf(kept("coach", "k1")))
+        val before = mapOf(k1 to mac, k2 to pc)
+        val chores = "chores.t.ts.net" to stated(k1, listedApp("chores", "c1"))
+        data class Row(
+            val name: String, val answers: Map<String, OwnerSharing.Answer>, val map: TailnetStatus?, val gone: List<WebApp>,
+            val after: Map<String, OwnerSharing.LastListing>, val before: Map<String, OwnerSharing.LastListing> = mapOf(k1 to mac, k2 to pc),
+            val vouching: Set<String> = owners,
+        )
+        val choresOnly = OwnerSharing.LastListing(listOf(kept("chores", "c1")))
+        val rows = listOf(
+            Row("dropped from its computer's list, its node still there", mapOf(chores), map(at("chores", "c1"), at("notes", "n1", online = false)), listOf(notes), before + (k1 to choresOnly)),
+            Row("dropped, its node deleted (a shareable app)", mapOf(chores), map(at("chores", "c1")), emptyList(), before + (k1 to choresOnly)),
+            Row("moved to a computer that didn't answer (A5-2)", mapOf(chores), map(at("notes", "n2")), emptyList(), before + (k1 to choresOnly)),
+            Row(
+                "moved to a computer new to the phone, the old one silent (S7-1)", mapOf("notes.t.ts.net" to stated(k3, listedApp("notes", "n2"), listedApp("blog", "b3"))),
+                map(at("notes", "n2"), at("blog", "b3"), at("chores", "c1")), emptyList(), before + (k3 to OwnerSharing.LastListing(listOf(kept("notes", "n2"), kept("blog", "b3")))),
+            ),
+            Row("the map hasn't loaded", mapOf(chores), map(at("chores", "c1"), at("notes", "n1"), loaded = false), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1"))))),
+            Row(
+                "a listing kept before computer codes", mapOf(chores), map(at("notes", "n1")), emptyList(), mapOf(k1 to choresOnly),
+                before = OwnerSharing.listings("""[{"adminHost":"chores.t.ts.net","apps":[{"slug":"chores","host":"chores.t.ts.net"},{"slug":"notes","host":"notes.t.ts.net"}]}]"""),
+            ),
+            Row(
+                "the same slug at a new address (S7-2)", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", "n1", host = "family-notes"))),
+                map(at("family-notes", "n1")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1", host = "family-notes")))),
+            ),
+            Row(
+                "an unread entry on another computer (S7-2)", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), skipped = listOf(1))),
+                map(at("notes", "n1")), emptyList(), before,
+            ),
+            Row(
+                "moved, both answer", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n2"))),
+                map(at("notes", "n2")), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n2")))),
+            ),
+            Row(
+                "a first answer, still starting, every app listed", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
+                map(at("chores", "c1")), emptyList(), mapOf(k2 to pc, k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", host = null)))), before = mapOf(k2 to pc),
+            ),
+            Row("an answer with no computer code", mapOf("chores.t.ts.net" to stated(null, listedApp("chores"))), map(at("notes", "n1")), emptyList(), before),
+            Row(
+                "an answer with no computer code lists the app", mapOf(chores, "notes.t.ts.net" to stated(null, listedApp("notes"))),
+                map(at("notes", "n1")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
+            Row("two answers with one code", mapOf(chores, "blog.t.ts.net" to stated(k1, listedApp("blog", "b9"))), map(at("notes", "n1")), emptyList(), before),
+            Row("a new code", mapOf("chores.t.ts.net" to stated(k9, listedApp("chores", "c1"))), map(at("chores", "c1"), at("notes", "n1")), emptyList(), mapOf(k2 to pc, k9 to choresOnly)),
+            Row(
+                "the copy answering alone", mapOf("blog.t.ts.net" to stated(k1, listedApp("blog", "b9"))),
+                map(at("chores", "c1"), at("notes", "n1", online = false), at("blog", "b9")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("blog", "b9")))),
+            ),
+            Row(
+                "listed stopped keeps its host and node", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
+                map(at("notes", "n1", online = false)), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1"))))),
+            Row(
+                "a listing whose apps were all stopped", mapOf(chores), map(at("notes", "n1")), emptyList(), mapOf(k1 to choresOnly, k2 to pc),
+                before = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores"), kept("notes"))), k2 to pc),
+            ),
+            Row(
+                "claimed by another computer's answer at the same node", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n1"))),
+                map(at("notes", "n1", online = false)), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n1")))),
+            ),
+            Row(
+                "claimed by another computer's answer, map not loaded", mapOf(chores, "coach.t.ts.net" to stated(k2, listedApp("coach", "k1"), listedApp("notes", "n2"))),
+                map(at("notes", "n2"), loaded = false), emptyList(), mapOf(k1 to choresOnly, k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"), kept("notes", "n2")))),
+            ),
+            Row(
+                "named by an answer with no code, at another node", mapOf(chores, "notes.t.ts.net" to stated(null, listedApp("notes"))),
+                map(at("notes", "n2")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
+            Row(
+                "listed stopped, stating a new node", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", "n7", url = false))),
+                map(at("notes", "n1")), emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n7"))))),
+            Row(
+                "an app on a host the owner's status doesn't vouch for", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", "n1"), listedApp("blog", "b9"))),
+                map(at("chores", "c1"), at("notes", "n1"), at("blog", "b9")), emptyList(),
+                before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))), vouching = owners - "blog.t.ts.net",
+            ),
+            Row(
+                "the stated node online", mapOf(chores), map(at("chores", "c1"), at("notes", "n1")), emptyList(),
+                before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
+            Row(
+                "answered from the unpublished app's own node", mapOf("notes.t.ts.net" to stated(k1, listedApp("chores", "c1"))), map(at("chores", "c1"), at("notes", "n1")),
+                emptyList(), before + (k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1")))),
+            ),
+            Row(
+                "listed stopped, its last address no longer vouched for", mapOf("chores.t.ts.net" to stated(k1, listedApp("chores", "c1"), listedApp("notes", url = false))),
+                map(at("chores", "c1")), emptyList(), before + (k1 to choresOnly), vouching = owners - "notes.t.ts.net",
+            ),
+        )
+        assertEquals("every row of the table", 25, rows.size)
+        // Off the table: a stored app with an address and no node never matches a name the map lacks.
+        val noNode = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes"))))
+        assertEquals(OwnerSharing.Unpublished(emptyList(), mapOf(k1 to choresOnly)), OwnerSharing.unpublished(noNode, mapOf(chores), map(at("chores", "c1")), phoneApps, owners))
+        for (row in rows) {
+            val result = OwnerSharing.unpublished(row.before, row.answers, row.map, phoneApps, row.vouching)
+            assertEquals("${row.name}: gone", row.gone, result.gone)
+            assertEquals("${row.name}: stored after", row.after, result.listings)
+        }
     }
 
     /** A computer that doesn't answer, or whose answer fails, removes nothing, though another computer answers. */
     @Test
     fun testAComputerThatDoesntAnswerRemovesNothing() {
-        fun app(slug: String) = AdminApp(slug = slug, name = slug, url = "https://$slug.t.ts.net/", online = true)
-        val apps = listOf("coach", "notes", "echo").map { WebApp(name = it, startURL = URI("https://$it.t.ts.net/"), discovered = true) }
-        val before = listOf(OwnerSharing.Machine(adminHost = "notes.t.ts.net", apps = listOf(app("coach"), app("notes"))), OwnerSharing.Machine(adminHost = "echo.t.ts.net", apps = listOf(app("echo")))).map(OwnerSharing.LastListing::of)
-        assertEquals(emptyList<WebApp>(), OwnerSharing.unpublished(before, emptyMap(), apps))
-        assertEquals(emptyList<WebApp>(), OwnerSharing.unpublished(before, mapOf("echo.t.ts.net" to EachDecoded(listOf(app("echo")))), apps))
+        val apps = listOf("chores", "notes", "coach").map { WebApp(name = it, startURL = URI("https://$it.t.ts.net/"), discovered = true) }
+        val owners = listOf("chores", "notes", "coach").map { "$it.t.ts.net" }.toSet()
+        val before = mapOf(k1 to OwnerSharing.LastListing(listOf(kept("chores", "c1"), kept("notes", "n1"))), k2 to OwnerSharing.LastListing(listOf(kept("coach", "k1"))))
+        val everyNode = map(at("chores", "c1"), at("notes", "n1"), at("coach", "k1"))
+        assertEquals(OwnerSharing.Unpublished(emptyList(), before), OwnerSharing.unpublished(before, emptyMap(), everyNode, apps, owners))
+        assertEquals(
+            OwnerSharing.Unpublished(emptyList(), before),
+            OwnerSharing.unpublished(before, mapOf("coach.t.ts.net" to stated(k2, listedApp("coach", "k1"))), everyNode, apps, owners),
+        )
     }
 
     /** A connector marks commands with backticks, which the phone would show as they are: every message it sends loses them as it's read. */
@@ -520,7 +631,7 @@ class AdminAPITests {
     }
 
     private val appNodes = listOf("coach", "notes").joinToString(",") {
-        """"$it":{"HostName":"$it","DNSName":"$it.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-$it"]}"""
+        """"$it":{"HostName":"$it","DNSName":"$it.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-$it"],"ID":"node-$it"}"""
     }
     private val ownApps = listOf("coach", "notes").map { WebApp(name = it, startURL = URI("https://$it.tailabc123.ts.net/"), discovered = true) }
 
@@ -530,8 +641,8 @@ class AdminAPITests {
      */
     private val ownerSelf = """"Self":{"HostName":"phone","DNSName":"pixel-ab12.tailabc123.ts.net.","OS":"android","Online":true,"UserID":1},"""
 
-    private fun TestScope.connectedOwner(clients: FakeClients = FakeClients(), respond: (okhttp3.Request) -> FetchResponse?): NodeManager {
-        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = appNodes)
+    private fun TestScope.connectedOwner(clients: FakeClients = FakeClients(), peers: String = appNodes, respond: (okhttp3.Request) -> FetchResponse?): NodeManager {
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = peers)
         clients.respond = { if (it.url.port == AdminAPI.port) respond(it) else FetchResponse(404) }
         val nodes = NodeManager(
             clients, MemoryStore(), MembershipStore(File(temp.root, "Ovenlight").apply { mkdirs() }), File(temp.root, "tailscale"),
@@ -543,19 +654,34 @@ class AdminAPITests {
         return nodes
     }
 
+    /** The Mac's two apps as its connector lists them, each with its node, or only [slugs]. */
+    private fun macLists(vararg slugs: String = arrayOf("coach", "notes")) =
+        slugs.joinToString(",", "[", "]") { """{"slug":"$it","name":"${it.replaceFirstChar(Char::uppercase)}","url":"https://$it.tailabc123.ts.net/","node":"node-$it"}""" }
+
+    /** The app nodes with [slug]'s offline, as its connector closes it on unpublishing. */
+    private fun closing(slug: String) =
+        appNodes.replace(""""$slug","DNSName":"$slug.tailabc123.ts.net.","OS":"linux","Online":true""", """"$slug","DNSName":"$slug.tailabc123.ts.net.","OS":"linux","Online":false""")
+
+    /** The owner's map with [slug]'s app node closed. */
+    private fun offline(slug: String) = status("Running", self = ownerSelf, peers = closing(slug))
+
+    /** An answer from the Mac, which states K1, under the header as the connector names it, not the phone's own constant. */
+    private fun fromTheMac(body: String) = FetchResponse(200, body.toByteArray(), mapOf("Ovenlight-Computer" to k1))
+
     /**
      * What a computer listed last time outlives a restart: Ovenlight started again, and its first
-     * answer leaving out an app it listed before still takes that app off this phone. A first
-     * answer ever still removes nothing, and signing out forgets the listing.
+     * answer leaving out an app it listed before still takes that app off this phone, its node
+     * still at its name. A first answer ever still removes nothing, and signing out forgets the listing.
      */
     @Test
     fun testTheLastListingOutlivesARelaunch() = runTest {
-        var listed = """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/"},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
+        val clients = FakeClients()
+        var listed = macLists()
         // An app taken off its computer no longer answers on its own node.
-        val nodes = connectedOwner { request ->
+        val nodes = connectedOwner(clients) { request ->
             when {
                 request.url.host.substringBefore('.') !in listed -> null
-                request.url.encodedPath == "/v1/apps" -> FetchResponse(200, listed.toByteArray())
+                request.url.encodedPath == "/v1/apps" -> fromTheMac(listed)
                 else -> FetchResponse(200, "[]".toByteArray())
             }
         }
@@ -565,16 +691,105 @@ class AdminAPITests {
         first.refresh(ownApps)
         assertEquals("a first answer ever removes nothing", emptyList<String>(), gone)
 
-        listed = """[{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
+        listed = macLists("notes")
+        clients.status[Membership.ownerID] = offline("coach")
         val restarted = OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
         restarted.refresh(ownApps)
         assertEquals(listOf("coach"), gone)
 
         restarted.forget()
         gone.clear()
-        listed = """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/"}]"""
+        listed = macLists("coach")
         OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }.refresh(ownApps)
         assertEquals("signed out, nothing known", emptyList<String>(), gone)
+    }
+
+    /**
+     * Whether an app moved is read from the node after the answers, not from the status last
+     * polled: polled, Notes is still at its node and closed, which would remove it, but the read
+     * after the Mac answers without it shows no Notes, so nothing goes.
+     */
+    @Test
+    fun testTheMapIsReadAfterTheAnswers() = runTest {
+        val clients = FakeClients()
+        var listed = macLists()
+        val nodes = connectedOwner(clients, peers = closing("notes")) { request ->
+            when {
+                request.url.host.substringBefore('.') !in listed -> null
+                request.url.encodedPath == "/v1/apps" -> {
+                    if (listed == macLists("coach")) clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = appNodes.substringBefore(""","notes":"""))
+                    fromTheMac(listed)
+                }
+                else -> FetchResponse(200, "[]".toByteArray())
+            }
+        }
+        val gone = mutableListOf<String>()
+        val sharing = OwnerSharing(nodes, MemoryStore(), backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
+        sharing.refresh(ownApps)
+        listed = macLists("coach")
+        sharing.refresh(ownApps)
+        assertTrue("the polled status still shows Notes, closed", nodes.owner.status.value?.peers.orEmpty().any { it.id == "node-notes" && !it.online })
+        assertEquals(emptyList<String>(), gone)
+    }
+
+    /**
+     * A Sign Out while the pass reads the map ends the pass: it writes no listing over the
+     * cleared one, and Notes, which that map would have removed, stays. The map is read with no
+     * suspension, so only the pass's own check after the read can end it.
+     */
+    @Test
+    fun testASignOutWhileTheMapIsReadRemovesNothing() = runTest {
+        val clients = FakeClients()
+        var listed = macLists()
+        var answered = false
+        val nodes = connectedOwner(clients, peers = closing("notes")) { request ->
+            when {
+                request.url.host.substringBefore('.') !in listed -> null
+                request.url.encodedPath == "/v1/apps" -> {
+                    answered = listed == macLists("coach")
+                    fromTheMac(listed)
+                }
+                else -> FetchResponse(200, "[]".toByteArray())
+            }
+        }
+        val store = MemoryStore()
+        val gone = mutableListOf<String>()
+        val sharing = OwnerSharing(nodes, store, backgroundScope, { testScheduler.currentTime }, {}).apply { onUnpublished = { apps -> gone += apps.map { it.name } } }
+        sharing.refresh(ownApps)
+        listed = macLists("coach")
+        nodes.owner.testReadsNow = {
+            if (answered) {
+                answered = false
+                sharing.forget()
+            }
+            TailnetStatus.decode(offline("notes"))
+        }
+        sharing.refresh(ownApps)
+        assertNull("Sign Out's empty listing stays", store.getString(OwnerSharing.LISTINGS_KEY))
+        assertEquals(emptyList<String>(), gone)
+    }
+
+    /**
+     * A computer's code is taken only in the connector's shape, five groups of four lowercase
+     * hex digits, under the header the connector names.
+     */
+    @Test
+    fun testTheComputerCodeHasOneShape() = runTest {
+        var header: String? = null
+        val client = AdminClient("chores.t.ts.net") { FetchResponse(200, "[]".toByteArray(), header?.let { mapOf("Ovenlight-Computer" to it) } ?: emptyMap()) }
+        suspend fun code(value: String?): String? {
+            header = value
+            return client.apps().computer
+        }
+        assertEquals("0a1b-2c3d-4e5f-6789-abcd", code("0a1b-2c3d-4e5f-6789-abcd"))
+        assertNull("uppercase", code("0A1B-2C3D-4E5F-6789-ABCD"))
+        assertNull("four groups", code("0a1b-2c3d-4e5f-6789"))
+        assertNull("six groups", code("0a1b-2c3d-4e5f-6789-abcd-ef01"))
+        assertNull("no dashes", code("0a1b2c3d4e5f6789abcd"))
+        assertNull("not hex", code("0a1b-2c3d-4e5f-6789-abcg"))
+        assertNull("empty", code(""))
+        assertNull("none", code(null))
+        assertNull("no answer", OwnerSharing.computerCode(null))
     }
 
     /**
@@ -583,12 +798,13 @@ class AdminAPITests {
      */
     @Test
     fun testAComputerSilentAfterARelaunchStillLosesWhatItStopsListing() = runTest {
-        var listed = """[{"slug":"coach","name":"Coach","url":"https://coach.tailabc123.ts.net/"},{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
+        val clients = FakeClients()
+        var listed = macLists()
         var reachable = true
-        val nodes = connectedOwner { request ->
+        val nodes = connectedOwner(clients) { request ->
             when {
                 !reachable || request.url.host.substringBefore('.') !in listed -> null
-                request.url.encodedPath == "/v1/apps" -> FetchResponse(200, listed.toByteArray())
+                request.url.encodedPath == "/v1/apps" -> fromTheMac(listed)
                 else -> FetchResponse(200, "[]".toByteArray())
             }
         }
@@ -600,7 +816,8 @@ class AdminAPITests {
         restarted.refresh(ownApps)
         assertEquals(emptyList<String>(), gone)
         reachable = true
-        listed = """[{"slug":"notes","name":"Notes","url":"https://notes.tailabc123.ts.net/"}]"""
+        listed = macLists("notes")
+        clients.status[Membership.ownerID] = offline("coach")
         restarted.refresh(ownApps)
         assertEquals(listOf("coach"), gone)
     }

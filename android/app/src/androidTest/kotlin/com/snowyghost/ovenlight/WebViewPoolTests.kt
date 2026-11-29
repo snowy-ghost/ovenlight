@@ -23,6 +23,7 @@ import android.widget.FrameLayout
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -39,6 +40,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
+import androidx.core.view.doOnAttach
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.webkit.WebViewCompat
@@ -750,7 +752,7 @@ class WebViewPoolTests {
         val first = open(app, answers = answers)
         waitFor("the live page") { onMain { first.hasLoadedOnce.value } }
         val new = onMain {
-            pool.replace(first, AppPage.ShownCopy(looksForLive = true, returnTo = null))
+            pool.replace(first, AppPage.ShownCopy(looksForLive = true, returnTo = null, seen = true))
             pool.share(shareTo(app), app)
             pool.page(app).also { it.testAnswers = { request -> answers(it, request) } }
         }
@@ -2775,6 +2777,202 @@ class WebViewPoolTests {
     }
 
     /**
+     * A copy the person is using stays when its computer answers, since going live would clear
+     * what they typed: it goes live at the first probe after their touch is past the window. Past
+     * the window, a field they filled holds it while it has focus, and so does an empty one
+     * focused beside it.
+     */
+    @Test
+    fun testCopyWaitsWhileTypingBeforeGoingLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val loads = liveLoads.get()
+        val touched = touch(page)
+        reachable.set(true)
+        // Past two probes, all within the window.
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertTrue("still within the touch's window", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
+        assertNotNull("went live under the person's touch", onMain { page.copyMade.value })
+        assertEquals("a live load under the person's touch", loads, liveLoads.get())
+        waitFor("the live app, once the touch aged", 30_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertTrue("went live within the touch's window", SystemClock.elapsedRealtime() - touched >= AppPage.TOUCH_WINDOW_MILLIS)
+
+        // A field with a few characters in it, focused by script, in a page opened again, which
+        // nobody touched.
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+        reachable.set(false)
+        val typed = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy again") { onMain { typed.copyMade.value != null && typed.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(typed.view, focusField("milk")))
+        val typedLoads = liveLoads.get()
+        reachable.set(true)
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("went live while a filled field had focus", onMain { typed.copyMade.value })
+        assertEquals("a live load while a filled field had focus", typedLoads, liveLoads.get())
+        // The caret in an empty field beside the filled one.
+        assertEquals("true", evaluate(typed.view, focusField("")))
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("went live while the caret waited beside typed text", onMain { typed.copyMade.value })
+        assertEquals("a live load while the caret waited beside typed text", typedLoads, liveLoads.get())
+        evaluate(typed.view, "document.activeElement.blur()")
+        waitFor("the live app, once the field lost focus", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) {
+            onMain { typed.copyMade.value == null && typed.hasLoadedOnce.value }
+        }
+    }
+
+    /**
+     * A copy with text in its focused field keeps it through Ovenlight's lock: unlocked, it stays
+     * while its computer and app answer, probe after probe. The page is hosted as the app's screen
+     * hosts it, under [LockGate], which takes it out of the window while locked: the field stays
+     * the page's active element, which the hold reads, though the page loses focus.
+     */
+    @Test
+    fun testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() {
+        val app = recipes()
+        val lock = OvenlightApp.model.lock
+        val fingerprint = object : Authenticator {
+            override suspend fun authenticate() = Authenticator.Result.Success
+        }
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        runBlocking { lock.unlock(fingerprint) }
+        try {
+            composeRule.setContent {
+                OvenlightTheme {
+                    LockGate(lock, onUnlock = {}) {
+                        // As AppHostView has its page on screen.
+                        DisposableEffect(page) {
+                            pool.onScreen = app.id
+                            page.reopened(false)
+                            onDispose {
+                                if (pool.onScreen == app.id) pool.onScreen = null
+                                (page.view.parent as? ViewGroup)?.removeView(page.view)
+                                page.detach()
+                            }
+                        }
+                        AndroidView(
+                            { context -> page.attach(context); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
+                            Modifier.fillMaxSize(),
+                            update = { it.coveredBy(Cover.None) },
+                        )
+                    }
+                }
+            }
+            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+            assertEquals("true", evaluate(page.view, focusField("milk")))
+            val loads = liveLoads.get()
+
+            // The test's composition moves only as it waits for idle.
+            composeRule.runOnIdle {
+                lock.lock()
+                locked.value = true
+            }
+            composeRule.waitForIdle()
+            assertFalse("the page stayed in its window under the lock", onMain { page.view.isAttachedToWindow })
+            reachable.set(true)
+            runBlocking { lock.unlock(fingerprint) }
+            onMain { locked.value = false }
+            composeRule.waitForIdle()
+            assertTrue("the page isn't back in its window", onMain { page.view.isAttachedToWindow })
+            // Past two probes.
+            Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+            assertNotNull("the copy went live after the lock", onMain { page.copyMade.value })
+            assertEquals("a live load after the lock", loads, liveLoads.get())
+            assertEquals("what was typed went", "milk", evaluate(page.view, "document.activeElement?.value ?? ''"))
+        } finally {
+            runBlocking { lock.unlock(fingerprint) }
+            onMain { locked.value = false }
+        }
+    }
+
+    /**
+     * A copy whose page hasn't loaded goes live when its computer answers, under the person's
+     * touch all the same: no one has typed into it.
+     */
+    @Test
+    fun testACopyWhosePageHasntLoadedGoesLiveUnderATouch() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        // The copy's first page gets no answer until the app is live, so it never loads.
+        val hold = AtomicBoolean(true)
+        val held = CountDownLatch(1)
+        // Listed offline, so the copy shows at once.
+        val page = open(app, online = false, reachable = reachable::get) { request ->
+            when {
+                copyMade.value == null -> live()
+                request.isForMainFrame && hold.compareAndSet(true, false) -> null.also { held.await(30, TimeUnit.SECONDS) }
+                else -> null
+            }
+        }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && !hold.get() } }
+        val touched = touch(page)
+        assertFalse("the copy's page loaded", onMain { page.hasLoadedOnce.value })
+        reachable.set(true)
+        waitFor("the live app", AppPage.TOUCH_WINDOW_MILLIS) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        held.countDown()
+        assertTrue("went live only once the touch aged", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+    }
+
+    /** A copy whose page focuses its own empty field, with nobody there, goes live when its computer answers. */
+    @Test
+    fun testACopyWhosePageFocusesItsOwnFieldGoesLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, focusField("")))
+        reachable.set(true)
+        waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */
+    private fun focusField(text: String) =
+        "(() => { const field = document.createElement('input'); field.value = ${JSONObject.quote(text)}; document.body.append(field); field.focus(); return document.activeElement === field; })()"
+
+    /** Try again over a copy the person is using goes live at once: they asked for it. */
+    @Test
+    fun testTryAgainGoesLiveWhileTyping() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val touched = touch(page)
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the live app", AppPage.TOUCH_WINDOW_MILLIS) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertTrue("went live only once the touch aged", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
+    }
+
+    /** A touch on [page] that taps nothing, and the elapsed realtime it came at. */
+    private fun touch(page: AppPage): Long = onMain {
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL)) {
+            val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+            page.view.dispatchTouchEvent(touch)
+            touch.recycle()
+        }
+        page.view.lastTouch!!
+    }
+
+    /**
      * Live again comes only where the copy's label could have shown: a copy left before its page
      * loads adds none, and one left after it loads adds one.
      */
@@ -2803,6 +3001,52 @@ class WebViewPoolTests {
             waitFor("the live app", 20_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
             held.countDown()
             assertEquals(if (shown) "no Live again after a copy that showed" else "Live again after a copy that never showed", back + if (shown) 1 else 0, onMain { page.backLive.value })
+            onMain {
+                pool.onScreen = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
+     * Android only: Live again after a renderer's end comes only where the copy could have shown.
+     * The renderer goes while the copy's page is loading, or after it loaded, and the page that
+     * replaces its own has no copy to open, so it goes live: Live again only after the copy that loaded.
+     */
+    @Test
+    fun testLiveAgainNeedsACopyTheRendererLetShow() {
+        val app = recipes()
+        for (shown in listOf(false, true)) {
+            if (!CopyStore.shared.exists(app.dataStoreID)) saveCopy(recipeBox, CopyStore.shared, app.dataStoreID)
+            val reachable = AtomicBoolean(false)
+            // The copy's first page gets no answer until the renderer has gone, so it never loads.
+            val hold = AtomicBoolean(!shown)
+            val held = CountDownLatch(1)
+            val answers: AppPage.(WebResourceRequest) -> WebResourceResponse? = { request ->
+                when {
+                    copyMade.value == null -> live()
+                    request.isForMainFrame && hold.compareAndSet(true, false) -> null.also { held.await(30, TimeUnit.SECONDS) }
+                    else -> null
+                }
+            }
+            // Listed offline, so the copy shows at once.
+            val first = open(app, online = false, reachable = reachable::get, answers = answers)
+            onMain { pool.onScreen = app.id }
+            waitFor("the copy") { onMain { first.copyMade.value != null && if (shown) first.hasLoadedOnce.value else !hold.get() } }
+            assertEquals(shown, onMain { first.hasLoadedOnce.value })
+            // The next page's copy doesn't open, and the computer answers.
+            CopyStore.shared.remove(app.dataStoreID)
+            reachable.set(true)
+            onMain { assertTrue(first.view.webViewRenderProcess!!.terminate()) }
+            waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
+            // As the app's screen takes the replacement.
+            val second = onMain {
+                pool.onScreen = null
+                pool.page(app).apply { testAnswers = { answers(this, it) } }.also { pool.onScreen = app.id }
+            }
+            waitFor("the live app", 30_000) { onMain { second.copyMade.value == null && second.hasLoadedOnce.value } }
+            held.countDown()
+            assertEquals(if (shown) "Live again after a copy that loaded" else "no Live again after a copy that never loaded", if (shown) 1 else 0, onMain { second.backLive.value })
             onMain {
                 pool.onScreen = null
                 pool.discard(app.id)
@@ -3212,7 +3456,9 @@ class WebViewPoolTests {
                     else -> live()
                 }
             }
-            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            // Not a copy's page, which the gate shows while its first probe misses, taking about
+            // 15 seconds, and leaves once the next one answers.
+            waitFor("the live page", 30_000) { onMain { page.hasLoadedOnce.value && page.copyMade.value == null } }
             val probes = AtomicInteger()
             onMain {
                 val answer = clients.respond!!
@@ -3594,7 +3840,7 @@ class WebViewPoolTests {
         }
         evaluate(page.view, "fetch('/api/recipes', { method: 'POST', body: '{}' }).then(r => r.json()).then(j => window.said = j.error); 0")
         waitFor("the copy's answer") { evaluate(page.view, "window.said ?? null") != null }
-        assertEquals("This is a saved copy of Family Recipes, so changes won’t save until it’s live again.", evaluate(page.view, "window.said"))
+        assertEquals("This is a saved copy of Family Recipes, which doesn’t save changes. Make them once Family Recipes is live again.", evaluate(page.view, "window.said"))
     }
 
     /** An app renamed while it's open, as an owner's rename reaches a shared app: its page takes the new name, for its copy's words. */

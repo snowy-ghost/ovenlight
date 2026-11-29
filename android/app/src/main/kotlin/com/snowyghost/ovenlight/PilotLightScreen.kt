@@ -141,22 +141,22 @@ data class PilotLightScreenState(
     val notificationsOff: Boolean = false,
     /** Ovenlight's notification settings in the phone's Settings. */
     val openNotificationSettings: () -> Unit = {},
-    /** Android shows the sleep alert: not blocked with the rest, nor its channel alone. */
+    /** Android shows the Offline Alert: not blocked with the rest, nor its channel alone. */
     val sleepAlertShows: Boolean = true,
-    /** The sleep alert's channel in the phone's Settings. */
+    /** The Offline Alert's channel in the phone's Settings. */
     val openSleepAlertSettings: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The owner's computers as their apps list them, by admin host, answered or not. */
     val owned: Set<String> = emptySet(),
-    /** The computers that didn't answer: their sleep alert shows read-only, since the connector holds it. */
+    /** The computers that didn't answer: their Offline Alert shows read-only, since the connector holds it. */
     val away: Set<String> = emptySet(),
-    /** Changes a computer's sleep alert to the settings wanted. */
+    /** Changes a computer's Offline Alert to the settings wanted. */
     val changeAlert: (host: String, wanted: SleepAlert) -> Unit = { _, _ -> },
-    /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
+    /** Offline Alerts as changed here, by host, ahead of the computer's answer. */
     val alertsWanted: Map<String, SleepAlert> = emptyMap(),
     /** The connector's words for a change it refused, by host. */
     val alertProblems: Map<String, AlertProblem> = emptyMap(),
-    /** A computer's sleep alert sheet closed: the connector's words for a change it refused go with it. */
+    /** A computer's Offline Alert sheet closed: the connector's words for a change it refused go with it. */
     val alertSheetClosed: (host: String) -> Unit = {},
     /** The phone's offset from UTC now, in minutes, so quiet hours say when the computer's time differs. */
     val phoneOffset: Int = ZoneId.systemDefault().rules.getOffset(Instant.now()).totalSeconds / 60,
@@ -168,8 +168,14 @@ data class PilotLightScreenState(
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
     /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
     val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
-    /** Requests a refund, then calls its argument with the line to show, if any. */
-    val refund: (said: (String?) -> Unit) -> Unit = { it(null) },
+    /** Requests a refund, confirmed ([PilotLightStore.refund]). */
+    val refund: () -> Unit = {},
+    /** A refund request is out ([PilotLightStore.refunding]). */
+    val refunding: Boolean = false,
+    /** What the last refund request said, until [refundShown] ([PilotLightStore.refundSaid]). */
+    val refundSaid: String? = null,
+    /** Another purchase than this phone's covers the owner, so a refund leaves Pilot Light on ([PilotLightStore.coveredBesideThisPhone]). */
+    val coveredBesideThisPhone: Boolean = false,
     val manage: () -> Unit = {},
     /** Opens a message to the team in the mail app; the draft when the phone has none. */
     val tellUs: () -> MailDraft? = { null },
@@ -179,6 +185,11 @@ data class PilotLightScreenState(
     /** Opens [AppLinks.connectorDocs], which the update lines name. */
     val openDocs: () -> Unit = {},
     val problemShown: () -> Unit = {},
+    val refundShown: () -> Unit = {},
+    /** This phone isn't signed in to the owner's computers ([signedOutOfComputers]). */
+    val signedOut: Boolean = false,
+    /** Owner mode is off, which [signedOut] then says, rather than on with no account. */
+    val ownerModeOff: Boolean = false,
 )
 
 /** Settings, Pilot Light: Google Play's plans for it, with terms and restore, under what it does (PilotLightView on iPhone). */
@@ -200,9 +211,15 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val problem by store.problem.collectAsState()
+    val refunding by store.refunding.collectAsState()
+    val refundSaid by store.refundSaid.collectAsState()
     val looking by store.looking.collectAsState()
     val looked by store.looked.collectAsState()
     val restoreAnswers by store.restoreAnswers.collectAsState()
+    val ownerEnabled by model.nodes.ownerEnabled.collectAsState()
+    // Read so the page follows a sign-in, as Settings' rows do.
+    model.nodes.owner.state.collectAsState().value
+    model.nodes.owner.status.collectAsState().value
     LaunchedEffect(Unit) {
         model.pilotLightOpened()
         model.pilotLightOpen()
@@ -225,15 +242,24 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         buy = store::buy,
         restore = model::pilotLightRestore,
         refund = model::pilotLightRefund,
+        refunding = refunding,
+        refundSaid = refundSaid,
+        coveredBesideThisPhone = store.coveredBesideThisPhone,
         manage = { PilotLightStore.openManage(context) },
         tellUs = { MailDraft.contactUs(context, model.nodes).leaving().takeUnless { it.send(context) } },
         refundHelp = { MailDraft.contactUs(context, model.nodes).refund(store.purchase.value?.order).takeUnless { it.send(context) } },
         privacyPolicy = { CustomTabs.open(context, AppLinks.privacyPolicy, model.lifecycle) },
         openDocs = { CustomTabs.open(context, AppLinks.connectorDocs, model.lifecycle) },
         problemShown = store::problemShown,
+        refundShown = store::refundShown,
+        signedOut = signedOutOfComputers(ownerEnabled, model.nodes.ownerHasNoAccount),
+        ownerModeOff = !ownerEnabled,
     )
     PilotLightScreen(state, onBack, sheet)
 }
+
+/** Not signed in to the owner's computers, as Settings' Sign out row has it: owner mode off, or on with [hasNoAccount] ([NodeManager.ownerHasNoAccount]). */
+internal fun signedOutOfComputers(ownerEnabled: Boolean, hasNoAccount: Boolean) = !ownerEnabled || hasNoAccount
 
 /** Which of Pilot Light's sheets is open: held on the Settings sheet's place, so the lock, which takes the screen apart, keeps it open. */
 sealed interface PilotLightSheet {
@@ -277,9 +303,6 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     // under the plans, where no subscriber's screen shows.
     val offersRefund = state.boughtHere && state.hasOrder
     var confirmingRefund by remember { mutableStateOf(false) }
-    var refunding by remember { mutableStateOf(false) }
-    // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
-    var refundSaid by remember { mutableStateOf<String?>(null) }
     // Play's free month while the first plan, the one chosen at first, offers one and nothing is bought yet: the pitch says
     // when it would end, and How it works how to avoid a charge.
     val trial = state.plans?.firstOrNull()?.trial?.takeIf { !subscribed && !held && !state.pending && state.plansProblem == null }
@@ -299,7 +322,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     }
     GroupedScreen(PilotLightCopy.CHANNEL, onBack = onBack, scroll = rememberScrollState(), bottomBar = offer, pinnedEdge = true) {
         when {
-            subscribed -> Subscribed(state, open, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, refunding)
+            subscribed -> Subscribed(state, open, canManage, asksWhyLeaving, tellUs, askRefund = { confirmingRefund = true }.takeIf { offersRefund }, state.refunding)
             held -> Column(verticalArrangement = Arrangement.spacedBy(32.dp)) {
                 Offer(state, held = true, canManage, asksWhyLeaving, tellUs, restored, restoring, buy, restoreTapped, free.padding(top = 16.dp))
                 SettingsGroup { missedAndHow(PilotLightCopy.missedFact(countedApps(state), subscriber = false), nothingMissed = false, open) }
@@ -322,31 +345,28 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
         AlertDialog(
             onDismissRequest = { confirmingRefund = false },
             title = { Text(PilotLightCopy.REFUND_TITLE) },
-            text = { DialogText("${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
+            text = { DialogText(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_CONFIRM_BESIDE else "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingRefund = false
-                    refunding = true
-                    state.refund {
-                        refundSaid = it
-                        refunding = false
-                    }
-                }) { Text(PilotLightCopy.REFUND_YES) }
+                    state.refund()
+                }) { Text(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_YES_BESIDE else PilotLightCopy.REFUND_YES) }
             },
             dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
         )
     }
-    refundSaid?.let { said ->
+    // What a request said, in a dialog as the question was: over the plans too, once a refund shows them.
+    state.refundSaid?.let { said ->
         // One the relay hands to us has Contact us, with Play's order number.
         val needsUs = said == PilotLightCopy.REFUND_SUPPORT
-        val ok = @Composable { TextButton(onClick = { refundSaid = null }) { Text(stringResource(R.string.ok)) } }
+        val ok = @Composable { TextButton(onClick = state.refundShown) { Text(stringResource(R.string.ok)) } }
         AlertDialog(
-            onDismissRequest = { refundSaid = null },
+            onDismissRequest = state.refundShown,
             text = { DialogText(said) },
             confirmButton = if (!needsUs) ok else {
                 {
                     TextButton(onClick = {
-                        refundSaid = null
+                        state.refundShown()
                         noEmailApp = state.refundHelp()
                     }) { Text(stringResource(R.string.contact_us)) }
                 }
@@ -382,7 +402,7 @@ private fun Subscribed(
         val waiting = allTooOld(state)
         // Asleep, out of reach or none known at the look: only once it's over, so a purchase a
         // computer takes at once never shows it. Never beside a refusal, whose line says what happened.
-        val coming = !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
+        val coming = !state.signedOut && !waiting && !on && state.looked && state.computers.values.none { (it as? PilotLightComputer.Status)?.status?.refused == true }
         // Eased in as the page's other late lines are, unless it was there when the page opened.
         val comingAtOpen = remember { coming }
         // An offline alert that comes as the line goes (the computer took the purchase) takes its
@@ -392,14 +412,21 @@ private fun Subscribed(
         SideEffect { hadComing[0] = coming }
         Column {
             Column(free) {
-                // From subscribed to on, the flame lights and the title crossfades rather than snapping.
+                // From subscribed to on, the flame lights and the title crossfades rather than snapping,
+                // and TalkBack says the new title.
                 // Unlit it's the mid tone, as iPhone's secondary grey: a solid glyph in the line's colour reads near-black.
                 val flame by animateColorAsState(if (on) primary else MaterialTheme.colorScheme.outline, tween(300), label = "flame")
                 Icon(painterResource(R.drawable.ic_local_fire_department), contentDescription = null, tint = flame, modifier = Modifier.size(32.dp))
                 Spacer(Modifier.height(8.dp))
                 // Play's purchase never says which base plan it's on, so no plan line follows.
                 Crossfade(on, animationSpec = tween(300), label = "title") { lit ->
-                    Text(if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
+                    Text(
+                        if (lit) PilotLightCopy.ON else PilotLightCopy.SUBSCRIBED, style = OvenType.displayTitle,
+                        modifier = Modifier.semantics {
+                            heading()
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                    )
                 }
                 // Held here, the held purchase is the one to manage, in Google Play: not the store that covers.
                 val lines = listOfNotNull(
@@ -408,9 +435,11 @@ private fun Subscribed(
                 )
                 for (line in lines) Small(line, Modifier.padding(top = 8.dp))
             }
+            // Signed out, nothing reaches the computers, so the slot says that instead.
+            if (state.signedOut) Box(Modifier.padding(top = 24.dp)) { Footer(if (state.ownerModeOff) PilotLightCopy.SIGNED_OUT_OWNER_OFF else PilotLightCopy.SIGNED_OUT_NO_ACCOUNT) }
             if (coming) Arriving(comingAtOpen, top = 24.dp) { Footer(PilotLightCopy.startsOnceReached(ownsOne(state))) }
         }
-        if (waiting) {
+        if (waiting && !state.signedOut) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for ((_, line) in warnings) Linked(line, state.openDocs, Modifier.padding(horizontal = 16.dp))
             }
@@ -624,7 +653,8 @@ private fun Offer(
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         val center = Modifier.fillMaxWidth()
         when {
-            state.pending -> Small(PilotLightCopy.PENDING, center, TextAlign.Center)
+            // Said as it shows: it comes once Play answers the purchase, away from where the person tapped.
+            state.pending -> Small(PilotLightCopy.PENDING, center.semantics { liveRegion = LiveRegionMode.Polite }, TextAlign.Center)
             held -> {
                 // Off only once the computers have answered: another purchase may still cover.
                 if (state.looking) {
@@ -878,7 +908,7 @@ private fun blocked(state: PilotLightScreenState, alertOn: Boolean): Pair<String
 }
 
 /**
- * A computer's sleep alert: the switch, with why it's on or off while the owner never set it,
+ * A computer's Offline Alert: the switch, with why it's on or off while the owner never set it,
  * and while it's on, quiet hours, in the computer's own time. [shown]: as changed here, ahead
  * of the computer's answer, and [problem]: why the last change didn't take. Read-only while
  * the computer can't be reached, since its connector holds them, though [blocked], notifications

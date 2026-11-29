@@ -449,6 +449,19 @@ class GuestManagerTests {
         assertEquals(ConnectionCopy.noLongerShared(listOf("Echo Board"), "Riley"), s.guests.notice.value?.message)
     }
 
+    /** A tile added by its address after the pass that found it unpublished began stays: the list as it is now decides. */
+    @Test
+    fun testATileAddedByItsAddressDuringThePassIsKept() = runTest {
+        val s = setup()
+        s.registry.mergeDiscovered(listOf(DiscoveredApp("notes.tailabc123.ts.net", OvenlightManifest(name = "Notes", version = 1))))
+        val taken = s.registry.apps.single()
+        s.registry.add(URI("https://notes.tailabc123.ts.net/"))
+        s.guests.unpublished(listOf(taken))
+        runCurrent()
+        assertEquals(listOf(true), s.registry.apps.map { it.addedByAddress })
+        assertNull(s.guests.notice.value)
+    }
+
     /**
      * An app its computer no longer publishes leaves the owner's phone as a guest's does when
      * sharing ends: it closes, its data goes, and the person is told once. Its host isn't

@@ -1,8 +1,11 @@
 package com.snowyghost.ovenlight
 
+import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -339,10 +342,18 @@ internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, he
 @Composable
 private fun CoverBand(color: Color) = Box(Modifier.fillMaxWidth().background(color).windowInsetsPadding(chromeTop).height(chromeBand))
 
-/** The page under [showing]: under any cover, out of TalkBack's reach and taking no keys, as it takes no touches. */
+/**
+ * The page under [showing]: under any cover, out of TalkBack's reach and taking no keys, as it
+ * takes no touches. As a cover leaves, TalkBack's focus, which was on the cover, moves to the page.
+ */
+@SuppressLint("AccessibilityFocus") // Only the focus the leaving cover held moves, as iOS's layoutChanged does; input focus alone leaves TalkBack on nothing.
 internal fun View.coveredBy(showing: Cover) {
+    val wasCovered = importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     importantForAccessibility = if (showing.covers) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     takeKeys(!showing.covers)
+    if (wasCovered && !showing.covers && context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true) {
+        performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
 }
 
 /**

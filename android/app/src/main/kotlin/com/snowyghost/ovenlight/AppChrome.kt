@@ -66,8 +66,10 @@ import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -474,9 +476,6 @@ class PageWebView @JvmOverloads constructor(context: Context, attributes: Attrib
     var lastTouch: Long? = null
         private set
 
-    /** The person touched the page under [AppPage.TOUCH_WINDOW_MILLIS] ago ([lastTouch]). */
-    fun touched(): Boolean = lastTouch?.let { SystemClock.elapsedRealtime() - it < AppPage.TOUCH_WINDOW_MILLIS } == true
-
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (OvenlightCovers.up) {
             down = null
@@ -626,7 +625,17 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
          * is none. WebView copies the answer into Ovenlight's own process, where a page's endless
          * "color" ran it out of memory.
          */
-        const val script = """(() => {
+        val script: String = lookScript(textCheck = true)
+
+        /**
+         * [script] without the text check, for the wait for a page to show ([readyToShow]), which
+         * reads it every 50 ms and asks only whether the background is the remembered one, so a
+         * long page's text walk never runs in it. What is remembered comes from [script].
+         */
+        val revealScript: String = lookScript(textCheck = false)
+
+        /** The look script, which looks for the text on a claimed canvas only with [textCheck]. */
+        private fun lookScript(textCheck: Boolean): String = """(() => {
   const ctx = document.createElement("canvas").getContext("2d");
   const srgb = c => {
     if (typeof c !== "string" || c.length > 128 || /^(#|rgba?\()/.test(c)) return c;
@@ -727,7 +736,7 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
   }
   const background = stack(innerHeight / 2, big).map(layer).find(p => p) ?? null;
   // Where nothing painted was found, the canvas is claimed, and only then is the text checked.
-  const claimed = (!header && !band && !passed) || !background;
+  const claimed = ${if (textCheck) "(!header && !band && !passed) || !background" else "false"};
   const known = c => c === "unknown" ? null : c;
   const own = getComputedStyle(document.documentElement).colorScheme;
   const meta = [...document.querySelectorAll('meta[name="color-scheme" i]')].map(m => m.content.trim()).find(c => CSS.supports("color-scheme", c));
@@ -752,13 +761,6 @@ data class PageLook(val cover: Boolean = true, val header: String? = null, val b
     painted: document.contentType !== "text/html" || performance.getEntriesByName("first-contentful-paint").length > 0 || contentful(),
     waited: navigation?.loadEventEnd > 0 && performance.now() - navigation.loadEventEnd >= $REVEAL_CAP_MILLIS };
 })()"""
-
-        /**
-         * [script] without the text check, for the wait for a page to show ([readyToShow]), which
-         * reads it every 50 ms and asks only whether the background is the remembered one, so a
-         * long page's text walk never runs in it. What is remembered comes from [script].
-         */
-        val revealScript: String = script.replace("const claimed = ", "const claimed = false && ").also { check(it != script) }
 
         /**
          * Whether the page the script read has content on screen: its first contentful paint,
@@ -1066,13 +1068,18 @@ fun AppChrome(
  * good; Back, or a touch on the page, puts it away for this open ([putAway]), still due. It sits
  * in the chrome's own window rather than a popup, so a keyboard reaches Got it after the handle,
  * and the tip takes no focus as it appears. Its top reaches into the handle's 48 dp target, and
- * the handle lies over it, so a tap there is still the handle's.
+ * the handle lies over it, so a tap there is still the handle's. Where the largest text runs past
+ * the window's foot, as on its side, the tip scrolls above the navigation bar.
  */
 @Composable
 private fun HandleTip(shows: Boolean, tagged: Boolean, close: () -> Unit, putAway: () -> Unit, handle: @Composable () -> Unit) {
     Box(contentAlignment = Alignment.TopCenter) {
         Box(Modifier.zIndex(1f)) { handle() }
-        AnimatedVisibility(shows, Modifier.padding(top = handleTipTop(chromeBand, tagged), start = 16.dp, end = 16.dp), enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(
+            shows,
+            Modifier.padding(top = handleTipTop(chromeBand, tagged), start = 16.dp, end = 16.dp).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)),
+            enter = fadeIn(), exit = fadeOut(),
+        ) {
             // Composed only while the tip shows: a page raises nothing over it, as over Ovenlight's
             // other surfaces, and Back puts it away before anything else, as the latest to ask.
             CoversPage()
@@ -1099,7 +1106,7 @@ private fun RichTip(close: () -> Unit) {
         shadowElevation = 3.dp,
         modifier = Modifier.widthIn(min = 40.dp, max = TooltipDefaults.richTooltipMaxWidth).heightIn(min = 24.dp),
     ) {
-        Column(Modifier.padding(top = TooltipDefaults.caretSize.height).padding(horizontal = 16.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(top = TooltipDefaults.caretSize.height).padding(horizontal = 16.dp)) {
             Text(
                 stringResource(R.string.chrome_tip_title), Modifier.paddingFromBaseline(top = 28.dp),
                 color = colors.titleContentColor, style = MaterialTheme.typography.titleSmall,

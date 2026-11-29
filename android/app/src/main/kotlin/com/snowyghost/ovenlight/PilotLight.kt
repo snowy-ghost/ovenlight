@@ -56,15 +56,15 @@ data class PilotLightStatus(
     val apps: List<AppCounts> = emptyList(),
     /** When the purchase stops counting, as the relay last told the connector: none before its first answer. */
     val expires: Instant? = null,
-    /** The computer's sleep alert: none for a computer remembered from an earlier launch, which hasn't answered in this one. */
+    /** The computer's Offline Alert: none for a computer remembered from an earlier launch, which hasn't answered in this one. */
     val sleepAlert: SleepAlert? = null,
-    /** The computer's name, as its sleep alert names it. */
+    /** The computer's name, as its Offline Alert names it. */
     val computer: String? = null,
-    /** When the relay last took a check-in that watches the computer for the sleep alert: none while it isn't watching, as `ovenlight status` says. */
+    /** When the relay last took a check-in that watches the computer for the Offline Alert: none while it isn't watching, as `ovenlight status` says. */
     val checkedIn: Instant? = null,
     /** Whether another purchase's watch covers the computer instead, as `ovenlight status` says. */
     val watchedElsewhere: Boolean = false,
-    /** How many of the owner's phones the sleep alert can't reach, past the relay's line, as of the last check-in. */
+    /** How many of the owner's phones the Offline Alert can't reach, past the relay's line, as of the last check-in. */
     val sleepPhoneLimit: Int = 0,
     /** Until when the mailbox holds copies back, and the relay's code for why: none while it doesn't. */
     val mailboxHeldUntil: Instant? = null,
@@ -77,7 +77,7 @@ data class PilotLightStatus(
      */
     val purchase: String? = null,
 ) {
-    /** Whether the relay is watching the computer for the sleep alert, through this purchase or another. */
+    /** Whether the relay is watching the computer for the Offline Alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
 
     /** What one published app missed for want of Pilot Light, over 7 days. */
@@ -165,10 +165,12 @@ data class PilotLightStatus(
 }
 
 /**
- * A computer's sleep alert, as `GET /v1/pilot-light` shows it: [on] now, and [byDefault] when
+ * A computer's Offline Alert, as `GET /v1/pilot-light` shows it: [on] now, and [byDefault] when
  * the owner never set it, so it follows the battery rule (off on a laptop that sleeps with its
  * lid). [quiet]: the daily window it never sounds in, in the computer's own time, whose offset
- * from UTC is [utcOffset] minutes.
+ * from UTC is [utcOffset] minutes. Named before its rename, it's `sleep` on the wire (a
+ * registration's field, and the connector's `sleep…` fields) and `SleepAlert` or `sleepAlert` in
+ * identifiers.
  */
 data class SleepAlert(
     val on: Boolean,
@@ -210,14 +212,14 @@ data class QuietHours(val from: LocalTime, val to: LocalTime) {
     }
 }
 
-/** Why a sleep alert change didn't take: the connector's words, or no answer. */
+/** Why an Offline Alert change didn't take: the connector's words, or no answer. */
 sealed interface AlertProblem {
     data class Refused(val message: String) : AlertProblem
     data object Unanswered : AlertProblem
 }
 
 /**
- * A change to a computer's sleep alert, which `PUT /v1/pilot-light/alerts` takes: what differs
+ * A change to a computer's Offline Alert, which `PUT /v1/pilot-light/alerts` takes: what differs
  * between [from], its last answer, and [to], the settings wanted. The rest stays as it is there.
  */
 data class SleepAlertChange(val from: SleepAlert, val to: SleepAlert) {
@@ -451,7 +453,7 @@ class PilotLightStore(
     private val notificationsAllowed: () -> Boolean = { true },
     /**
      * A purchase this phone handed on turned a computer's Pilot Light on, or the sheet turned its
-     * sleep alert on: this phone registers again, so the connectors that now have something to
+     * Offline Alert on: this phone registers again, so the connectors that now have something to
      * send say so, and push starts.
      */
     private val turnedOn: () -> Unit = {},
@@ -521,6 +523,19 @@ class PilotLightStore(
 
     /** Why a purchase couldn't go through, while the screen shows it. */
     val problem: StateFlow<String?> = mutableProblem
+
+    private val mutableRefunding = MutableStateFlow(false)
+
+    /** A refund request is out ([refund]). */
+    val refunding: StateFlow<Boolean> = mutableRefunding
+
+    private val mutableRefundSaid = MutableStateFlow<String?>(null)
+
+    /**
+     * What the last refund request said ([refund]), while the screen shows it: held here, so it
+     * shows when the page comes back, after Back or the lock took it away while the request was out.
+     */
+    val refundSaid: StateFlow<String?> = mutableRefundSaid
 
     private val mutableNotificationQuestion = MutableStateFlow<String?>(null)
 
@@ -597,6 +612,9 @@ class PilotLightStore(
     /** This phone ever bought Pilot Light on Play: Manage subscription shows, for one on hold that Play no longer returns too. */
     val boughtOnPlayHere: Boolean get() = boughtHere
 
+    /** This phone's purchase covers and renews, which signing out says ([purchase] holds only one that covers). */
+    val renewsHere: Boolean get() = mutablePurchase.value?.autoRenewing == true
+
     /**
      * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
      * Ovenlight's process ended, before its listener ran, is found at the next return.
@@ -642,6 +660,15 @@ class PilotLightStore(
 
     /** Pilot Light covers the owner, so it's never offered again: nobody pays twice. */
     val isActive: Boolean get() = coverage() != Coverage.None
+
+    /**
+     * A purchase other than this phone's covers the owner, so a refund of this phone's leaves
+     * Pilot Light on: [coverage] with this phone's purchase left out, as a refund leaves it out.
+     */
+    val coveredBesideThisPhone: Boolean get() = coverage(
+        null, mutableComputers.value, clock(),
+        held = heldPurchases + ended.map(::sum) + listOfNotNull(mutablePurchase.value?.let { sum("play:${it.token}") }),
+    ) != Coverage.None
 
     private fun billing(): Billing = billing ?: makeBilling { update -> scope.launch { updated(update) } }.also {
         billing = it
@@ -731,7 +758,7 @@ class PilotLightStore(
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
     }
 
-    /** A sleep alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
     private fun awaitsWatch(): Boolean {
         if (!isActive) return false
         val online = computers.online()
@@ -807,11 +834,20 @@ class PilotLightStore(
      * Request a refund, confirmed, for this account's purchase: once the relay refunded it, or
      * finds it ended, it covers nothing here (see [over]). The line to show: that it's refunded,
      * or why there's nothing to refund, or that the refund needs us ([PilotLightCopy.REFUND_SUPPORT]),
-     * or that the request failed.
+     * or that the request failed. The line is also held in [refundSaid] until [refundShown].
      */
     suspend fun refund(): String? {
         val bought = mutablePurchase.value ?: return null
         val order = bought.order ?: return null
+        mutableRefunding.value = true
+        try {
+            return relaysRefund(bought, order).also { mutableRefundSaid.value = it }
+        } finally {
+            mutableRefunding.value = false
+        }
+    }
+
+    private suspend fun relaysRefund(bought: PlayPurchase, order: String): String {
         val said = when (requestRefund("play:${bought.token}", order)) {
             "refunded" -> PilotLightCopy.REFUND_DONE
             "ended" -> PilotLightCopy.REFUND_ENDED
@@ -824,7 +860,11 @@ class PilotLightStore(
         // again without it, so the screen shows the plans now and nothing hands it on.
         over += bought.token
         take(answer)
-        return said
+        return if (said == PilotLightCopy.REFUND_DONE && coverage() != Coverage.None) PilotLightCopy.REFUND_DONE_BESIDE else said
+    }
+
+    fun refundShown() {
+        mutableRefundSaid.value = null
     }
 
     /**
@@ -1097,7 +1137,7 @@ class PilotLightStore(
 
     private val mutableAlertsWanted = MutableStateFlow<Map<String, SleepAlert>>(emptyMap())
 
-    /** Sleep alerts as changed here, by host, ahead of the computer's answer. */
+    /** Offline Alerts as changed here, by host, ahead of the computer's answer. */
     val alertsWanted: StateFlow<Map<String, SleepAlert>> = mutableAlertsWanted
 
     private val mutableAlertProblems = MutableStateFlow<Map<String, AlertProblem>>(emptyMap())
@@ -1105,10 +1145,10 @@ class PilotLightStore(
     /** The connector's words for the last change it refused, by host, until the next change or its sheet closes. */
     val alertProblems: StateFlow<Map<String, AlertProblem>> = mutableAlertProblems
 
-    /** Each computer's sleep alert changes go one at a time. */
+    /** Each computer's Offline Alert changes go one at a time. */
     private val alertSending = mutableMapOf<String, Mutex>()
 
-    /** A computer's sleep alert sheet closed: the words for a change it refused go with it. */
+    /** A computer's Offline Alert sheet closed: the words for a change it refused go with it. */
     fun alertSheetClosed(host: String) {
         mutableAlertProblems.value -= host
     }
@@ -1117,7 +1157,7 @@ class PilotLightStore(
     private val alertAnswers = mutableMapOf<String, Int>()
 
     /**
-     * Changes a computer's sleep alert to [wanted], which shows at once. Its changes go one after
+     * Changes a computer's Offline Alert to [wanted], which shows at once. Its changes go one after
      * another, each sending only what differs from its last answer by then. One it
      * refuses puts its last answer back and shows its words, and one it doesn't answer does the
      * same with words of its own, leaving the sheet editable.
@@ -1156,7 +1196,7 @@ class PilotLightStore(
         }
     }
 
-    /** [status], answered to a request sent before a sleep alert change's answer, with that answer's newer settings. */
+    /** [status], answered to a request sent before an Offline Alert change's answer, with that answer's newer settings. */
     private fun newer(host: String, status: PilotLightStatus, asked: Map<String, Int>): PilotLightStatus {
         val row = computers.admin(host) ?: host
         if (alertAnswers[row] == asked[row]) return status
@@ -1486,11 +1526,15 @@ object PilotLightCopy {
     const val REFUND_YES = "Turn off and refund"
     const val REFUND_KEEP = "Keep Pilot Light"
     const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
+    /** [REFUND_CONFIRM], [REFUND_YES] and [REFUND_DONE] while another purchase covers the owner ([PilotLightStore.coveredBesideThisPhone]). */
+    const val REFUND_CONFIRM_BESIDE = "This subscription ends now, and Google Play refunds its last payment: all of it within 14 days of paying, or the unused part after that. Pilot Light stays on through your other subscription."
+    const val REFUND_YES_BESIDE = "Refund"
+    const val REFUND_DONE_BESIDE = "Google Play is sending your refund. Pilot Light stays on through your other subscription."
     const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
     const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing left to refund. If you asked for a refund here before, Google Play is sending it."
     /** Shown in a dialog of its own, with Contact us. */
-    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Because you subscribed again or changed plans, Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
+    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
@@ -1499,7 +1543,7 @@ object PilotLightCopy {
     const val TEST_BODY = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     /** "Pilot Light" never breaks across lines. */
     const val HEADLINE = "When your computer sleeps or goes offline, Pilot\u00A0Light stays lit."
-    /** Pitch row 4's title, where the sleep alert is named. */
+    /** Pitch row 4's title, where the Offline Alert is named. */
     const val OFFLINE_ALERT = "Know when your computer is offline"
     /** What Pilot Light does, each a title and its one line. */
     val pitch = listOf(
@@ -1532,7 +1576,8 @@ object PilotLightCopy {
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
             (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
-        HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. To add them to your apps, give your agent this line:",
+        HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
+            "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",
         "When do I get an offline alert?" to "Usually about 11 minutes after a computer you leave on can’t be reached, with an all-clear once it’s back. On a laptop that sleeps when closed, the alert is off unless you turn it on.",
         "Do two computers cost twice?" to "No. $PHONES",
         "What do invites show?" to "With Pilot\u00A0Light, someone you invite by name sees a copy until they can join. Someone using a group link waits for your computer to wake.",
@@ -1574,6 +1619,14 @@ object PilotLightCopy {
     } else {
         "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
     }
+    /**
+     * In the place of [startsOnceReached] and the update lines while this phone isn't signed in to
+     * the owner's computers, as before any sign-in or after a Sign Out, with owner mode off, where
+     * Settings has Use my own computers.
+     */
+    const val SIGNED_OUT_OWNER_OFF = "This phone isn’t signed in to your computers. To see them here, tap Use my own computers in Settings and sign in."
+    /** As [SIGNED_OUT_OWNER_OFF], with owner mode on and no account, where Settings has no Use my own computers. */
+    const val SIGNED_OUT_NO_ACCOUNT = "This phone isn’t signed in to your computers. Sign in to see them here."
     /** On through a purchase from another store, which Google Play can't change or cancel. */
     const val MANAGED_ELSEWHERE = "You manage Pilot Light with the store you bought it from."
 
@@ -1815,13 +1868,13 @@ object PilotLightCopy {
     const val FROM = "From"
     const val TO = "To"
 
-    /** Under the sleep alert's switch while the owner never set it: why it's on or off. */
+    /** Under the Offline Alert's switch while the owner never set it: why it's on or off. */
     const val DEFAULT_OFF = "Off, since it’s a laptop that sleeps when closed."
     const val DEFAULT_ON = "On, since it isn’t a laptop that sleeps when closed."
     const val QUIET_SAME_TIME = "Quiet hours can’t start and end at the same time."
     const val QUIET_TOO_LONG = "Quiet hours can’t be longer than 23 hours."
 
-    /** The computer the sleep alert's sheet speaks of: its [name], as the sleep alert gives it, or by its apps. */
+    /** The computer the Offline Alert's sheet speaks of: its [name], as the Offline Alert gives it, or by its apps. */
     fun computer(name: String?, apps: List<String>) = name?.takeIf { it.isNotBlank() } ?: byApps(apps)
 
     /** [computer] at a sentence's start: a name as it is, the words by its apps capitalized. */
@@ -1838,7 +1891,7 @@ object PilotLightCopy {
     fun changeWhileOnline(computer: String) = "Change these while $computer is online."
 
     /**
-     * The Sleep alert row's value: while it's on, that Android doesn't [shows] it, that the
+     * The Offline Alert row's value: while it's on, that Android doesn't [shows] it, that the
      * computer isn't [reachable], as the alert itself says, or that the relay isn't [watched]
      * yet, which it won't be while Android doesn't. Off by the connector's default is for a laptop.
      */

@@ -86,7 +86,7 @@ class CopyResponder(
     }
 
     /** A script's write: a 503 that says why, as the connector words its errors. */
-    fun readOnly(): CopyReply = json(503, "read_only", "This is a saved copy of $appName, so changes won’t save until it’s live again.")
+    fun readOnly(): CopyReply = json(503, "read_only", "This is a saved copy of $appName, which doesn’t save changes. Make them once $appName is live again.")
 
     private fun notInCopy(navigation: Boolean) = if (navigation) notInCopyPage() else json(404, "not_in_copy", "This isn’t in the copy of $appName.")
 

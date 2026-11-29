@@ -59,6 +59,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -125,11 +126,11 @@ class LauncherViewTests {
 
     private fun stateOf(description: String) = tile(description).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
 
-    /** Only the owner's two cards name the network; a guest can see every other launcher label. */
+    /** Only the owner's cards name the network, shown only while this phone uses its own computers; a guest can see every other launcher label. */
     @Test
     fun testGuestsSeeNoNetworkName() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body", "launcher_failed_body")
+        val ownerOnly = setOf("launcher_connect_body", "launcher_approve_body", "launcher_approve_body_spoken", "launcher_sign_in_again_body", "launcher_failed_body", "launcher_signed_in_body")
         val labels = R.string::class.java.fields.filter { it.name.startsWith("launcher_") && it.name !in ownerOnly }
         assertTrue(labels.size > 20)
         for (field in labels) CopyRules.assertNeutral(context.getString(field.getInt(null), "Riley"))
@@ -223,8 +224,15 @@ class LauncherViewTests {
         composeRule.onNodeWithText("Opening Tailscale…").assertIsDisplayed()
         assertEquals(cancelAt, cancelTop())
 
-        for (failed in listOf(state.copy(signInStage = NodeManager.SignInStage.Failed), state.copy(signInStage = NodeManager.SignInStage.Starting, phoneOffline = true))) {
-            state = failed
+        // Offline while it starts, the button keeps working with the failure's line under it.
+        state = state.copy(signInStage = NodeManager.SignInStage.Starting, phoneOffline = true)
+        composeRule.onNodeWithText("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
+        composeRule.onNode(hasText("Opening Tailscale…") and hasClickAction()).assertIsNotEnabled()
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+        assertEquals(cancelAt, cancelTop())
+
+        for (offline in listOf(false, true)) {
+            state = state.copy(signInStage = NodeManager.SignInStage.Failed, phoneOffline = offline)
             composeRule.onNodeWithText("Couldn’t reach Tailscale. Check your connection.").assertIsDisplayed()
             composeRule.onNodeWithText("Cancel").assertIsDisplayed()
             assertEquals(cancelAt, cancelTop())
@@ -403,7 +411,7 @@ class LauncherViewTests {
         val context = ApplicationProvider.getApplicationContext<Context>()
         assertEquals("Looking for your apps…", context.getString(R.string.launcher_finding))
         assertEquals("You’re signed in", context.getString(R.string.launcher_signed_in_title))
-        assertEquals("Apps you publish on your computer show up here on their own.", context.getString(R.string.launcher_signed_in_body))
+        assertEquals("Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account.", context.getString(R.string.launcher_signed_in_body))
         assertEquals("Signed in as riley@example.com", context.getString(R.string.launcher_signed_in_as, "riley@example.com"))
         assertEquals("Signed in as riley@example.com", SetUpComputer.signedIn("riley@example.com"))
         assertEquals("Signed in", SetUpComputer.signedIn)
@@ -489,7 +497,7 @@ class LauncherViewTests {
         state = state.copy(ownerLooked = true)
         composeRule.checkAccessibility()
         composeRule.onNodeWithText("You’re signed in").assertIsDisplayed()
-        composeRule.onNodeWithText("Apps you publish on your computer show up here on their own.").assertIsDisplayed()
+        composeRule.onNodeWithText("Apps you publish on your computer show up here on their own, once it’s signed in to the same Tailscale account.").assertIsDisplayed()
         composeRule.onNodeWithText("Signed in as riley@example.com").assertIsDisplayed()
         composeRule.onNodeWithText("Set up my computer").performClick()
         assertEquals(listOf<RootSheet>(RootSheet.SetUpComputer), presented)
@@ -1429,6 +1437,21 @@ class LauncherViewTests {
         show(LauncherState(apps = apps, open = { opened += it }))
         tile("Garden Log").requestFocus().performKeyInput { pressKey(Key.Enter) }
         assertEquals(listOf(garden), opened)
+    }
+
+    /** Ctrl+Left and Ctrl+Right move a focused tile one place, as TalkBack's actions do, and no further than the ends. */
+    @Test
+    fun testKeyboardMovesATile() {
+        val moves = mutableListOf<Pair<UUID, Int>>()
+        show(LauncherState(apps = apps, move = { id, index -> moves += id to index }))
+        fun press(description: String, arrow: Key) = tile(description).requestFocus().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(arrow) } }
+        press(sharedTile, Key.DirectionLeft)
+        assertEquals(listOf(guide.id to 0), moves)
+        press(sharedTile, Key.DirectionRight)
+        assertEquals(guide.id to 2, moves.last())
+        press("Recipe Box", Key.DirectionLeft)
+        press("Garden Log", Key.DirectionRight)
+        assertEquals("past an end", 2, moves.size)
     }
 
     /** Android only: the contrast setting reaches the theme, and the shared-by label, as it changes, not only as Ovenlight starts. */

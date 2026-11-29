@@ -869,4 +869,16 @@ class PageScriptTests {
         open(url = "${base}empty.txt", answered = false, laidOut = true)
         assertTrue("an empty text document", PageLook.hasPainted(eval(PageLook.script)))
     }
+
+    /**
+     * The reveal's script, read every 50 ms while a page waits to show, never walks the page's
+     * text, even on a page with no background, where the full script does.
+     */
+    @Test
+    fun testTheRevealScriptSkipsTheTextWalk() {
+        open("<!doctype html><meta charset=\"utf-8\"><title>page</title><body style=\"color: #111111\"><p>Plan the week", laidOut = true)
+        fun canvasText(js: String) = org.json.JSONObject(eval(js)!!).getJSONArray("canvasText").length()
+        assertTrue("the full script reads the text on the canvas", canvasText(PageLook.script) > 0)
+        assertEquals("the reveal's script reads none", 0, canvasText(PageLook.revealScript))
+    }
 }

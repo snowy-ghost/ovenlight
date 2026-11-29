@@ -34,6 +34,7 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -89,11 +90,17 @@ class PilotLightScreenTests {
 
     /**
      * How it works opens from its row, with Pilot Light off or on, and shows the line for the
-     * owner's agent in full above the button that copies it, which says Copied, announced, for
-     * two seconds. Nowhere else on the page offers the line.
+     * owner's agent in full, under the answer that ends by introducing it, above the button that
+     * copies it, which says Copied, announced, for two seconds. Nowhere else on the page offers
+     * the line.
      */
     @Test
     fun testHowItWorksShowsTheAgentLineToEveryoneAndCopiesIt() {
+        assertEquals(
+            "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
+                "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",
+            PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).toMap()[PilotLightCopy.HOW_NOTIFY],
+        )
         var active by mutableStateOf(false)
         composeRule.setContent { Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = active, boughtHere = active, plans = listOf(monthly, yearly)), onBack = {}) } }
         for (on in listOf(false, true)) {
@@ -455,7 +462,13 @@ class PilotLightScreenTests {
             assertTrue("\"$text\" ends with the free month", text.endsWith(". $freeMonthStarts"))
             assertTrue("no free month: ${line(computers, noFreeMonth)}", freeMonthStarts !in line(computers, noFreeMonth))
         }
-        for (computers in listOf(listOf("a" to tooOld(true), "b" to working), listOf("a" to tooOld(false), "b" to working), listOf("a" to tooOld(true), "b" to tooOld(false), "c" to working))) {
+        val canUse = listOf(
+            listOf("a" to tooOld(true), "b" to working), listOf("a" to tooOld(false), "b" to working),
+            listOf("a" to tooOld(true), "b" to tooOld(false), "c" to working),
+            // 2 of 3, a single kind.
+            listOf("a" to tooOld(true), "b" to tooOld(true), "c" to working),
+        )
+        for (computers in canUse) {
             assertTrue("one that can: ${line(computers)}", freeMonthStarts !in line(computers))
         }
     }
@@ -497,6 +510,39 @@ class PilotLightScreenTests {
     }
 
     /**
+     * Signed out of the owner's computers, which is owner mode off or on with no account, the line
+     * under the title says so in place of when Pilot Light starts, and Manage subscription and
+     * Request a refund stay. With owner mode off it names Settings' Use my own computers, which
+     * Settings has only then.
+     */
+    @Test
+    fun testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
+        assertTrue("owner mode off", signedOutOfComputers(ownerEnabled = false, hasNoAccount = false))
+        assertTrue("owner mode on, no account", signedOutOfComputers(ownerEnabled = true, hasNoAccount = true))
+        assertFalse("signed in", signedOutOfComputers(ownerEnabled = true, hasNoAccount = false))
+        val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
+        var state by mutableStateOf(owning("a" to asleep, subscribed = true).copy(looked = true, hasOrder = true, signedOut = true, ownerModeOff = true))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val starts = PilotLightCopy.startsOnceReached(only = true)
+        val ownerOff = "This phone isn’t signed in to your computers. To see them here, tap Use my own computers in Settings and sign in."
+        val noAccount = "This phone isn’t signed in to your computers. Sign in to see them here."
+        inEveryLook {
+            assertShows(PilotLightCopy.SUBSCRIBED, ownerOff, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+            assertLacks(starts, noAccount)
+        }
+        assertTrue(top(PilotLightCopy.SUBSCRIBED) < top(ownerOff) && top(ownerOff) < top(PilotLightCopy.MANAGE))
+        // Owner mode on with no account.
+        state = state.copy(ownerModeOff = false)
+        composeRule.waitForIdle()
+        assertShows(noAccount)
+        assertLacks(ownerOff, starts)
+        state = state.copy(signedOut = false)
+        composeRule.waitForIdle()
+        assertShows(starts)
+        assertLacks(ownerOff, noAccount)
+    }
+
+    /**
      * The subscriber's title is on once some computer has taken the purchase or is remembered on,
      * under its lit flame, and else only that they're subscribed, under it unlit, which TalkBack
      * reads as the heading. Under that title, once the look is over, when it starts: never while
@@ -505,6 +551,19 @@ class PilotLightScreenTests {
      * known, it speaks of each. As the computer takes it, its offline alert takes the line's place
      * in the same frame, so Missed this week moves once.
      */
+    /** TalkBack says the title as it turns from subscribed to on, and the pending line as it shows. */
+    @Test
+    fun testThePilotLightTitleIsSaidAsItChanges() {
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly), pending = true))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        composeRule.onNodeWithText(PilotLightCopy.PENDING).assert(polite)
+        state = owning("a" to PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now())), subscribed = true)
+        composeRule.onNodeWithText(PilotLightCopy.SUBSCRIBED).assert(polite)
+        state = PilotLightScreenState(active = true, boughtHere = true, willAutoRenew = true, computers = taken)
+        composeRule.onNodeWithText(PilotLightCopy.ON).assert(polite)
+    }
+
     @Test
     fun testTheLineUnderYoureSubscribedWaitsForTheLook() {
         val asleep = PilotLightComputer.Status(PilotLightStatus(answered = java.time.Instant.now()))
@@ -820,7 +879,8 @@ class PilotLightScreenTests {
     /**
      * Request a refund shows right under Manage subscription, with no scroll before it, for this
      * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
-     * nothing. What a request said comes back in a dialog, over the plans too once they show, and
+     * nothing, and beside another purchase that covers, it says Pilot Light stays on. What a
+     * request said comes back in a dialog, over the plans too once they show, and
      * one the relay hands to us has Contact us. Never for another store's purchase, one Play
      * named no order for, a pending one or beside the plans.
      */
@@ -830,10 +890,19 @@ class PilotLightScreenTests {
         var refunds = 0
         var helps = 0
         var holding = false
-        var answer: ((String?) -> Unit)? = null
-        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refund = { refunds++; if (holding) answer = it else it(said) }, refundHelp = { helps++; null })
+        // What the store holds for the screen: a request out, and its answer until shown.
+        var refunding by mutableStateOf(false)
+        var answer by mutableStateOf<String?>(null)
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refundHelp = { helps++; null })
         var state by mutableStateOf(here)
-        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        composeRule.setContent {
+            Looked(look.value) {
+                PilotLightScreen(
+                    state.copy(refund = { refunds++; if (holding) refunding = true else answer = said }, refunding = refunding, refundSaid = answer, refundShown = { answer = null }),
+                    onBack = {},
+                )
+            }
+        }
         inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
         assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
@@ -843,6 +912,13 @@ class PilotLightScreenTests {
         composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
         assertLacks(asks)
         assertEquals(0, refunds)
+        // Beside another purchase that covers the owner, the question and its button say Pilot Light stays on.
+        state = here.copy(coveredBesideThisPhone = true)
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, PilotLightCopy.REFUND_CONFIRM_BESIDE, PilotLightCopy.REFUND_YES_BESIDE, PilotLightCopy.REFUND_KEEP) }
+        assertLacks(asks, PilotLightCopy.REFUND_YES)
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
+        state = here
         fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog())).assertIsDisplayed()
         fun ask() {
             composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
@@ -874,7 +950,8 @@ class PilotLightScreenTests {
         ask()
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertHasClickAction().assertIsNotEnabled()
         holding = false
-        answer?.invoke(PilotLightCopy.REFUND_DONE)
+        refunding = false
+        answer = PilotLightCopy.REFUND_DONE
         composeRule.onNodeWithText("OK").performClick()
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsEnabled()
         // A refund turns the screen to the plans: its answer stays over them until OK.
@@ -894,6 +971,38 @@ class PilotLightScreenTests {
             composeRule.waitForIdle()
             assertLacks(PilotLightCopy.REFUND)
         }
+    }
+
+    /**
+     * A refund's answer that comes while the page is away, taken off the screen by Back or by the
+     * lock, which removes the content and composes it again, shows once the page is back: the
+     * answer is the store's, not the page's (see [PilotLightStore.refundSaid]).
+     */
+    @Test
+    fun testARefundAnswerShowsAfterThePageComesBack() {
+        var composed by mutableStateOf(true)
+        var refunding by mutableStateOf(false)
+        var answer by mutableStateOf<String?>(null)
+        val here = PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken)
+        composeRule.setContent {
+            if (composed) {
+                Looked(look.value) {
+                    PilotLightScreen(here.copy(refund = { refunding = true }, refunding = refunding, refundSaid = answer, refundShown = { answer = null }), onBack = {})
+                }
+            }
+        }
+        composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+        composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+        composed = false
+        composeRule.waitForIdle()
+        refunding = false
+        answer = PilotLightCopy.REFUND_DONE
+        composeRule.waitForIdle()
+        composed = true
+        composeRule.onNode(hasText(PilotLightCopy.REFUND_DONE) and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeRule.onNodeWithText("OK").performClick()
+        assertLacks(PilotLightCopy.REFUND_DONE)
+        assertNull(answer)
     }
 
     /**

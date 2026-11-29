@@ -1402,7 +1402,6 @@ class NodeManagerTests {
         assertEquals(listOf(10_000L, 20_000L), looks.distinct().zipWithNext { a, b -> b - a }.take(2))
     }
 
-    /** A pull just after a new host's first miss spends none of its early looks: Ovenlight's own still come 10 seconds on, then 20. */
     /** A pull asks a connected owner's node for its status at once, so Tailnet Lock letting it in shows without the 10 second wait. */
     @Test
     fun testAPullReadsTheOwnersStatusAtOnce() = runTest {
@@ -1420,6 +1419,7 @@ class NodeManagerTests {
         assertFalse("read at the pull", nodes.owner.isLockedOut)
     }
 
+    /** A pull just after a new host's first miss spends none of its early looks: Ovenlight's own still come 10 seconds on, then 20. */
     @Test
     fun testAPullSpendsNoEarlyLook() = runTest {
         val clients = FakeClients()
@@ -2063,10 +2063,9 @@ class NodeManagerTests {
         assertFalse(nodes.ownerEnabled.value)
     }
 
-    /** A node that fails to start gives up at once, and so does a phone with no network; Try again starts the node over. */
+    /** A node that fails to start gives up at once; Try again starts the node over. */
     @Test
     fun testAFailedNodeOrNoNetworkGivesUpAtOnce() = runTest {
-        assertEquals(SignInButton.Failed, SignInButton.of(NodeManager.SignInStage.Starting, phoneOffline = true))
         val opened = mutableListOf<URI>()
         val failing = FakeClients()
         val failed = manager(failing)
@@ -2081,6 +2080,27 @@ class NodeManagerTests {
         advanceTimeBy(1_500)
         assertTrue("Try again started the node", failed.owner.isRunning)
         assertEquals(listOf(URI(signInPage)), opened)
+    }
+
+    /**
+     * Offline while the sign-in starts, the button keeps working with the failure's line under
+     * it, since a tap would start nothing. Try again comes once the attempt fails, offline or not.
+     */
+    @Test
+    fun testOfflineWhileStartingKeepsTheButtonWorking() {
+        for (stage in listOf(NodeManager.SignInStage.Starting, NodeManager.SignInStage.Slow, NodeManager.SignInStage.PageOpen)) {
+            val starting = SignInButton.of(stage, phoneOffline = true)
+            assertTrue("Try again while a tap would start nothing: $stage", starting.busy)
+            assertEquals(LauncherWelcome.failed, starting.line)
+            assertTrue(starting.problem)
+        }
+        assertNull("online, no line", SignInButton.of(NodeManager.SignInStage.Starting, phoneOffline = false).line)
+        for (offline in listOf(true, false)) {
+            val failed = SignInButton.of(NodeManager.SignInStage.Failed, offline)
+            assertEquals("offline: $offline", SignInButton.Failed, failed)
+            assertFalse("Try again takes the tap, offline: $offline", failed.busy)
+            assertEquals(LauncherWelcome.failed, failed.line)
+        }
     }
 
     /**
@@ -2587,6 +2607,22 @@ class NodeManagerTests {
             assertTrue("saved: $saved, no logout", relaunched.nodes.none { it.loggedOut })
             assertEquals(saved, after.ownerEnabled.value)
         }
+    }
+
+    /** A state folder lost on its own leaves the switch and the tailnet's name: both go, so the phone doesn't read as signed in before. */
+    @Test
+    fun testALaunchWithNoSavedLoginForgetsTheSavedTailnet() = runTest {
+        val directory = File(folder, "lost").apply { mkdirs() }
+        val saved = MemoryStore().apply {
+            putBoolean(NodeManager.OWNER_ENABLED_KEY, true)
+            putString(NodeManager.OWNER_SUFFIX_KEY, "tail1234.ts.net")
+        }
+        val after = NodeManager(
+            FakeClients(), saved, MembershipStore(File(directory, "Ovenlight").apply { mkdirs() }), directory,
+            backgroundScope, StandardTestDispatcher(testScheduler), { testScheduler.currentTime }, {},
+        )
+        assertFalse(after.ownerEnabled.value)
+        assertNull("the lost tailnet stayed", saved.getString(NodeManager.OWNER_SUFFIX_KEY))
     }
 
     /**

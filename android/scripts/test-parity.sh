@@ -194,25 +194,21 @@ testACancelledRegistrationBringsNoLook  # iPhone only: a cancelled iPhone send c
 testSettingsRowsMeetUnderTheirHeaders  # SwiftUI only: a List lays a section's first row out at a rounded offset under a header a fraction of a point tall, which leaves a pixel's gap. Compose measures and places in whole pixels
 testTheConnectCardShowsASignInInProgress        # Android's cards already show a sign-in under way (LauncherView.kt OwnerCard)
 testAPurchaseShowsOnBeforeItsHandOffs           # iPhone only: Android's take sets the purchase at once and forward runs after it (PilotLight.updated)
+testRemovingSeveralAppsClearsEachBeforeRetryingAny  # iPhone only: WebKit won't remove a data store still in use, so the iPhone clears every store before retrying any. Android deletes each profile once and queues a failure for the next start (AppStores.kt:78-80), with nothing to wait on between apps
+testAccessEndingForSeveralAppsClearsEachBeforeRetryingAny  # iPhone only, as above, for a guest's apps: GuestManager's loops remove each through AppRegistry.remove (GuestManager.kt:625, 647, 670, 687), which never retries
+testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # iPhone only in 1.1.0: WebView's own error page takes a failed form's page before Ovenlight acts (AppPage.kt:1046-1048). On the 1.2.0 list
+testAFormsAnswerThatBreaksOffOpensTheCopy  # iPhone only in 1.1.0: it pins that a form's answer which breaks off clears the iPhone's kept form, which Android doesn't have (see the line above).
 EOF
 }
 
-# Swift test files with no Kotlin twins, each with its reason: every test in them is excluded.
-excluded_files() {
-  sed 's/#.*//' <<'EOF' | awk 'NF { print $1 }'
-EOF
-}
-
-skip=()
-for file in $(excluded_files); do skip+=(":(exclude)$file"); done
-# macOS's bash 3.2 takes an empty array under set -u as unset.
-swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' 'OvenlightUITests/*.swift' ${skip[@]+"${skip[@]}"} | sed 's/^func //' | sort -u)"
+swift="$(git -C "$root" grep -h -o -E 'func test[A-Za-z0-9_]+' "$spec" -- 'OvenlightTests/*.swift' 'OvenlightUITests/*.swift' | sed 's/^func //' | sort -u)"
 [ -n "$swift" ] || { echo "no iPhone tests at $spec" >&2; exit 1; }
 kotlin="$(find "$root/android/app/src" \( -path '*/src/test/*' -o -path '*/src/androidTest/*' \) -name '*.kt' -print0 |
   xargs -0 grep -h -o -E 'fun test[A-Za-z0-9_]+' 2>/dev/null | sed 's/^fun //' | sort -u || true)"
 
 missing="$(comm -23 <(printf '%s\n' "$swift") <(printf '%s\n' "$kotlin") | comm -23 - <(excluded | sort -u))"
 stale="$(comm -12 <(excluded | sort -u) <(printf '%s\n' "$kotlin"))"
+unknown="$(comm -23 <(excluded | sort -u) <(printf '%s\n' "$swift"))"
 
 status=0
 if [ -n "$missing" ]; then
@@ -225,5 +221,10 @@ if [ -n "$stale" ]; then
   printf '  %s\n' $stale
   status=1
 fi
-[ "$status" = 0 ] && echo "every iPhone test at $spec has an Android twin ($(printf '%s\n' "$swift" | wc -l | tr -d ' ') tests, $(excluded | wc -l | tr -d ' ') excluded, and $(excluded_files | wc -l | tr -d ' ') whole files)"
+if [ -n "$unknown" ]; then
+  echo "excluded, but no iPhone test has this name (take it off the list):"
+  printf '  %s\n' $unknown
+  status=1
+fi
+[ "$status" = 0 ] && echo "every iPhone test at $spec has an Android twin ($(printf '%s\n' "$swift" | wc -l | tr -d ' ') tests, $(excluded | wc -l | tr -d ' ') excluded)"
 exit "$status"
