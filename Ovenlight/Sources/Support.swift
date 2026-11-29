@@ -206,8 +206,8 @@ private struct OwnerRemovalConfirmation: ViewModifier {
         let words = OwnerRemoval.words(signedIn: signedIn, transaction: pilotLight.transaction, willAutoRenew: pilotLight.willAutoRenew,
                                        paymentFailing: pilotLight.paymentFailing)
         // An ask right after Cancel can be held back until this view next updates. Hosting the alert
-        // on its own background view narrows that window but doesn't close it, and why it helps
-        // isn't established.
+        // on its own background view narrows that window on iOS 26 but doesn't close it, and why it
+        // helps isn't established. On the iOS 27.0 simulator it doesn't help.
         content.background {
             Color.clear.alert(words.title, isPresented: $isPresented) {
                 Button("Cancel", role: .cancel) {}

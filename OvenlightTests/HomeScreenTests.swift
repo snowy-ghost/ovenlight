@@ -720,8 +720,9 @@ final class TapAndVoiceOverTests: XCTestCase {
     /// A scene kept out of the suite: Use a Different Account on the approval card asks again the
     /// moment Cancel has closed its alert, twenty times in a row. Cancel closes it the way a tap on
     /// it does, through UIKit's `_dismissWithAction:`, since the alert's buttons take no
-    /// accessibility activation. Without `OwnerRemovalConfirmation`'s background host most runs
-    /// fail, and with it about one run in ten still does. Run it from the repo root with:
+    /// accessibility activation. On iOS 26, without `OwnerRemovalConfirmation`'s background host
+    /// most runs fail, and with it about one run in ten still does. On iOS 27.0 every run fails
+    /// either way, at about one re-ask in four. Run it from the repo root with:
     ///
     ///     xcodebuild test -project Ovenlight.xcodeproj -scheme Ovenlight -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.5' -only-testing:OvenlightTests/TapAndVoiceOverTests/testUseADifferentAccountAsksAgainRightAfterCancel -test-iterations 10 'OTHER_SWIFT_FLAGS=$(inherited) -D OVENLIGHT_REASK_SCENE'
     func testUseADifferentAccountAsksAgainRightAfterCancel() async throws {
