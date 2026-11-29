@@ -1599,12 +1599,12 @@ final class PushRegistrationTests: XCTestCase {
         let app = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: again.id, sharedBy: "Riley"))
         XCTAssertNotNil(PushKeys.key(for: host, owner: false, create: true))
         XCTAssertNotNil(registration.due(app), "held back by a removal another device owes")
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         XCTAssertTrue(registration.owes(through: again.id), "its own removal")
         XCTAssertTrue(registration.owes(through: left), "the second removal took the first's place")
         let back = try XCTUnwrap(registry.addShared(name: "Chores", host: host, slug: "chores", membershipID: again.id, sharedBy: "Riley"))
         XCTAssertNil(registration.due(back), "a registration the removal still owed through its node would undo")
-        await registry.remove(back.id)
+        await registry.remove([back.id])
     }
 
     func testANotificationsPageStaysOnItsApp() throws {

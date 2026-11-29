@@ -6933,7 +6933,7 @@ final class StarterCopyTests: XCTestCase {
         let storeID = try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
         CopyStore.shared.remove(storeID)
         XCTAssertEqual(CopyStore.shared.person(of: storeID), "guest:p-sam", "the copy's removal keeps the record")
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         XCTAssertNil(CopyStore.shared.person(of: storeID), "the record outlived the app's data store")
     }
 
@@ -6957,7 +6957,7 @@ final class StarterCopyTests: XCTestCase {
         }
         let before = await stores()
         XCTAssertTrue(before.contains(storeID))
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         XCTAssertNil(CopyStore.shared.stamp(for: storeID), "the copy outlived its app")
         // WebKit can go on listing a store after its removal reports success, for over ten seconds
         // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.

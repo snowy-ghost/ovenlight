@@ -674,7 +674,7 @@ final class GuestManager: ObservableObject {
         phases[JoinKey(inviteID, in: membership)] = nil
         let starter = registry?.apps.first { $0.starterInvite == inviteID && $0.membershipID == id }
         store.update(id) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
-        if let starter { await registry?.remove(starter.id) }
+        if let starter { await registry?.remove([starter.id]) }
         await collectOrphans()
         if store[id] != nil, GuestCleanup.isRegistering(membership, with: inviteID) { await nodes.guestNode(id)?.stop() }
         // A group claim that waited for this one goes on.
@@ -688,7 +688,7 @@ final class GuestManager: ObservableObject {
     /// can't open it again: like any app someone shared, it takes a new invite to come back.
     func remove(_ app: WebApp) async {
         if let invite = app.starterInvite, let id = app.membershipID { await cancel(invite, in: id) }
-        await registry?.remove(app.id)
+        await registry?.remove([app.id])
     }
 
     /// Finishes joins interrupted by a relaunch or a lost connection.
@@ -946,7 +946,7 @@ final class GuestManager: ObservableObject {
         if store[membershipID]?.joined == false { await node.stop() }
         if error.keepsInvite { return }
         store.update(membershipID) { $0.pendingClaims.removeAll { $0.invite.invite == inviteID } }
-        if let starter { await registry?.remove(starter.id) }
+        if let starter { await registry?.remove([starter.id]) }
         // Its row in the launcher goes with it, so with its screen closed, a notice says why.
         if existing == nil, let invite, let notice = GuestNotice.joinFailed(error, invite: invite, screenShown: shownJoins.contains(JoinKey(invite))) {
             show(notice)
@@ -1046,7 +1046,7 @@ final class GuestManager: ObservableObject {
         let told = apps.filter { !isClaiming($0) }
         let notice = told.first.map { GuestNotice.accessEnded(owner: $0.sharedBy ?? "Its owner", apps: told.map(\.name)) }
         return Task {
-            for app in apps { await registry?.remove(app.id) }
+            await registry?.remove(apps.map(\.id))
             await collectOrphans()
             // An alert can't present over the app's cover or a sheet.
             if let notice { show(notice) }
@@ -1066,7 +1066,7 @@ final class GuestManager: ObservableObject {
         closePages(of: apps)
         let notice = GuestNotice.unpublished(apps: apps.map(\.name))
         return Task {
-            for app in apps { await registry?.remove(app.id, dismissing: false) }
+            await registry?.remove(apps.map(\.id), dismissing: false)
             show(notice)
         }
     }
@@ -1096,9 +1096,7 @@ final class GuestManager: ObservableObject {
         defer { leaving.remove(membershipID) }
         for claim in store[membershipID]?.pendingClaims ?? [] { phases[JoinKey(claim.invite)] = nil }
         store.update(membershipID) { $0.pendingClaims = [] }
-        for app in (registry?.apps ?? []) where app.membershipID == membershipID {
-            await registry?.remove(app.id)
-        }
+        if let registry { await registry.remove(registry.apps.filter { $0.membershipID == membershipID }.map(\.id)) }
         if !PushRegistration.shared.owes(through: membershipID) { await nodes.removeGuest(membershipID) }
         await collectOrphans()
     }
@@ -1111,9 +1109,8 @@ final class GuestManager: ObservableObject {
         // With either list unread, or an entry of one, what it names would look orphaned.
         guard let registry, registry.readInFull, store.readInFull else { return }
         // A shared app whose membership is gone can't be reached or checked any more.
-        for app in registry.apps where app.isShared && app.membershipID.flatMap({ store[$0] }) == nil {
-            await registry.remove(app.id)
-        }
+        let unreachable = registry.apps.filter { $0.isShared && $0.membershipID.flatMap({ store[$0] }) == nil }
+        await registry.remove(unreachable.map(\.id))
         let apps = registry.apps
         // A join whose app is gone is over, however it went: its invite, opened again, asks
         // to join again rather than saying the app is ready.

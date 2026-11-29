@@ -3029,7 +3029,7 @@ final class AppRegistryTests: XCTestCase {
         await registry.mergeDiscovered([coach])
         XCTAssertEqual(registry.apps.map(\.name), ["Interview Coach"])
         XCTAssertTrue(registry.apps[0].discovered)
-        await registry.remove(registry.apps[0].id)
+        await registry.remove([registry.apps[0].id])
         await registry.mergeDiscovered([coach])
         XCTAssertEqual(registry.apps, [])
 
@@ -3049,7 +3049,7 @@ final class AppRegistryTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false) // nothing can be written there
 
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         let dismissed = try JSONDecoder().decode([String].self, from: Data(contentsOf: dir.appendingPathComponent("dismissed-hosts.json")))
         XCTAssertEqual(dismissed, ["notes.tailabc123.ts.net"])
     }
@@ -3083,7 +3083,7 @@ final class AppRegistryTests: XCTestCase {
                                   manifest: OvenlightManifest(name: "Interview Coach", version: 1))
         let recipes = DiscoveredApp(host: "recipe-box.tailabc123.ts.net", manifest: OvenlightManifest(name: "Recipe Box", version: 1))
         await registry.mergeDiscovered([coach, recipes])
-        await registry.remove(try XCTUnwrap(registry.apps.first { $0.name == "Recipe Box" }).id)
+        await registry.remove([try XCTUnwrap(registry.apps.first { $0.name == "Recipe Box" }).id])
         let handAdded = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
         let shared = try XCTUnwrap(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
                                                       membershipID: "m1", sharedBy: "Riley"))
@@ -3625,7 +3625,7 @@ final class AppRegistryTests: XCTestCase {
         try FileManager.default.removeItem(at: file)
         // Nothing can be written there: a write's rename can't replace a folder that holds one.
         try FileManager.default.createDirectory(at: file.appendingPathComponent("held"), withIntermediateDirectories: true)
-        await registry.remove(notes.id)
+        await registry.remove([notes.id])
         XCTAssertEqual(CopyStore.shared.person(of: notes.dataStoreID), "guest:p-sam", "the list didn't save")
 
         try FileManager.default.removeItem(at: file)
@@ -3636,7 +3636,7 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(relaunched.unusedDataStores(among: [notes.dataStoreID, chores.dataStoreID]), [notes.dataStoreID],
                        "the sweep after a save that dropped it")
 
-        await relaunched.remove(chores.id)
+        await relaunched.remove([chores.id])
         XCTAssertNil(CopyStore.shared.person(of: chores.dataStoreID), "a removal that saved")
     }
 

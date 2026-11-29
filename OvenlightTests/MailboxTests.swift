@@ -1815,7 +1815,7 @@ final class MailboxFetchTests: XCTestCase {
         let starter = try XCTUnwrap(registry.addShared(name: "Notes", host: starterHost, slug: "notes", membershipID: try XCTUnwrap(app.membershipID),
                                                        sharedBy: "Riley", dataStoreID: UUID(), starterExpires: .now + 3600, starterInvite: "i1"))
         addTeardownBlock { @MainActor in
-            await registry.remove(starter.id)
+            await registry.remove([starter.id])
             CopyStore.shared.remove(starter.dataStoreID)
         }
         try await commitDirect(made: "2026-10-23T18:00:00Z", into: starter.dataStoreID, fetched: .now)

@@ -214,14 +214,16 @@ final class AppRegistry: ObservableObject {
         save()
     }
 
-    /// Removes the app and deletes everything it stored (cookies, storage, caches, and files
-    /// waiting to be saved).
+    /// Removes the apps and deletes everything they stored (cookies, storage, caches, and files
+    /// waiting to be saved). Several go in one call, so none waits on another's store.
     /// Discovery won't add one of the owner's own apps back, unless `dismissing` is false: an
     /// app its computer stopped publishing comes back once it's published again.
-    func remove(_ id: UUID, dismissing: Bool = true) async {
-        guard let app = apps.first(where: { $0.id == id }) else { return }
-        if dismissing, !app.isShared { dismissedHosts.insert(Discovery.normalizedHost(app.host)) }
-        await remove([app])
+    func remove(_ ids: [UUID], dismissing: Bool = true) async {
+        let gone = apps.filter { ids.contains($0.id) }
+        if dismissing {
+            for app in gone where !app.isShared { dismissedHosts.insert(Discovery.normalizedHost(app.host)) }
+        }
+        await remove(gone)
     }
 
     /// Removes the apps found on the owner's computers, and everything they stored, as the

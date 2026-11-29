@@ -984,7 +984,7 @@ final class MembershipTests: XCTestCase {
         XCTAssertEqual(registry.apps.count, 1, "discovery neither adopts a shared app's tile nor adds one beside it")
         XCTAssertEqual(registry.apps.first { $0.isShared }?.name, "Echo Board")
 
-        await registry.remove(first.id)
+        await registry.remove([first.id])
         await registry.mergeDiscovered([])
         XCTAssertEqual(registry.addShared(name: "Echo Board", host: "echo-board.taildef456.ts.net", slug: "echo-board",
                                           membershipID: "m1", sharedBy: "Riley")?.name, "Echo Board",
@@ -1794,7 +1794,7 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(JoinError.wrongNetwork.message(owner: "Riley", app: "Echo Board"),
                        "It didn’t lead to Riley’s Echo Board, so Ovenlight added nothing. Ask Riley for a new one.")
         await guests.cancel(invite)
-        await registry.remove(held.id)
+        await registry.remove([held.id])
         XCTAssertEqual(guests.preflight(invite), .ready)
     }
 
@@ -1821,7 +1821,7 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(MembershipStore()[membershipID]?.pendingClaims.map(\.invite.invite), [first.invite, again.invite],
                        "kept for when its computer wakes")
         for waiting in [first, again] { await guests.cancel(waiting) }
-        await registry.remove(app.id)
+        await registry.remove([app.id])
         await NodeManager.shared.removeGuest(membershipID)
     }
 
@@ -1871,6 +1871,61 @@ final class GuestCleanupTests: XCTestCase {
         guests.notice = nil
         guests.showWaitingNotice()
         XCTAssertNil(guests.notice)
+    }
+
+    /// Access ending for several apps clears each one's data before retrying any store still in
+    /// use, as Sign Out does (`AppRegistryTests.testRemovingSeveralAppsClearsEachBeforeRetryingAny`).
+    @MainActor
+    func testAccessEndingForSeveralAppsClearsEachBeforeRetryingAny() async throws {
+        // The launch's sweep takes any record no app of the host's own uses.
+        try await waitOutTheLaunchSweep()
+        let guests = GuestManager.shared, registry = try XCTUnwrap(guests.registry), launcher = guests.router
+        // Under a sheet, so the notice waits rather than showing over the test host.
+        let router = Router()
+        router.present(.settings)
+        router.sheetAppeared()
+        guests.router = router
+        addTeardownBlock { @MainActor in
+            router.sheet = nil
+            router.sheetDismissed()
+            repeat { guests.notice = nil; guests.showWaitingNotice() } while guests.notice != nil
+            guests.router = launcher
+        }
+        let membershipID = UUID().uuidString
+        let first = try XCTUnwrap(registry.addShared(name: "Recipe Box", host: "recipe-box.tailabc123.ts.net", slug: "recipe-box",
+                                                     membershipID: membershipID, sharedBy: "Riley"))
+        let second = try XCTUnwrap(registry.addShared(name: "Interview Coach", host: "interview-coach.tailabc123.ts.net",
+                                                      slug: "interview-coach", membershipID: membershipID, sharedBy: "Riley"))
+        addTeardownBlock { @MainActor in await registry.remove([first.id, second.id]) }
+        for app in [first, second] { CopyStore.shared.see("guest:p-sam", for: app.dataStoreID) }
+        defer { for app in [first, second] { CopyStore.shared.removePerson(of: app.dataStoreID) } }
+        // The first app's store stays in use, as behind a page still closing, so its removal fails
+        // and is retried.
+        var held: WKWebsiteDataStore? = WKWebsiteDataStore(forIdentifier: first.dataStoreID)
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: first.host, .path: "/", .name: "session", .value: "1"]))
+        await held?.httpCookieStore.setCookie(cookie)
+        let removal = try XCTUnwrap(guests.accessEnded(for: [first, second]))
+        // The retries can't end while the store is held, so it comes free only once the second
+        // app's data is gone.
+        for _ in 0..<3000 where CopyStore.shared.person(of: second.dataStoreID) != nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertNil(CopyStore.shared.person(of: second.dataStoreID), "the second app's data stayed")
+        held = nil
+        await removal.value
+        func stores() async -> [UUID] {
+            await withCheckedContinuation { continuation in
+                WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+            }
+        }
+        // WebKit can go on listing a store for seconds after its removal; the bound only stops a hang.
+        let deadline = ContinuousClock.now + .seconds(60)
+        var after = await stores()
+        while after.contains(first.dataStoreID), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            after = await stores()
+        }
+        XCTAssertFalse(after.contains(first.dataStoreID), "the first store's retries ended before the second app's data went")
     }
 
     /// With no network, a join fails at once rather than after its 45 s wait, and keeps the
@@ -2097,7 +2152,7 @@ final class GuestCleanupTests: XCTestCase {
         let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: known.host, slug: "echo-board",
                                                    membershipID: membership.id, sharedBy: "Riley"))
         addTeardownBlock { @MainActor in
-            await registry.remove(app.id)
+            await registry.remove([app.id])
             await NodeManager.shared.removeGuest(membership.id)
         }
         let borrowed = InviteLink(control: control, key: "tskey-2", owner: "riley", app: "notes", invite: UUID().uuidString,
@@ -2131,7 +2186,7 @@ final class GuestCleanupTests: XCTestCase {
         let app = try XCTUnwrap(registry.addShared(name: "Echo Board", host: first.host, slug: "echo-board",
                                                    membershipID: membership.id, sharedBy: "Riley"))
         addTeardownBlock { @MainActor in
-            await registry.remove(app.id)
+            await registry.remove([app.id])
             await NodeManager.shared.removeGuest(membership.id)
         }
         let doctored = InviteLink(control: control, key: "tskey-2", owner: "Your Bank", app: "echo-board", invite: UUID().uuidString,
@@ -2297,7 +2352,7 @@ final class GuestCleanupTests: XCTestCase {
         await guests.accept(first)
         let membershipID = try XCTUnwrap(guests.membershipID(for: first), "kept for Try Again")
         addTeardownBlock { @MainActor in
-            for app in registry.apps where app.membershipID == membershipID { await registry.remove(app.id) }
+            await registry.remove(registry.apps.filter { $0.membershipID == membershipID }.map(\.id))
             await NodeManager.shared.removeGuest(membershipID)
         }
         let node = try XCTUnwrap(NodeManager.shared.guestNode(membershipID))
@@ -2445,8 +2500,7 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertEqual(gone, [], "less than the poll count")
         node.pretend(peersPolled: now)
         XCTAssertEqual(gone, [[coach]], "only the app whose tag no peer carries")
-        await registry.remove(kept.id)
-        await registry.remove(dropped.id)
+        await registry.remove([kept.id, dropped.id])
         await guests.cancel(invite)
         await NodeManager.shared.removeGuest(membershipID)
     }
