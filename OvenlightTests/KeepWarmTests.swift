@@ -1202,6 +1202,11 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertTrue(copy.tag.hasPrefix("Saved "))
         XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley’s computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
+        // Offering to go live comes after Looking and before Not saved.
+        let goes = CopyLabel(made: now, owner: nil, looking: false, notSaved: true, canGoLive: "Recipe Box", now: now)
+        XCTAssertEqual([goes.text, goes.tag, goes.hint], [ConnectionCopy.canGoLive("Recipe Box"), ConnectionCopy.canGoLiveTag, ConnectionCopy.aboutGoLive])
+        XCTAssertTrue(goes.goesLive)
+        XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: true, notSaved: false, canGoLive: "Recipe Box", now: now).tag, ConnectionCopy.lookingTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
         XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Saved " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
                        "the handle gives an older copy's day without its year")
@@ -1228,7 +1233,8 @@ final class KeepWarmTrustTests: XCTestCase {
     func testTheTagKeepsToTheHandlesStrip() {
         let cantReach = CopyLabel(cantReach: nil, looking: false)
         for (tag, symbol) in ["Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
-                + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol)] {
+                + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol),
+                   (ConnectionCopy.canGoLiveTag, CopyLabel.goLiveSymbol)] {
             let view = CopyTag(tag: tag, symbol: symbol).environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))
             XCTAssertLessThanOrEqual(size.width, 120, tag)
@@ -4399,6 +4405,89 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(window.rootViewController?.presentedViewController, "the alert stayed up after the calls recovered")
     }
 
+    /// A copy held for what the person typed says so: its label and the handle's tag offer to go
+    /// live, VoiceOver hears it once however many probes keep it, and tapping the label asks
+    /// first. Not Now keeps the copy and the text, and Go Live goes live at once. A copy whose
+    /// text the person clears goes live at the next probe.
+    func testAHeldCopyOffersLive() async throws {
+        let (webView, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
+        addTeardownBlock { StubProtocol.answers = [:] }
+        func find(_ object: NSObject, _ matches: (String) -> Bool) -> NSObject? {
+            if object.isAccessibilityElement, matches(object.accessibilityLabel ?? "") { return object }
+            for element in object.accessibilityElements ?? [] { if let element = element as? NSObject, let found = find(element, matches) { return found } }
+            for view in (object as? UIView)?.subviews ?? [] { if let found = find(view, matches) { return found } }
+            return nil
+        }
+        func alert() -> UIAlertController? { window.rootViewController?.presentedViewController as? UIAlertController }
+        // As a tap on the button does: the alert goes and its action runs.
+        func press(_ title: String) async throws {
+            let shown = try XCTUnwrap(alert(), "no alert to press \(title) in")
+            let action = try XCTUnwrap(shown.actions.first { $0.title == title }, "no \(title)")
+            shown.perform(NSSelectorFromString("_dismissWithAction:"), with: action)
+            for _ in 0..<50 where alert() != nil { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertNil(alert(), "the alert stayed up after \(title)")
+        }
+        var offers = 0
+        let watching = coordinator.$offersLive.sink { if $0 { offers += 1 } }
+        defer { watching.cancel() }
+        func typeAndWaitForTheOffer() async throws {
+            _ = try await run("document.body.insertAdjacentHTML('beforeend', '<input id=\"note\">'); return ''", in: webView)
+            try await type("milk", into: "note", in: webView)
+            _ = try await run("document.activeElement.blur(); return ''", in: webView)
+            coordinator.lastTouch = .now - WebCoordinator.touchHolds - 1
+            computerBack(node)
+            coordinator.pageAppeared()
+            for _ in 0..<100 where !coordinator.offersLive { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertTrue(coordinator.offersLive, "the held copy doesn't offer to go live")
+        }
+
+        try await showDownAppsCopy(coordinator, in: webView)
+        try await typeAndWaitForTheOffer()
+        // Another probe keeps the copy, and the offer, unsaid again.
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(coordinator.copyMade, "the held copy went live")
+        XCTAssertEqual(offers, 1, "the offer came more than once")
+        // The handle's tag, then the capsule's label.
+        let tag = "\(ConnectionCopy.canGoLiveTag). Show App Menu"
+        for _ in 0..<50 where find(window, { $0 == tag }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let handle = try XCTUnwrap(find(window) { $0 == tag }, "the handle doesn't offer to go live")
+        XCTAssertTrue(handle.accessibilityActivate())
+        let words = ConnectionCopy.canGoLive("Recipe Box")
+        for _ in 0..<50 where find(window, { $0 == words }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let label = try XCTUnwrap(find(window) { $0 == words }, "the label doesn't offer to go live")
+        XCTAssertEqual(label.accessibilityHint, ConnectionCopy.aboutGoLive)
+        func ask() async throws {
+            XCTAssertTrue(label.accessibilityActivate(), "the label didn't take the tap")
+            for _ in 0..<100 where alert()?.isBeingPresented != false { try await Task.sleep(for: .milliseconds(100)) }
+            let shown = try XCTUnwrap(alert(), "the alert didn't come up")
+            XCTAssertEqual(shown.title, ConnectionCopy.goLiveTitle)
+            XCTAssertEqual(shown.message, ConnectionCopy.goLiveDetail("Recipe Box"))
+            XCTAssertEqual(Set(shown.actions.map(\.title)), [ConnectionCopy.notNow, ConnectionCopy.goLive])
+        }
+        try await ask()
+        try await press(ConnectionCopy.notNow)
+        // A new look, as a return to the page starts: a down app's copy looks only for a while.
+        coordinator.pageAppeared()
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(coordinator.copyMade, "Not Now went live")
+        let kept = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
+        XCTAssertEqual(kept, "milk", "Not Now lost what was typed")
+        try await ask()
+        try await press(ConnectionCopy.goLive)
+        for _ in 0..<60 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "Go Live didn't go live")
+        XCTAssertFalse(coordinator.offersLive, "the live page still offers to go live")
+
+        // A copy again, whose text the person clears.
+        StubProtocol.answers = [:]
+        try await showDownAppsCopy(coordinator, in: webView)
+        try await typeAndWaitForTheOffer()
+        try await clear("note", in: webView)
+        for _ in 0..<130 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "the copy didn't go live once the person cleared what they typed")
+        XCTAssertEqual(offers, 2)
+    }
+
     /// As a copy first shows, the handle says when it was saved in full for four seconds, then
     /// its short tag. Looking and Not saved keep their own tags.
     func testACopysTagSpellsItselfOutAtFirst() async throws {
@@ -4425,6 +4514,8 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - shown, .seconds(6))
         XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: true, notSaved: false, spelledOut: true).handleTag, ConnectionCopy.lookingTag)
         XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: false, notSaved: true, spelledOut: true).handleTag, ConnectionCopy.notSavedTag)
+        XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: false, notSaved: false, canGoLive: "Recipe Box", spelledOut: true).handleTag,
+                       ConnectionCopy.canGoLiveTag)
     }
 
     /// Loads a live page of the app at `path`, as its computer would answer.

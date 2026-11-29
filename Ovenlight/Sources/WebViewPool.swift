@@ -456,6 +456,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// A brief message over the page, such as a download that failed; it goes by itself.
     @Published private(set) var notice: String?
     private var noticeTask: Task<Void, Never>?
+    /// The copy stays for what the person typed in it while its computer answers (see
+    /// `retryQuietly`), and its label offers to go live (`CopyLabel.goesLive`).
+    @Published private(set) var offersLive = false
     /// The live app just came back: for three seconds the chrome's label says Live again
     /// (`CopyLabel.liveAgain`).
     @Published private(set) var liveAgain = false
@@ -816,16 +819,24 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .reached:
                     // A copy whose computer answers goes live only once the app does too: the
                     // connector answers the probe itself, the app up or not.
-                    if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) { break }
-                    // Not under the person's hands, unless they asked for live (Try Again or
-                    // Reload): the copy stays while a touch holds, or while what they typed is
-                    // still in the page (`typedScript`). A page that fills and focuses its own
-                    // fields holds nothing. Accepted: typed text that was cleared beside text the
-                    // page filled holds the copy. Lost: text in a closed shadow root, text an
-                    // editor keeps outside the page's fields, and a select picker left open past
-                    // the touch's 10 seconds.
+                    if copyMade != nil, !copyLooksForLive, await !Self.appAnswers(app, through: node.session()) {
+                        offerLive(false)
+                        break
+                    }
+                    // Not under the person's hands, unless they asked for live (Try Again, Reload
+                    // or Go Live): the copy stays while a touch holds, or while what they typed
+                    // is still in the page (`typedScript`), and then its label offers to go live.
+                    // A page that fills and focuses its own fields holds nothing. Accepted: typed
+                    // text that was cleared beside text the page filled holds the copy, which the
+                    // label says. Lost: text in a closed shadow root, text an editor keeps
+                    // outside the page's fields, and a select picker left open past the touch's
+                    // 10 seconds.
                     // A copy whose page hasn't loaded goes live at once: no one has typed into it.
-                    if copyMade != nil, hasLoadedOnce, !lookingForLive, await personIsUsing(since: Date.now - Self.touchHolds) { break }
+                    if copyMade != nil, hasLoadedOnce, !lookingForLive {
+                        let typed = await Self.hasTyped(in: webView)
+                        offerLive(typed)
+                        if typed || lastTouch >= Date.now - Self.touchHolds { break }
+                    }
                     // The copy may have gone off screen while the probe was out.
                     guard !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen else { return }
                     if copyMade != nil {
@@ -840,8 +851,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     GuestManager.shared.accessEnded(for: [app])
                     guard GuestManager.shared.isClaiming(app) else { return }
                 case .unreachable:
-                    break
+                    offerLive(false)
                 }
+            } else {
+                offerLive(false)
             }
             // A copy the mailbox brought meanwhile stands in for Can't Reach.
             if gate == .unreachable, copyMade == nil, await keepWarm?.hasCopy == true, await showCopy() { continue }
@@ -1256,6 +1269,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         copyRules = nil
         copyMade = nil
         lookingForLive = false
+        offerLive(false)
         copyLanding = nil
         spellOutDue = false
         spellOutTask?.cancel()
@@ -1481,6 +1495,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             guard (try? await Task.sleep(for: .seconds(3))) != nil else { return }
             self?.liveAgain = false
         }
+    }
+
+    /// The label offers to go live, or stops. Set only on a change, so it's said once.
+    private func offerLive(_ offers: Bool) {
+        if offers != offersLive { offersLive = offers }
     }
 
     /// The copy's first page shows: on screen, the handle says the label in full for four seconds.

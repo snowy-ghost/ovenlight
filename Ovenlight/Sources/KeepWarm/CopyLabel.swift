@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// What the chrome says while a page shows its app's Keep Warm copy: when the copy was
-/// made, or that Ovenlight is looking for the computer, or that a change wasn't saved. Or,
+/// made, or that Ovenlight is looking for the computer, or that the app can go live, or that
+/// a change wasn't saved. Or,
 /// over a live page, that its calls can't reach its computer. The capsule says it in full,
 /// and its handle in short, so it shows as one whether the capsule is out or tucked away,
 /// and nothing covers the app's own controls. As either goes because the app is live again,
@@ -16,6 +17,8 @@ struct CopyLabel: Equatable {
     var isButton = true
     /// The handle says it in full, as a copy first shows (`WebCoordinator.spellsOutCopy`).
     var spelledOut = false
+    /// Tapping it offers to go live (`WebCoordinator.offersLive`).
+    var goesLive = false
 
     static let copySymbol = "clock.arrow.circlepath"
 
@@ -23,16 +26,24 @@ struct CopyLabel: Equatable {
     var handleTag: String { spelledOut ? text : tag }
 
     /// `downApp` names the app when the computer answers and the app on it is what doesn't.
-    /// `spelledOut` holds only for the copy's time: Looking and Not saved already say more.
-    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, downApp: String? = nil, spelledOut: Bool = false, now: Date = .now) {
-        switch true {
-        case looking: (text, tag) = (downApp.map(ConnectionCopy.tryingAgain) ?? ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
-        case notSaved: (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
-        default:
+    /// `canGoLive` names it while the copy offers to go live. `spelledOut` holds only for the
+    /// copy's time: the others already say more.
+    init(made: Date, owner: String?, looking: Bool, notSaved: Bool, downApp: String? = nil, canGoLive: String? = nil, spelledOut: Bool = false,
+         now: Date = .now) {
+        if looking {
+            (text, tag) = (downApp.map(ConnectionCopy.tryingAgain) ?? ConnectionCopy.lookingFor(owner: owner), ConnectionCopy.lookingTag)
+        } else if let canGoLive {
+            (text, tag, symbol, hint, goesLive) = (ConnectionCopy.canGoLive(canGoLive), ConnectionCopy.canGoLiveTag, Self.goLiveSymbol,
+                                                   ConnectionCopy.aboutGoLive, true)
+        } else if notSaved {
+            (text, tag) = (ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
+        } else {
             (text, tag) = (ConnectionCopy.copyFrom(made, now: now), ConnectionCopy.copyTag(made, now: now))
             self.spelledOut = spelledOut
         }
     }
+
+    static let goLiveSymbol = "arrow.clockwise.circle"
 
     private init(text: String, tag: String, symbol: String) {
         (self.text, self.tag, self.symbol, hint, isButton) = (text, tag, symbol, "", false)
