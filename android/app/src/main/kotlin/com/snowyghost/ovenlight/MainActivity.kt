@@ -415,10 +415,11 @@ private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock) {
 private const val KEYBOARD_BACK_MILLIS = 1_000L
 
 /**
- * Takes the focus from what has it in the page and gives it back without scrolling, a frame later
- * so that the WebView sees the field go and come back in that order. The walk goes down through
- * open shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and
- * stops at a frame it can't see into.
+ * Takes the focus from what has it in the page and gives it back a frame later, so that the
+ * WebView sees the field go and come back in that order. The focus scrolls the field into view, so
+ * one at the page's bottom edge comes back above the keyboard. The walk goes down through open
+ * shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and stops
+ * at a frame it can't see into.
  */
 private const val FOCUS_AGAIN =
     "(() => { let e = document.activeElement; " +
@@ -426,7 +427,7 @@ private const val FOCUS_AGAIN =
         "if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; } " +
         "let inner = null; try { inner = e.contentDocument?.activeElement; } catch {} if (!inner) return; e = inner; } " +
         "if (e && e !== e.ownerDocument.body) { e.blur(); " +
-        "requestAnimationFrame(() => requestAnimationFrame(() => e.focus({ preventScroll: true }))); } })()"
+        "requestAnimationFrame(() => requestAnimationFrame(() => e.focus())); } })()"
 
 /**
  * The lock screen, in a window of its own, added as the lock comes. A window added later stacks
