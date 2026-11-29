@@ -1025,9 +1025,8 @@ final class FitTests: XCTestCase {
     }
 
     /// The paid screen's plans and Try It Free in view, Monthly first, the terms on one line
-    /// ending 16 above the plans. With a computer's line under the headline, that whole line
-    /// shows instead of the terms: the news is what the owner must see first, the terms' links
-    /// are one scroll away, and the store's own sheet shows the price and renewal before anyone pays.
+    /// ending 16 above the plans. A computer's line under them shows whole too: the news is what
+    /// the owner must see first.
     private func assertPlansFit(_ paid: UIWindow, computerLine: String? = nil, file: StaticString = #filePath, line: UInt = #line) async throws {
         if let computerLine { try await assertInside(computerLine, paid, file: file, line: line) }
         try await assertInside("Try It Free", paid, file: file, line: line)
@@ -1035,7 +1034,6 @@ final class FitTests: XCTestCase {
         try await assertInside("$4.99", paid, file: file, line: line)
         let yearly = try await frames("$39.99", in: paid), monthly = try await frames("$4.99", in: paid)
         XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
-        guard computerLine == nil else { return }
         let picker = (yearly + monthly).map(\.minY).min() ?? 0
         let terms = try await frames(PilotLightCopy.renews, in: paid)
         XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
@@ -1141,14 +1139,15 @@ final class FitTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let phone = CGSize(width: 390, height: 844)
 
-        // The paid screen: the plans, Try It Free and the terms above them.
+        // The paid screen: the plans, Try It Free and the terms above them, on an iPhone SE's
+        // 375 x 667 too, the window an iPad gives Ovenlight.
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
-        for size in [phone, CGSize(width: 402, height: 874)] {
+        for size in [phone, CGSize(width: 402, height: 874), CGSize(width: 375, height: 667)] {
             let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
             try await assertPlansFit(paid)
             // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
@@ -1381,8 +1380,8 @@ final class FitTests: XCTestCase {
         }
     }
 
-    /// On the plans, the stopped line sits right under the headline, above the reasons, and the
-    /// read under way stays under the terms.
+    /// On the plans, the terms sit right under the headline, then the stopped line, above the
+    /// reasons, and the read under way stays under the terms.
     func testComputerLinesSitUnderTheHeadline() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1410,10 +1409,12 @@ final class FitTests: XCTestCase {
         // Where the line eases in to.
         try await Task.sleep(for: .milliseconds(600))
         let headline = try await top(PilotLightPitch.headline), reason = try await top(PilotLightPitch.rows[0].title)
-        XCTAssertLessThan(headline, line)
+        let terms = try await top("Terms of Use")
+        XCTAssertLessThan(headline, terms)
+        XCTAssertLessThan(terms, line)
         XCTAssertLessThan(line, reason)
         store.pretend(awaitingApproval: false, looking: true)
-        let looking = try await top(ConnectionCopy.lookingFor(owner: nil)), terms = try await top("Terms of Use")
+        let looking = try await top(ConnectionCopy.lookingFor(owner: nil))
         XCTAssertGreaterThan(looking, terms)
     }
 
