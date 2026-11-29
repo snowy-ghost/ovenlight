@@ -963,6 +963,33 @@ final class UnlockFocusTests: XCTestCase {
         XCTAssertEqual(focus, "f true")
     }
 
+    /// UIKit's hardware keyboard mode, which the simulator keeps on, turned off in this process
+    /// only, as on a phone with no keyboard attached. UIKit's own switch (KIF's
+    /// `setInHardwareKeyboardMode:`) doesn't hold: UIKit turns the mode back on as a view becomes
+    /// first responder. So the answer WebKit reads, `+[UIKeyboard isInHardwareKeyboardMode]`, is
+    /// replaced for the test. In that mode WebKit starts no input session for a focus the person
+    /// didn't make.
+    private func withoutHardwareKeyboard() throws {
+        let keyboard: AnyClass = try XCTUnwrap(NSClassFromString("UIKeyboard"), "UIKit has no UIKeyboard")
+        let name = NSSelectorFromString("isInHardwareKeyboardMode")
+        let method = try XCTUnwrap(class_getClassMethod(keyboard, name), "UIKit has no +[UIKeyboard isInHardwareKeyboardMode]")
+        let off: @convention(block) (AnyObject) -> Bool = { _ in false }
+        let was = method_setImplementation(method, imp_implementationWithBlock(off))
+        addTeardownBlock { method_setImplementation(method, was) }
+    }
+
+    /// With no hardware keyboard, the keyboard itself comes back, not only the caret.
+    func testAPageFieldHasItsKeyboardBackWithNoHardwareKeyboard() async throws {
+        try withoutHardwareKeyboard()
+        let page = try await page()
+        try await focusField(in: page)
+        lock()
+        try await unlock()
+        XCTAssertTrue(page.content.isFirstResponder)
+        for _ in 0..<40 where (page.content as? UITextInput)?.isEditable != true { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual((page.content as? UITextInput)?.isEditable, true, "focus and caret back, but no input session")
+    }
+
     func testTheFieldWaitsForTheLockScreenToGo() async throws {
         let field = field()
         lock()

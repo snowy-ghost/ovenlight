@@ -929,7 +929,7 @@ final class OverlayPresenter: ObservableObject {
                 // Only now, with the lock screen gone: the field the lock took the keyboard from has it back.
                 let back = self.focusReturn
                 self.focusReturn = nil
-                if fromLock, let back, let main = self.mainWindow, back.mayReturn(in: main) { back.field?.becomeFirstResponder() }
+                if fromLock, let back, let main = self.mainWindow, back.mayReturn(in: main) { back.giveBack() }
                 // VoiceOver's focus was on the lock screen: it moves to the launcher, back in reach.
                 if fromLock { UIAccessibility.post(notification: .screenChanged, argument: nil) }
             }
@@ -987,6 +987,24 @@ final class FocusReturn {
         var top = window.rootViewController
         while let presented = top?.presentedViewController { top = presented }
         return top.map { field.isDescendant(of: $0.view) } ?? false
+    }
+
+    /// The field gets the keys back. With no hardware keyboard WebKit brings a page's keyboard
+    /// back only for a focus it counts as the person's, which a focus from Ovenlight's own script
+    /// is: the page's focused field gets the focus again from one.
+    func giveBack() {
+        field?.becomeFirstResponder()
+        // Seen on iOS 26 and 27 only: there is no iOS 18 simulator to check it on.
+        guard #available(iOS 26, *), let page else { return }
+        page.evaluateJavaScript(Self.focusAgain(before: .now + 0.5), in: nil, in: .defaultClient)
+    }
+
+    /// Focuses again what has the focus in the page, which fires no event there, since it has it
+    /// already. Not after `deadline`: a page held up that long might run it under the lock.
+    static func focusAgain(before deadline: Date) -> String {
+        "Date.now() < \(Int(deadline.timeIntervalSince1970 * 1000)) && (() => { let e = document.activeElement; "
+            + "while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; "
+            + "if (e && e !== document.body) e.focus({ preventScroll: true }); })()"
     }
 }
 
