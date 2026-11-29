@@ -188,6 +188,9 @@ testACancelledRegistrationBringsNoLook  # iPhone only: a cancelled iPhone send c
 testSettingsRowsMeetUnderTheirHeaders  # SwiftUI only: a List lays a section's first row out at a rounded offset under a header a fraction of a point tall, which leaves a pixel's gap. Compose measures and places in whole pixels
 testTheConnectCardShowsASignInInProgress        # Android's cards already show a sign-in under way (LauncherView.kt OwnerCard)
 testAPurchaseShowsOnBeforeItsHandOffs           # iPhone only: Android's take sets the purchase at once and forward runs after it (PilotLight.updated)
+testRemovingSeveralAppsClearsEachBeforeRetryingAny  # iPhone only: WebKit won't remove a data store still in use, so the iPhone clears every store before retrying any. Android deletes each profile once and queues a failure for the next start (AppStores.kt:78-80), with nothing to wait on between apps
+testAccessEndingForSeveralAppsClearsEachBeforeRetryingAny  # iPhone only, as above, for a guest's apps: GuestManager's loops remove each through AppRegistry.remove (GuestManager.kt:625, 647, 670, 687), which never retries
+testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # iPhone only in 1.1.0: WebView's own error page takes a failed form's page before Ovenlight acts (AppPage.kt:1046-1048). On the 1.2.0 list
 EOF
 }
 
