@@ -6303,7 +6303,9 @@ final class KeepWarmSessionTests: XCTestCase {
     /// reads the person's edit and the field's text, never focus or hasFocus(), and a real
     /// tap's field keeps its text through the lock and Face ID on both phones, though the
     /// iPhone's caret and hasFocus() don't come back
-    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md).
+    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md). A probe that
+    /// answers under the lock doesn't offer to go live, which would say the app's name there:
+    /// the offer comes at the unlock.
     func testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() async throws {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         defer { overlay.update(isLocked: false, isActive: true) }
@@ -6326,12 +6328,26 @@ final class KeepWarmSessionTests: XCTestCase {
         overlay.update(isLocked: false, isActive: true)
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
         defer { StubProtocol.answers = [:] }
+        // The computer answers a probe that went out on screen only once the lock is up.
+        let probing = expectation(description: "a probe went out")
+        probing.assertForOverFulfill = false
+        StubProtocol.onRequest = { _ in probing.fulfill() }
+        StubProtocol.delay = 2
+        defer { (StubProtocol.onRequest, StubProtocol.delay) = (nil, 0) }
         node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        await fulfillment(of: [probing], timeout: 10)
+        overlay.update(isLocked: true, isActive: true)
+        try await Task.sleep(for: .seconds(2 * StubProtocol.delay + 2))
+        XCTAssertFalse(copy.offersLive, "the copy offered to go live under the lock")
+        StubProtocol.delay = 0
+        overlay.update(isLocked: false, isActive: true)
         // As the pool tells its pages at the unlock, which this one isn't among.
         copy.pageAppeared()
         try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
         XCTAssertNotNil(copy.copyMade, "the copy went live after the lock")
         XCTAssertEqual(copy.gate, .copy, "a live load started after the lock")
+        XCTAssertTrue(copy.offersLive, "the copy doesn't offer to go live after the unlock")
         let typed = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
         XCTAssertEqual(typed, "milk", "what was typed went")
     }

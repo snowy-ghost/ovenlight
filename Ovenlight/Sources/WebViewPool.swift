@@ -834,7 +834,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // A copy whose page hasn't loaded goes live at once: no one has typed into it.
                     if copyMade != nil, hasLoadedOnce, !lookingForLive {
                         let typed = await Self.hasTyped(in: webView)
-                        offerLive(typed)
+                        // Never under the lock, where VoiceOver would say the app's name: the
+                        // next look on screen offers it.
+                        offerLive(typed && isOnScreen)
                         if typed || lastTouch >= Date.now - Self.touchHolds { break }
                     }
                     // The copy may have gone off screen while the probe was out.
