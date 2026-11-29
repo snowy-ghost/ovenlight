@@ -943,6 +943,17 @@ class PageScriptTests {
                 edited = true, outcome = "offers",
             ),
             Row(
+                "afterDocumentOpenBuiltByScript", "",
+                {
+                    eval(
+                        "(() => { document.open(); const html = document.createElement('html'), body = document.createElement('body'), field = document.createElement('input');" +
+                            " field.id = 'a'; body.appendChild(field); html.appendChild(body); document.appendChild(html); })()",
+                    )
+                    type(a, "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
                 "unreadableFrameFocus", "<iframe id=\"a\" sandbox srcdoc=\"<input>\"></iframe>",
                 { eval("$a.focus()") }, edited = false, outcome = "offers",
             ),
