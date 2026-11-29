@@ -3834,21 +3834,21 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(coming(refused: true), "this phone reached the computer that refuses it, whose stopped line says so")
     }
 
-    /// Signed out of its computers, a subscriber's page says so under "You’re Subscribed", in
-    /// place of when Pilot Light starts, which nothing reaches until it signs in again. With owner
+    /// Not signed in to its computers, a subscriber's page says so under "You’re Subscribed", in
+    /// place of when Pilot Light starts, which nothing reaches until it signs in. With owner
     /// mode off it says where to sign in; on with no account, Settings shows the way already. Not
     /// for a purchase this phone doesn't hold.
     @MainActor
     func testTheSubscribersPageSaysWhenThisPhoneIsSignedOut() {
-        let signedOut = "This phone is signed out of your computers. To see them here, tap Use My Own Computers in Settings and sign in again."
-        let signInAgain = "This phone is signed out of your computers. Sign in again to see them here."
+        let signedOut = "This phone isn’t signed in to your computers. To see them here, tap Use My Own Computers in Settings and sign in."
+        let signIn = "This phone isn’t signed in to your computers. Sign in to see them here."
         func coming(own: Bool = true, ownerEnabled: Bool = false, computerHasIt: Bool = false, lookFinished: Bool = true,
                     refused: Bool = false) -> String? {
             PilotLightComputers.coming(own: own, signedIn: false, ownerEnabled: ownerEnabled, computerHasIt: computerHasIt,
                                        lookFinished: lookFinished, refused: refused, only: true)
         }
         XCTAssertEqual(coming(), signedOut, "owner mode off")
-        XCTAssertEqual(coming(ownerEnabled: true), signInAgain, "owner mode on with no account")
+        XCTAssertEqual(coming(ownerEnabled: true), signIn, "owner mode on with no account")
         XCTAssertEqual(coming(lookFinished: false), signedOut, "no look to wait for while signed out")
         XCTAssertEqual(coming(computerHasIt: true, refused: true), signedOut, "what it last heard of its computers")
         XCTAssertNil(coming(own: false), "covered by a computer's purchase")

@@ -1656,7 +1656,7 @@ struct PilotLightComputers: View {
     static func coming(own: Bool, signedIn: Bool, ownerEnabled: Bool, computerHasIt: Bool, lookFinished: Bool, refused: Bool,
                        only: Bool) -> String? {
         guard own else { return nil }
-        guard signedIn else { return ownerEnabled ? PilotLightCopy.signInAgain : PilotLightCopy.signedOut }
+        guard signedIn else { return ownerEnabled ? PilotLightCopy.signIn : PilotLightCopy.signedOut }
         guard !computerHasIt, lookFinished, !refused else { return nil }
         return PilotLightCopy.startsOnceReached(only: only)
     }
@@ -2144,12 +2144,12 @@ enum PilotLightCopy {
             : "Pilot Light starts on each computer once this phone reaches it, which happens while Ovenlight is open and that computer is awake."
     }
 
-    /// Under "You’re Subscribed" while this phone is signed out of its computers with owner mode
-    /// off (`PilotLightComputers.coming`).
-    static let signedOut = "This phone is signed out of your computers. To see them here, tap Use My Own Computers in Settings and sign in again."
+    /// Under "You’re Subscribed" while this phone isn't signed in to its computers with owner
+    /// mode off (`PilotLightComputers.coming`).
+    static let signedOut = "This phone isn’t signed in to your computers. To see them here, tap Use My Own Computers in Settings and sign in."
     /// In its place while owner mode is on with no account, as a login expired or a sign-in
     /// not yet finished.
-    static let signInAgain = "This phone is signed out of your computers. Sign in again to see them here."
+    static let signIn = "This phone isn’t signed in to your computers. Sign in to see them here."
 
     /// Where the update lines say the install command is.
     static let docsAddress = "ovenlight.app/docs/connector"
