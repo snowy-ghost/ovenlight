@@ -4407,8 +4407,9 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy held for what the person typed says so: its label and the handle's tag offer to go
     /// live, VoiceOver hears it once however many probes keep it, and tapping the label asks
-    /// first. Not Now keeps the copy and the text, and Go Live goes live at once. A copy whose
-    /// text the person clears goes live at the next probe.
+    /// first. Not Now keeps the copy and the text, and Go Live goes live at once. The offer
+    /// and its alert end at a probe that can't reach the computer. A copy whose text the
+    /// person clears goes live at the next probe.
     func testAHeldCopyOffersLive() async throws {
         let (webView, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
         addTeardownBlock { StubProtocol.answers = [:] }
@@ -4448,15 +4449,17 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(coordinator.copyMade, "the held copy went live")
         XCTAssertEqual(offers, 1, "the offer came more than once")
         // The handle's tag, then the capsule's label.
-        let tag = "\(ConnectionCopy.canGoLiveTag). Show App Menu"
-        for _ in 0..<50 where find(window, { $0 == tag }) == nil { try await Task.sleep(for: .milliseconds(100)) }
-        let handle = try XCTUnwrap(find(window) { $0 == tag }, "the handle doesn't offer to go live")
-        XCTAssertTrue(handle.accessibilityActivate())
-        let words = ConnectionCopy.canGoLive("Recipe Box")
-        for _ in 0..<50 where find(window, { $0 == words }) == nil { try await Task.sleep(for: .milliseconds(100)) }
-        let label = try XCTUnwrap(find(window) { $0 == words }, "the label doesn't offer to go live")
-        XCTAssertEqual(label.accessibilityHint, ConnectionCopy.aboutGoLive)
         func ask() async throws {
+            let words = ConnectionCopy.canGoLive("Recipe Box")
+            if find(window, { $0 == words }) == nil {
+                let tag = "\(ConnectionCopy.canGoLiveTag). Show App Menu"
+                for _ in 0..<50 where find(window, { $0 == tag }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+                let handle = try XCTUnwrap(find(window) { $0 == tag }, "the handle doesn't offer to go live")
+                XCTAssertTrue(handle.accessibilityActivate())
+            }
+            for _ in 0..<50 where find(window, { $0 == words }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+            let label = try XCTUnwrap(find(window) { $0 == words }, "the label doesn't offer to go live")
+            XCTAssertEqual(label.accessibilityHint, ConnectionCopy.aboutGoLive)
             XCTAssertTrue(label.accessibilityActivate(), "the label didn't take the tap")
             for _ in 0..<100 where alert()?.isBeingPresented != false { try await Task.sleep(for: .milliseconds(100)) }
             let shown = try XCTUnwrap(alert(), "the alert didn't come up")
@@ -4482,10 +4485,23 @@ final class KeepWarmSessionTests: XCTestCase {
         StubProtocol.answers = [:]
         try await showDownAppsCopy(coordinator, in: webView)
         try await typeAndWaitForTheOffer()
+        // Its computer goes again: the offer ends at the next probe, and its alert with it.
+        try await ask()
+        computerAway(node)
+        coordinator.pageAppeared()
+        for _ in 0..<130 where coordinator.offersLive { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(coordinator.offersLive, "the copy still offers to go live with its computer gone")
+        for _ in 0..<50 where alert() != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(alert(), "Go Live stayed up with the computer gone")
+        XCTAssertNotNil(coordinator.copyMade, "the copy went")
+        computerBack(node)
+        coordinator.pageAppeared()
+        for _ in 0..<100 where !coordinator.offersLive { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.offersLive, "the copy doesn't offer to go live with its computer back")
         try await clear("note", in: webView)
         for _ in 0..<130 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(coordinator.copyMade, "the copy didn't go live once the person cleared what they typed")
-        XCTAssertEqual(offers, 2)
+        XCTAssertEqual(offers, 3)
     }
 
     /// As a copy first shows, the handle says when it was saved in full for four seconds, then
