@@ -1877,6 +1877,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         keptSubmit = false
+        // The page that was sent from is gone: a failure from here on is the new page's.
+        submitted = false
         if let tapNavigation, tapNavigation === navigation {
             pinnedTap = nil
             self.tapNavigation = nil

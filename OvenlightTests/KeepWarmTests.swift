@@ -6554,6 +6554,8 @@ final class KeepWarmSessionTests: XCTestCase {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         defer { overlay.update(isLocked: false, isActive: true) }
         for locked in [false, true] {
+            let before = coordinator.liveCheck
+            let way = locked ? "through the lock" : "back in front"
             if locked {
                 overlay.update(isLocked: true, isActive: false)
                 overlay.update(isLocked: true, isActive: true)
@@ -6563,8 +6565,8 @@ final class KeepWarmSessionTests: XCTestCase {
             } else {
                 coordinator.pageAppeared(cameToFront: true)
             }
+            XCTAssertNotEqual(coordinator.liveCheck, before, "no new look for the computer \(way)")
             await (try XCTUnwrap(coordinator.liveCheck, "no look for the computer")).value
-            let way = locked ? "through the lock" : "back in front"
             XCTAssertNil(coordinator.copyOpening, "the copy opened over the form \(way)")
             XCTAssertNil(coordinator.copyMade, "the copy opened over the form \(way)")
             let still = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
@@ -6576,6 +6578,29 @@ final class KeepWarmSessionTests: XCTestCase {
         }
         let opened = await coordinator.copyOpening?.value ?? (coordinator.copyMade != nil)
         XCTAssertTrue(opened, "a link tapped there didn't open the copy")
+    }
+
+    /// A form's answer that comes but breaks off part way, as a connection lost mid-answer
+    /// does, opens the copy as a link's would: the page the person typed in is already gone.
+    func testAFormsAnswerThatBreaksOffOpensTheCopy() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        let (coordinator, webView, _) = page(of: app, through: node)
+        defer { coordinator.stop() }
+        try await simulateLive("/notes", "<form method='post' action='/save'><input id='item'><button>Save</button></form>", in: webView)
+        coordinator.pretend(gate: .ready)
+        // The person's Save, whose answer commits and then breaks off.
+        _ = try await run("document.getElementById('item').value = 'milk'; document.querySelector('button').click(); return ''", in: webView)
+        try await Task.sleep(for: .milliseconds(300))
+        webView.stopLoading()
+        coordinator.webView(webView, didCommit: nil)
+        coordinator.webView(webView, didFail: nil, withError: URLError(.networkConnectionLost))
+        for _ in 0..<5000 where coordinator.copyOpening == nil && coordinator.copyMade == nil {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        let opened = await coordinator.copyOpening?.value ?? (coordinator.copyMade != nil)
+        XCTAssertTrue(opened, "a form's answer that broke off didn't open the copy")
     }
 
     /// A step Back as the copy's first page loads, after it commits and before it finishes,
