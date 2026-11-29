@@ -1047,14 +1047,21 @@ class OpenPageTests {
     // The keyboard after the unlock
 
     /** Whether Android shows the soft keyboard over Ovenlight's window. */
+    /** Whether the soft keyboard shows over the page at any moment in the next [millis]. */
+    private fun keyboardShowsAtAllFor(millis: Long): Boolean {
+        val until = SystemClock.uptimeMillis() + millis
+        while (SystemClock.uptimeMillis() < until) if (keyboardShows()) return true else Thread.sleep(20)
+        return false
+    }
+
     private fun keyboardShows() = onMain { ViewCompat.getRootWindowInsets(page.view)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
 
-    /** Taps the page's field, types in it and waits for the soft keyboard over it. */
-    private fun typeInTheField() {
+    /** Taps the page's field (or the element [id] that holds one), types in it and waits for the soft keyboard over it. */
+    private fun typeInTheField(id: String = "field") {
         lateinit var window: Window
         scenario.onActivity { window = it.window }
-        tap(element("field"))
-        waitFor("the field focused") { evaluate("document.activeElement.id") == "\"field\"" }
+        tap(element(id))
+        waitFor("the field focused") { evaluate("document.activeElement.id") == "\"$id\"" }
         onMain { WindowCompat.getInsetsController(window, page.view).show(WindowInsetsCompat.Type.ime()) }
         waitFor("the keyboard", millis = 30_000) { keyboardShows() }
         evaluate("document.getElementById('field').value = 'milk'")
@@ -1094,6 +1101,60 @@ class OpenPageTests {
             waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
             assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
             assertEquals("milk", evaluate("document.getElementById('field').value")?.trim('"'))
+        }
+    }
+
+    /** A page that rewrites its address as the person types (history.replaceState) hasn't moved: its field gets the keyboard back. */
+    @Test
+    fun testAPageThatRewritesItsAddressAsThePersonTypesHasItsKeyboardBack() {
+        withSoftKeyboard {
+            evaluate("document.getElementById('field').addEventListener('input', e => history.replaceState(null, '', '?q=' + e.target.value))")
+            typeInTheField()
+            val before = onMain { page.view.pageChanges }
+            press(KeyEvent.KEYCODE_S)
+            waitFor("the address rewritten") { evaluate("location.search") == "\"?q=milks\"" && onMain { page.view.pageChanges } > before }
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+        }
+    }
+
+    /** A field in an open shadow root that had the keyboard gets it back, and the next key lands in it. */
+    @Test
+    fun testAFieldInAShadowRootHasItsKeyboardBack() {
+        evaluate(
+            "{ const host = document.createElement('div'); host.id = 'outer'; host.attachShadow({ mode: 'open' }).innerHTML = " +
+                "\"<input id=inner style='font-size:24px;width:100%;height:80px;box-sizing:border-box'>\"; " +
+                "document.getElementById('field').before(host); }",
+        )
+        theInnerFieldHasItsKeyboardBack("document.getElementById('outer').shadowRoot")
+    }
+
+    /** A field in a frame of the page's own that had the keyboard gets it back, and the next key lands in it. */
+    @Test
+    fun testAFieldInAFrameHasItsKeyboardBack() {
+        evaluate(
+            "{ const f = document.createElement('iframe'); f.id = 'outer'; f.style.cssText = 'display:block;border:0;width:80%;height:80px'; " +
+                "f.srcdoc = \"<body style='margin:0'><input id=inner style='font-size:24px;width:100%;height:80px;box-sizing:border-box'>\"; " +
+                "document.getElementById('field').before(f); }",
+        )
+        waitFor("the frame's field") { evaluate("!!document.getElementById('outer').contentDocument?.getElementById('inner')") == "true" }
+        theInnerFieldHasItsKeyboardBack("document.getElementById('outer').contentDocument")
+    }
+
+    /** Types in the field inside the page's element `outer`, whose own root is [inside], then leaves, comes back locked and unlocks. */
+    private fun theInnerFieldHasItsKeyboardBack(inside: String) {
+        withSoftKeyboard {
+            typeInTheField("outer")
+            waitFor("the inner field focused") { evaluate("$inside.activeElement?.id") == "\"inner\"" }
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            press(KeyEvent.KEYCODE_S)
+            waitFor("the key in the inner field") { evaluate("$inside.getElementById('inner').value") == "\"s\"" }
         }
     }
 
@@ -1197,21 +1258,27 @@ class OpenPageTests {
 
     /**
      * A page that moves under the lock gets no keyboard after the unlock, though its field keeps
-     * the focus. Here it moves within its own history, as a single-page app does: a new page, a
-     * reload or a Keep Warm copy going live is a move too.
+     * the focus, and the window's keyboard setting is as it was. Here it moves within its own
+     * history, as a single-page app does: a new page, a reload or a Keep Warm copy going live is a
+     * move too.
      */
     @Test
     fun testAPageThatLoadedUnderTheLockGivesNothingBack() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
         withSoftKeyboard {
             typeInTheField()
+            val mode = onMain { window.attributes.softInputMode }
             leaveAndComeBackLocked()
             closeThePrompt()
             evaluate("history.pushState(null, '', '/elsewhere'); const f = document.getElementById('field'); f.blur(); f.focus()")
             assertEquals("/elsewhere", evaluate("location.pathname")?.trim('"'))
             unlock()
+            assertFalse("a page that moved got the keyboard, if only for a moment", keyboardShowsAtAllFor(4_000))
             waitOutTheKeyboard()
             assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
             assertFalse("a page that moved got the keyboard", keyboardShows())
+            assertEquals("the window's keyboard setting", mode, onMain { window.attributes.softInputMode })
         }
     }
 

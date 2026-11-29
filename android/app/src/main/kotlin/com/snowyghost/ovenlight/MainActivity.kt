@@ -353,7 +353,11 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
         }
         val layout = ViewTreeObserver.OnGlobalLayoutListener(::look)
         val focus = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ -> look() }
-        val window = ViewTreeObserver.OnWindowFocusChangeListener { if (it) look() }
+        // A page may rewrite its address as the person types (history.replaceState), so the count
+        // is taken again as the window leaves. A move after that is one while away or locked.
+        val window = ViewTreeObserver.OnWindowFocusChangeListener {
+            if (it) look() else keyboard.pageChanges = keyboard.page?.pageChanges ?: 0
+        }
         root.viewTreeObserver.run {
             addOnGlobalLayoutListener(layout)
             addOnGlobalFocusChangeListener(focus)
@@ -412,10 +416,16 @@ private const val KEYBOARD_BACK_MILLIS = 1_000L
 
 /**
  * Takes the focus from what has it in the page and gives it back without scrolling, a frame later
- * so that the WebView sees the field go and come back in that order.
+ * so that the WebView sees the field go and come back in that order. The walk goes down through
+ * open shadow roots and same-origin frames to the field itself, as AppPage's focusedField does, and
+ * stops at a frame it can't see into.
  */
 private const val FOCUS_AGAIN =
-    "(() => { const e = document.activeElement; if (e && e !== document.body) { e.blur(); " +
+    "(() => { let e = document.activeElement; " +
+        "while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') { " +
+        "if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; } " +
+        "let inner = null; try { inner = e.contentDocument?.activeElement; } catch {} if (!inner) return; e = inner; } " +
+        "if (e && e !== e.ownerDocument.body) { e.blur(); " +
         "requestAnimationFrame(() => requestAnimationFrame(() => e.focus({ preventScroll: true }))); } })()"
 
 /**
