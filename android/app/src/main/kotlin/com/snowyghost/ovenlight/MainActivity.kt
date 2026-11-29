@@ -353,7 +353,11 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
         }
         val layout = ViewTreeObserver.OnGlobalLayoutListener(::look)
         val focus = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ -> look() }
-        val window = ViewTreeObserver.OnWindowFocusChangeListener { if (it) look() }
+        // A page may rewrite its address as the person types (history.replaceState), so the count
+        // is taken again as the window leaves. A move after that is one while away or locked.
+        val window = ViewTreeObserver.OnWindowFocusChangeListener {
+            if (it) look() else keyboard.pageChanges = keyboard.page?.pageChanges ?: 0
+        }
         root.viewTreeObserver.run {
             addOnGlobalLayoutListener(layout)
             addOnGlobalFocusChangeListener(focus)

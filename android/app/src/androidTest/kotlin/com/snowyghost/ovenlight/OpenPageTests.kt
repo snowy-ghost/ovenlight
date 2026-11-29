@@ -1097,6 +1097,23 @@ class OpenPageTests {
         }
     }
 
+    /** A page that rewrites its address as the person types (history.replaceState) hasn't moved: its field gets the keyboard back. */
+    @Test
+    fun testAPageThatRewritesItsAddressAsThePersonTypesHasItsKeyboardBack() {
+        withSoftKeyboard {
+            evaluate("document.getElementById('field').addEventListener('input', e => history.replaceState(null, '', '?q=' + e.target.value))")
+            typeInTheField()
+            val before = onMain { page.view.pageChanges }
+            press(KeyEvent.KEYCODE_S)
+            waitFor("the address rewritten") { evaluate("location.search") == "\"?q=milks\"" && onMain { page.view.pageChanges } > before }
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            assertEquals("field", evaluate("document.activeElement.id")?.trim('"'))
+        }
+    }
+
     /** The keyboard that comes back after the unlock types into the field, where it left off. */
     @Test
     fun testAPageFieldThatHadTheKeyboardHasItsCaretBack() {
