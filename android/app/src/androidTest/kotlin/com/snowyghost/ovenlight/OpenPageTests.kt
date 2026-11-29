@@ -1172,6 +1172,50 @@ class OpenPageTests {
         }
     }
 
+    /**
+     * A field at the page's bottom edge comes back above the keyboard after the unlock, as it was
+     * when the person locked: the focus that gives the keyboard back may scroll the page to it.
+     * Measured as testTheKeyboardKeepsTheFocusedFieldInView measures.
+     */
+    @Test
+    fun testAFieldAtTheBottomComesBackAboveTheKeyboard() {
+        // The page is as tall as the screen at load and no taller, so the field ends at its bottom.
+        val bottomPage = """
+            <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
+            <title>bottom field</title><body style='margin:0'><div id=notes>Notes</div>
+            <input id=field aria-label='Bottom field' style='display:block;width:100%;height:40px;box-sizing:border-box;margin:0;font-size:16px'>
+            <script>document.getElementById('notes').style.height = (innerHeight - 40) + 'px';</script>
+        """.trimIndent()
+        onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), bottomPage, "text/html", "utf-8", null) }
+        waitFor("the bottom field page") { evaluate("document.readyState == 'complete' && document.title") == "\"bottom field\"" }
+        val density = onMain { page.view.resources.displayMetrics.density }
+        // How far the field's bottom ends below the keyboard's top, in screen pixels, once the page settles.
+        fun belowTheKeyboard(moment: String): Double {
+            var last = emptyList<Double>()
+            waitFor("the page to settle $moment") {
+                Thread.sleep(400)
+                val seen = evaluate("(r => [visualViewport.offsetTop, visualViewport.scale, r.bottom])(document.getElementById('field').getBoundingClientRect()).join(' ')")
+                    ?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
+                val keyboardTop = onMain { page.view.rootView.height } - inset(WindowInsetsCompat.Type.ime()).bottom
+                val now = seen + viewTop().toDouble() + keyboardTop.toDouble()
+                (now == last).also { last = now }
+            }
+            val (offset, scale, bottom, viewAt, keyboardTop) = last
+            return viewAt + (bottom - offset) * density * scale - keyboardTop
+        }
+        withSoftKeyboard {
+            typeInTheField()
+            val before = belowTheKeyboard("with the keyboard up")
+            assertTrue("the field under the keyboard before the lock, by $before px", before <= 2)
+            leaveAndComeBackLocked()
+            closeThePrompt()
+            unlock()
+            waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
+            val after = belowTheKeyboard("after the unlock")
+            assertTrue("the field under the keyboard after the unlock, by $after px", after <= 2)
+        }
+    }
+
     /** The field gets the focus back only once the lock's window has gone and Ovenlight's has the focus. */
     @Test
     fun testTheFieldWaitsForTheLockScreenToGo() {
