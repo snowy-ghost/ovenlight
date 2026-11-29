@@ -3179,6 +3179,8 @@ class WebViewPoolTests {
         Thread.sleep(maxOf(0, looking + KeepWarm.lookAgain.inWholeMilliseconds + AppLoadGate.quietRetryInterval.inWholeMilliseconds + 2_000 - SystemClock.elapsedRealtime()))
         assertNotNull("went live after the look", onMain { down.copyMade.value })
         assertTrue("the offer ended with the look", onMain { down.offersLive.value })
+        onMain { pool.onScreen = null }
+        assertFalse("the offer stayed after the page left the screen", onMain { down.offersLive.value })
     }
 
     /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */
