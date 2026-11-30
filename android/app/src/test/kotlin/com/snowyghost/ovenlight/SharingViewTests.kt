@@ -1354,7 +1354,8 @@ class SharingViewTests {
         val image = Bitmap.createBitmap(30, 60, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 165, 0)) }
         answer = { FetchResponse(200, ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()) }
         text("Try again").performClick()
-        composeRule.waitForIdle()
+        // The bytes decode off the main thread, which waitForIdle doesn't wait for.
+        composeRule.waitUntil { composeRule.onAllNodes(hasContentDescription("Screenshot")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, requests.size)
         composeRule.onNodeWithContentDescription("Screenshot").assertIsDisplayed()
     }
