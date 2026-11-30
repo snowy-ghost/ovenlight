@@ -523,10 +523,10 @@ private fun SystemBarIcons(band: Color, behindButtons: Color, closing: Boolean) 
  * The soft keyboard, which a page stops above. Its inset includes the navigation bar under it. The
  * page makes room for a rising keyboard once, at the end of its rise, not frame by frame: Chromium
  * brings the focused field into view at the first resize after the keyboard shows, and a resize
- * early in the rise would spend it while a low field is still in view. Otherwise the page keeps
- * room for the keyboard where it is: as it goes down, and through a back swipe, which marks the
- * keyboard hidden as it starts while the keyboard only dips with the finger and comes back up if the
- * swipe is let go. So it never grows under a keyboard still on screen.
+ * early in the rise would spend it while a low field is still in view. Otherwise the page keeps room
+ * for the keyboard where it is: as it goes down, and through a back swipe, which on Android 16 marks
+ * the keyboard hidden as it starts while the keyboard only dips with the finger and comes back up if
+ * the swipe is let go. So it never grows under a keyboard still on screen.
  */
 @OptIn(ExperimentalLayoutApi::class)
 private val keyboard: WindowInsets
@@ -557,10 +557,10 @@ private class OnceKeyboard(private val source: WindowInsets, private val target:
  * in a focused window, unlocked, on screen and under no cover, with the padding landed and the view
  * at its size ([FIELD_BACK]), for up to [FIELD_BACK_BOUND_MILLIS]. A dialog the page itself raised
  * (an alert, confirm or prompt, or its ask to open a site or another app) holds the window's focus,
- * so that wait's clock stops while it is up: on Android 10 the keyboard can stay up for a field the
- * page focuses as its prompt closes. A height change with the keyboard staying up never starts it,
- * and a touch after the start stops it: the person may have scrolled away from the field. It reads
- * only where things are on the page, keeps nothing and moves the page at most once.
+ * so that wait's clock stops while it is up on screen: on Android 10 the keyboard can stay up for a
+ * field the page focuses as its prompt closes. A height change with the keyboard staying up never
+ * starts it, and a touch after the start stops it: the person may have scrolled away from the field.
+ * It reads only where things are on the page, keeps nothing and moves the page at most once.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -594,7 +594,7 @@ private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Bo
                     var last = from
                     while (!(wanted.value() && landed())) {
                         val now = SystemClock.elapsedRealtime()
-                        if (page.edges.dialog.value !is PageEdges.Dialog.FromPage) waited += now - last
+                        if (page.edges.dialog.value !is PageEdges.Dialog.FromPage || !page.edges.visible) waited += now - last
                         last = now
                         if (!padded() || waited > FIELD_BACK_BOUND_MILLIS) return@launch
                         delay(16)
@@ -634,13 +634,13 @@ internal const val FIELD_BACK_BOUND_MILLIS = 1_200
  * The guard's page side, called with the view's height in CSS pixels. It waits for the frame whose
  * visual viewport, by its scale, is that height, giving up after [FIELD_BACK_BOUND_MILLIS]: a page
  * laid out wider than the screen is zoomed out and has a taller innerHeight. Then at least
- * [FIELD_BACK_AFTER_MILLIS], and until three frames pass with scrollY and the visual viewport
- * still, within [FIELD_BACK_BOUND_MILLIS] of the resize. Stillness alone would pass in the gap
- * before Chromium's scroll starts, and Chromium's scroll runs on over anything the guard does.
- * A touch or a wheel in that time stops it, as a touch-down stops Chromium's, and so does the
- * keyboard going down. A touch inside a frame after the script starts isn't seen, nor a wheel
- * before it starts, and a cover that comes up after it starts doesn't stop it: the one move it may
- * make then is under the cover.
+ * [FIELD_BACK_AFTER_MILLIS], and until three frames pass with scrollY and the visual viewport still,
+ * within [FIELD_BACK_BOUND_MILLIS] of the resize. Stillness alone would pass in the gap before
+ * Chromium's scroll starts, and Chromium's scroll runs on over anything the guard does. A touch or a
+ * wheel in that time stops it, as a touch-down stops Chromium's, and so does the view changing
+ * height, as when the keyboard goes down. A touch inside a frame after the script starts isn't seen,
+ * nor a wheel before it starts, and a cover that comes up after it starts doesn't stop it: the one
+ * move it may make then is under the cover.
  *
  * Then it moves the focused field ([FOCUSED_ELEMENT]) as Chromium does for a tap, only if its caret
  * is out of the visual viewport, or the field fits there and isn't wholly in: a field that fits to
