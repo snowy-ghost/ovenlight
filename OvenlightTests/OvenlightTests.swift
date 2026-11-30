@@ -2560,6 +2560,39 @@ final class StatusBarSideTests: XCTestCase {
     }
 }
 
+final class WordmarkLookTests: XCTestCase {
+    /// The lock screen's name takes its rest look at the resting level and its lit look at 1,
+    /// holds past both, and runs straight between, as on Android.
+    func testTheNamesLookFollowsTheLampsLevel() {
+        func values(_ look: WordmarkLook) -> [Double] {
+            [look.top, look.bottom, look.shadow].flatMap { [$0.x, $0.y, $0.z] } + [look.shadowOpacity, look.blur, look.drop]
+        }
+        for (dark, looks) in [(true, WordmarkLook.dark), (false, WordmarkLook.light)] {
+            XCTAssertEqual(WordmarkLook.at(level: 0.35, dark: dark), looks.rest)
+            XCTAssertEqual(WordmarkLook.at(level: 1, dark: dark), looks.lit)
+            XCTAssertEqual(WordmarkLook.at(level: 0, dark: dark), looks.rest, "held below rest")
+            XCTAssertEqual(WordmarkLook.at(level: 1.5, dark: dark), looks.lit, "held above lit")
+            let middle = values(WordmarkLook.at(level: 0.675, dark: dark))
+            for (value, (rest, lit)) in zip(middle, zip(values(looks.rest), values(looks.lit))) {
+                XCTAssertEqual(value, (rest + lit) / 2, accuracy: 1e-9, "halfway, dark \(dark)")
+            }
+        }
+    }
+
+    /// Under the contrast setting the name is flat in white or black, Dark's black shadow runs
+    /// from 35% at rest to full when lit, and Light has none.
+    func testTheNamesContrastLookIsFlat() {
+        for (level, opacity) in [(0.35, 0.35), (0.675, 0.675), (1, 1)] {
+            let dark = WordmarkLook.at(level: level, dark: true, contrast: true)
+            XCTAssertEqual(dark, WordmarkLook(top: SIMD3(repeating: 1), bottom: SIMD3(repeating: 1), shadow: .zero,
+                                              shadowOpacity: dark.shadowOpacity, blur: 5, drop: 2, flat: true))
+            XCTAssertEqual(dark.shadowOpacity, opacity, accuracy: 1e-9, "at level \(level)")
+            XCTAssertEqual(WordmarkLook.at(level: level, dark: false, contrast: true),
+                           WordmarkLook(top: .zero, bottom: .zero, shadow: .zero, shadowOpacity: 0, blur: 5, drop: 2, flat: true))
+        }
+    }
+}
+
 /// The handle's one-time tip.
 final class ChromeTipTests: XCTestCase {
     /// It shows only over the app's loaded page itself, with the chrome tucked so the handle is
@@ -5660,7 +5693,7 @@ final class AcknowledgementsTests: XCTestCase {
         let notices = try XCTUnwrap(AcknowledgementsView.notices)
         XCTAssertTrue(notices.contains("Go standard library"))
         XCTAssertTrue(notices.contains("github.com/tailscale/libtailscale"))
-        XCTAssertTrue(AcknowledgementsView.paragraphs.contains { $0.isHeading && $0.text == "Source Serif 4" }, "the font's license has its own heading")
+        XCTAssertTrue(AcknowledgementsView.paragraphs.contains { $0.isHeading && $0.text == "Literata" }, "the font's license has its own heading")
     }
 
     /// A module's title underlined with `=` shows as a heading.

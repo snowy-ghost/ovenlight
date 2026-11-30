@@ -774,7 +774,7 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   sheet) sit on `GroupedBackground`, a warm paper in place of the system's cool grey. New
   York is the typeface for titles and monograms. The name on the lock screen and the
   privacy cover is Ovenlight Wordmark (`Ovenlight/Resources/OvenlightWordmark-Display.ttf`),
-  a font modified from Source Serif 4 that holds only the letters of "Ovenlight". The
+  a font modified from Literata that holds only the letters of "Ovenlight". The
   icon is an Icon Composer document, `Ovenlight/Resources/AppIcon.icon`, written by
   `design/icon/generate.py`; Xcode renders every appearance and older iOS from it.
 - **Presentation** is `Router`, in `OvenlightApp.swift`.

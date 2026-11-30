@@ -2,7 +2,6 @@ Source Serif 4
 ==============
 
 Copyright 2014 The Source Serif 4 Project Authors (https://github.com/adobe-fonts/source-serif)
-Ovenlight Wordmark (Display and Small) is modified from Source Serif 4, whose font files reserve the font name "Source", so the modified fonts do not use it.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:
