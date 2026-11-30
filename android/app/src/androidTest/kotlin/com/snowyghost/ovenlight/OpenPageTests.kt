@@ -1429,13 +1429,13 @@ class OpenPageTests {
 
     /**
      * A field at the page's bottom edge comes back above the keyboard after the unlock, as it was
-     * when the person locked: the focus that gives the keyboard back may scroll the page to it.
-     * Measured as testTheKeyboardKeepsTheFocusedFieldInView measures.
+     * when the person locked: the keyboard's show scrolls the field above it as the page makes room.
+     * Measured as testTheKeyboardKeepsTheFocusedFieldInView measures, with the keyboard sliding as on a phone.
      */
     @Test
     fun testAFieldAtTheBottomComesBackAboveTheKeyboard() {
         loadPage(bottomPage, "bottom field")
-        withSoftKeyboard {
+        withSoftKeyboard(animated = true) {
             typeInTheField()
             val before = belowTheKeyboard("with the keyboard up")
             assertTrue("the field under the keyboard before the lock, by $before px", before <= 2)
@@ -1645,6 +1645,9 @@ class OpenPageTests {
         withSoftKeyboard {
             try {
                 typeInTheField()
+                // Giving the keyboard back takes the field's focus and gives it back (FOCUS_AGAIN). The page's own
+                // focus events can't tell, since the page gets the focus again whenever Ovenlight's window does.
+                evaluate("window.blurs = 0; const blur = HTMLElement.prototype.blur; HTMLElement.prototype.blur = function () { window.blurs++; return blur.call(this); }")
                 leaveAndComeBackLocked()
                 closeThePrompt()
                 onMain {
@@ -1655,6 +1658,7 @@ class OpenPageTests {
                 waitFor("the picker past the lock") { onMain { model.router.sheet.value == RootSheet.Share } }
                 Thread.sleep(2_000)
                 assertFalse("the keyboard over the picker", keyboardShows())
+                assertEquals("the field's focus taken and given back under the picker", 0.0, number("window.blurs"), 0.0)
                 onMain {
                     model.router.sheet.value = null
                     model.shareHandoff.delete()

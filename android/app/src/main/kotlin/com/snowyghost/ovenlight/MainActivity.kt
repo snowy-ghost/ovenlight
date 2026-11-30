@@ -7,6 +7,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.ViewTreeObserver
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
 import android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
@@ -300,7 +301,7 @@ private fun Root(model: AppModel, onUnlock: () -> Unit) {
     OvenlightTheme {
         val state by WebViewSetup.state.collectAsState()
         val context = LocalContext.current
-        LockGate(model.lock, onUnlock) {
+        LockGate(model.lock, onUnlock, showing = { model.router.sheet.value?.id ?: model.router.openApp.value?.id }) {
             when (val s = state) {
                 is WebViewSetup.State.NeedsUpdate -> WebViewUpdateScreen(s) { MailDraft.contactUs(context, model.nodes) }
                 WebViewSetup.State.Ready -> RootView(model)
@@ -313,35 +314,40 @@ private fun Root(model: AppModel, onUnlock: () -> Unit) {
 /**
  * [content] under the lock. While locked, nothing is in the activity's window, so neither
  * TalkBack nor a keyboard can reach what's behind the lock. What it held, text typed in a field
- * among it, comes back, and so does the keyboard of a page's field that had it ([KeyboardAtLock]).
+ * among it, comes back, and so does the keyboard of a page's field that had it ([KeyboardAtLock]),
+ * while [showing] still names what showed as the lock came: Ovenlight's sheet or open app, by its
+ * id, since a sheet or an app may be built anew as the same one.
  */
 @Composable
-internal fun LockGate(lock: LockManager, onUnlock: () -> Unit, content: @Composable () -> Unit) {
+internal fun LockGate(lock: LockManager, onUnlock: () -> Unit, showing: () -> Any? = { null }, content: @Composable () -> Unit) {
     val locked by lock.isLocked.collectAsState()
     val saved = rememberSaveableStateHolder()
     val keyboard = remember { KeyboardAtLock() }
     if (!locked) {
         saved.SaveableStateProvider("root", content)
-        WatchKeyboard(lock, keyboard)
+        WatchKeyboard(lock, keyboard, showing)
     }
-    GiveKeyboardBack(locked, keyboard)
+    GiveKeyboardBack(locked, keyboard, showing)
     LockWindow(lock, locked, onUnlock)
 }
 
 /**
- * The page whose field had the keyboard as Ovenlight last had the focus, unlocked, and its
- * [PageWebView.pageChanges] then. The lock comes up as Ovenlight comes back, and leaving had put
- * the keyboard away, so that moment is the last one Ovenlight saw it. Kept in memory only.
+ * The page whose field had the keyboard as Ovenlight last had the focus, unlocked, its
+ * [PageWebView.pageChanges] then, and what Ovenlight showed ([LockGate]). The lock comes up as
+ * Ovenlight comes back, and leaving had put the keyboard away, so that moment is the last one
+ * Ovenlight saw it. Kept in memory only.
  */
 private class KeyboardAtLock {
     var page: PageWebView? = null
     var pageChanges = 0
+    var showing: Any? = null
 }
 
 /** Keeps [keyboard] to what Ovenlight's window shows while it has the focus and is unlocked. */
 @Composable
-private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
+private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock, showing: () -> Any?) {
     val root = LocalView.current
+    val activityWindow = LocalActivity.current?.window
     DisposableEffect(root) {
         // Leaving takes the window's focus first and the keyboard after, and the lock takes the
         // page out of the window before its keyboard goes: neither is read.
@@ -350,6 +356,7 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
             val shown = ViewCompat.getRootWindowInsets(root)?.isVisible(WindowInsetsCompat.Type.ime()) == true
             keyboard.page = (root.findFocus() as? PageWebView)?.takeIf { shown }
             keyboard.pageChanges = keyboard.page?.pageChanges ?: 0
+            keyboard.showing = keyboard.page?.let { showing() }
         }
         val layout = ViewTreeObserver.OnGlobalLayoutListener(::look)
         val focus = ViewTreeObserver.OnGlobalFocusChangeListener { _, _ -> look() }
@@ -369,6 +376,12 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
                 removeOnGlobalFocusChangeListener(focus)
                 removeOnWindowFocusChangeListener(window)
             }
+            // As the lock comes, the window stops asking for the page's keyboard, or Android brings
+            // it back by itself after the unlock, ahead of the WebView's own (GiveKeyboardBack).
+            // Android 10 has no such ask.
+            if (lock.isLocked.value && keyboard.page != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                activityWindow?.insetsController?.hide(WindowInsets.Type.ime())
+            }
         }
     }
 }
@@ -377,32 +390,43 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock) {
  * After an unlock, the keyboard comes back to the page that had it ([KeyboardAtLock]), once
  * Ovenlight's window and the page have the focus again, within [KEYBOARD_BACK_MILLIS]. Not if the
  * unlock led elsewhere: another app's page, a page asked for or moved to, or another window over
- * Ovenlight's (a sheet, the system's or another app's).
+ * Ovenlight's (a sheet, the system's or another app's). Where it led is what Ovenlight shows past
+ * the lock, its open app or a sheet by id as the unlock sets it, not which window gets the focus
+ * first. Where a sheet's own window, such as the share picker's, takes the focus first, the wait
+ * runs out and the keyboard is hidden. The check of what shows decides only when Ovenlight's window
+ * gets the focus first.
  *
  * The page's focused field gets the focus anew ([FOCUS_AGAIN]), and the WebView brings its
  * keyboard up as for any field a page focuses after the person has tapped in it. Out of its
  * window, the WebView forgot that the field has the focus, and the page doesn't always tell it
  * again, so a keyboard shown from here alone would type into nothing. A page that moved gets
- * none, not even the one Android brings back by itself.
+ * none. With the window's ask for a keyboard cleared as the lock came ([WatchKeyboard]) and
+ * Android's own return held off, the WebView's show is the only one, so Chromium's scroll to the
+ * field lands as the page makes room. A field the walk can't reach, such as one in a cross-origin
+ * frame, keeps what it has today: a keyboard at one tap.
  */
 @Composable
-private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock) {
+private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock, showing: () -> Any?) {
     val window = LocalActivity.current?.window
     LaunchedEffect(locked) {
         if (locked) return@LaunchedEffect
         val page = keyboard.page ?: return@LaunchedEffect
         val pageChanges = keyboard.pageChanges
+        val shown = keyboard.showing
         keyboard.page = null
+        keyboard.showing = null
         // A keyboard that was up as the window left may come back by itself as the window gets the
         // focus again, to whatever field has it by then: Android's own, unless the window asks for
-        // none, and the WebView's, when it still knows its field.
-        val mode = window?.attributes?.softInputMode?.takeIf { page.pageChanges != pageChanges }
+        // none, and the WebView's, when it still knows its field. Android's is held off every time,
+        // so the field's own focus below brings the only keyboard and Chromium's scroll lands as the
+        // page makes room.
+        val mode = window?.attributes?.softInputMode
         if (mode != null) window.setSoftInputMode(mode and SOFT_INPUT_MASK_STATE.inv() or SOFT_INPUT_STATE_ALWAYS_HIDDEN)
         try {
             withTimeoutOrNull(KEYBOARD_BACK_MILLIS) {
                 // The lock's window fades out first, and Ovenlight's own gets the focus once it has gone.
                 while (!(page.hasWindowFocus() && page.isFocused)) delay(50)
-                if (page.pageChanges == pageChanges) page.evaluateJavascript(FOCUS_AGAIN, null)
+                if (page.pageChanges == pageChanges && showing() == shown) page.evaluateJavascript(FOCUS_AGAIN, null)
                 else page.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(page.windowToken, 0)
             }
         } finally {
@@ -416,10 +440,11 @@ private const val KEYBOARD_BACK_MILLIS = 1_000L
 
 /**
  * Takes the focus from what has it in the page and gives it back a frame later, so that the
- * WebView sees the field go and come back in that order. The focus scrolls the field into view, so
- * one at the page's bottom edge comes back above the keyboard. The walk goes down through open
- * shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and stops
- * at a frame it can't see into.
+ * WebView sees the field go and come back in that order and shows the keyboard for it. The focus
+ * itself scrolls nothing, since the page still has its full height then: the WebView's show
+ * scrolls the field above the keyboard as the page makes room for it. The walk goes down through
+ * open shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and
+ * stops at a frame it can't see into.
  */
 private const val FOCUS_AGAIN =
     "(() => { let e = document.activeElement; " +
