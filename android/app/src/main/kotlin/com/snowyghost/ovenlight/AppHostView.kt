@@ -1,12 +1,17 @@
 package com.snowyghost.ovenlight
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Insets
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.EaseInOut
@@ -25,6 +30,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -33,6 +39,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationSource
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -82,6 +90,8 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -229,13 +239,17 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 // component callbacks through it: they come off through the same context as it leaves,
                 // or the application would hold every page ever shown. Focused as it joins, so a
                 // keyboard reaches the page without a tap first, unless a cover is over it.
-                factory = { page.attach(activity); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
+                factory = {
+                    page.attach(activity)
+                    val view = page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) }
+                    NoKeyboardInsets(activity).apply { addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+                },
                 // Above the soft keyboard, so the field being typed into stays in view on every Android.
                 // Clipped to its own bounds: a web view with no frame yet fills whatever clip it is
                 // drawn in with its background, which unclipped, as the app grows from the launcher,
                 // is the whole screen behind the growing app.
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)).clipToBounds(),
-                update = { it.coveredBy(showing) },
+                update = { page.view.coveredBy(showing) },
             )
         }
         // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
@@ -336,6 +350,23 @@ internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, he
             }
         }
     }
+}
+
+/**
+ * Hands the page its window insets with no keyboard in them. The padding around it already makes
+ * room for the keyboard, and from M139 on Android 11 and later WebView also cuts its visual viewport
+ * by the keyboard inset it is handed: for a frame or more around each resize, the page would see a
+ * viewport shorter than its view, and Chromium's scroll to the focused field would center the field
+ * in that, jumping the page or carrying the field off its top. On this parent, never on the web view,
+ * whose own insets listener on Android 9 to 11 is WebView's. The root's insets keep the keyboard.
+ */
+private class NoKeyboardInsets(context: Context) : FrameLayout(context) {
+    override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            android.view.WindowInsets.Builder(insets).setInsets(android.view.WindowInsets.Type.ime(), Insets.NONE).build()
+        } else {
+            insets
+        }
 }
 
 /** The cover's band, where the page's is, under the status bar and the handle. */
@@ -480,9 +511,27 @@ private fun SystemBarIcons(band: Color, behindButtons: Color, closing: Boolean) 
     }
 }
 
-/** The soft keyboard, which a page stops above. Its inset includes the navigation bar under it. */
+/**
+ * The soft keyboard, which a page stops above. Its inset includes the navigation bar under it. The
+ * page makes room for a rising keyboard once, at the end of its rise, not frame by frame: Chromium
+ * brings the focused field into view at the first resize after the keyboard shows, and a resize
+ * early in the rise would spend it while a low field is still in view. As the keyboard goes down,
+ * the page follows it. A back swipe marks the keyboard hidden as it starts, while the keyboard only
+ * dips with the finger and comes back up if the swipe is let go: the page keeps room for the
+ * keyboard where it is, so it never grows under a keyboard still on screen.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 private val keyboard: WindowInsets
-    @Composable get() = WindowInsets.ime.only(WindowInsetsSides.Bottom)
+    // Up to the higher of where the keyboard's move ends and where it is.
+    @Composable get() = OnceKeyboard(WindowInsets.imeAnimationSource, WindowInsets.imeAnimationTarget.union(WindowInsets.ime)).only(WindowInsetsSides.Bottom)
+
+/** The smaller of where the keyboard's move started and [upTo]: the same as the keyboard when it isn't moving. */
+private class OnceKeyboard(private val source: WindowInsets, private val upTo: WindowInsets) : WindowInsets {
+    override fun getLeft(density: Density, layoutDirection: LayoutDirection) = minOf(source.getLeft(density, layoutDirection), upTo.getLeft(density, layoutDirection))
+    override fun getTop(density: Density) = minOf(source.getTop(density), upTo.getTop(density))
+    override fun getRight(density: Density, layoutDirection: LayoutDirection) = minOf(source.getRight(density, layoutDirection), upTo.getRight(density, layoutDirection))
+    override fun getBottom(density: Density) = minOf(source.getBottom(density), upTo.getBottom(density))
+}
 
 /**
  * Where a page that doesn't cover the screen sits below the band: inside the cutout and side bars,
