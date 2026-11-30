@@ -66,6 +66,7 @@ private struct AppPage: View {
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
     @State private var aboutCopy = false
+    @State private var aboutGoLive = false
     @State private var aboutCalls = false
     /// For a moment after the copy turns a change down, its label says so.
     @State private var notSaved = false
@@ -201,7 +202,9 @@ private struct AppPage: View {
                     reportProblem: { mail = .problemReport(for: app) },
                     leave: leaveAction,
                     lock: { lock.lock() },
-                    aboutLabel: { if copyLabel != nil { aboutCopy = true } else if callsLabel != nil { aboutCalls = true } },
+                    aboutLabel: {
+                        if copyLabel?.goesLive == true { aboutGoLive = true } else if copyLabel != nil { aboutCopy = true } else if callsLabel != nil { aboutCalls = true }
+                    },
                     notifications: push.showsSwitch(for: app) ? (push.isOn(app), push.denied, { push.setOn($0, for: app) }) : nil
                 ),
                 label: label,
@@ -216,6 +219,13 @@ private struct AppPage: View {
             } message: { made in
                 Text(ConnectionCopy.copyDetail(app: app.name, owner: app.sharedBy, made: made, offline: !network.isSatisfied,
                                                appDown: !coordinator.copyLooksForLive, ownSlug: app.isShared ? nil : app.slug))
+            }
+            // Go Live goes as Try Again does. The alert goes with the copy.
+            .alert(ConnectionCopy.goLiveTitle, isPresented: $aboutGoLive, presenting: coordinator.copyMade) { _ in
+                Button(ConnectionCopy.notNow, role: .cancel) {}
+                Button(ConnectionCopy.goLive) { coordinator.reload() }
+            } message: { _ in
+                Text(ConnectionCopy.goLiveDetail(app.name))
             }
             .alert(ConnectionCopy.cantReach(app.name), isPresented: $aboutCalls) {
                 Button("Try Again") { coordinator.tryCallsAgain() }
@@ -259,6 +269,10 @@ private struct AppPage: View {
         // way back is the coordinator's Live again.
         .onChange(of: coordinator.copyMade) { old, new in
             if let new, old == nil { AccessibilityNotification.Announcement(ConnectionCopy.showingCopy(new)).post() }
+        }
+        // As the copy offers to go live. Go Live does nothing once the offer ends.
+        .onChange(of: coordinator.offersLive) { _, offers in
+            if offers { AccessibilityNotification.Announcement(ConnectionCopy.canGoLiveSaid(app.name)).post() } else { aboutGoLive = false }
         }
         // And as a live page's calls stop reaching its computer, and after each Try Again that
         // still can't, where nothing else would tell them.
@@ -374,7 +388,8 @@ private struct AppPage: View {
         guard let made = coordinator.copyMade, coordinator.pageShows else { return nil }
         // Offline, the phone is what can't reach the computer, as Try Again's alert just said.
         return CopyLabel(made: made, owner: app.sharedBy, looking: coordinator.lookingForLive && network.isSatisfied, notSaved: notSaved,
-                         downApp: coordinator.copyLooksForLive ? nil : app.name, spelledOut: coordinator.spellsOutCopy)
+                         downApp: coordinator.copyLooksForLive ? nil : app.name, canGoLive: coordinator.offersLive ? app.name : nil,
+                         spelledOut: coordinator.spellsOutCopy)
     }
 
     /// What the chrome says of a live page whose calls can't reach its computer (see `CallWatch`).

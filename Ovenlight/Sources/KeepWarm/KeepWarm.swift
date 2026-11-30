@@ -467,6 +467,20 @@ extension ConnectionCopy {
     static let notSaved = "Not saved: this is a copy"
     static let notSavedTag = "Not saved"
 
+    /// While a copy stays for what the person typed in it and its computer answers: the
+    /// label, its tag, what tapping it does, what VoiceOver hears as it first shows, and the
+    /// alert it opens.
+    static func canGoLive(_ app: String) -> String { "\(app) can go live" }
+    static let canGoLiveTag = "Go live"
+    static let aboutGoLive = "Says what going live does, and offers it."
+    static func canGoLiveSaid(_ app: String) -> String { "\(app) can go live. What you typed here won’t come along." }
+    static let goLiveTitle = "Go Live?"
+    static func goLiveDetail(_ app: String) -> String {
+        "\(app) can be reached again. Going live loads the page fresh, so what you typed in this saved copy won’t come along. Copy anything you want to keep first."
+    }
+    static let notNow = "Not Now"
+    static let goLive = "Go Live"
+
     static func showingCopy(_ made: Date, now: Date = .now) -> String {
         "Showing a saved copy from \(copyTime(made, now: now))"
     }

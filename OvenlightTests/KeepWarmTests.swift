@@ -1202,6 +1202,16 @@ final class KeepWarmTrustTests: XCTestCase {
         XCTAssertTrue(copy.tag.hasPrefix("Saved "))
         XCTAssertEqual(CopyLabel(made: now, owner: "Riley", looking: true, notSaved: false, now: now).text, "Looking for Riley’s computer…")
         XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: false, notSaved: true, now: now).tag, ConnectionCopy.notSavedTag)
+        // Offering to go live comes after Looking and Not saved, which answers what the person
+        // just did, and before the copy's time.
+        let goes = CopyLabel(made: now, owner: nil, looking: false, notSaved: false, canGoLive: "Recipe Box", now: now)
+        XCTAssertEqual([goes.text, goes.tag, goes.hint], [ConnectionCopy.canGoLive("Recipe Box"), ConnectionCopy.canGoLiveTag, ConnectionCopy.aboutGoLive])
+        XCTAssertTrue(goes.goesLive)
+        let refused = CopyLabel(made: now, owner: nil, looking: false, notSaved: true, canGoLive: "Recipe Box", now: now)
+        XCTAssertEqual(refused.tag, ConnectionCopy.notSavedTag, "a change turned down said nothing under the offer")
+        XCTAssertEqual(refused.hint, ConnectionCopy.aboutGoLive, "Not saved over the offer said what the copy's own alert does")
+        XCTAssertTrue(refused.goesLive)
+        XCTAssertEqual(CopyLabel(made: now, owner: nil, looking: true, notSaved: false, canGoLive: "Recipe Box", now: now).tag, ConnectionCopy.lookingTag)
         let lastYear = now.addingTimeInterval(-400 * 86_400)
         XCTAssertEqual(ConnectionCopy.copyTag(lastYear, now: now), "Saved " + lastYear.formatted(.dateTime.month(.abbreviated).day()),
                        "the handle gives an older copy's day without its year")
@@ -1228,7 +1238,8 @@ final class KeepWarmTrustTests: XCTestCase {
     func testTheTagKeepsToTheHandlesStrip() {
         let cantReach = CopyLabel(cantReach: nil, looking: false)
         for (tag, symbol) in ["Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag].map({ ($0, CopyLabel.copySymbol) })
-                + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol)] {
+                + [(cantReach.tag, cantReach.symbol), (CopyLabel.liveAgain.tag, CopyLabel.liveAgain.symbol),
+                   (ConnectionCopy.canGoLiveTag, CopyLabel.goLiveSymbol)] {
             let view = CopyTag(tag: tag, symbol: symbol).environment(\.dynamicTypeSize, .accessibility5)
             let size = UIHostingController(rootView: view).sizeThatFits(in: CGSize(width: 1000, height: 1000))
             XCTAssertLessThanOrEqual(size.width, 120, tag)
@@ -2104,169 +2115,277 @@ final class PageServer: @unchecked Sendable {
     }
 }
 
-/// A page someone is typing in keeps its place over a copy: the check sees a field with
-/// focus in the page, in a web component, and in a frame.
+/// A page someone typed in keeps its place over a copy: the check sees the person's own edits
+/// (`WebCoordinator.editWatch`), in the page, a web component and a frame, and the text they
+/// leave there. Each page loads anew in a view made as the pool makes one, so its edits start
+/// from none. The person's edit is `execCommand('insertText')` in a focused field, which WebKit
+/// marks trusted as it does a key on the keyboard.
 @MainActor
 final class TypingTests: XCTestCase {
-    func testSeesFieldsInComponentsAndFrames() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+    private var view: WKWebView!
+    private var window: UIWindow?
+
+    override func setUp() async throws {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        WebViewPool.configure(configuration)
+        view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: view.frame)
         window.rootViewController = UIViewController()
-        window.rootViewController?.view.addSubview(webView)
+        window.rootViewController?.view.addSubview(view)
         window.isHidden = false
-        defer { window.isHidden = true }
-        webView.loadHTMLString("""
-            <input id="text"><button id="button">Go</button><div id="host"></div>
-            <iframe id="frame" srcdoc="<textarea id='inner'></textarea>"></iframe>
-            <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input id="shadowed">'</script>
-            """, baseURL: URL(string: "https://example.com/"))
-        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
-        func typing(after focus: String) async throws -> Bool {
-            _ = try await webView.callAsyncJavaScript(focus, contentWorld: .page)
-            return try await webView.callAsyncJavaScript(WebCoordinator.typingScript, contentWorld: .defaultClient) as? Bool ?? false
-        }
-        let nothing = try await typing(after: "document.activeElement?.blur()")
-        XCTAssertFalse(nothing)
-        let field = try await typing(after: "document.getElementById('text').focus()")
-        XCTAssertTrue(field)
-        let button = try await typing(after: "document.getElementById('button').focus()")
-        XCTAssertFalse(button)
-        let component = try await typing(after: "document.getElementById('host').shadowRoot.getElementById('shadowed').focus()")
-        XCTAssertTrue(component)
-        let frame = try await typing(after: "document.getElementById('frame').contentDocument.getElementById('inner').focus()")
-        XCTAssertTrue(frame)
+        self.window = window
     }
 
-    /// A page held by a long task that doesn't answer within 2 seconds counts as not typing,
-    /// so what asks, the last check before a Keep Warm copy among them, doesn't wait on it.
-    @MainActor
+    override func tearDown() async throws {
+        window?.isHidden = true
+    }
+
+    /// What each page's steps can use: `put` adds markup, `type` is the person typing into a
+    /// field and `clear` the person deleting all of it, each answering whether the field had
+    /// focus. `frame` and `component` add one, and `inFrame` and `inComponent` focus a field
+    /// in it.
+    private static let helpers = """
+        const put = html => document.body.insertAdjacentHTML('beforeend', html);
+        const byId = id => document.getElementById(id);
+        const focused = f => { f.focus(); return f.getRootNode().activeElement === f || f.ownerDocument.activeElement === f; };
+        const type = (f, text) => {
+            if (!focused(f)) return false;
+            f.ownerDocument.execCommand('insertText', false, text);
+            return true;
+        };
+        const clear = f => {
+            if (!focused(f)) return false;
+            f.ownerDocument.execCommand('selectAll');
+            f.ownerDocument.execCommand('delete');
+            return true;
+        };
+        const frame = (srcdoc, sandboxed) => new Promise(done => {
+            const f = document.createElement('iframe');
+            if (sandboxed) f.setAttribute('sandbox', '');
+            f.srcdoc = srcdoc;
+            f.onload = () => done(f);
+            document.body.append(f);
+        });
+        const inFrame = (f, id) => {
+            const field = f.contentDocument.getElementById(id);
+            field.focus();
+            return document.activeElement === f && f.contentDocument.activeElement === field ? field : null;
+        };
+        const component = (html, mode) => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const root = host.attachShadow({ mode: mode ?? 'open' });
+            root.innerHTML = html;
+            return { host, root };
+        };
+
+        """
+
+    /// Loads a new empty page and runs `steps` in it, which answer whether they all took.
+    private func page(_ steps: String, line: UInt = #line) async throws {
+        view.loadHTMLString("<body></body>", baseURL: URL(string: "https://example.com/"))
+        for _ in 0..<100 where view.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+        let took = try await view.callAsyncJavaScript(Self.helpers + steps, contentWorld: .page) as? Bool ?? false
+        XCTAssertTrue(took, "the page's steps didn't take", line: line)
+    }
+
+    private func typed(keys: TimeInterval = 0) async -> Bool { await WebCoordinator.hasTyped(in: view, keys: keys) }
+
+    func testSeesFieldsInComponentsAndFrames() async throws {
+        try await page(#"put('<input id="a">'); return type(byId('a'), 'milk');"#)
+        let field = await typed()
+        XCTAssertTrue(field)
+        try await page(#"""
+            const c = component('<input id="a">');
+            return type(c.root.getElementById('a'), 'milk') && document.activeElement === c.host;
+            """#)
+        let inComponent = await typed()
+        XCTAssertTrue(inComponent)
+        try await page(#"""
+            const f = inFrame(await frame('<textarea id="a"></textarea>'), 'a');
+            return !!f && type(f, 'milk');
+            """#)
+        let inFrame = await typed()
+        XCTAssertTrue(inFrame)
+    }
+
+    /// A page held by a long task that doesn't answer within 2 seconds counts as not typed
+    /// in, so what asks, the last check before a Keep Warm copy among them, doesn't wait on it.
     func testAPageThatDoesntAnswerCountsAsNotTyping() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
-        window.rootViewController = UIViewController()
-        window.rootViewController?.view.addSubview(webView)
-        window.isHidden = false
-        defer { window.isHidden = true }
-        webView.loadHTMLString(#"<input id="text">"#, baseURL: URL(string: "https://example.com/"))
-        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
-        _ = try await webView.callAsyncJavaScript("document.getElementById('text').focus()", contentWorld: .page)
-        let answered = await WebCoordinator.isTyping(in: webView)
+        try await page(#"put('<input id="a">'); return type(byId('a'), 'milk');"#)
+        let answered = await typed()
         XCTAssertTrue(answered)
-        webView.evaluateJavaScript("{ const end = Date.now() + 6000; while (Date.now() < end); }", completionHandler: nil)
+        view.evaluateJavaScript("{ const end = Date.now() + 6000; while (Date.now() < end); }", completionHandler: nil)
         let start = ContinuousClock.now
-        let held = await WebCoordinator.isTyping(in: webView)
+        let held = await typed()
         XCTAssertFalse(held)
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(4))
     }
 
-    /// The hold over a copy (`typingTextScript`), row by row as the B12-1 table has it, with
-    /// no touch: each page is built by script and focused, then asked as the hold asks. Try
-    /// Again and a touch are pinned by `testTryAgainGoesLiveWhileTyping` and
-    /// `testCopyWaitsWhileTypingBeforeGoingLive`.
+    /// The hold over a copy (`typedScript`), row by row as the B12-1 table has it, with no
+    /// touch: each page is built by script, typed in as the row says, then asked as the hold
+    /// and the live page's guard ask. Try Again and a touch are pinned by
+    /// `testTryAgainGoesLiveWhileTyping` and `testCopyWaitsWhileTypingBeforeGoingLive`.
     func testTheHoldFollowsItsTable() async throws {
-        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: webView.frame)
-        window.rootViewController = UIViewController()
-        window.rootViewController?.view.addSubview(webView)
-        window.isHidden = false
-        defer { window.isHidden = true }
-        webView.loadHTMLString("<body></body>", baseURL: URL(string: "https://example.com/"))
-        for _ in 0..<100 where webView.isLoading { try await Task.sleep(for: .milliseconds(50)) }
-        // Each page starts empty; it answers whether focus landed where its row says.
-        let start = """
-            document.activeElement?.blur();
-            document.body.innerHTML = '';
-            const put = html => document.body.insertAdjacentHTML('beforeend', html);
-            const byId = id => document.getElementById(id);
-            const focused = f => { f.focus(); return document.activeElement === f; };
-            const frame = (srcdoc, sandboxed) => new Promise(done => {
-                const f = document.createElement('iframe');
-                if (sandboxed) f.setAttribute('sandbox', '');
-                f.srcdoc = srcdoc;
-                f.onload = () => done(f);
-                document.body.append(f);
-            });
-            const inFrame = (f, id) => {
-                const field = f.contentDocument.getElementById(id);
-                field.focus();
-                return document.activeElement === f && f.contentDocument.activeElement === field;
-            };
-            const component = (html, mode) => {
-                const host = document.createElement('div');
-                document.body.append(host);
-                const root = host.attachShadow({ mode: mode ?? 'open' });
-                root.innerHTML = html;
-                return { host, root };
-            };
-            const inComponent = (c, id) => {
-                const field = c.root.getElementById(id);
-                field.focus();
-                return document.activeElement === c.host && c.root.activeElement === field;
-            };
-
-            """
-        let milk = #"put('<input value="milk">');"#
+        let milk = #"put('<input id="m">'); if (!type(byId('m'), 'milk')) return false;"#
         let rows: [(name: String, holds: Bool, pages: [String])] = [
-            ("noFocus", false, [milk + " return document.activeElement === document.body;"]),
-            ("nonTextFocus", false, [#"<button id="x">Save</button>"#, #"<input id="x" type="checkbox">"#,
-                                     #"<input id="x" type="radio">"#, #"<select id="x"><option>One</option></select>"#]
-                .map { milk + " put('\($0)'); return focused(byId('x'));" }),
-            ("pageFocusedEmpty", false, [#"put('<input id="a">'); return focused(byId('a'));"#]),
-            ("focusedWithText", true, [#"put('<input id="a" value="milk">'); return focused(byId('a'));"#]),
-            ("twoFieldsOneFilled", true, [#"put('<input value="milk"><input id="b">'); return focused(byId('b'));"#,
-                                          #"put('<input type="number" value="12"><input id="b">'); return focused(byId('b'));"#]),
+            // The person's text in the page, wherever focus went after.
+            ("editedFocusKept", true, [milk + " return true;"]),
+            ("editedThenLeft", true, [milk + " document.activeElement.blur(); return document.activeElement === document.body;"]
+                + [#"<button id="x">Save</button>"#, #"<input id="x" type="checkbox">"#, #"<input id="x" type="radio">"#,
+                   #"<select id="x"><option>One</option></select>"#].map { milk + " put('\($0)'); return focused(byId('x'));" }),
+            ("editedThenCleared", false, [milk + " return clear(byId('m'));"]),
+            // Accepted: the person's text is gone, the page's stays, and the label says the copy can go live.
+            ("editedBesidePageText", true, [#"put('<input value="Sam"><input id="b">'); return type(byId('b'), 'milk') && clear(byId('b'));"#]),
+            ("twoFieldsOneFilled", true, [milk + #" put('<input id="b">'); return focused(byId('b'));"#,
+                                          #"put('<input id="a" type="number"><input id="b">'); return type(byId('a'), '12') && focused(byId('b'));"#]),
             ("textareaEmptyBesideText", true, [milk + #" put('<textarea id="b"></textarea>'); return focused(byId('b'));"#]),
-            ("textareaWithText", true, [#"put('<textarea id="a">Buy milk</textarea>'); return focused(byId('a'));"#]),
-            ("spacesOnly", false, [#"put('<input id="a" value="   ">'); return focused(byId('a'));"#]),
-            ("spacesOnlyElsewhere", false, [#"put('<input value="   "><input id="b">'); return focused(byId('b'));"#]),
+            ("textareaWithText", true, [#"put('<textarea id="a"></textarea>'); return type(byId('a'), 'Buy milk');"#]),
+            ("spacesOnly", false, [#"put('<input id="a">'); return type(byId('a'), '   ');"#]),
+            ("spacesOnlyElsewhere", false, [#"put('<input id="a"><input id="b">'); return type(byId('a'), '   ') && focused(byId('b'));"#]),
             ("numberPartial", true, [#"""
                 put('<input id="a" type="number">');
                 const a = byId('a');
-                if (!focused(a)) return false;
-                document.execCommand('insertText', false, '-');
-                return a.value === '' && a.validity.badInput;
+                return type(a, '-') && a.value === '' && a.validity.badInput;
                 """#]),
-            ("contentEditableWithText", true, [#"put('<div id="a" contenteditable>Buy milk</div>'); return focused(byId('a'));"#]),
+            ("contentEditableWithText", true, [#"put('<div id="a" contenteditable></div>'); return type(byId('a'), 'Buy milk');"#]),
             ("contentEditableEmpty", false, [#"put('<div id="a" contenteditable></div>'); return focused(byId('a'));"#]),
             ("contentEditableEmptyBesideInput", true, [milk + #" put('<div id="b" contenteditable></div>'); return focused(byId('b'));"#]),
-            ("otherContentEditableText", true, [#"put('<div contenteditable>The note</div><input id="b">'); return focused(byId('b'));"#]),
-            ("blockEditorNewBlock", true, [#"put('<div><div contenteditable>First paragraph</div><div id="b" contenteditable></div></div>'); return focused(byId('b'));"#]),
-            ("inputInContentEditable", true, [#"put('<div contenteditable><input id="a" value="milk"></div>'); return focused(byId('a'));"#]),
-            ("frameFieldBesideFrameText", true, [#"return inFrame(await frame('<input value="milk"><input id="b">'), 'b');"#]),
-            ("frameFieldBesideParentText", false, [milk + #" return inFrame(await frame('<input id="b">'), 'b');"#,
-                                                   #"put('<input id="a">'); await frame('<input value="milk">'); return focused(byId('a'));"#]),
-            ("crossOriginFrame", true, [#"""
+            ("otherContentEditableText", true, [#"put('<div id="a" contenteditable></div><input id="b">'); return type(byId('a'), 'The note') && focused(byId('b'));"#]),
+            ("blockEditorNewBlock", true, [#"""
+                put('<div><div id="a" contenteditable></div><div id="b" contenteditable></div></div>');
+                return type(byId('a'), 'First paragraph') && focused(byId('b'));
+                """#]),
+            ("inputInContentEditable", true, [#"put('<div contenteditable><input id="a"></div>'); return type(byId('a'), 'milk');"#]),
+            ("frameFieldBesideFrameText", true, [#"""
+                const f = await frame('<input id="a"><input id="b">');
+                return type(f.contentDocument.getElementById('a'), 'milk') && !!inFrame(f, 'b');
+                """#]),
+            ("frameFieldBesideParentText", true, [milk + #" return !!inFrame(await frame('<input id="b">'), 'b');"#,
+                                                  #"""
+                put('<input id="a">');
+                const f = await frame('<input id="b">');
+                return type(f.contentDocument.getElementById('b'), 'milk') && focused(byId('a'));
+                """#]),
+            // A frame with no src or srcdoc keeps its first empty document, and the watch runs there too.
+            ("editorInABlankFrame", true, [#"""
+                put('<iframe id="a"></iframe>');
+                const d = byId('a').contentDocument;
+                d.body.appendChild(d.createElement('input')).id = 'b';
+                const b = inFrame(byId('a'), 'b');
+                return !!b && type(b, 'milk');
+                """#]),
+            ("editorWrittenIntoABlankFrame", true, [#"""
+                put('<iframe id="a"></iframe>');
+                const d = byId('a').contentDocument;
+                d.open(); d.write('<input id="b">'); d.close();
+                const b = inFrame(byId('a'), 'b');
+                return !!b && type(b, 'milk');
+                """#]),
+            ("unreadableFrameFocus", true, [#"""
                 const f = await frame('<input value="milk">', true);
                 f.focus();
                 return document.activeElement === f && f.contentDocument === null;
                 """#]),
-            ("webComponents", true, [#"component('<input value="milk">'); return inComponent(component('<input id="b">'), 'b');"#]),
-            ("closedShadowRoot", false, [#"return inComponent(component('<input id="a" value="milk">', 'closed'), 'a');"#]),
-            ("readOnlyFilled", false, [#"put('<input readonly value="milk"><input id="b">'); return focused(byId('b'));"#,
-                                       #"put('<input disabled value="milk"><input id="b">'); return focused(byId('b'));"#]),
+            ("webComponents", true, [#"""
+                const one = component('<input id="a">'), two = component('<input id="b">');
+                return type(one.root.getElementById('a'), 'milk') && focused(two.root.getElementById('b'));
+                """#]),
+            // Accepted: what's typed in a closed shadow root is lost.
+            ("closedShadowRoot", false, [#"return type(component('<input id="a">', 'closed').root.getElementById('a'), 'milk');"#]),
+            ("readOnlyFilled", false, [#"put('<input readonly value="milk"><input id="b">'); return type(byId('b'), 'x') && clear(byId('b'));"#,
+                                       #"put('<input disabled value="milk"><input id="b">'); return type(byId('b'), 'x') && clear(byId('b'));"#]),
             ("readOnlyFocused", false, [#"put('<input id="a" readonly value="https://example.com/s/4f2a">'); byId('a').select(); return focused(byId('a'));"#]),
             ("readOnlyFocusedBesideText", true, [milk + #" put('<input id="b" readonly value="https://example.com/s/4f2a">'); return focused(byId('b'));"#]),
-            ("hiddenInput", false, [#"put('<input type="hidden" value="milk"><input id="b">'); return focused(byId('b'));"#]),
-            ("hiddenStepText", true, [#"put('<div style="display: none"><input value="milk"></div><input id="b">'); return focused(byId('b'));"#]),
-            ("pageFilledFocused", true, [#"put('<input id="a" value="Sam">'); return focused(byId('a'));"#]),
-            ("pageFocusedBesidePageFilled", true, [#"put('<input value="Sam"><textarea id="b"></textarea>'); return focused(byId('b'));"#]),
+            ("hiddenInput", false, [#"put('<input type="hidden" value="milk"><input id="b">'); return type(byId('b'), 'x') && clear(byId('b'));"#]),
+            ("hiddenStepText", true, [#"""
+                put('<div id="step"><input id="a"></div><input id="b">');
+                if (!type(byId('a'), 'milk')) return false;
+                byId('step').style.display = 'none';
+                return focused(byId('b'));
+                """#]),
+            // The page's own text, focused or not, beside its own focus or not, holds nothing.
+            ("pageFilled", false, [#"put('<input id="a" value="Sam">'); return focused(byId('a'));"#,
+                                   #"put('<input value="Sam">'); return true;"#,
+                                   #"put('<input value="Sam"><textarea id="b"></textarea>'); return focused(byId('b'));"#]),
+            ("pageFocusedEmpty", false, [#"put('<input id="a">'); return focused(byId('a'));"#]),
+            ("untouchedEmpty", false, [#"put('<input>'); return true;"#]),
             // Week too: the iPhone's WebKit has week fields (InputTypeWeekEnabled is on for iOS in
             // WebKit's UnifiedWebPreferences.yaml), so one reads back as "week", not "text", which
             // the row checks.
             ("pageFocusedBesideDefaultDate", false, [("date", "2026-11-28"), ("time", "09:30"), ("datetime-local", "2026-11-28T09:30"),
                                                       ("month", "2026-11"), ("week", "2026-W48")]
-                .map { #"put('<input id="d" type="\#($0.0)" value="\#($0.1)"><input id="b">'); return byId('d').type === '\#($0.0)' && focused(byId('b'));"# }),
+                .map { #"put('<input id="d" type="\#($0.0)" value="\#($0.1)"><input id="b">'); return byId('d').type === '\#($0.0)' && type(byId('b'), 'x') && clear(byId('b'));"# }),
+            // What a page does by itself is no edit: a value it sets, its own focus, and events it sends.
+            ("pageOwnEvents", false, [#"""
+                put('<input id="a">');
+                const a = byId('a');
+                if (!focused(a)) return false;
+                a.value = 'milk';
+                a.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: 'milk' }));
+                a.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'milk' }));
+                a.dispatchEvent(new ClipboardEvent('paste', { bubbles: true }));
+                a.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'm' }));
+                return a.value === 'milk';
+                """#]),
+            // An editor that takes the edit and writes the text itself.
+            ("editorWritesItsOwnText", true, [#"""
+                put('<div id="a" contenteditable></div>');
+                const a = byId('a');
+                a.addEventListener('beforeinput', e => { e.preventDefault(); a.textContent += e.data ?? ''; });
+                return type(a, 'milk') && a.textContent === 'milk';
+                """#]),
+            // Written after document.open(): WebKit's second run of the watch carries it today,
+            // and only the observer once that run ends.
+            ("afterDocumentOpen", true, [#"""
+                document.open();
+                document.write('<body><input id="a"></body>');
+                document.close();
+                await new Promise(done => setTimeout(done));
+                return type(document.getElementById('a'), 'milk');
+                """#]),
+            // Built with DOM calls after document.open(): nothing runs the watch again, so only
+            // the observer carries it.
+            ("afterDocumentOpenBuiltByScript", true, [#"""
+                document.open();
+                const html = document.appendChild(document.createElement('html'));
+                const body = html.appendChild(document.createElement('body'));
+                const a = body.appendChild(document.createElement('input'));
+                a.id = 'a';
+                await new Promise(done => setTimeout(done));
+                return type(a, 'milk');
+                """#]),
         ]
         for row in rows {
-            for (index, page) in row.pages.enumerated() {
-                let took = try await webView.callAsyncJavaScript(start + page, contentWorld: .page) as? Bool ?? false
-                XCTAssertTrue(took, "\(row.name) \(index): the page didn't take its focus")
-                let holds = try await webView.callAsyncJavaScript(WebCoordinator.typingTextScript, contentWorld: .defaultClient) as? Bool ?? false
+            for (index, steps) in row.pages.enumerated() {
+                try await page(steps)
+                let holds = await typed()
                 XCTAssertEqual(holds, row.holds, "\(row.name) \(index)")
             }
+        }
+    }
+
+    /// "Not saved" (`typedScript` with keys), row by row: as the hold, and within 10 seconds of
+    /// the person's latest key or edit too, so a field the page empties as it sends counts.
+    func testNotSavedFollowsItsTable() async throws {
+        let rows: [(name: String, notSaved: Bool, steps: String, keyAge: Double)] = [
+            ("typedAndSentEmptied", true, #"put('<input id="a">'); if (!type(byId('a'), 'milk')) return false; byId('a').value = ''; return true;"#, 0),
+            ("typedThenLeft", true, #"put('<input id="a">'); if (!type(byId('a'), 'milk')) return false; byId('a').blur(); return true;"#, 20),
+            ("typedAndSentEmptiedLongAgo", false, #"put('<input id="a">'); if (!type(byId('a'), 'milk')) return false; byId('a').value = ''; return true;"#, 20),
+            ("pageFocusedNothingTyped", false, #"put('<input id="a">'); return focused(byId('a'));"#, 0),
+            ("pageOwnWrite", false, #"put('<input value="Sam">'); return true;"#, 0),
+            ("unreadableFrameFocus", true, #"const f = await frame('<input>', true); f.focus(); return document.activeElement === f;"#, 0),
+        ]
+        for row in rows {
+            try await page(row.steps)
+            if row.keyAge > 0 {
+                _ = try await view.callAsyncJavaScript("if (window.ovenlightKeyAt) window.ovenlightKeyAt -= ms", arguments: ["ms": row.keyAge * 1000],
+                                                       contentWorld: .defaultClient)
+            }
+            let notSaved = await typed(keys: WebCoordinator.touchHolds)
+            XCTAssertEqual(notSaved, row.notSaved, row.name)
         }
     }
 }
@@ -3891,6 +4010,7 @@ final class KeepWarmSessionTests: XCTestCase {
     private func page(of app: WebApp, through node: MembershipNode) -> (WebCoordinator, WKWebView, UIView) {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        WebViewPool.configure(configuration)
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         node.attach(webView.configuration.websiteDataStore, for: app.id)
@@ -3962,6 +4082,19 @@ final class KeepWarmSessionTests: XCTestCase {
     /// Runs `script` in `webView`'s page and returns what it returns, as text.
     private func run(_ script: String, in webView: WKWebView) async throws -> String {
         try await webView.callAsyncJavaScript(script, contentWorld: .page) as? String ?? ""
+    }
+
+    /// The person typing `text` into the field `id` of `webView`'s page, as WebKit marks a key
+    /// on the keyboard: trusted.
+    private func type(_ text: String, into id: String, in webView: WKWebView) async throws {
+        _ = try await webView.callAsyncJavaScript("document.getElementById(id).focus(); document.execCommand('insertText', false, text)",
+                                                  arguments: ["id": id, "text": text], contentWorld: .page)
+    }
+
+    /// The person deleting all they typed in the field `id`.
+    private func clear(_ id: String, in webView: WKWebView) async throws {
+        _ = try await webView.callAsyncJavaScript("document.getElementById(id).focus(); document.execCommand('selectAll'); document.execCommand('delete')",
+                                                  arguments: ["id": id], contentWorld: .page)
     }
 
     /// Waits until `webView` has loaded a page that `shown` says is the one.
@@ -4304,6 +4437,111 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(window.rootViewController?.presentedViewController, "the alert stayed up after the calls recovered")
     }
 
+    /// A copy held for what the person typed says so: its label and the handle's tag offer to go
+    /// live, VoiceOver hears it once however many probes keep it, and tapping the label asks
+    /// first, as it does while Not saved shows over the offer. Not Now keeps the copy and the
+    /// text, and Go Live goes live at once. The offer
+    /// and its alert end at a probe that can't reach the computer. A copy whose text the
+    /// person clears goes live at the next probe.
+    func testAHeldCopyOffersLive() async throws {
+        let (webView, coordinator, window, node) = try await openScreen(body: "<p>Recipes</p>")
+        addTeardownBlock { StubProtocol.answers = [:] }
+        func find(_ object: NSObject, _ matches: (String) -> Bool) -> NSObject? {
+            if object.isAccessibilityElement, matches(object.accessibilityLabel ?? "") { return object }
+            for element in object.accessibilityElements ?? [] { if let element = element as? NSObject, let found = find(element, matches) { return found } }
+            for view in (object as? UIView)?.subviews ?? [] { if let found = find(view, matches) { return found } }
+            return nil
+        }
+        func alert() -> UIAlertController? { window.rootViewController?.presentedViewController as? UIAlertController }
+        // As a tap on the button does: the alert goes and its action runs.
+        func press(_ title: String) async throws {
+            let shown = try XCTUnwrap(alert(), "no alert to press \(title) in")
+            let action = try XCTUnwrap(shown.actions.first { $0.title == title }, "no \(title)")
+            shown.perform(NSSelectorFromString("_dismissWithAction:"), with: action)
+            for _ in 0..<50 where alert() != nil { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertNil(alert(), "the alert stayed up after \(title)")
+        }
+        var offers = 0
+        let watching = coordinator.$offersLive.sink { if $0 { offers += 1 } }
+        defer { watching.cancel() }
+        func typeAndWaitForTheOffer() async throws {
+            _ = try await run("document.body.insertAdjacentHTML('beforeend', '<input id=\"note\">'); return ''", in: webView)
+            try await type("milk", into: "note", in: webView)
+            _ = try await run("document.activeElement.blur(); return ''", in: webView)
+            coordinator.lastTouch = .now - WebCoordinator.touchHolds - 1
+            computerBack(node)
+            coordinator.pageAppeared()
+            for _ in 0..<100 where !coordinator.offersLive { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertTrue(coordinator.offersLive, "the held copy doesn't offer to go live")
+        }
+
+        try await showDownAppsCopy(coordinator, in: webView)
+        try await typeAndWaitForTheOffer()
+        // Another probe keeps the copy, and the offer, unsaid again.
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(coordinator.copyMade, "the held copy went live")
+        XCTAssertEqual(offers, 1, "the offer came more than once")
+        // The handle's tag, then the capsule's label, as each says the offer or Not saved over it.
+        func ask(_ words: String = ConnectionCopy.canGoLive("Recipe Box"), tag shortTag: String = ConnectionCopy.canGoLiveTag) async throws {
+            let tag = "\(shortTag). Show App Menu"
+            for _ in 0..<50 where find(window, { $0 == words || $0 == tag }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+            if find(window, { $0 == words }) == nil {
+                let handle = try XCTUnwrap(find(window) { $0 == tag }, "the handle doesn't offer to go live")
+                XCTAssertTrue(handle.accessibilityActivate())
+            }
+            for _ in 0..<50 where find(window, { $0 == words }) == nil { try await Task.sleep(for: .milliseconds(100)) }
+            let label = try XCTUnwrap(find(window) { $0 == words }, "the label doesn't offer to go live")
+            XCTAssertEqual(label.accessibilityHint, ConnectionCopy.aboutGoLive)
+            XCTAssertTrue(label.accessibilityActivate(), "the label didn't take the tap")
+            for _ in 0..<100 where alert()?.isBeingPresented != false { try await Task.sleep(for: .milliseconds(100)) }
+            let shown = try XCTUnwrap(alert(), "the alert didn't come up")
+            XCTAssertEqual(shown.title, ConnectionCopy.goLiveTitle)
+            XCTAssertEqual(shown.message, ConnectionCopy.goLiveDetail("Recipe Box"))
+            XCTAssertEqual(Set(shown.actions.map(\.title)), [ConnectionCopy.notNow, ConnectionCopy.goLive])
+        }
+        try await ask()
+        try await press(ConnectionCopy.notNow)
+        // A new look, as a return to the page starts: a down app's copy looks only for a while.
+        coordinator.pageAppeared()
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertNotNil(coordinator.copyMade, "Not Now went live")
+        let kept = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
+        XCTAssertEqual(kept, "milk", "Not Now lost what was typed")
+        // A change the copy turns down says Not saved over the offer, and tapped, still asks to go live.
+        _ = try await run("await fetch('/api/items', { method: 'POST', body: '{}' }).catch(() => {}); return ''", in: webView)
+        for _ in 0..<40 where coordinator.refusedWrites == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(coordinator.refusedWrites, 1, "the change turned down didn't say Not saved")
+        try await ask(ConnectionCopy.notSaved, tag: ConnectionCopy.notSavedTag)
+        try await press(ConnectionCopy.notNow)
+        try await ask()
+        try await press(ConnectionCopy.goLive)
+        for _ in 0..<60 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "Go Live didn't go live")
+        XCTAssertFalse(coordinator.offersLive, "the live page still offers to go live")
+
+        // A copy again, whose text the person clears.
+        StubProtocol.answers = [:]
+        try await showDownAppsCopy(coordinator, in: webView)
+        try await typeAndWaitForTheOffer()
+        // Its computer goes again: the offer ends at the next probe, and its alert with it.
+        try await ask()
+        computerAway(node)
+        coordinator.pageAppeared()
+        for _ in 0..<130 where coordinator.offersLive { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(coordinator.offersLive, "the copy still offers to go live with its computer gone")
+        for _ in 0..<50 where alert() != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(alert(), "Go Live stayed up with the computer gone")
+        XCTAssertNotNil(coordinator.copyMade, "the copy went")
+        computerBack(node)
+        coordinator.pageAppeared()
+        for _ in 0..<100 where !coordinator.offersLive { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.offersLive, "the copy doesn't offer to go live with its computer back")
+        try await clear("note", in: webView)
+        for _ in 0..<130 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "the copy didn't go live once the person cleared what they typed")
+        XCTAssertEqual(offers, 3)
+    }
+
     /// As a copy first shows, the handle says when it was saved in full for four seconds, then
     /// its short tag. Looking and Not saved keep their own tags.
     func testACopysTagSpellsItselfOutAtFirst() async throws {
@@ -4330,6 +4568,8 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - shown, .seconds(6))
         XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: true, notSaved: false, spelledOut: true).handleTag, ConnectionCopy.lookingTag)
         XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: false, notSaved: true, spelledOut: true).handleTag, ConnectionCopy.notSavedTag)
+        XCTAssertEqual(CopyLabel(made: made, owner: nil, looking: false, notSaved: false, canGoLive: "Recipe Box", spelledOut: true).handleTag,
+                       ConnectionCopy.canGoLiveTag)
     }
 
     /// Loads a live page of the app at `path`, as its computer would answer.
@@ -6037,8 +6277,8 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// A copy the person is using stays while its computer and app answer, probe after probe,
     /// and goes live at the first probe after they stop: what they typed isn't cleared under
-    /// their hands. Touching holds it, and so does typing, which touches nothing: a field with
-    /// text in it, focused, or an empty one focused beside it.
+    /// their hands. Touching holds it, and so does text they typed, which touches nothing,
+    /// until they clear it.
     func testCopyWaitsWhileTypingBeforeGoingLive() async throws {
         let (copy, webView, node) = try await downAppsCopy()
         XCTAssertEqual(copy.gate, .copy)
@@ -6052,10 +6292,8 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(copy.copyMade, "the copy went live while the person touched it")
         XCTAssertEqual(copy.gate, .copy, "a live load started while the person touched the copy")
 
-        _ = try await webView.callAsyncJavaScript("""
-            document.body.insertAdjacentHTML('beforeend', '<input id="note" value="Buy milk">');
-            document.getElementById('note').focus();
-            """, contentWorld: .page)
+        _ = try await run("document.body.insertAdjacentHTML('beforeend', '<input id=\"note\">'); return ''", in: webView)
+        try await type("Buy milk", into: "note", in: webView)
         copy.lastTouch = .now - WebCoordinator.touchHolds - 1
         // A new look, as a return to the page starts, with two probes in it.
         copy.pageAppeared()
@@ -6063,27 +6301,38 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotNil(copy.copyMade, "the copy went live while the person typed in it")
         XCTAssertEqual(copy.gate, .copy, "a live load started while the person typed in the copy")
 
-        _ = try await webView.callAsyncJavaScript("""
-            document.body.insertAdjacentHTML('beforeend', '<input id="memo">');
-            document.getElementById('memo').focus();
-            """, contentWorld: .page)
+        try await clear("note", in: webView)
+        for _ in 0..<150 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, "the copy didn't go live once the person cleared what they typed")
+    }
+
+    /// Text the person typed and then left, with Done, a tap on Save or the page's own blur,
+    /// keeps the copy, probe after probe: no focus is needed to hold it.
+    func testTextTypedThenLeftKeepsTheCopy() async throws {
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        _ = try await run("document.body.insertAdjacentHTML('beforeend', '<input id=\"note\">'); return ''", in: webView)
+        try await type("milk", into: "note", in: webView)
+        _ = try await run("document.activeElement.blur(); return ''", in: webView)
+        copy.lastTouch = .now - WebCoordinator.touchHolds - 1
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
         copy.pageAppeared()
         try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
-        XCTAssertNotNil(copy.copyMade, "the copy went live while the caret waited beside typed text")
-        XCTAssertEqual(copy.gate, .copy, "a live load started while the caret waited beside typed text")
-
-        _ = try await webView.callAsyncJavaScript("document.activeElement.blur()", contentWorld: .page)
-        for _ in 0..<150 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertNil(copy.copyMade, "the copy didn't go live once the person stopped")
+        XCTAssertNotNil(copy.copyMade, "the copy went live with the person's text in it")
+        let typed = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
+        XCTAssertEqual(typed, "milk", "what was typed went")
     }
 
     /// Text in the focused field keeps the copy through a trip to the Home Screen and Ovenlight's
-    /// lock: unlocked, it stays while its computer and app answer, probe after probe. The field
-    /// is focused by script, so the lock ends no input session here. The hold reads
-    /// document.activeElement and its text, never hasFocus(), and a real tap's field stays
-    /// activeElement with its text through the lock and Face ID on both phones, though the
+    /// lock: unlocked, it stays while its computer and app answer, probe after probe. The hold
+    /// reads the person's edit and the field's text, never focus or hasFocus(), and a real
+    /// tap's field keeps its text through the lock and Face ID on both phones, though the
     /// iPhone's caret and hasFocus() don't come back
-    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md).
+    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md). A probe that
+    /// answers under the lock doesn't offer to go live, which would say the app's name there:
+    /// the offer comes at the unlock.
     func testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() async throws {
         let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
         defer { overlay.update(isLocked: false, isActive: true) }
@@ -6094,12 +6343,10 @@ final class KeepWarmSessionTests: XCTestCase {
         main.addSubview(webView)
         defer { holder?.addSubview(webView) }
         XCTAssertTrue(webView.becomeFirstResponder(), "the page didn't take the keys")
-        _ = try await webView.callAsyncJavaScript("""
-            document.body.insertAdjacentHTML('beforeend', '<input id="note" value="milk">');
-            document.getElementById('note').focus();
-            """, contentWorld: .page)
-        let typing = await WebCoordinator.isTyping(in: webView)
-        XCTAssertTrue(typing, "the field didn't take focus")
+        _ = try await run("document.body.insertAdjacentHTML('beforeend', '<input id=\"note\">'); return ''", in: webView)
+        try await type("milk", into: "note", in: webView)
+        let typing = await WebCoordinator.hasTyped(in: webView)
+        XCTAssertTrue(typing, "the typing didn't count")
         copy.lastTouch = .now - WebCoordinator.touchHolds - 1
 
         // To the Home Screen, back to the lock screen, and unlocked.
@@ -6108,12 +6355,26 @@ final class KeepWarmSessionTests: XCTestCase {
         overlay.update(isLocked: false, isActive: true)
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
         defer { StubProtocol.answers = [:] }
+        // The computer answers a probe that went out on screen only once the lock is up.
+        let probing = expectation(description: "a probe went out")
+        probing.assertForOverFulfill = false
+        StubProtocol.onRequest = { _ in probing.fulfill() }
+        StubProtocol.delay = 2
+        defer { (StubProtocol.onRequest, StubProtocol.delay) = (nil, 0) }
         node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        await fulfillment(of: [probing], timeout: 10)
+        overlay.update(isLocked: true, isActive: true)
+        try await Task.sleep(for: .seconds(2 * StubProtocol.delay + 2))
+        XCTAssertFalse(copy.offersLive, "the copy offered to go live under the lock")
+        StubProtocol.delay = 0
+        overlay.update(isLocked: false, isActive: true)
         // As the pool tells its pages at the unlock, which this one isn't among.
         copy.pageAppeared()
         try await Task.sleep(for: .seconds(2 * AppLoadGate.quietRetryInterval + 1))
         XCTAssertNotNil(copy.copyMade, "the copy went live after the lock")
         XCTAssertEqual(copy.gate, .copy, "a live load started after the lock")
+        XCTAssertTrue(copy.offersLive, "the copy doesn't offer to go live after the unlock")
         let typed = try await run("return document.getElementById('note')?.value ?? ''", in: webView)
         XCTAssertEqual(typed, "milk", "what was typed went")
     }
@@ -6144,8 +6405,8 @@ final class KeepWarmSessionTests: XCTestCase {
             document.body.insertAdjacentHTML('beforeend', '<input id="ask" autofocus>');
             document.getElementById('ask').focus();
             """, contentWorld: .page)
-        let focused = await WebCoordinator.isTyping(in: webView)
-        XCTAssertTrue(focused, "the field didn't take focus")
+        let focused = try await run("return document.activeElement.id", in: webView)
+        XCTAssertEqual(focused, "ask", "the field didn't take focus")
         StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
         defer { StubProtocol.answers = [:] }
         node.pretend(readyWith: StubProtocol.session())
@@ -6153,6 +6414,55 @@ final class KeepWarmSessionTests: XCTestCase {
         // Within two retries.
         for _ in 0..<130 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(copy.copyMade, "an empty field the page focused held the copy")
+    }
+
+    /// A copy whose page fills a field and focuses another, as a remembered name beside a
+    /// message box focused on load, goes live once its computer and app answer: the text is the
+    /// page's own.
+    func testACopyWhosePageFillsAndFocusesItsOwnFieldGoesLive() async throws {
+        try await goesLive(after: """
+            document.body.insertAdjacentHTML('beforeend', '<input value="Sam"><textarea id="message"></textarea>');
+            document.getElementById('message').focus();
+            return document.activeElement.id;
+            """, "message", "the page's own text held the copy")
+    }
+
+    /// Runs `steps` in a copy's page, which answer `answer` once they took, and checks the copy
+    /// goes live once its computer and app answer, within two retries.
+    private func goesLive(after steps: String, _ answer: String, _ message: String) async throws {
+        let (copy, webView, node) = try await downAppsCopy()
+        XCTAssertEqual(copy.gate, .copy)
+        let took = try await run(steps, in: webView)
+        XCTAssertEqual(took, answer, "the page's steps didn't take")
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8)), "/": (200, ["Content-Type": "text/html"], Data())]
+        defer { StubProtocol.answers = [:] }
+        node.pretend(readyWith: StubProtocol.session())
+        copy.pageAppeared()
+        for _ in 0..<130 where copy.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(copy.copyMade, message)
+    }
+
+    /// A change the copy turns down says "Not saved" when the person just typed, as a box
+    /// that empties as it sends does on Enter, and not when the page sends one by itself
+    /// beside a field it focused.
+    func testAWriteRightAfterTypingSaysNotSaved() async throws {
+        let (copy, webView, _) = try await downAppsCopy()
+        _ = try await run("""
+            document.body.insertAdjacentHTML('beforeend', '<input id="item" autofocus>');
+            document.getElementById('item').focus();
+            await fetch('/api/items', { method: 'POST', body: '{}' }).catch(() => {});
+            return '';
+            """, in: webView)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(copy.refusedWrites, 0, "the page's own write beside its own focus said Not saved")
+        try await type("milk", into: "item", in: webView)
+        _ = try await run("""
+            document.getElementById('item').value = '';
+            await fetch('/api/items', { method: 'POST', body: '{}' }).catch(() => {});
+            return '';
+            """, in: webView)
+        for _ in 0..<40 where copy.refusedWrites == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(copy.refusedWrites, 1, "the person's write didn't say Not saved")
     }
 
     /// Try Again over a copy the person is using goes live at once: they asked for it.
@@ -6246,6 +6556,40 @@ final class KeepWarmSessionTests: XCTestCase {
         for check in checks { await check.value }
         XCTAssertNil(pages[0].0.copyMade, "the touched page gave way to its copy")
         XCTAssertNotNil(pages[1].0.copyMade, "the untouched page kept its place")
+    }
+
+    /// A live page back on screen whose computer is gone stays when text the person typed is
+    /// still in it, focused or not, as after Done or a tap on Save. One whose page focused its
+    /// own empty field, as a search box does on load, gives way to its copy: no one typed.
+    func testALivePageTypedInStaysWhenItsComputerGoes() async throws {
+        try await waitOutTheLaunchSweep()
+        let typed = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        let focused = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!, discovered: true)
+        for app in [typed, focused] { try saveCopy(recipeBox, in: .shared, id: app.dataStoreID) }
+        defer { for app in [typed, focused] { CopyStore.shared.remove(app.dataStoreID) } }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let pages = [typed, focused].map { page(of: $0, through: node) }
+        defer { pages.forEach { $0.0.stop() } }
+        for (coordinator, webView, _) in pages {
+            webView.loadHTMLString("<input id='note'>", baseURL: coordinator.app.startURL)
+            for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        try await type("milk", into: "note", in: pages[0].1)
+        _ = try await run("document.activeElement.blur(); return ''", in: pages[0].1)
+        _ = try await run("document.getElementById('note').focus(); return ''", in: pages[1].1)
+        for (coordinator, _, _) in pages {
+            coordinator.pretend(gate: .ready)
+            coordinator.appeared()
+        }
+        let checks = pages.compactMap { $0.0.liveCheck }
+        XCTAssertEqual(checks.count, 2, "a page doesn't check")
+        // Their node isn't up, which the check gives 30 seconds.
+        for check in checks { await check.value }
+        XCTAssertNil(pages[0].0.copyMade, "the page typed in gave way to its copy")
+        XCTAssertNotNil(pages[1].0.copyMade, "the page's own focus kept its place")
     }
 
     /// A live page back on screen whose computer doesn't answer gives way after one missed
