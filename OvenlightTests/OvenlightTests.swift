@@ -873,6 +873,84 @@ final class PageOverSheetsTests: XCTestCase {
     }
 }
 
+/// Ovenlight's lock and the field that had the keyboard as it came up.
+@MainActor
+final class UnlockFocusTests: XCTestCase {
+    private var overlay: OverlayPresenter!
+    private var top: UIViewController!
+
+    override func setUp() async throws {
+        overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        overlay.update(isLocked: false, isActive: true)
+        try await Task.sleep(for: .milliseconds(400))
+        top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
+        while let presented = top.presentedViewController { top = presented }
+        addTeardownBlock { @MainActor [overlay] in overlay?.update(isLocked: false, isActive: true) }
+    }
+
+    /// A field on the top controller, with the keyboard.
+    private func field() -> UITextField {
+        let field = UITextField(frame: CGRect(x: 20, y: 200, width: 200, height: 40))
+        top.view.addSubview(field)
+        addTeardownBlock { @MainActor in
+            field.resignFirstResponder()
+            field.removeFromSuperview()
+        }
+        XCTAssertTrue(field.becomeFirstResponder())
+        return field
+    }
+
+    /// Ovenlight in the background with the lock's delay set to `delay` seconds: 0 makes the
+    /// return lock.
+    private func backgroundedLock(delay: Int = 0) -> LockManager {
+        var saved = false
+        let lock = LockManager(hasSavedData: { saved }, defaults: .throwaway(for: self))
+        let previous = lock.lockAfterSeconds
+        addTeardownBlock { @MainActor in lock.lockAfterSeconds = previous }
+        lock.lockAfterSeconds = delay
+        saved = true
+        lock.didEnterBackground()
+        return lock
+    }
+
+    /// iOS gives the page under the cover its focus, and the keys typed, as Ovenlight comes back
+    /// from the background, before it's active.
+    func testTheLockComesUpAsOvenlightComesBack() async throws {
+        let field = field()
+        overlay.update(isLocked: false, isActive: false)
+        overlay.willEnterForeground(lock: backgroundedLock())
+        XCTAssertTrue(overlay.isLocked)
+        XCTAssertFalse(field.isFirstResponder, "the field takes keys under the cover")
+        XCTAssertEqual(field.window?.isKeyWindow, false, "the page's window takes the keys")
+    }
+
+    /// Back within the lock's delay, nothing locks and the field keeps the keys, as before.
+    func testAReturnWithinTheDelayDoesNotLock() async throws {
+        let field = field()
+        overlay.update(isLocked: false, isActive: false)
+        let lock = backgroundedLock(delay: 60)
+        overlay.willEnterForeground(lock: lock)
+        overlay.didActivate(lock: lock)
+        XCTAssertFalse(overlay.isLocked)
+        XCTAssertTrue(field.isFirstResponder)
+        XCTAssertEqual(field.window?.isKeyWindow, true)
+    }
+
+    /// A lock that comes due between the return and activation comes up as Ovenlight becomes
+    /// active, before the page's window is keyed.
+    func testALockThatCameDueOnTheWayComesUpAsOvenlightBecomesActive() async throws {
+        let field = field()
+        overlay.update(isLocked: false, isActive: false)
+        let lock = backgroundedLock(delay: 60)
+        overlay.willEnterForeground(lock: lock)
+        lock.lockAfterSeconds = 0
+        overlay.didActivate(lock: lock)
+        XCTAssertTrue(overlay.isLocked)
+        XCTAssertFalse(field.isFirstResponder, "the field takes keys under the lock")
+        XCTAssertEqual(field.window?.isKeyWindow, false, "the page's window takes the keys")
+    }
+}
+
 /// An app node's own navigation delegate, its coordinator, with the node's test certificate
 /// trusted for its host, as a real node's is by the system.
 @MainActor
