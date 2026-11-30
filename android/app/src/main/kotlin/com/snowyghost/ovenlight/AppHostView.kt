@@ -522,22 +522,27 @@ private fun SystemBarIcons(band: Color, behindButtons: Color, closing: Boolean) 
  * The soft keyboard, which a page stops above. Its inset includes the navigation bar under it. The
  * page makes room for a rising keyboard once, at the end of its rise, not frame by frame: Chromium
  * brings the focused field into view at the first resize after the keyboard shows, and a resize
- * early in the rise would spend it while a low field is still in view. As the keyboard goes down,
- * the page follows it. A back swipe marks the keyboard hidden as it starts, while the keyboard only
- * dips with the finger and comes back up if the swipe is let go: the page keeps room for the
- * keyboard where it is, so it never grows under a keyboard still on screen.
+ * early in the rise would spend it while a low field is still in view. Otherwise the page keeps
+ * room for the keyboard where it is: as it goes down, and through a back swipe, which marks the
+ * keyboard hidden as it starts while the keyboard only dips with the finger and comes back up if the
+ * swipe is let go. So it never grows under a keyboard still on screen.
  */
 @OptIn(ExperimentalLayoutApi::class)
 private val keyboard: WindowInsets
-    // Up to the higher of where the keyboard's move ends and where it is.
-    @Composable get() = OnceKeyboard(WindowInsets.imeAnimationSource, WindowInsets.imeAnimationTarget.union(WindowInsets.ime)).only(WindowInsetsSides.Bottom)
+    @Composable get() = OnceKeyboard(WindowInsets.imeAnimationSource, WindowInsets.imeAnimationTarget, WindowInsets.ime).only(WindowInsetsSides.Bottom)
 
-/** The smaller of where the keyboard's move started and [upTo]: the same as the keyboard when it isn't moving. */
-private class OnceKeyboard(private val source: WindowInsets, private val upTo: WindowInsets) : WindowInsets {
-    override fun getLeft(density: Density, layoutDirection: LayoutDirection) = minOf(source.getLeft(density, layoutDirection), upTo.getLeft(density, layoutDirection))
-    override fun getTop(density: Density) = minOf(source.getTop(density), upTo.getTop(density))
-    override fun getRight(density: Density, layoutDirection: LayoutDirection) = minOf(source.getRight(density, layoutDirection), upTo.getRight(density, layoutDirection))
-    override fun getBottom(density: Density) = minOf(source.getBottom(density), upTo.getBottom(density))
+/**
+ * The keyboard where it is, except while it is below where its move ends: then the smaller of where
+ * the move started and where it ends, which for a show is where it started until it arrives.
+ */
+private class OnceKeyboard(private val source: WindowInsets, private val target: WindowInsets, private val ime: WindowInsets) : WindowInsets {
+    private fun pick(source: Int, target: Int, ime: Int) = if (ime >= target) ime else minOf(source, target)
+    override fun getLeft(density: Density, layoutDirection: LayoutDirection) =
+        pick(source.getLeft(density, layoutDirection), target.getLeft(density, layoutDirection), ime.getLeft(density, layoutDirection))
+    override fun getTop(density: Density) = pick(source.getTop(density), target.getTop(density), ime.getTop(density))
+    override fun getRight(density: Density, layoutDirection: LayoutDirection) =
+        pick(source.getRight(density, layoutDirection), target.getRight(density, layoutDirection), ime.getRight(density, layoutDirection))
+    override fun getBottom(density: Density) = pick(source.getBottom(density), target.getBottom(density), ime.getBottom(density))
 }
 
 /**
