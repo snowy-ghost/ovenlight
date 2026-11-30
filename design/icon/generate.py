@@ -127,9 +127,12 @@ def srgb(h):
     r, g, b = (int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
     return f"srgb:{r:.5f},{g:.5f},{b:.5f},1.00000"
 
-def group(name, *images, glass=True, shadow=None):
+def group(name, *images, glass=True, shadow=None, tinted=None):
+    """tinted: a solid color for the layers in the tinted and clear looks, which icon.json
+    calls one appearance, "tinted"."""
+    paint = {"fill-specializations": [{"appearance": "tinted", "value": {"solid": srgb(tinted)}}]} if tinted else {}
     return {"name": name,
-            "layers": [{"name": image.split(".")[0].title(), "glass": glass, "image-name": image} for image in images],
+            "layers": [{"name": image.split(".")[0].title(), "glass": glass, "image-name": image, **paint} for image in images],
             "shadow": shadow or {"kind": "neutral", "opacity": 0.5},
             "translucency": {"enabled": False, "value": 0.5}}
 
@@ -140,7 +143,9 @@ icon = {
         {"appearance": "dark", "value": gradient(srgb("#211310"), srgb("#070404"))},
     ],
     "groups": [
-        group("Apps", "apps.svg"),
+        # Tinted and clear turn the dark apps into the same pale glass as the light behind
+        # them, so they vanish. Painted solid white there, they stand out.
+        group("Apps", "apps.svg", tinted="#ffffff"),
         group("Rack", "rack.svg"),
         group("Light", "light.png", "spill.png", glass=False, shadow={"kind": "none", "opacity": 0}),
     ],
