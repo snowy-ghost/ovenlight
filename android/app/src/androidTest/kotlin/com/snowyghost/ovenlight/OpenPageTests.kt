@@ -1603,6 +1603,47 @@ class OpenPageTests {
     }
 
     /**
+     * Android only: a field a page focuses as its prompt closes ends in view when the keyboard
+     * stays up for it, as Android 10 keeps it now and then. The page made room for the prompt's
+     * keyboard while the prompt was up, so the field comes into view by the guard alone, once the
+     * prompt is answered. Five prompts, each answered with its own keyboard up, the keyboard
+     * sliding as on a phone.
+     */
+    @Test
+    fun testAndroidOnlyAFieldFocusedAsAPromptClosesEndsInView() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val ime = WindowInsetsCompat.Type.ime()
+        val answer = instrumentation.targetContext.getString(R.string.page_prompt_field)
+        val misses = mutableListOf<String>()
+        var kept = 0
+        withSoftKeyboard(animated = true) {
+            for (i in 1..5) {
+                loadPage(lowFieldPage, "low field")
+                evaluate("setTimeout(() => { prompt('Name'); document.getElementById('field').focus() })")
+                waitFor("prompt $i") { find(answer) != null }
+                tap(find(answer)!!)
+                waitFor("prompt $i's keyboard", millis = 10_000) { keyboardShows() }
+                // The keyboard and the page under the prompt settled.
+                Thread.sleep(1_500)
+                tap(find("OK")!!)
+                waitFor("the page's field focused after prompt $i") { evaluate("document.activeElement.id") == "\"field\"" }
+                Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
+                if (keyboardShows()) {
+                    kept++
+                    val under = belowTheKeyboard("after prompt $i")
+                    if (under > 2) misses += "prompt $i: the field's bottom $under px under the keyboard"
+                }
+                onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
+                waitFor("the keyboard gone after prompt $i", millis = 30_000) { !keyboardShows() && inset(ime).bottom == 0 }
+                evaluate("document.activeElement.blur()")
+            }
+        }
+        Log.i("OvenlightTest", "the keyboard stayed up for the page's field after $kept of 5 prompts")
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
      * A page that doesn't scroll itself, as an app shell is, opened by [opens] and closed by
      * [closes]: everything scrolls in a box as tall as the screen, with a field whose bottom is 600
      * CSS px down and more below it.

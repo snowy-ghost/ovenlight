@@ -552,11 +552,14 @@ private class OnceKeyboard(private val source: WindowInsets, private val target:
  * brought up first leaves the field under it.
  *
  * It starts as the page gets keyboard padding it didn't have, whoever brought the keyboard up, and
- * as a page is composed again under a keyboard already up. Then it waits for the page to be
- * focused in a focused window, unlocked, on screen and under no cover, with the padding landed and
- * the view at its size ([FIELD_BACK]). A height change with the keyboard staying up never starts
- * it, and a touch after the start stops it: the person may have scrolled away from the field. It
- * reads only where things are on the page, keeps nothing and moves the page at most once.
+ * as a page is composed again under a keyboard already up. Then it waits for the page to be focused
+ * in a focused window, unlocked, on screen and under no cover, with the padding landed and the view
+ * at its size ([FIELD_BACK]), for up to [FIELD_BACK_BOUND_MILLIS]. A dialog the page itself raised
+ * (an alert, confirm or prompt, or its ask to open a site or another app) holds the window's focus,
+ * so that wait's clock stops while it is up: on Android 10 the keyboard can stay up for a field the
+ * page focuses as its prompt closes. A height change with the keyboard staying up never starts it,
+ * and a touch after the start stops it: the person may have scrolled away from the field. It reads
+ * only where things are on the page, keeps nothing and moves the page at most once.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -586,8 +589,13 @@ private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Bo
                 guard?.cancel()
                 guard = scope.launch {
                     val from = SystemClock.elapsedRealtime()
+                    var waited = 0L
+                    var last = from
                     while (!(wanted.value() && landed())) {
-                        if (!padded() || SystemClock.elapsedRealtime() - from > FIELD_BACK_BOUND_MILLIS) return@launch
+                        val now = SystemClock.elapsedRealtime()
+                        if (page.edges.dialog.value !is PageEdges.Dialog.FromPage) waited += now - last
+                        last = now
+                        if (!padded() || waited > FIELD_BACK_BOUND_MILLIS) return@launch
                         delay(16)
                     }
                     if (view.lastTouch?.let { it < from } != false) view.evaluateJavascript("($FIELD_BACK)(${view.height / view.resources.displayMetrics.density})", null)
