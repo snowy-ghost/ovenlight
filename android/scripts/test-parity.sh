@@ -190,6 +190,10 @@ testALockThatCameDueOnTheWayComesUpAsOvenlightBecomesActive  # iPhone only, as a
 testAWaitingShareIsUnreadableWhileLocked  # iPhone only: iOS file protection. The Android privacy page makes no such promise, and its hand-off sits in the app's own storage
 testPushKeysStayOnThisDevice  # iPhone only: Keychain accessibility. Android keeps its keys out of backups (verify-bundle.sh) and Keystore keys can't be exported
 testATextFileTooLongToReadWholeIsUnread  # iPhone only: Android reads no shared file as text. A share with a file in it is refused as a file (ShareActivity.intake)
+testTheCoverAloneLeavesTheKeyboardAlone  # iPhone only: the privacy cover is a window over the page while Ovenlight is inactive (Control Center, the app switcher). Android puts none there, and keeps Ovenlight out of the recents screenshot instead (MainActivity.onCreate)
+testAPageFieldHasItsKeyboardBackWithNoHardwareKeyboard  # iPhone only: it turns off UIKit's hardware keyboard mode in the test, which WebKit reads before it brings a page's keyboard back. Android's keyboard return is tested by testAPageFieldThatHadTheKeyboardHasItsCaretBack
+testAFieldInAFrameFromElsewhereKeepsItsFocus  # iPhone only for now: Android's FOCUS_AGAIN stops at the same frame, with no test of it
+testTheKeyboardReturnDoesNothingPastItsDeadline  # iPhone only: the deadline is in the iPhone's script, and Android's FOCUS_AGAIN has none
 testATextFileTooLongToReadWholeIsTooLongToSend  # iPhone only: Android reads no shared file as text. A share with a file in it is refused as a file (ShareActivity.intake)
 testWhatWasShownStaysOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so PushSeen's record in the app's preferences never leaves the phone
 testHostKeyedRecordsStayOutOfBackedUpPreferences  # iPhone only: Android backs up nothing (allowBackup="false", and data_extraction_rules.xml excludes every domain), so its records of each app's notifications in the app's preferences never leave the phone

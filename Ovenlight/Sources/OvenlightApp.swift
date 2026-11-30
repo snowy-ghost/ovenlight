@@ -1,6 +1,8 @@
+import Combine
 import StoreKit
 import SwiftUI
 import TipKit
+import WebKit
 
 @main
 struct OvenlightApp: App {
@@ -513,7 +515,7 @@ struct RootView: View {
                         .onAppear { router.appAppeared(app) }
                 }
         }
-        .background(WindowCatcher { window in overlay.install(over: window, lock: lock) })
+        .background(WindowCatcher { window in overlay.install(over: window, lock: lock, router: router) })
         // Custom schemes and tapped universal links (https://ovenlight.app/join#...).
         .onOpenURL { url in router.handle(url) }
         .onAppear {
@@ -791,6 +793,9 @@ final class OverlayPresenter: ObservableObject {
     private var lockedSinceShown = false
     /// Ovenlight's own window, which gets the keyboard back after an unlock.
     private weak var mainWindow: UIWindow?
+    /// The field that had the keyboard as the cover or the lock went up, kept only here, in memory.
+    private var focusReturn: FocusReturn?
+    private var routing: AnyCancellable?
     private(set) static weak var installed: OverlayPresenter?
 
     /// Whether the person sees the pages: Ovenlight unlocked and in front, with neither the
@@ -805,10 +810,13 @@ final class OverlayPresenter: ObservableObject {
         return installed.mainWindow
     }
 
-    func install(over mainWindow: UIWindow, lock: LockManager) {
+    func install(over mainWindow: UIWindow, lock: LockManager, router: Router) {
         guard window == nil, let scene = mainWindow.windowScene else { return }
         Self.installed = self
         self.mainWindow = mainWindow
+        // Whatever the router opens or shows from then on (a link's app, a notification's page,
+        // a share's picker) is where the unlock leads, and the field stays as it is.
+        routing = router.objectWillChange.sink { [weak self] _ in self?.focusReturn?.routed = true }
         // Runs during a view update (didMoveToWindow): publish only a real change.
         if isLocked != lock.isLocked { isLocked = lock.isLocked }
         let window = UIWindow(windowScene: scene)
@@ -895,6 +903,9 @@ final class OverlayPresenter: ObservableObject {
         // through its opacity and SwiftUI's hiding.
         mainWindow?.accessibilityElementsHidden = isLocked
         if isLocked || !isActive {
+            // What has the keyboard as the cover or the lock goes up: when Ovenlight left, a page's
+            // field loses its input session in the background, before a return locks.
+            if window.isHidden { focusReturn = mainWindow.flatMap(FocusReturn.init) }
             window.layer.removeAllAnimations()
             window.alpha = 1
             window.isHidden = false
@@ -915,6 +926,10 @@ final class OverlayPresenter: ObservableObject {
                 guard !self.isLocked, self.isActive else { return }
                 window.isHidden = true
                 window.alpha = 1
+                // Only now, with the lock screen gone: the field the lock took the keyboard from has it back.
+                let back = self.focusReturn
+                self.focusReturn = nil
+                if fromLock, let back, let main = self.mainWindow, back.mayReturn(in: main) { back.giveBack() }
                 // VoiceOver's focus was on the lock screen: it moves to the launcher, back in reach.
                 if fromLock { UIAccessibility.post(notification: .screenChanged, argument: nil) }
             }
@@ -933,6 +948,67 @@ struct OverlayRoot: View {
         } else if !presenter.isActive {
             PrivacyCover()
         }
+    }
+}
+
+/// A field that had the keyboard as Ovenlight's lock came up, which gets it back after the
+/// unlock, as it does after the phone's own lock.
+@MainActor
+final class FocusReturn {
+    private(set) weak var field: UIView?
+    /// The router opened or showed something since: the unlock leads there instead.
+    var routed = false
+    /// The field's page loaded since: a navigation, a reload or a Keep Warm copy going live.
+    private var reloaded = false
+    private weak var page: WKWebView?
+    private var loading: NSKeyValueObservation?
+
+    /// The first responder in `window`, when it has an input session. WebKit's `isEditable`
+    /// says a page's field has the keyboard, which a field the page focused by script, or one
+    /// whose keyboard the person put down, doesn't.
+    init?(in window: UIWindow) {
+        func firstResponder(in view: UIView) -> UIView? {
+            view.isFirstResponder ? view : view.subviews.lazy.compactMap(firstResponder).first
+        }
+        guard let field = firstResponder(in: window), let input = field as? UITextInput, input.isEditable != false else { return nil }
+        self.field = field
+        var view = field.superview
+        while let next = view, !(next is WKWebView) { view = next.superview }
+        page = view as? WKWebView
+        loading = page?.observe(\.isLoading) { [weak self] webView, _ in
+            MainActor.assumeIsolated { if webView.isLoading { self?.reloaded = true } }
+        }
+    }
+
+    /// With nothing routed, the page as it was, and nothing over the field: no sheet, and no
+    /// node's screen over its page, which takes no keys (`nodeCovered`).
+    func mayReturn(in window: UIWindow) -> Bool {
+        guard !routed, !reloaded, let field, (page?.navigationDelegate as? WebCoordinator)?.nodeCovered != true else { return false }
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
+        return top.map { field.isDescendant(of: $0.view) } ?? false
+    }
+
+    /// The field gets the keys back. With no hardware keyboard WebKit brings a page's keyboard
+    /// back only for a focus it counts as the person's, which a focus from Ovenlight's own script
+    /// is: the page's focused field gets the focus again from one.
+    func giveBack() {
+        field?.becomeFirstResponder()
+        // Seen on iOS 26 and 27. On iOS 18 it is read from WebKit's source, not run there.
+        page?.evaluateJavaScript(Self.focusAgain(before: .now + 0.5), in: nil, in: .defaultClient)
+    }
+
+    /// Focuses again the field that has the focus in the page, which fires no event there, since
+    /// it has it already. The walk goes down through open shadow roots and the page's own frames
+    /// to the field itself, as `typedScript` does, and leaves a frame it can't read alone:
+    /// focusing the frame would take the focus from the field inside. Not after `deadline`: a
+    /// page held up that long might run it under the lock.
+    static func focusAgain(before deadline: Date) -> String {
+        "Date.now() < \(Int(deadline.timeIntervalSince1970 * 1000)) && (() => { let e = document.activeElement; "
+            + "while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') { "
+            + "if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; } "
+            + "let inner = null; try { inner = e.contentDocument?.activeElement; } catch {} if (!inner) return; e = inner; } "
+            + "if (e && e !== e.ownerDocument.body) e.focus(); })()"
     }
 }
 
