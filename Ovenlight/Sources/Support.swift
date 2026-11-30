@@ -271,14 +271,19 @@ extension View {
 }
 
 /// The licenses of the open-source software in Ovenlight: TailscaleKit and the Go code it
-/// links. scripts/build-tailscalekit.sh puts them in the framework.
+/// links, which scripts/build-tailscalekit.sh puts in the framework, then the wordmark font's.
 struct AcknowledgementsView: View {
-    static let notices: String? = Bundle.main.privateFrameworksURL
-        .flatMap { try? String(contentsOf: $0.appending(path: "TailscaleKit.framework/THIRD_PARTY_NOTICES.txt"), encoding: .utf8) }
+    /// All of them in one text, or nil when any is missing.
+    static let notices: String? = {
+        let files = [Bundle.main.privateFrameworksURL?.appending(path: "TailscaleKit.framework/THIRD_PARTY_NOTICES.txt"),
+                     Bundle.main.url(forResource: "OvenlightWordmark-OFL", withExtension: "txt")]
+        let texts = files.compactMap { $0.flatMap { try? String(contentsOf: $0, encoding: .utf8) } }
+        return texts.count == files.count ? texts.joined(separator: "\n\n") : nil
+    }()
 
     // One Text per paragraph, laid out lazily: the whole text is thousands of lines. Made
     // once, since Settings builds this view with each of its updates.
-    private static let paragraphs: [(isHeading: Bool, text: String)] = (notices ?? "The licenses are missing from this build.")
+    static let paragraphs: [(isHeading: Bool, text: String)] = (notices ?? "The licenses are missing from this build.")
         .components(separatedBy: "\n\n")
         .map { $0.trimmingCharacters(in: .newlines) }
         .filter { !$0.isEmpty }

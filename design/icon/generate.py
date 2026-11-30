@@ -27,25 +27,30 @@ OUT = os.path.join(HERE, "../../Ovenlight/Resources/AppIcon.icon")
 SITE = os.path.join(HERE, "../../site")
 ANDROID = os.path.join(HERE, "../../android/app/src/main/res")
 N = 1024
-FILL = ("#4a2213", "#170907")
+# The door: a warm brown, light enough to hold its edge on a dark home screen.
+FILL = ("#6b3219", "#2a1209")
+DARK_FILL = ("#3b1d10", "#100604")
 
 # The oven window, landscape like an oven door's, and the parts inside it.
 # Coordinates are on the 1024 canvas.
-WINDOW, WINDOW_RADIUS = (104, 188, 920, 836), 150
-RACK_Y, RACK_H = 680, 36
-APP, APP_GAP = 144, 40
+WINDOW, WINDOW_RADIUS = (92, 176, 932, 860), 140
+RACK_Y, RACK_H, RACK_INSET, RACK_COLORS = 738, 30, 60, ("#ffe2a0", "#f7943c")
+# The apps stand close, so small they read as one load on the rack, never as an ellipsis.
+APP, APP_GAP, APP_RADIUS = 172, 22, 0.24
+APP_COLORS = [("#7a3412", "#43180a")] * 3
 
 # The light falls from a lamp just behind the window's top edge, spreading wider than it falls.
 # Along the way (0 at the lamp, 1 at its reach) it runs from white-hot to a deep ember, and
 # thins so the door shows faintly through the ember.
 HEIGHT = WINDOW[3] - WINDOW[1]
 LAMP_X, LAMP_Y = 512, WINDOW[1] + 0.04 * HEIGHT
-REACH, SPREAD = 0.92 * HEIGHT, 1.6
-LIGHT = [(0, "#fff8e8"), (0.16, "#ffcc7a"), (0.44, "#f28c34"), (1, "#8a2c0a")]
-SPILL = ("#ff9a40", 0.35, 60)   # the glow through the glass onto the door: color, opacity, blur
+REACH, SPREAD = 1.12 * HEIGHT, 1.9
+LIGHT = [(0, "#ffffff"), (0.22, "#ffe2a8"), (0.5, "#fdaa52"), (0.82, "#e8702a"), (1, "#a83c12")]
+SPILL = ("#ffa040", 0.45, 60)   # the glow through the glass onto the door: color, opacity, blur
+FADE = 0.1, 2                  # how much the light thins by its reach, and how late
 
 def fade(t):
-    return 1 - 0.24 * t ** 1.6
+    return 1 - FADE[0] * t ** FADE[1]
 
 def svg(defs, body):
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{N}" height="{N}" viewBox="0 0 {N} {N}">'
@@ -65,12 +70,12 @@ def rounded(box, radius):
 
 # Each part is its gradient and its shapes, drawn alone as a layer and together on the site.
 x0 = 512 - (3 * APP + 2 * APP_GAP) / 2
-apps = (linear("a", "#7a3210", "#4a1a06"), "".join(
-    f'<rect x="{x0 + i * (APP + APP_GAP)}" y="{RACK_Y + 4 - APP}" width="{APP}" height="{APP}" rx="{APP * 0.26:.0f}" fill="url(#a)"/>'
+apps = ("".join(linear(f"a{i}", *colors) for i, colors in enumerate(APP_COLORS)), "".join(
+    f'<rect x="{x0 + i * (APP + APP_GAP)}" y="{RACK_Y + 4 - APP}" width="{APP}" height="{APP}" rx="{APP * APP_RADIUS:.0f}" fill="url(#a{i})"/>'
     for i in range(3)))
 
-rack = (linear("r", "#ffd27a", "#f4822c"),
-        f'<rect x="{WINDOW[0] + 52}" y="{RACK_Y}" width="{WINDOW[2] - WINDOW[0] - 104}" height="{RACK_H}" rx="{RACK_H / 2}" fill="url(#r)"/>')
+rack = (linear("r", *RACK_COLORS),
+        f'<rect x="{WINDOW[0] + RACK_INSET}" y="{RACK_Y}" width="{WINDOW[2] - WINDOW[0] - 2 * RACK_INSET}" height="{RACK_H}" rx="{RACK_H / 2}" fill="url(#r)"/>')
 
 def light():
     yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
@@ -86,6 +91,39 @@ def spill():
     image = Image.new("RGBA", (N, N), (*rgb(color), 0))
     image.putalpha(rounded(WINDOW, WINDOW_RADIUS).filter(ImageFilter.GaussianBlur(blur)).point(lambda v: int(v * opacity)))
     return image
+
+# The one-color mark: round one's mark, refitted so every edge lands on a whole pixel. A door
+# ring, a gap, the lit window, and the three apps cut out of the light. On a 32 grid the ring
+# and the window land on whole pixels at 32 px and everything does at 64.
+MARK = {"grid": 32, "door": (0, 0, 32, 32), "radius": 8, "ring": (3, 3, 29, 29), "ring_radius": 5.5,
+        "window": (5, 5, 27, 27), "window_radius": 3.5, "app": 6, "app_gap": 1, "app_foot": 24, "app_radius": 1.25}
+# Smaller sizes get their own drawings, each on whole pixels at its size: 24 px on a 24 grid,
+# and the favicon's 16 px on a 16 grid, where three 2 px apps sit over 1 px of light.
+MARK_24 = {"grid": 24, "door": (0, 0, 24, 24), "radius": 6, "ring": (2, 2, 22, 22), "ring_radius": 4,
+           "window": (4, 4, 20, 20), "window_radius": 2, "app": 4, "app_gap": 1, "app_foot": 18, "app_radius": 0.5}
+MARK_16 = {"grid": 16, "door": (0, 0, 16, 16), "radius": 4, "ring": (2, 2, 14, 14), "ring_radius": 2.5,
+           "window": (3, 3, 13, 13), "window_radius": 1.5, "app": 2, "app_gap": 1, "app_foot": 12, "app_radius": 0}
+
+def box_path(box, radius, at=lambda v: v):
+    x1, y1, x2, y2 = (at(v) for v in box)
+    r = at(radius) - at(0)
+    return (f"M{x1 + r:.2f},{y1:.2f}H{x2 - r:.2f}A{r:.2f},{r:.2f} 0,0 1 {x2:.2f},{y1 + r:.2f}"
+            f"V{y2 - r:.2f}A{r:.2f},{r:.2f} 0,0 1 {x2 - r:.2f},{y2:.2f}H{x1 + r:.2f}"
+            f"A{r:.2f},{r:.2f} 0,0 1 {x1:.2f},{y2 - r:.2f}V{y1 + r:.2f}A{r:.2f},{r:.2f} 0,0 1 {x1 + r:.2f},{y1:.2f}Z")
+
+def mark_paths(m=MARK, at=lambda v: v):
+    """The door ring, then the lit window with the apps cut out, each drawn even-odd."""
+    ring = box_path(m["door"], m["radius"], at) + box_path(m["ring"], m["ring_radius"], at)
+    light = box_path(m["window"], m["window_radius"], at)
+    size, gap, foot = m["app"], m["app_gap"], m["app_foot"]
+    left = m["grid"] / 2 - (3 * size + 2 * gap) / 2
+    light += "".join(box_path((left + i * (size + gap), foot - size, left + i * (size + gap) + size, foot),
+                              m["app_radius"], at) for i in range(3))
+    return ring, light
+
+def mark_svg(m=MARK):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {m["grid"]} {m["grid"]}" fill="currentColor">'
+            + "".join(f'<path fill-rule="evenodd" d="{d}"/>' for d in mark_paths(m)) + "</svg>\n")
 
 def site_svg():
     window = (f'x="{WINDOW[0]}" y="{WINDOW[1]}" width="{WINDOW[2] - WINDOW[0]}" height="{HEIGHT}" '
@@ -140,7 +178,7 @@ def group(name, *images, glass=True, shadow=None, tinted=None):
 icon = {
     "fill-specializations": [
         {"value": gradient(srgb(FILL[0]), srgb(FILL[1]))},
-        {"appearance": "dark", "value": gradient(srgb("#211310"), srgb("#070404"))},
+        {"appearance": "dark", "value": gradient(srgb(DARK_FILL[0]), srgb(DARK_FILL[1]))},
     ],
     "groups": [
         # Tinted and clear turn the dark apps into the same pale glass as the light behind
@@ -164,6 +202,16 @@ with open(os.path.join(OUT, "icon.json"), "w") as f:
     f.write("\n")
 with open(os.path.join(SITE, "icon.svg"), "w") as f:
     f.write(site_svg())
+with open(os.path.join(SITE, "mark.svg"), "w") as f:
+    f.write(mark_svg())
+for name, m in (("mark-24.svg", MARK_24), ("mark-16.svg", MARK_16)):
+    with open(os.path.join(SITE, name), "w") as f:
+        f.write(mark_svg(m))
+# The favicon: the 16 px drawing in ember, since currentColor draws black in a favicon or an <img>.
+with open(os.path.join(SITE, "favicon.svg"), "w") as f:
+    f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#a8400c">'
+            '<style>@media (prefers-color-scheme: dark){path{fill:#dc6c28}}</style>'
+            + "".join(f'<path fill-rule="evenodd" d="{d}"/>' for d in mark_paths(MARK_16)) + "</svg>\n")
 touch_icon().save(os.path.join(SITE, "icon-180.png"), optimize=True)
 
 # Android: the same door, flat. The whole canvas sits at 92 percent of the 72 dp viewport,
@@ -184,13 +232,13 @@ def app_boxes():
     return [(x0 + i * (APP + APP_GAP), RACK_Y + 4 - APP, x0 + i * (APP + APP_GAP) + APP, RACK_Y + 4) for i in range(3)]
 
 def rack_box():
-    return (WINDOW[0] + 52, RACK_Y, WINDOW[2] - 52, RACK_Y + RACK_H)
+    return (WINDOW[0] + RACK_INSET, RACK_Y, WINDOW[2] - RACK_INSET, RACK_Y + RACK_H)
 
 def flat_front():
     """The glow, the light, the rack and the apps, as one image on a clear canvas."""
     front = Image.new("RGBA", (N, N))
-    for part in (spill(), light(), tile(rack_box(), RACK_H / 2, "#ffd27a", "#f4822c"),
-                 *(tile(box, APP * 0.26, "#7a3210", "#4a1a06") for box in app_boxes())):
+    for part in (spill(), light(), tile(rack_box(), RACK_H / 2, *RACK_COLORS),
+                 *(tile(box, APP * APP_RADIUS, *colors) for box, colors in zip(app_boxes(), APP_COLORS))):
         front.alpha_composite(part)
     return front
 
@@ -228,11 +276,19 @@ def android_icons():
             f'                android:startColor="{FILL[0]}" android:endColor="{FILL[1]}" />\n'
             '        </aapt:attr>\n'
             '    </path>\n'))
-    # Themed icons: the window solid, with the rack and the apps cut out of it.
-    holes = "".join(rounded_path(box, APP * 0.26) for box in app_boxes()) + rounded_path(rack_box(), RACK_H / 2)
+    # Themed icons and the status bar: the mark, 46 dp across, well inside the 66 dp safe zone.
     with open(os.path.join(ANDROID, "drawable", "ic_launcher_monochrome.xml"), "w") as f:
-        f.write(vector(f'    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"\n'
-                       f'        android:pathData="{rounded_path(WINDOW, WINDOW_RADIUS)}{holes}" />\n'))
+        f.write(vector("".join(f'    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"\n'
+                               f'        android:pathData="{d}" />\n' for d in mark_paths(MARK, lambda v: 31 + v * 46 / 32))))
+    # Pilot Light's status bar icon: the 24 px drawing, filling a 24 dp vector.
+    with open(os.path.join(ANDROID, "drawable", "ic_notification.xml"), "w") as f:
+        f.write('<?xml version="1.0" encoding="utf-8"?>\n'
+                '<!-- Written by design/icon/generate.py. -->\n'
+                '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                '    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">\n'
+                + "".join(f'    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"\n'
+                          f'        android:pathData="{d}" />\n' for d in mark_paths(MARK_24))
+                + '</vector>\n')
     front = flat_front()
     for density, size in DENSITIES.items():
         folder = os.path.join(ANDROID, f"mipmap-{density}")

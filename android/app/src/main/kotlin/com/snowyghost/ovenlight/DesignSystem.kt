@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import android.view.View
 import android.view.Window
@@ -270,15 +271,19 @@ private fun serif(opticalSize: Float) = FontFamily(
     ),
 )
 
-/** The wordmark, display titles and monograms of 18 sp and up. */
+/** Display titles and monograms of 18 sp and up. */
 val SerifDisplay = serif(36f)
 
 /** Monograms under 18 sp. */
 val SerifText = serif(12f)
 
-/** The wordmark, at 34 sp, and display titles at 22 sp, in the serif. */
+/**
+ * The wordmark at 34 sp, in its own font (SIL OFL 1.1, modified from Source Serif 4), a static
+ * weight 680 that holds only the letters of "Ovenlight". The weight is 680 on the Font and the
+ * style both, or Compose thickens it with fake bold. Display titles at 22 sp, in the serif.
+ */
 object OvenType {
-    val wordmark = TextStyle(fontFamily = SerifDisplay, fontWeight = FontWeight.SemiBold, fontSize = 34.sp, lineHeight = 40.sp)
+    val wordmark = TextStyle(fontFamily = FontFamily(Font(R.font.ovenlight_wordmark_display, weight = FontWeight(680))), fontWeight = FontWeight(680), fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.01).em)
     val displayTitle = TextStyle(fontFamily = SerifDisplay, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp)
 }
 

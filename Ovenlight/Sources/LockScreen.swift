@@ -125,7 +125,8 @@ private struct LockLayout<Message: View, Controls: View>: View {
                     VStack(spacing: 16) {
                         // The message speaks for the whole block.
                         Text("Ovenlight")
-                            .font(.display(.largeTitle))
+                            .font(.custom("OvenlightWordmark-Display", size: 34, relativeTo: .largeTitle))
+                            .tracking(-0.34)
                             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .accessibilityHidden(true)
                         message
