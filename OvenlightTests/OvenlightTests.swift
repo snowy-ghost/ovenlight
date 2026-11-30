@@ -3475,15 +3475,12 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertFalse(nodes.owner.forgetting, "signing in again can start it")
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(nodes.discovered, [], "what the node found goes with it, so nothing merges it back")
-        // WebKit can go on listing a store after its removal reports success, for over ten seconds
-        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
-        let deadline = ContinuousClock.now + .seconds(60)
-        var after = await stores()
-        while after.contains(found.dataStoreID), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            after = await stores()
-        }
-        XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted within a minute")
+        // A store can come back after its removal reports success (see `removeDataStores`). To see
+        // this fail, keep the rounds' pauses and drop only their removals: with no rounds at all
+        // there's nothing to wait for, and the listing is read before any store comes back.
+        await registry.removalRounds?.value
+        let after = await stores()
+        XCTAssertFalse(after.contains(found.dataStoreID), "its data store is deleted")
 
         await registry.mergeDiscovered([coach, recipes])
         XCTAssertEqual(registry.apps.filter(\.discovered).map(\.name), ["Interview Coach", "Recipe Box"],
@@ -3501,6 +3498,86 @@ final class AppRegistryTests: XCTestCase {
         XCTAssertEqual(registry.apps.map(\.id), [handAdded.id, shared.id])
         XCTAssertEqual(forgettingWhenForgotten, true, "the node logs out and forgets first, as a Sign Out does")
         XCTAssertFalse(nodes.owner.forgetting, "and may start again after")
+    }
+
+    /// The launch's sweep removes the data stores no app uses, and keeps the ones an app does.
+    func testTheSweepRemovesOnlyTheStoresNoAppUses() async throws {
+        // The test host's own registry, which the launch swept: sweeping it again takes nothing
+        // else the launch's sweep wouldn't, and nothing of the host's.
+        try await waitOutTheLaunchSweep()
+        let registry = try XCTUnwrap(GuestManager.shared.registry, "the test host's launcher set it")
+        XCTAssertTrue(registry.readInFull)
+        let app = registry.add(url: URL(string: "https://\(UUID().uuidString.lowercased()).tailabc123.ts.net/")!)
+        addTeardownBlock { @MainActor in await registry.remove([app.id], dismissing: false) }
+        let unused = UUID()
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [.domain: app.host, .path: "/", .name: "session", .value: "1"]))
+        _ = WKWebsiteDataStore.default()
+        for id in [app.dataStoreID, unused] { await WKWebsiteDataStore(forIdentifier: id).httpCookieStore.setCookie(cookie) }
+        // A store just made opens its tracking-prevention database later, which would make a
+        // removed folder again (see `removeDataStores`). The launch's sweep meets settled stores.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !storeFolders(unused).joined().contains("observations.db"), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        await registry.sweepUnusedDataStores()
+        let after: [UUID] = await withCheckedContinuation { continuation in
+            WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(after.contains(app.dataStoreID), "the app's store went")
+        XCTAssertFalse(after.contains(unused), "the unused store stayed")
+    }
+
+    /// A page's cookie, written as its app is removed, brings no store folder back.
+    func testACookieWrittenAsItsAppGoesLeavesNoStore() async throws {
+        // The launch's sweep removes stores no app of the host's own uses.
+        try await waitOutTheLaunchSweep()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = makeRegistry(dir)
+        let app = registry.add(url: URL(string: "https://notes.tailabc123.ts.net/")!)
+        _ = WKWebsiteDataStore.default()
+        var webView: WKWebView? = {
+            let configuration = WKWebViewConfiguration()
+            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: app.dataStoreID)
+            return WKWebView(frame: .zero, configuration: configuration)
+        }()
+        webView?.loadHTMLString("<script>document.cookie = 'session=1; max-age=3600'</script>", baseURL: app.startURL)
+        let deadline = ContinuousClock.now + .seconds(15)
+        var cookies = ""
+        while !cookies.contains("session=1"), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            cookies = (try? await webView?.evaluateJavaScript("document.cookie") as? String) ?? ""
+        }
+        XCTAssertEqual(cookies, "session=1", "the page set no cookie")
+        webView = nil
+        await registry.remove([app.id])
+        await registry.removalRounds?.value
+        XCTAssertEqual(storeFolders(app.dataStoreID), [], "a store folder stayed")
+        for _ in 0..<60 {
+            try await Task.sleep(for: .milliseconds(500))
+            let found = storeFolders(app.dataStoreID)
+            guard found.isEmpty else { return XCTFail("a store folder came back: \(found)") }
+        }
+    }
+
+    /// The folders anywhere in Ovenlight's Library named by a data store's identifier, each as
+    /// what it holds: names relative to the folder, and file sizes.
+    private func storeFolders(_ id: UUID) -> [String] {
+        let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
+        func entries(_ dir: URL) -> [URL] {
+            FileManager.default.enumerator(at: dir, includingPropertiesForKeys: keys)?.compactMap { $0 as? URL } ?? []
+        }
+        func isFolder(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        return entries(library)
+            .filter { $0.lastPathComponent.lowercased() == id.uuidString.lowercased() && isFolder($0) }
+            .map { folder in
+                let held = entries(folder).map { url in
+                    let name = url.path.replacingOccurrences(of: folder.path + "/", with: "")
+                    return isFolder(url) ? name + "/" : "\(name) \((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)"
+                }
+                return held.isEmpty ? "an empty folder" : held.joined(separator: ", ")
+            }
     }
 
     /// A Sign Out before 1.1.0 left the owner's name behind with no node state, which the launch
@@ -4048,14 +4125,9 @@ final class AppRegistryTests: XCTestCase {
                 WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
             }
         }
-        // WebKit can go on listing a store after its removal reports success, for over ten seconds
-        // on a busy machine. The listing is what shows the store gone, and the bound only stops a hang.
-        let deadline = ContinuousClock.now + .seconds(60)
-        var after = await stores()
-        while after.contains(first.dataStoreID), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-            after = await stores()
-        }
+        // A store can come back after its removal reports success (see `removeDataStores`).
+        await registry.removalRounds?.value
+        let after = await stores()
         XCTAssertFalse(after.contains(first.dataStoreID), "the first store's retries ended before the second app's data went")
     }
 

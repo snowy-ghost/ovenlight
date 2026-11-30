@@ -236,6 +236,26 @@ class AppRegistryTests {
         assertEquals("a removal that saved", listOf(chores.dataStoreID, chores.dataStoreID), wiped)
     }
 
+    /** The launch's sweep removes the data stores no app uses, and keeps the ones an app does. */
+    @Test
+    fun testTheSweepRemovesOnlyTheStoresNoAppUses() = runTest {
+        val stores = mutableListOf(UUID.randomUUID())
+        val registry = AppRegistry(
+            dir, session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) { stores -= store }
+                override suspend fun stores() = stores.toList()
+            },
+            iconPNG = { null }, scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+        val app = registry.add(URI("https://notes.tailabc123.ts.net/"))
+        stores += app.dataStoreID
+        registry.sweepUnusedDataStores()
+        assertEquals(listOf(app.dataStoreID), stores)
+    }
+
     @Test
     fun testRemovingAnAppOrClearingItsDataDeletesItsWaitingDownloads() = runTest {
         val registry = offlineRegistry(dir)

@@ -157,7 +157,7 @@ final class AppRegistry: ObservableObject {
                 WebViewPool.shared.discard(apps[index].id)
                 WebViewPool.shared.dropWaitingDownloads(of: apps[index].id)
                 apps[index].dataStoreID = UUID()
-                Task { await Self.removeDataStores([starterStore]) }
+                Task { await removeDataStores([starterStore]) }
             }
             return save() ? apps[index] : nil
         }
@@ -257,7 +257,7 @@ final class AppRegistry: ObservableObject {
         }
         // Unsaved, the list still names the apps at the next launch, so their data stays for them
         // until a save drops them and the launch sweep deletes the stores (`sweepUnusedDataStores`).
-        if saved { await Self.removeDataStores(gone.map(\.dataStoreID)) }
+        if saved { await removeDataStores(gone.map(\.dataStoreID)) }
         await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
     }
 
@@ -269,7 +269,13 @@ final class AppRegistry: ObservableObject {
     /// use fails. So every store's data is cleared at once, and only then is each store
     /// itself removed once it's free: retried here, and swept at the next launch. One store's
     /// retries never keep another's data on disk.
-    private static func removeDataStores(_ ids: [UUID]) async {
+    ///
+    /// WebKit queues the open of each new store session's tracking-prevention database. A
+    /// removal that beats it deletes the store's folder, and the open then makes it again,
+    /// empty. So a store counts as gone only when the listing stops naming it after a pause.
+    /// After the part callers wait for, rounds 1, 2, 4 and 8 seconds apart remove again each
+    /// store still listed that no app uses.
+    private func removeDataStores(_ ids: [UUID]) async {
         guard !ids.isEmpty else { return }
         // A Keep Warm copy is part of what the store keeps, and so is what the mailbox staged
         // for it: a fetch under way ends first.
@@ -294,11 +300,31 @@ final class AppRegistry: ObservableObject {
             }
             left = inUse
         }
+        let rounds = Task {
+            for delay in [1.0, 2, 4, 8] {
+                try? await Task.sleep(for: .seconds(delay))
+                let listed = Set(await Self.listedDataStores())
+                for id in unusedDataStores(among: ids.filter(listed.contains)) {
+                    try? await WKWebsiteDataStore.remove(forIdentifier: id)
+                }
+            }
+        }
+        #if DEBUG
+        removalRounds = rounds
+        #endif
+    }
+
+    private static func listedDataStores() async -> [UUID] {
+        await withCheckedContinuation { continuation in
+            WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
+        }
     }
 
     #if DEBUG
     /// For tests: the launch's sweep has run, and won't take a test's copy any more.
     static var swept = false
+    /// For tests: the rounds after this registry's latest removal (see `removeDataStores`).
+    private(set) var removalRounds: Task<Void, Never>?
     #endif
 
     /// Removes data stores no app uses: ones a removal couldn't delete while a web view
@@ -313,10 +339,7 @@ final class AppRegistry: ObservableObject {
             await CopyContentRules.sweep(keeping: Set(apps.map(\.host)))
         }
         _ = WKWebsiteDataStore.default()
-        let all: [UUID] = await withCheckedContinuation { continuation in
-            WKWebsiteDataStore.fetchAllDataStoreIdentifiers { continuation.resume(returning: $0) }
-        }
-        for id in unusedDataStores(among: all) {
+        for id in unusedDataStores(among: await Self.listedDataStores()) {
             try? await WKWebsiteDataStore.remove(forIdentifier: id)
         }
     }
@@ -338,7 +361,7 @@ final class AppRegistry: ObservableObject {
         CopyStore.shared.carryPerson(from: old, to: new)
         apps[index].dataStoreID = new
         save()
-        await Self.removeDataStores([old])
+        await removeDataStores([old])
     }
 
     /// Adds apps found on the tailnet and updates the ones already listed.
