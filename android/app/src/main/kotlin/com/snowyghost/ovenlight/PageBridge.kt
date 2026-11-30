@@ -50,6 +50,22 @@ class PageBridge(
     private var offering: Job? = null
     private var closed = false
 
+    /**
+     * The person edited text in the main frame's document since it started, there or in a frame
+     * of the app's own origin: the page script's report of a trusted edit in a field that takes
+     * text. Kept in memory only, for the document it came from.
+     */
+    var edited = false
+        private set
+
+    /**
+     * [SystemClock.elapsedRealtime] at the person's last key or edit in a field that takes text,
+     * as the page script reports it, at most once a second. It is a time, so it outlasts the
+     * document, as a touch does.
+     */
+    var keyAt: Long? = null
+        private set
+
     init {
         WebViewCompat.addDocumentStartJavaScript(view, script(view.context), setOf("*"))
         if (origin == null) OvenlightLog.w("${appURL.host}: no origin for the page bridge")
@@ -57,6 +73,7 @@ class PageBridge(
 
     /** A new document in the main frame: the page script there gets a channel of its own. */
     fun documentStarted() {
+        edited = false
         if (closed) return
         answered = false
         offer()
@@ -120,6 +137,11 @@ class PageBridge(
                 when (val parsed = PageMessage.parse(data)) {
                     PageMessage.Capture -> capture.capturing { runCatching { port.postMessage(WebMessageCompat(STOP)) } }
                     is PageMessage.Click -> downloads.clicked(parsed.href, parsed.name)
+                    PageMessage.Edit -> {
+                        edited = true
+                        keyAt = SystemClock.elapsedRealtime()
+                    }
+                    PageMessage.Key -> keyAt = SystemClock.elapsedRealtime()
                     null -> Unit
                 }
             }
@@ -152,6 +174,7 @@ class PageBridge(
             .replace("__OFFER__", OFFER)
             .replace("__ANSWER__", ANSWER)
             .replace("__STOP__", STOP)
+            .replace("__NO_TEXT__", AppPage.TAKES_NO_TEXT)
             .also { source = it }
 
         /** `https://host[:port]`, the one origin the offer goes to. */
@@ -170,6 +193,12 @@ sealed interface PageMessage {
 
     data class Click(val href: String, val name: String) : PageMessage
 
+    /** The person's first edit in the document, in a field that takes text. */
+    data object Edit : PageMessage
+
+    /** A key or a later edit of theirs there. */
+    data object Key : PageMessage
+
     companion object {
         /** The most a message carries besides a URL or a blob's bytes; the page script holds to it too. */
         const val MAX_HEADER = 64 * 1024
@@ -179,6 +208,8 @@ sealed interface PageMessage {
             val fields = runCatching { parseJSON(text) as? JsonObject }.getOrNull() ?: return null
             return when (fields.string("t")) {
                 "capture" -> Capture
+                "edit" -> Edit
+                "key" -> Key
                 "click" -> Click(fields.string("href")?.takeIf { it.length <= PageDownloads.HREF_LIMIT } ?: return null, fields.string("name") ?: return null)
                 else -> null
             }

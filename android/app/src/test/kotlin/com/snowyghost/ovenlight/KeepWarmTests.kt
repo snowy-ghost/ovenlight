@@ -1376,6 +1376,15 @@ class KeepWarmTests {
         assertTrue(copy.tag.startsWith("Saved "))
         assertEquals("Looking for Riley’s computer…", CopyLabel.of(now, "Riley", looking = true, notSaved = false, now = now, hours24 = false).text)
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(now, null, looking = false, notSaved = true, now = now, hours24 = false).tag)
+        // A copy held for what the person typed offers to go live, under Looking and Not saved and over the copy's time.
+        val offer = CopyLabel.of(now, "Riley", looking = false, notSaved = false, now = now, hours24 = false, spelledOut = true, goLive = "Recipe Box")
+        assertEquals(CopyLabel(ConnectionCopy.canGoLive("Recipe Box"), ConnectionCopy.goLive, CopyLabel.goLiveIcon, ConnectionCopy.aboutGoLive), offer)
+        assertEquals(ConnectionCopy.lookingTag, CopyLabel.of(now, "Riley", looking = true, notSaved = true, now = now, hours24 = false, goLive = "Recipe Box").tag)
+        // Not saved over the offer still offers it when tapped.
+        assertEquals(
+            CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag, clickLabel = ConnectionCopy.aboutGoLive),
+            CopyLabel.of(now, "Riley", looking = false, notSaved = true, now = now, hours24 = false, goLive = "Recipe Box"),
+        )
         val lastYear = now.minusSeconds(400L * 86_400)
         assertFalse("the handle gives an older copy's day without its year", ConnectionCopy.copyTag(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))
         assertTrue("the pill gives it with its year", ConnectionCopy.copyFrom(lastYear, now, hours24 = false).contains(lastYear.atZone(ZoneId.systemDefault()).year.toString()))

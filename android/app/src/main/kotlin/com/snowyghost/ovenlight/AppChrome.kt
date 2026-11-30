@@ -1261,15 +1261,21 @@ private fun AppMenuItems(app: WebApp, actions: AppChromeActions, close: () -> Un
     AppMenuItem(close, stringResource(R.string.lock_ovenlight), R.drawable.ic_lock, action = actions.lock)
 }
 
-/** What tapping a copy's or a Can't reach label shows. Try again is what it offers to do, so it takes the confirming place, and OK dismisses. */
+/**
+ * What tapping a copy's or a Can't reach label shows. Try again is what it offers to do, so it
+ * takes the confirming place, and OK dismisses. Go live's dialog puts its own words there.
+ */
 @Composable
-internal fun TryAgainDialog(title: String, detail: String, tryAgain: () -> Unit, close: () -> Unit) {
+internal fun TryAgainDialog(
+    title: String, detail: String, tryAgain: () -> Unit, close: () -> Unit,
+    confirm: String = stringResource(R.string.try_again), dismiss: String = stringResource(R.string.ok),
+) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title) },
         text = { DialogText(detail) },
-        confirmButton = { TextButton(onClick = tryAgain) { Text(stringResource(R.string.try_again)) } },
-        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.ok)) } },
+        confirmButton = { TextButton(onClick = tryAgain) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = close) { Text(dismiss) } },
     )
 }
 
@@ -1442,6 +1448,7 @@ fun AppChromeHost(
     val dark = isSystemInDarkTheme()
     val copyMade by page.copyMade.collectAsState()
     val looking by page.lookingForLive.collectAsState()
+    val offersLive by page.offersLive.collectAsState()
     // Only what the chrome shows of the calls recomposes it.
     // The read is only the initial value: the collected flow maps the StateFlow, which emits its current value at once.
     @SuppressLint("StateFlowValueCalledInComposition")
@@ -1451,6 +1458,7 @@ fun AppChromeHost(
     model.push.pilotLightHosts.collectAsState().value
     var notSaved by remember { mutableStateOf(false) }
     var aboutCopy by remember { mutableStateOf(false) }
+    var aboutGoLive by remember { mutableStateOf(false) }
     var aboutCalls by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val announcer = remember(page) { CopyAnnouncer() }
@@ -1479,6 +1487,9 @@ fun AppChromeHost(
         }
     }
     LaunchedEffect(page) { announcer.sayLiveAgain(page.backLive, model.lock.isLocked, app.name) }
+    LaunchedEffect(page) { announcer.sayCanGoLive(page.offersLive, model.lock.isLocked, app.name) }
+    // The offer's dialog goes with the offer: Go live there would go live whatever holds the copy now.
+    LaunchedEffect(offersLive) { if (!offersLive) aboutGoLive = false }
     // And the reader sees it: "Live again" where the copy's label was, for a few seconds.
     val liveAgain = liveAgainShown(page.backLive)
     val spellsOut by page.spellsOutCopy.collectAsState()
@@ -1500,6 +1511,9 @@ fun AppChromeHost(
     }
 
     val membership = memberships.firstOrNull { it.id == app.membershipID }
+    // The label offers to go live unless it's looking already ([CopyLabel.of]). Saying Not saved,
+    // it still does: the copy's own dialog would go live with no word about what was typed.
+    val goLive = offersLive && !(looking && online)
     val canReachComputer = copyMade == null && !calls.failing && nodeAction == null
     AppChrome(
         app, icon, loaded,
@@ -1530,7 +1544,13 @@ fun AppChromeHost(
             sendFeedbackUnavailable = if (app.hasConnector && (copyMade != null || calls.failing || nodeAction is NodeActionOverlay.Action.Failed)) ConnectionCopy.feedbackWhenBack(app.sharedBy) else null,
             leave = membership?.let { owner -> AppChromeActions.Leave(owner.ownerName) { leaving = owner } },
             lock = model.lock::lock,
-            aboutLabel = { if (copyMade != null) aboutCopy = true else aboutCalls = true },
+            aboutLabel = {
+                when {
+                    copyMade == null -> aboutCalls = true
+                    goLive -> aboutGoLive = true
+                    else -> aboutCopy = true
+                }
+            },
             notifications = if (model.push.showsSwitch(app)) {
                 AppChromeActions.Notifications({ model.push.alerts(app) }) { model.setNotifications(it, app, context) }
             } else {
@@ -1544,7 +1564,7 @@ fun AppChromeHost(
                 // An offline phone's Try again looks at nothing: the label stays as it was.
                 CopyLabel.of(
                     made, app.sharedBy, looking = looking && online, notSaved, downApp = app.name.takeUnless { page.copyLooksForLive }, hours24 = hours24,
-                    spelledOut = spellsOut,
+                    spelledOut = spellsOut, goLive = app.name.takeIf { goLive },
                 )
             },
             CopyLabel.cantReach(app.sharedBy, looking = calls.looking && online).takeIf { calls.failing },
@@ -1567,6 +1587,20 @@ fun AppChromeHost(
                 page.reload()
             },
             close = { aboutCopy = false },
+        )
+    }
+    if (aboutGoLive && made != null) {
+        CoversPage()
+        TryAgainDialog(
+            ConnectionCopy.goLiveTitle,
+            ConnectionCopy.goLiveDetail(app.name),
+            tryAgain = {
+                aboutGoLive = false
+                page.reload()
+            },
+            close = { aboutGoLive = false },
+            confirm = ConnectionCopy.goLive,
+            dismiss = stringResource(R.string.not_now),
         )
     }
     if (aboutCalls) {

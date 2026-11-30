@@ -31,9 +31,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -66,6 +75,7 @@ import kotlin.concurrent.thread
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -1752,7 +1762,7 @@ class WebViewPoolTests {
 
     /**
      * As a copy's page first shows, the handle spells out when the copy was saved for 4 seconds,
-     * then says its short tag. Looking and Not saved keep their own tags.
+     * then says its short tag. Looking, Not saved and the offer to go live keep their own tags.
      */
     @Test
     fun testACopysTagSpellsItselfOutAtFirst() {
@@ -1769,6 +1779,8 @@ class WebViewPoolTests {
         assertEquals(spelled.text, spelled.handleTag)
         assertEquals(ConnectionCopy.lookingTag, CopyLabel.of(made, null, looking = true, notSaved = false, hours24 = false, spelledOut = true).handleTag)
         assertEquals(ConnectionCopy.notSavedTag, CopyLabel.of(made, null, looking = false, notSaved = true, hours24 = false, spelledOut = true).handleTag)
+        // The offer to go live never spells itself out in the handle.
+        assertEquals(ConnectionCopy.goLive, CopyLabel.of(made, null, looking = false, notSaved = false, hours24 = false, spelledOut = true, goLive = app.name).handleTag)
     }
 
     /**
@@ -2777,10 +2789,8 @@ class WebViewPoolTests {
     }
 
     /**
-     * A copy the person is using stays when its computer answers, since going live would clear
-     * what they typed: it goes live at the first probe after their touch is past the window. Past
-     * the window, a field they filled holds it while it has focus, and so does an empty one
-     * focused beside it.
+     * A copy the person is touching stays when its computer answers, since going live would clear
+     * what they're doing: it goes live at the first probe after their touch is past the window.
      */
     @Test
     fun testCopyWaitsWhileTypingBeforeGoingLive() {
@@ -2799,53 +2809,77 @@ class WebViewPoolTests {
         assertTrue("still within the touch's window", SystemClock.elapsedRealtime() - touched < AppPage.TOUCH_WINDOW_MILLIS)
         assertNotNull("went live under the person's touch", onMain { page.copyMade.value })
         assertEquals("a live load under the person's touch", loads, liveLoads.get())
+        assertFalse("a touch alone offers to go live", onMain { page.offersLive.value })
         waitFor("the live app, once the touch aged", 30_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         assertTrue("went live within the touch's window", SystemClock.elapsedRealtime() - touched >= AppPage.TOUCH_WINDOW_MILLIS)
-
-        // A field with a few characters in it, focused by script, in a page opened again, which
-        // nobody touched.
-        onMain {
-            pool.onScreen = null
-            pool.discard(app.id)
-        }
-        reachable.set(false)
-        val typed = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
-        onMain { pool.onScreen = app.id }
-        waitFor("the copy again") { onMain { typed.copyMade.value != null && typed.hasLoadedOnce.value } }
-        assertEquals("true", evaluate(typed.view, focusField("milk")))
-        val typedLoads = liveLoads.get()
-        reachable.set(true)
-        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
-        assertNotNull("went live while a filled field had focus", onMain { typed.copyMade.value })
-        assertEquals("a live load while a filled field had focus", typedLoads, liveLoads.get())
-        // The caret in an empty field beside the filled one.
-        assertEquals("true", evaluate(typed.view, focusField("")))
-        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
-        assertNotNull("went live while the caret waited beside typed text", onMain { typed.copyMade.value })
-        assertEquals("a live load while the caret waited beside typed text", typedLoads, liveLoads.get())
-        evaluate(typed.view, "document.activeElement.blur()")
-        waitFor("the live app, once the field lost focus", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) {
-            onMain { typed.copyMade.value == null && typed.hasLoadedOnce.value }
-        }
     }
 
     /**
-     * A copy with text in its focused field keeps it through Ovenlight's lock: unlocked, it stays
-     * while its computer and app answer, probe after probe. The page is hosted as the app's screen
-     * hosts it, under [LockGate], which takes it out of the window while locked: the field stays
-     * the page's active element, which the hold reads, though the page loses focus.
+     * A copy with text the person typed in its focused field keeps it through Ovenlight's lock:
+     * unlocked, it stays while its computer and app answer, probe after probe. Its label doesn't
+     * offer to go live under the lock, though the lock came while a probe was out and the probe
+     * then answered, since what TalkBack says of the offer names the app. Unlocked, it offers. The
+     * page is hosted as the app's screen hosts it, under [LockGate], which takes it out of the
+     * window while locked, and the page loses focus.
      */
     @Test
     fun testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() {
         val app = recipes()
-        val lock = OvenlightApp.model.lock
-        val fingerprint = object : Authenticator {
-            override suspend fun authenticate() = Authenticator.Result.Success
-        }
         val reachable = AtomicBoolean(false)
         val liveLoads = AtomicInteger()
         // Listed offline, so the copy shows at once.
         val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        val probes = 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000
+        underTheLockGate(page, app) {
+            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+            assertEquals("true", evaluate(page.view, typeField("milk")))
+            val loads = liveLoads.get()
+            // The next probe waits for the test, so the lock comes while it's out.
+            val out = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<Unit>()
+            onMain {
+                val respond = clients.respond!!
+                clients.answering = { request ->
+                    if (request.url.toString().endsWith(OvenlightManifest.path) && !answer.isCompleted) {
+                        out.complete(Unit)
+                        answer.await()
+                    }
+                    respond(request)
+                }
+            }
+            reachable.set(true)
+            runBlocking { withTimeout(probes) { out.await() } }
+
+            lockUp()
+            assertFalse("the page stayed in its window under the lock", onMain { page.view.isAttachedToWindow })
+            val offered = AtomicBoolean(false)
+            val watching = CoroutineScope(Dispatchers.Main).launch { page.offersLive.collect { if (it) offered.set(true) } }
+            answer.complete(Unit)
+            // Past that probe's answer and the wait after it.
+            Thread.sleep(AppLoadGate.quietRetryInterval.inWholeMilliseconds + 2_000)
+            watching.cancel()
+            assertFalse("offered under the lock", offered.get())
+            unlock()
+            assertTrue("the page isn't back in its window", onMain { page.view.isAttachedToWindow })
+            waitFor("the offer, once unlocked", probes) { onMain { page.offersLive.value } }
+            // Past two probes more.
+            Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+            assertNotNull("the copy went live after the lock", onMain { page.copyMade.value })
+            assertEquals("a live load after the lock", loads, liveLoads.get())
+            assertEquals("what was typed went", "milk", evaluate(page.view, "document.activeElement?.value ?? ''"))
+        }
+    }
+
+    private val fingerprint = object : Authenticator {
+        override suspend fun authenticate() = Authenticator.Result.Success
+    }
+
+    /**
+     * Runs [body] with [page] hosted as the app's screen hosts it, under [LockGate], which takes it
+     * out of the window while locked, so the page loses focus. Ovenlight starts and ends unlocked.
+     */
+    private fun underTheLockGate(page: AppPage, app: WebApp, body: () -> Unit) {
+        val lock = OvenlightApp.model.lock
         runBlocking { lock.unlock(fingerprint) }
         try {
             composeRule.setContent {
@@ -2869,31 +2903,26 @@ class WebViewPoolTests {
                     }
                 }
             }
-            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
-            assertEquals("true", evaluate(page.view, focusField("milk")))
-            val loads = liveLoads.get()
-
-            // The test's composition moves only as it waits for idle.
-            composeRule.runOnIdle {
-                lock.lock()
-                locked.value = true
-            }
-            composeRule.waitForIdle()
-            assertFalse("the page stayed in its window under the lock", onMain { page.view.isAttachedToWindow })
-            reachable.set(true)
-            runBlocking { lock.unlock(fingerprint) }
-            onMain { locked.value = false }
-            composeRule.waitForIdle()
-            assertTrue("the page isn't back in its window", onMain { page.view.isAttachedToWindow })
-            // Past two probes.
-            Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
-            assertNotNull("the copy went live after the lock", onMain { page.copyMade.value })
-            assertEquals("a live load after the lock", loads, liveLoads.get())
-            assertEquals("what was typed went", "milk", evaluate(page.view, "document.activeElement?.value ?? ''"))
+            body()
         } finally {
             runBlocking { lock.unlock(fingerprint) }
             onMain { locked.value = false }
         }
+    }
+
+    /** Ovenlight's lock comes up, and the pool's with it. The test's composition moves only as it waits for idle. */
+    private fun lockUp() {
+        composeRule.runOnIdle {
+            OvenlightApp.model.lock.lock()
+            locked.value = true
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun unlock() {
+        runBlocking { OvenlightApp.model.lock.unlock(fingerprint) }
+        onMain { locked.value = false }
+        composeRule.waitForIdle()
     }
 
     /**
@@ -2942,9 +2971,245 @@ class WebViewPoolTests {
         waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
     }
 
+    /** A copy whose page fills and focuses its own field, with nobody there, goes live when its computer answers. */
+    @Test
+    fun testACopyWhosePageFillsAndFocusesItsOwnFieldGoesLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, focusField("Sam")))
+        reachable.set(true)
+        waitFor("the live app", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A copy with text the person typed stays when its computer answers, after they've left the
+     * field and their touch has aged, as after Done or a Save tap, and its label offers to go
+     * live. The text is still there.
+     */
+    @Test
+    fun testTextTypedThenLeftKeepsTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        onMain { pool.onScreen = app.id }
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.activeElement.blur()")
+        val loads = liveLoads.get()
+        reachable.set(true)
+        waitFor("the offer", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.offersLive.value } }
+        // Past two probes more.
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("went live over what was typed", onMain { page.copyMade.value })
+        assertEquals("a live load over what was typed", loads, liveLoads.get())
+        assertTrue(onMain { page.offersLive.value })
+        assertEquals("what was typed went", "milk", evaluate(page.view, "document.querySelector('input')?.value ?? ''"))
+    }
+
+    /**
+     * Keys typed into an editor that cancels their beforeinput and writes the text itself hold the
+     * copy. Android only: Chromium sends execCommand no beforeinput, so the hold's table can't pin it.
+     */
+    @Test
+    fun testAndroidOnlyAnEditorThatCancelsBeforeInputHoldsTheCopy() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        inWindow(page, app)
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        val editor = """(() => {
+            const editor = document.createElement('div');
+            editor.contentEditable = 'true';
+            editor.addEventListener('beforeinput', event => { event.preventDefault(); if (event.data) editor.textContent += event.data; });
+            document.body.append(editor);
+            editor.focus();
+            return document.activeElement === editor;
+        })()"""
+        assertEquals("true", evaluate(page.view, editor))
+        // The keys go to the focused window.
+        waitFor("a focused window") { onMain { page.view.hasWindowFocus() } }
+        InstrumentationRegistry.getInstrumentation().sendStringSync("milk")
+        waitFor("the editor's own text") { evaluate(page.view, "document.activeElement.textContent") == "milk" }
+        // The keys' activation, which holds the copy by itself, has run out.
+        Thread.sleep(6_000)
+        reachable.set(true)
+        waitFor("the offer", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.offersLive.value } }
+        assertNotNull("went live over the editor's text", onMain { page.copyMade.value })
+    }
+
+    /**
+     * A copy held for what the person typed offers to go live: in the handle's tag and the pill,
+     * with its hint, said once however many probes it stays, and its dialog asks first. Not now
+     * keeps the copy and its text. A change the copy turns down says Not saved, and a tap on the
+     * label then still asks first, in the offer's words: the copy's own dialog would go live with
+     * no word about what was typed. A probe that can't reach ends the offer and its open dialog,
+     * Go live goes live, and once the person empties the field a probe goes live by itself. A copy
+     * of an app that was down keeps the offer past its one look, as it keeps the text.
+     */
+    @Test
+    fun testAHeldCopyOffersLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(false)
+        val liveLoads = AtomicInteger()
+        fun opened() = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live().also { liveLoads.incrementAndGet() } }
+        var page by mutableStateOf(opened())
+        // The pill's one-time tip would keep the chrome out, with no handle to tap.
+        PreferencesStore(context).putBoolean(ChromeController.TIP_CLOSED_KEY, true)
+        composeRule.setContent {
+            OvenlightTheme { AppChromeHost(OvenlightApp.model, page, app, icon = null, header = Color.White, AppExits({}, { false }, {}), nodeAction = null, covered = false) }
+        }
+        val probes = 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000
+        fun typedAndHeld() {
+            onMain { pool.onScreen = app.id }
+            waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+            assertEquals("true", evaluate(page.view, typeField("milk")))
+            evaluate(page.view, "document.activeElement.blur()")
+            reachable.set(true)
+            waitFor("the offer", probes) { onMain { page.offersLive.value } }
+        }
+        val said = SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf(ConnectionCopy.canGoLiveSaid(app.name)))
+        fun saying() = composeRule.onAllNodes(said).fetchSemanticsNodes().isNotEmpty()
+        val dialog = composeRule.onNodeWithText(ConnectionCopy.goLiveTitle)
+        val handle = composeRule.onNodeWithContentDescription("${ConnectionCopy.goLive}. ", substring = true)
+        fun pillShown() = composeRule.onAllNodesWithContentDescription(ConnectionCopy.canGoLive(app.name)).fetchSemanticsNodes().isNotEmpty()
+        fun openDialog() {
+            // The handle says Go live, and brings the pill out with the label in full.
+            if (!pillShown()) handle.performClick()
+            composeRule.onNodeWithContentDescription(ConnectionCopy.canGoLive(app.name))
+                .assert(SemanticsMatcher("the hint") { it.config.getOrNull(SemanticsActions.OnClick)?.label == ConnectionCopy.aboutGoLive })
+                .performClick()
+            dialog.assertIsDisplayed()
+            composeRule.onNodeWithText(ConnectionCopy.goLiveDetail(app.name)).assertIsDisplayed()
+        }
+
+        typedAndHeld()
+        composeRule.waitUntil(5_000) { saying() }
+        // The announcer's 5 seconds run on the test's clock.
+        composeRule.mainClock.advanceTimeBy(6_000)
+        assertFalse("still said", saying())
+        Thread.sleep(2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds)
+        composeRule.waitForIdle()
+        assertFalse("said again on a later probe", saying())
+        val loads = liveLoads.get()
+
+        openDialog()
+        composeRule.onNodeWithText(context.getString(R.string.not_now)).performClick()
+        dialog.assertDoesNotExist()
+        Thread.sleep(AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertNotNull("Not now went live", onMain { page.copyMade.value })
+        assertEquals("what was typed went", "milk", evaluate(page.view, "document.querySelector('input')?.value ?? ''"))
+
+        // Typed again just now, so the save after it says Not saved.
+        evaluate(page.view, "(f => { f.focus(); document.execCommand('insertText', false, ' and eggs'); f.blur(); })(document.querySelector('input'))")
+        val refused = onMain { page.refusedWrites.value }
+        evaluate(page.view, "fetch('/api/recipes', { method: 'POST', body: '{}' }); 0")
+        waitFor("the copy turns the save down") { onMain { page.refusedWrites.value } > refused }
+        composeRule.waitForIdle()
+        // Not saved's moment runs on the test's clock, which moves only by frames from here.
+        val notSavedTag = composeRule.onNodeWithContentDescription("${ConnectionCopy.notSavedTag}. ", substring = true)
+        // The button, not what TalkBack hears of it.
+        val notSaved = hasContentDescription(ConnectionCopy.notSaved) and hasClickAction()
+        if (composeRule.onAllNodes(notSaved).fetchSemanticsNodes().isEmpty()) notSavedTag.performClick()
+        composeRule.onNode(notSaved)
+            .assert(SemanticsMatcher("the hint") { it.config.getOrNull(SemanticsActions.OnClick)?.label == ConnectionCopy.aboutGoLive })
+            .performClick()
+        dialog.assertIsDisplayed()
+        composeRule.onNodeWithText(ConnectionCopy.goLiveDetail(app.name)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.not_now)).performClick()
+        dialog.assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(4_000)
+        composeRule.waitForIdle()
+        assertNotNull("Not now went live", onMain { page.copyMade.value })
+
+        // The computer goes again with the dialog open.
+        openDialog()
+        reachable.set(false)
+        waitFor("the offer ends", probes) { onMain { !page.offersLive.value } }
+        composeRule.waitForIdle()
+        dialog.assertDoesNotExist()
+        assertFalse("the label still offers", pillShown())
+        handle.assertDoesNotExist()
+
+        reachable.set(true)
+        waitFor("the offer again", probes) { onMain { page.offersLive.value } }
+        assertEquals("a live load over what was typed", loads, liveLoads.get())
+        openDialog()
+        composeRule.onNode(hasText(ConnectionCopy.goLive) and hasAnyAncestor(isDialog())).performClick()
+        waitFor("the live app") { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        assertFalse(onMain { page.offersLive.value })
+
+        // Typed again in a copy opened again, then emptied.
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+        reachable.set(false)
+        val again = opened()
+        composeRule.runOnIdle { page = again }
+        typedAndHeld()
+        evaluate(page.view, "(f => { f.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })(document.querySelector('input'))")
+        waitFor("the live app, once the field was emptied", probes) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+
+        // A copy shown because the app was down looks once, for as long as Try again does.
+        onMain {
+            pool.onScreen = null
+            pool.discard(app.id)
+        }
+        val appIsUp = AtomicBoolean(false)
+        val down = open(app, reachable = reachable::get, appIsUp = appIsUp::get) {
+            when {
+                copyMade.value != null -> null
+                appIsUp.get() -> live()
+                else -> appDown()
+            }
+        }
+        composeRule.runOnIdle { page = down }
+        waitFor("the down app's copy", 30_000) { onMain { down.copyMade.value != null && !down.copyLooksForLive && down.hasLoadedOnce.value } }
+        onMain { pool.onScreen = app.id }
+        val looking = SystemClock.elapsedRealtime()
+        assertEquals("true", evaluate(down.view, typeField("milk")))
+        evaluate(down.view, "document.activeElement.blur()")
+        appIsUp.set(true)
+        waitFor("the offer over the down app's copy", probes) { onMain { down.offersLive.value } }
+        // Past the look's end.
+        Thread.sleep(maxOf(0, looking + KeepWarm.lookAgain.inWholeMilliseconds + AppLoadGate.quietRetryInterval.inWholeMilliseconds + 2_000 - SystemClock.elapsedRealtime()))
+        assertNotNull("went live after the look", onMain { down.copyMade.value })
+        assertTrue("the offer ended with the look", onMain { down.offersLive.value })
+        onMain { pool.onScreen = null }
+        assertFalse("the offer stayed after the page left the screen", onMain { down.offersLive.value })
+    }
+
     /** A script that adds a text field holding [text] to the page and focuses it, answering whether it has focus. */
     private fun focusField(text: String) =
         "(() => { const field = document.createElement('input'); field.value = ${JSONObject.quote(text)}; document.body.append(field); field.focus(); return document.activeElement === field; })()"
+
+    /** A script that adds an empty text field to the page and types [text] in it, as a trusted edit, answering whether it holds the text. */
+    private fun typeField(text: String) =
+        "(() => { const field = document.createElement('input'); document.body.append(field); field.focus(); document.execCommand('insertText', false, ${JSONObject.quote(text)}); return field.value === ${JSONObject.quote(text)}; })()"
+
+    /** [page] in the test's window, as the app's screen hosts it and focused, so it takes keys. */
+    private fun inWindow(page: AppPage, app: WebApp) {
+        composeRule.setContent {
+            DisposableEffect(page) {
+                pool.onScreen = app.id
+                onDispose {
+                    if (pool.onScreen == app.id) pool.onScreen = null
+                    (page.view.parent as? ViewGroup)?.removeView(page.view)
+                    page.detach()
+                }
+            }
+            AndroidView(
+                { context -> page.attach(context); page.view.also { (it.parent as? ViewGroup)?.removeView(it); it.doOnAttach(View::requestFocus) } },
+                Modifier.fillMaxSize(),
+                update = { it.coveredBy(Cover.None) },
+            )
+        }
+        waitFor("the page in the window") { onMain { page.view.hasFocus() } }
+    }
 
     /** Try again over a copy the person is using goes live at once: they asked for it. */
     @Test
@@ -3385,6 +3650,59 @@ class WebViewPoolTests {
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
         onMain { page.appeared() }
         waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A live page whose computer goes keeps its place as it comes back on screen while text the
+     * person typed is still in it, focus kept or not. Once they've emptied the field, the next
+     * return gives way to the copy, though the field still has focus.
+     */
+    @Test
+    fun testALivePageTypedInStaysWhenItsComputerGoes() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.activeElement.blur()")
+        reachable.set(false)
+        onMain { page.appeared() }
+        waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("gave way to the copy over what was typed", onMain { page.copyMade.value })
+        evaluate(page.view, "(f => { f.focus(); document.execCommand('selectAll'); document.execCommand('delete'); })(document.querySelector('input'))")
+        onMain { page.appeared() }
+        waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
+    }
+
+    /**
+     * A change the copy turns down just after the person typed says Not saved, though they've
+     * emptied the field as a send does, and so does one just after a key that edits nothing. Long
+     * after either, it passes without a word. The rest of the rule is testNotSavedFollowsItsTable's.
+     */
+    @Test
+    fun testAWriteRightAfterTypingSaysNotSaved() {
+        val app = recipes()
+        val page = open(app, online = false, reachable = { false }) { null }
+        inWindow(page, app)
+        waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        // A save the copy turns down, and whether it said Not saved, which it decides once the page has its answer.
+        fun saveSaysNotSaved(): Boolean {
+            val before = onMain { page.refusedWrites.value }
+            evaluate(page.view, "window.saved = undefined; fetch('/api/recipes', { method: 'POST', body: '{}' }).then(r => window.saved = r.status, () => window.saved = 'failed'); 0")
+            waitFor("the copy's answer") { evaluate(page.view, "String(window.saved)") != "undefined" }
+            Thread.sleep(1_000)
+            return onMain { page.refusedWrites.value } > before
+        }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.execCommand('selectAll'); document.execCommand('delete'); 0")
+        assertTrue("just after they typed and emptied the field", saveSaysNotSaved())
+        Thread.sleep(AppPage.TOUCH_WINDOW_MILLIS + 1_000)
+        assertFalse("long after it", saveSaysNotSaved())
+        // Enter in a field that takes one line, which edits nothing.
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
+        // The key's activation, which says Not saved by itself, has run out.
+        Thread.sleep(6_000)
+        assertTrue("within 10 seconds of their key", saveSaysNotSaved())
     }
 
     /**

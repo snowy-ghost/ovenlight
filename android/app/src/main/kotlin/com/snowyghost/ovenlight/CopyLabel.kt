@@ -49,10 +49,10 @@ import kotlinx.coroutines.launch
 
 /**
  * What the chrome says while a page shows its app's Keep Warm copy: when the copy was made,
- * or that Ovenlight is looking for the computer, or that a change wasn't saved. It says too
- * when a live page's own calls can't reach its computer ([cantReach]). The pill says it in
- * full, and the handle in short, so it shows as one whether the pill is out or tucked away,
- * and nothing covers the app's own controls.
+ * or that Ovenlight is looking for the computer, that the copy can go live, or that a change
+ * wasn't saved. It says too when a live page's own calls can't reach its computer
+ * ([cantReach]). The pill says it in full, and the handle in short, so it shows as one whether
+ * the pill is out or tucked away, and nothing covers the app's own controls.
  */
 data class CopyLabel(
     val text: String, val tag: String, val icon: Int = copyIcon, val clickLabel: String? = ConnectionCopy.aboutCopy,
@@ -68,14 +68,18 @@ data class CopyLabel(
 
         /**
          * [downApp] names the app when the computer answers and the app on it is what doesn't.
-         * [spelledOut] holds only for the copy's own label: Looking and Not saved already say more.
+         * [goLive] names it while the copy stays for the person's own text though its computer
+         * answers ([AppPage.offersLive]), and Not saved over it still offers it when tapped.
+         * [spelledOut] holds only for the copy's own label: the others already say more.
          */
         fun of(
             made: Instant, owner: String?, looking: Boolean, notSaved: Boolean, downApp: String? = null, now: Instant = Instant.now(),
-            hours24: Boolean, spelledOut: Boolean = false,
+            hours24: Boolean, spelledOut: Boolean = false, goLive: String? = null,
         ) = when {
             looking -> CopyLabel(downApp?.let(ConnectionCopy::tryingAgain) ?: ConnectionCopy.lookingFor(owner), ConnectionCopy.lookingTag)
-            notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag)
+            // A moment's answer to the person's own change, over the offer.
+            notSaved -> CopyLabel(ConnectionCopy.notSaved, ConnectionCopy.notSavedTag, clickLabel = if (goLive != null) ConnectionCopy.aboutGoLive else ConnectionCopy.aboutCopy)
+            goLive != null -> CopyLabel(ConnectionCopy.canGoLive(goLive), ConnectionCopy.goLive, goLiveIcon, ConnectionCopy.aboutGoLive)
             else -> CopyLabel(ConnectionCopy.copyFrom(made, now, hours24), ConnectionCopy.copyTag(made, now, hours24), spelledOut = spelledOut)
         }
 
@@ -92,6 +96,9 @@ data class CopyLabel(
 
         /** Material Symbols' `history`, iPhone's `clock.arrow.circlepath`. */
         val copyIcon = R.drawable.ic_history
+
+        /** Material Symbols' `refresh`, iPhone's `arrow.clockwise.circle`: going live loads the page fresh. */
+        val goLiveIcon = R.drawable.ic_refresh
     }
 }
 
@@ -154,6 +161,11 @@ class CopyAnnouncer {
 /** Says each return to live after [backLive]'s first value, unless Ovenlight's lock is up ([locked]) and hides the app. */
 suspend fun CopyAnnouncer.sayLiveAgain(backLive: StateFlow<Int>, locked: StateFlow<Boolean>, app: String) = coroutineScope {
     backLive.drop(1).collect { if (!locked.value) launch { say(ConnectionCopy.liveAgain(app)) } }
+}
+
+/** Says the copy can go live each time its label starts to offer it ([offersLive]), unless Ovenlight's lock is up ([locked]). */
+suspend fun CopyAnnouncer.sayCanGoLive(offersLive: StateFlow<Boolean>, locked: StateFlow<Boolean>, app: String): Nothing = coroutineScope {
+    offersLive.collect { if (it && !locked.value) launch { say(ConnectionCopy.canGoLiveSaid(app)) } }
 }
 
 /** For 3 seconds after each return to live past [backLive]'s first value, so the reader sees Live again where the copy's label was. */

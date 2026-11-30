@@ -81,6 +81,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import org.robolectric.annotation.GraphicsMode
@@ -878,6 +879,35 @@ class AppChromeTests {
         composeRule.mainClock.autoAdvance = true
     }
 
+    /** The offer to go live is said each time it starts to show, once however long it stays, and not while the lock is up. */
+    @Test
+    fun testAndroidOnlyCanGoLiveIsSaidOnceEachTimeItShows() {
+        val announcer = CopyAnnouncer()
+        val offers = MutableStateFlow(false)
+        val locked = MutableStateFlow(false)
+        composeRule.setContent { LaunchedEffect(Unit) { announcer.sayCanGoLive(offers, locked, "Recipe Box") } }
+        composeRule.waitForIdle()
+        composeRule.mainClock.autoAdvance = false
+        offers.value = true
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals(ConnectionCopy.canGoLiveSaid("Recipe Box"), announcer.text)
+        composeRule.mainClock.advanceTimeBy(6_000)
+        assertEquals("said once", "", announcer.text)
+        offers.value = false
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        locked.value = true
+        offers.value = true
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals("not under the lock", "", announcer.text)
+        offers.value = false
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        locked.value = false
+        offers.value = true
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals("said again as it shows again", ConnectionCopy.canGoLiveSaid("Recipe Box"), announcer.text)
+        composeRule.mainClock.autoAdvance = true
+    }
+
     /** A page back live shows Live again for 3 seconds, where the label was ([CopyLabel.shown]). */
     @Test
     fun testLiveAgainShowsForThreeSeconds() {
@@ -983,13 +1013,22 @@ class AppChromeTests {
     /** The handle's tag keeps to the band the handle has, at any font size. */
     @Test
     fun testTheTagKeepsToTheHandlesStrip() {
-        val tags = listOf("Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag)
+        val tags = listOf("Saved 12:59 PM", "Saved Sep 30", ConnectionCopy.lookingTag, ConnectionCopy.notSavedTag, ConnectionCopy.cantReachTag, ConnectionCopy.goLive)
         val cantReach = CopyLabel.cantReach("Riley", looking = false)
         assertEquals(ConnectionCopy.cantReachTag, cantReach.tag)
         composeRule.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
-                Column { tags.forEach { CopyTag(it, Modifier.testTag(it), icon = if (it == cantReach.tag) cantReach.icon else CopyLabel.copyIcon) } }
+                Column {
+                    tags.forEach {
+                        val icon = when (it) {
+                            cantReach.tag -> cantReach.icon
+                            ConnectionCopy.goLive -> CopyLabel.goLiveIcon
+                            else -> CopyLabel.copyIcon
+                        }
+                        CopyTag(it, Modifier.testTag(it), icon = icon)
+                    }
+                }
             }
         }
         for (tag in tags) {
@@ -1056,6 +1095,13 @@ class AppChromeTests {
         assertTrue(placed(LABEL_TAG))
         assertFalse(placed(LABEL_FULL))
         node(long.text).assertIsDisplayed()
+        // An app whose name leaves the offer no room says Go live, and its button the offer in full.
+        val planner = "The Whole Family’s Weekly Recipe Planner"
+        label = CopyLabel.of(Instant.now(), null, looking = false, notSaved = false, hours24 = false, goLive = planner)
+        composeRule.waitForIdle()
+        assertTrue(placed(LABEL_TAG))
+        assertFalse(placed(LABEL_FULL))
+        node(ConnectionCopy.canGoLive(planner)).assertIsDisplayed()
         composeRule.checkAccessibility()
     }
 

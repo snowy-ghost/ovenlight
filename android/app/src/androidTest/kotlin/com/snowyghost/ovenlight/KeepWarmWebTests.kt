@@ -353,7 +353,11 @@ class KeepWarmWebTests {
     }
 }
 
-/** A page someone is typing in keeps its place over a copy: the check sees a field with focus in the page, in a web component, and in a frame. */
+/**
+ * What the hold, the live page's guard and Not saved read of a page ([AppPage.readUse]): text in
+ * a field in the page, in a web component and in a frame, wherever focus is, and focus in a frame
+ * it can't read.
+ */
 @RunWith(AndroidJUnit4::class)
 class TypingTests {
     @Test
@@ -369,157 +373,27 @@ class TypingTests {
             val html = """
                 <input id="text"><button id="button">Go</button><div id="host"></div>
                 <iframe id="frame" srcdoc="<textarea id='inner'></textarea>"></iframe>
+                <iframe id="away" sandbox srcdoc="<input>"></iframe>
                 <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input id="shadowed">'</script>
             """.trimIndent()
             onMain { view.loadDataWithBaseURL("https://example.com/", html, "text/html", "utf-8", null) }
             waitFor("the page") { evaluate(view, "String(document.readyState === 'complete' && !!document.getElementById('frame').contentDocument?.getElementById('inner'))") == "true" }
-            fun typing(after: String): Boolean {
-                evaluate(view, "$after; 0")
-                return evaluate(view, AppPage.actingScript) == "true"
-            }
-            assertFalse(typing("document.activeElement?.blur()"))
-            assertTrue(typing("document.getElementById('text').focus()"))
-            assertFalse(typing("document.getElementById('button').focus()"))
-            assertTrue(typing("document.getElementById('host').shadowRoot.getElementById('shadowed').focus()"))
-            assertTrue(typing("document.getElementById('frame').contentDocument.getElementById('inner').focus()"))
-        } finally {
-            onMain { view.destroy() }
-        }
-    }
-
-    /**
-     * The hold over a copy ([AppPage.typingScript]), row by row as the B12-1 table has it, with
-     * no touch: each page is built by script and focused, then asked as the hold asks. Try again
-     * and a touch are pinned by WebViewPoolTests' `testTryAgainGoesLiveWhileTyping` and
-     * `testCopyWaitsWhileTypingBeforeGoingLive`.
-     */
-    @Test
-    fun testTheHoldFollowsItsTable() {
-        webViewReady()
-        val view = onMain {
-            WebView(ApplicationProvider.getApplicationContext()).also { view ->
-                WebViewSetup.configure(view)
-                view.webViewClient = TestWebViewClient()
-            }
-        }
-        try {
-            // Waits for an element of this page, since the view's first empty document is complete too, with no body.
-            onMain { view.loadDataWithBaseURL("https://example.com/", """<body id="page"></body>""", "text/html", "utf-8", null) }
-            waitFor("the page") { evaluate(view, "String(document.readyState === 'complete' && !!document.getElementById('page'))") == "true" }
-            // Each page starts empty; it answers whether focus landed where its row says.
-            val start = """
-                document.activeElement?.blur();
-                document.body.innerHTML = '';
-                const put = html => document.body.insertAdjacentHTML('beforeend', html);
-                const byId = id => document.getElementById(id);
-                const focused = f => { f.focus(); return document.activeElement === f; };
-                const frame = (srcdoc, sandboxed) => new Promise(done => {
-                    const f = document.createElement('iframe');
-                    if (sandboxed) f.setAttribute('sandbox', '');
-                    f.srcdoc = srcdoc;
-                    f.onload = () => done(f);
-                    document.body.append(f);
-                });
-                const inFrame = (f, id) => {
-                    const field = f.contentDocument.getElementById(id);
-                    field.focus();
-                    return document.activeElement === f && f.contentDocument.activeElement === field;
-                };
-                const component = (html, mode) => {
-                    const host = document.createElement('div');
-                    document.body.append(host);
-                    const root = host.attachShadow({ mode: mode ?? 'open' });
-                    root.innerHTML = html;
-                    return { host, root };
-                };
-                const inComponent = (c, id) => {
-                    const field = c.root.getElementById(id);
-                    field.focus();
-                    return document.activeElement === c.host && c.root.activeElement === field;
-                };
-            """.trimIndent()
-            // A page's script may wait on a frame, so it answers through the window.
-            fun took(page: String): String? {
-                evaluate(view, "window.ovenlightTook = undefined; (async () => {\n$start\n$page\n})().then(r => window.ovenlightTook = String(r), e => window.ovenlightTook = String(e)); 0")
-                var answer: String? = null
-                waitFor("the page's answer") { evaluate(view, "String(window.ovenlightTook)").also { answer = it } != "undefined" }
-                return answer
-            }
-            fun row(name: String, holds: Boolean, vararg pages: String) = Triple(name, holds, pages.toList())
-            val milk = """put('<input value="milk">');"""
-            val rows = listOf(
-                row("noFocus", false, "$milk return document.activeElement === document.body;"),
-                row(
-                    "nonTextFocus", false,
-                    *listOf("""<button id="x">Save</button>""", """<input id="x" type="checkbox">""", """<input id="x" type="radio">""", """<select id="x"><option>One</option></select>""")
-                        .map { "$milk put('$it'); return focused(byId('x'));" }.toTypedArray(),
-                ),
-                row("pageFocusedEmpty", false, """put('<input id="a">'); return focused(byId('a'));"""),
-                row("focusedWithText", true, """put('<input id="a" value="milk">'); return focused(byId('a'));"""),
-                row(
-                    "twoFieldsOneFilled", true,
-                    """put('<input value="milk"><input id="b">'); return focused(byId('b'));""",
-                    """put('<input type="number" value="12"><input id="b">'); return focused(byId('b'));""",
-                ),
-                row("textareaEmptyBesideText", true, """$milk put('<textarea id="b"></textarea>'); return focused(byId('b'));"""),
-                row("textareaWithText", true, """put('<textarea id="a">Buy milk</textarea>'); return focused(byId('a'));"""),
-                row("spacesOnly", false, """put('<input id="a" value="   ">'); return focused(byId('a'));"""),
-                row("spacesOnlyElsewhere", false, """put('<input value="   "><input id="b">'); return focused(byId('b'));"""),
-                row(
-                    "numberPartial", true,
-                    """
-                        put('<input id="a" type="number">');
-                        const a = byId('a');
-                        if (!focused(a)) return false;
-                        document.execCommand('insertText', false, '-');
-                        return a.value === '' && a.validity.badInput;
-                    """.trimIndent(),
-                ),
-                row("contentEditableWithText", true, """put('<div id="a" contenteditable>Buy milk</div>'); return focused(byId('a'));"""),
-                row("contentEditableEmpty", false, """put('<div id="a" contenteditable></div>'); return focused(byId('a'));"""),
-                row("contentEditableEmptyBesideInput", true, """$milk put('<div id="b" contenteditable></div>'); return focused(byId('b'));"""),
-                row("otherContentEditableText", true, """put('<div contenteditable>The note</div><input id="b">'); return focused(byId('b'));"""),
-                row("blockEditorNewBlock", true, """put('<div><div contenteditable>First paragraph</div><div id="b" contenteditable></div></div>'); return focused(byId('b'));"""),
-                row("inputInContentEditable", true, """put('<div contenteditable><input id="a" value="milk"></div>'); return focused(byId('a'));"""),
-                row("frameFieldBesideFrameText", true, """return inFrame(await frame('<input value="milk"><input id="b">'), 'b');"""),
-                row(
-                    "frameFieldBesideParentText", false,
-                    """$milk return inFrame(await frame('<input id="b">'), 'b');""",
-                    """put('<input id="a">'); await frame('<input value="milk">'); return focused(byId('a'));""",
-                ),
-                row(
-                    "crossOriginFrame", true,
-                    """
-                        const f = await frame('<input value="milk">', true);
-                        f.focus();
-                        return document.activeElement === f && f.contentDocument === null;
-                    """.trimIndent(),
-                ),
-                row("webComponents", true, """component('<input value="milk">'); return inComponent(component('<input id="b">'), 'b');"""),
-                row("closedShadowRoot", false, """return inComponent(component('<input id="a" value="milk">', 'closed'), 'a');"""),
-                row(
-                    "readOnlyFilled", false,
-                    """put('<input readonly value="milk"><input id="b">'); return focused(byId('b'));""",
-                    """put('<input disabled value="milk"><input id="b">'); return focused(byId('b'));""",
-                ),
-                row("readOnlyFocused", false, """put('<input id="a" readonly value="https://example.com/s/4f2a">'); byId('a').select(); return focused(byId('a'));"""),
-                row("readOnlyFocusedBesideText", true, """$milk put('<input id="b" readonly value="https://example.com/s/4f2a">'); return focused(byId('b'));"""),
-                row("hiddenInput", false, """put('<input type="hidden" value="milk"><input id="b">'); return focused(byId('b'));"""),
-                row("hiddenStepText", true, """put('<div style="display: none"><input value="milk"></div><input id="b">'); return focused(byId('b'));"""),
-                row("pageFilledFocused", true, """put('<input id="a" value="Sam">'); return focused(byId('a'));"""),
-                row("pageFocusedBesidePageFilled", true, """put('<input value="Sam"><textarea id="b"></textarea>'); return focused(byId('b'));"""),
-                row(
-                    "pageFocusedBesideDefaultDate", false,
-                    *listOf("date" to "2026-11-28", "time" to "09:30", "datetime-local" to "2026-11-28T09:30", "month" to "2026-11", "week" to "2026-W48")
-                        .map { (type, value) -> """put('<input id="d" type="$type" value="$value"><input id="b">'); return byId('d').type === '$type' && focused(byId('b'));""" }.toTypedArray(),
-                ),
+            val fields = mapOf(
+                "the page" to "document.getElementById('text')",
+                "a component" to "document.getElementById('host').shadowRoot.getElementById('shadowed')",
+                "a frame" to "document.getElementById('frame').contentDocument.getElementById('inner')",
             )
-            for ((name, holds, pages) in rows) {
-                for ((index, page) in pages.withIndex()) {
-                    assertEquals("$name $index: the page didn't take its focus", "true", took(page))
-                    assertEquals("$name $index", holds.toString(), evaluate(view, AppPage.typingScript))
-                }
+            fun use(after: String): AppPage.PageUse {
+                evaluate(view, "$after; 0")
+                return runBlocking(Dispatchers.Main) { AppPage.readUse(view) }
             }
+            assertEquals("a button's text is no field's", AppPage.PageUse(), use("document.activeElement?.blur()"))
+            for ((where, field) in fields) {
+                assertEquals(where, AppPage.PageUse(text = true), use("$field.value = 'milk'"))
+                assertEquals("$where, focused", AppPage.PageUse(text = true), use("$field.focus()"))
+                assertEquals("$where, emptied", AppPage.PageUse(), use("$field.value = ''; document.activeElement?.blur()"))
+            }
+            assertEquals(AppPage.PageUse(frame = true), use("document.getElementById('away').focus()"))
         } finally {
             onMain { view.destroy() }
         }
@@ -540,15 +414,14 @@ class TypingTests {
             }
         }
         try {
-            onMain { view.loadDataWithBaseURL("https://example.com/", """<input id="text">""", "text/html", "utf-8", null) }
+            onMain { view.loadDataWithBaseURL("https://example.com/", """<input id="text" value="milk">""", "text/html", "utf-8", null) }
             waitFor("the page") { evaluate(view, "String(!!document.getElementById('text'))") == "true" }
-            evaluate(view, "document.getElementById('text').focus(); 0")
-            assertTrue(runBlocking(Dispatchers.Main) { AppPage.isActing(view) })
+            assertTrue(runBlocking(Dispatchers.Main) { AppPage.readUse(view) }.text)
             onMain { view.evaluateJavascript("{ const end = Date.now() + 6000; while (Date.now() < end); }", null) }
             val start = TimeSource.Monotonic.markNow()
-            val held = runBlocking(Dispatchers.Main) { AppPage.isActing(view) }
+            val held = runBlocking(Dispatchers.Main) { AppPage.readUse(view) }
             val waited = start.elapsedNow()
-            assertFalse(held)
+            assertEquals(AppPage.PageUse(), held)
             assertTrue("answered after $waited", waited < 4.seconds)
         } finally {
             onMain { view.destroy() }

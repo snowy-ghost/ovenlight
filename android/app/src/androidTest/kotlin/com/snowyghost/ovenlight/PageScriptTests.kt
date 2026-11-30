@@ -1,6 +1,7 @@
 package com.snowyghost.ovenlight
 
 import android.content.Context
+import android.os.SystemClock
 import android.view.View
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -18,8 +19,10 @@ import java.io.File
 import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -135,6 +138,7 @@ class PageScriptTests {
                 override fun onPageFinished(view: WebView, url: String?) = bridge.documentFinished()
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = when (request.url.toString()) {
                     "${base}frame.html" -> WebResourceResponse("text/html", "utf-8", frame.byteInputStream())
+                    "${base}field.html" -> WebResourceResponse("text/html", "utf-8", """<!doctype html><input id="f">""".byteInputStream())
                     // Headers at once, then a body that waits: the frame commits before its first bytes.
                     "${base}stalled.html" -> WebResourceResponse("text/html", "utf-8", object : java.io.InputStream() {
                         override fun read(): Int {
@@ -880,5 +884,228 @@ class PageScriptTests {
         fun canvasText(js: String) = org.json.JSONObject(eval(js)!!).getJSONArray("canvasText").length()
         assertTrue("the full script reads the text on the canvas", canvasText(PageLook.script) > 0)
         assertEquals("the reveal's script reads none", 0, canvasText(PageLook.revealScript))
+    }
+
+    /** A new document of [html] in the view [open] made, once the page script there has answered. */
+    private fun fresh(html: String) {
+        val before = answers
+        onMain { view.loadDataWithBaseURL(base, "<!doctype html><meta charset=\"utf-8\"><body id=\"fresh\">$html", "text/html", "utf-8", null) }
+        waitFor("the new document") { eval("String(!!document.getElementById('fresh') && document.readyState === 'complete')") == "true" && answers > before }
+    }
+
+    /** Types [text] into the field [field] finds, after focusing it: a trusted edit, as the person's typing is. */
+    private fun type(field: String, text: String) =
+        assertEquals("typed", "true", eval("(f => { f.focus(); return String(f.ownerDocument.execCommand('insertText', false, ${org.json.JSONObject.quote(text)})); })($field)"))
+
+    /** Empties the field [field] finds as the person would, a trusted edit too. */
+    private fun clear(field: String) =
+        assertEquals("cleared", "true", eval("(f => { f.focus(); f.ownerDocument.execCommand('selectAll'); return String(f.ownerDocument.execCommand('delete')); })($field)"))
+
+    private val edits get() = synchronized(heard) { heard.count { it == """{"t":"edit"}""" } }
+    private val keys get() = synchronized(heard) { heard.count { it == """{"t":"key"}""" } }
+
+    /**
+     * The hold over a copy whose computer answers ([AppPage.hold]), row by row as the B12-1 table
+     * has it: each row is a new document, the person's edits made with execCommand after a focus
+     * (trusted, as their typing is) and the page's own with `value` and `focus()`. Try again and a
+     * copy whose page hasn't loaded are pinned by WebViewPoolTests' `testTryAgainGoesLiveWhileTyping`
+     * and `testACopyWhosePageHasntLoadedGoesLiveUnderATouch`.
+     */
+    @Test
+    fun testTheHoldFollowsItsTable() {
+        open("<!doctype html><title>page</title>")
+        class Row(val name: String, val html: String, val then: () -> Unit = {}, val touched: Boolean = false, val edited: Boolean, val outcome: String)
+        val a = "document.getElementById('a')"
+        val b = "document.getElementById('b')"
+        val rows = listOf(
+            Row("touch", "<input id=\"a\">", { type(a, "milk") }, touched = true, edited = true, outcome = "offers"),
+            Row("touchUntyped", "<input id=\"a\">", touched = true, edited = false, outcome = "stays"),
+            Row("editedWithText", "<input id=\"a\">", { type(a, "milk") }, edited = true, outcome = "offers"),
+            Row("editedThenLeft", "<input id=\"a\">", { type(a, "milk"); eval("$a.blur()") }, edited = true, outcome = "offers"),
+            Row("editedThenCleared", "<input id=\"a\">", { type(a, "milk"); clear(a) }, edited = true, outcome = "live"),
+            Row("pageFilledFocused", "<input id=\"a\" value=\"Sam\">", { eval("$a.focus()") }, edited = false, outcome = "live"),
+            Row("pageFilledUnfocused", "<input value=\"Sam\"><textarea>Notes</textarea><div contenteditable>Draft</div>", edited = false, outcome = "live"),
+            Row("pageFocusedEmpty", "<input id=\"a\">", { eval("$a.focus()") }, edited = false, outcome = "live"),
+            Row("untouchedEmpty", "<input>", edited = false, outcome = "live"),
+            Row("pageOwnEvents", "<input id=\"a\">", { eval(pageOwnEvents(a)) }, edited = false, outcome = "live"),
+            // Chromium sends execCommand no beforeinput, so here the editor's own writing comes as the input event it would cancel.
+            Row(
+                "editorWritesItsOwnText", "<div id=\"a\" contenteditable></div>",
+                {
+                    eval("$a.addEventListener('beforeinput', e => { e.preventDefault(); if (e.data) e.target.textContent += e.data; })")
+                    type(a, "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "afterDocumentOpen", "",
+                { eval("document.open(); document.write('<!doctype html><body id=\"fresh\"><input id=\"a\">'); document.close()"); type(a, "milk") },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "afterDocumentOpenBuiltByScript", "",
+                {
+                    eval(
+                        "(() => { document.open(); const html = document.createElement('html'), body = document.createElement('body'), field = document.createElement('input');" +
+                            " field.id = 'a'; body.appendChild(field); html.appendChild(body); document.appendChild(html); })()",
+                    )
+                    type(a, "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "unreadableFrameFocus", "<iframe id=\"a\" sandbox srcdoc=\"<input>\"></iframe>",
+                { eval("$a.focus()") }, edited = false, outcome = "offers",
+            ),
+            Row(
+                "closedShadowRoot", "<div id=\"host\"></div>",
+                {
+                    eval("window.closedRoot = document.getElementById('host').attachShadow({ mode: 'closed' }); closedRoot.innerHTML = '<input id=\"a\">'")
+                    type("closedRoot.getElementById('a')", "milk")
+                },
+                edited = false, outcome = "live",
+            ),
+            // What a field with text is: in a textarea, an editor, an open shadow root or a frame of the app's own origin, a number's partial entry, not spaces.
+            Row("textarea", "<textarea id=\"a\"></textarea>", { type(a, "Buy milk") }, edited = true, outcome = "offers"),
+            Row("contentEditable", "<div id=\"a\" contenteditable></div>", { type(a, "Buy milk") }, edited = true, outcome = "offers"),
+            Row("inputInContentEditable", "<div contenteditable><input id=\"a\"></div>", { type(a, "milk") }, edited = true, outcome = "offers"),
+            Row(
+                "openShadowRoot", "<div id=\"host\"></div>",
+                {
+                    eval("document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<input id=\"a\">'")
+                    type("document.getElementById('host').shadowRoot.getElementById('a')", "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "sameOriginFrame", "<iframe id=\"a\" src=\"field.html\"></iframe>",
+                {
+                    waitFor("the frame") { eval("String(!!$a.contentDocument?.getElementById('f'))") == "true" }
+                    type("$a.contentDocument.getElementById('f')", "milk")
+                    eval("$a.contentDocument.activeElement.blur()")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "editorInABlankFrame", "<iframe id=\"a\"></iframe>",
+                {
+                    eval("(d => { const f = d.createElement('input'); f.id = 'f'; d.body.appendChild(f); })($a.contentDocument)")
+                    type("$a.contentDocument.getElementById('f')", "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row(
+                "editorWrittenIntoABlankFrame", "<iframe id=\"a\"></iframe>",
+                {
+                    eval("(d => { d.open(); d.write('<input id=\"f\">'); d.close(); })($a.contentDocument)")
+                    type("$a.contentDocument.getElementById('f')", "milk")
+                },
+                edited = true, outcome = "offers",
+            ),
+            Row("numberPartial", "<input id=\"a\" type=\"number\">", { type(a, "-") }, edited = true, outcome = "offers"),
+            Row("spacesOnly", "<input id=\"a\">", { type(a, "   ") }, edited = true, outcome = "live"),
+            // Typed and emptied beside the page's own text: a field the page filled holds it (an accepted cost), and one that takes no text, or that the person can't edit, doesn't.
+            Row("clearedBesidePageText", "<input value=\"Sam\"><input id=\"b\">", { type(b, "milk"); clear(b) }, edited = true, outcome = "offers"),
+            *listOf(
+                "<input readonly value=\"Sam\">", "<input disabled value=\"Sam\">", "<input type=\"hidden\" value=\"Sam\">", "<input type=\"checkbox\" value=\"Sam\">",
+                "<input type=\"date\" value=\"2026-11-28\">", "<input type=\"time\" value=\"09:30\">", "<input type=\"datetime-local\" value=\"2026-11-28T09:30\">",
+                "<input type=\"month\" value=\"2026-11\">", "<input type=\"week\" value=\"2026-W48\">",
+            ).map { Row("clearedBeside $it", "$it<input id=\"b\">", { type(b, "milk"); clear(b) }, edited = true, outcome = "live") }.toTypedArray(),
+        )
+        for (row in rows) {
+            fresh(row.html)
+            row.then()
+            if (row.edited) waitFor("${row.name}: the edit") { onMain { bridge.edited } } else Thread.sleep(300)
+            assertEquals("${row.name}: edited", row.edited, onMain { bridge.edited })
+            val use = runBlocking(Dispatchers.Main) { AppPage.readUse(view) }
+            val hold = AppPage.hold(row.touched, use, onMain { bridge.edited })
+            val outcome = when {
+                hold == null -> "live"
+                hold.text -> "offers"
+                else -> "stays"
+            }
+            assertEquals("${row.name}: $use", row.outcome, outcome)
+        }
+    }
+
+    /** A script in which the page sets a field's text, focuses it and dispatches the events typing would. */
+    private fun pageOwnEvents(field: String) = """
+        (a => {
+            a.value = 'milk';
+            a.focus();
+            a.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: 'x' }));
+            a.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'x' }));
+            a.dispatchEvent(new ClipboardEvent('paste', { bubbles: true }));
+            a.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }));
+        })($field)
+    """.trimIndent()
+
+    /**
+     * Whether a change the copy turned down says Not saved ([AppPage.using]), row by row as the
+     * B12-1 table has it, with no touch: a key or edit of the person's within 10 seconds, read
+     * [aged] past when it came, or their text still in the page, or focus in a frame that can't
+     * be read.
+     */
+    @Test
+    fun testNotSavedFollowsItsTable() {
+        open("<!doctype html><title>page</title>")
+        class Row(val name: String, val html: String, val then: () -> Unit = {}, val aged: Long = 0, val says: Boolean)
+        val a = "document.getElementById('a')"
+        val rows = listOf(
+            Row("typedAndSentEmptied", "<input id=\"a\">", { type(a, "milk"); clear(a) }, says = true),
+            Row("typedThenLeft", "<input id=\"a\">", { type(a, "milk"); eval("$a.blur()") }, aged = 20_000, says = true),
+            Row("typedAndSentEmptiedLongAgo", "<input id=\"a\">", { type(a, "milk"); clear(a) }, aged = 20_000, says = false),
+            Row("pageFocusedNothingTyped", "<input id=\"a\">", { eval("$a.focus()") }, says = false),
+            Row("pageOwnWrite", "<input id=\"a\">", { eval(pageOwnEvents(a)) }, says = false),
+            Row("unreadableFrameFocus", "<iframe id=\"a\" sandbox srcdoc=\"<input>\"></iframe>", { eval("$a.focus()") }, says = true),
+        )
+        for (row in rows) {
+            fresh(row.html)
+            // The bridge's key time outlasts a document, so each row counts only its own.
+            val started = SystemClock.elapsedRealtime()
+            row.then()
+            Thread.sleep(300)
+            val keyed = onMain { bridge.keyAt }?.let { it >= started && it > SystemClock.elapsedRealtime() + row.aged - AppPage.TOUCH_WINDOW_MILLIS } == true
+            val use = runBlocking(Dispatchers.Main) { AppPage.readUse(view) }
+            assertEquals("${row.name}: $use, key $keyed", row.says, AppPage.using(keyed, use, onMain { bridge.edited }))
+        }
+    }
+
+    /**
+     * Android only, where the page script reports the person's edits over the bridge: the first
+     * edit in a document is heard once, and later ones as keys at most once a second, from a frame
+     * of the app's own origin too. A value the page sets, its focus() and the events it
+     * dispatches send nothing, and a new document starts unedited.
+     */
+    @Test
+    fun testAndroidOnlyAnEditIsHeardOncePerDocumentFromItsFramesToo() {
+        open("<!doctype html><title>page</title>")
+        fresh("<input id=\"a\"><iframe id=\"frame\" src=\"field.html\"></iframe>")
+        eval(pageOwnEvents("document.getElementById('a')"))
+        Thread.sleep(1_000)
+        assertEquals("the page's own moves", 0, edits + keys)
+        assertFalse(onMain { bridge.edited })
+        assertNull(onMain { bridge.keyAt })
+
+        type("document.getElementById('a')", " and eggs")
+        waitFor("the edit") { edits == 1 }
+        assertTrue(onMain { bridge.edited })
+        val first = onMain { bridge.keyAt }!!
+        type("document.getElementById('a')", ", flour")
+        type("document.getElementById('a')", ", sugar")
+        Thread.sleep(1_100)
+        assertEquals("once per document", 1, edits)
+        assertEquals("no key within a second of the edit", 0, keys)
+        type("document.getElementById('a')", ", butter")
+        waitFor("a key, a second on") { keys == 1 }
+        assertTrue("the key time moved", onMain { bridge.keyAt }!! > first)
+
+        // A new document, whose frame's edit comes through the main frame.
+        fresh("<iframe id=\"frame\" src=\"field.html\"></iframe>")
+        assertFalse("a new document starts unedited", onMain { bridge.edited })
+        waitFor("the frame") { eval("String(!!document.getElementById('frame').contentDocument?.getElementById('f'))") == "true" }
+        type("document.getElementById('frame').contentDocument.getElementById('f')", "milk")
+        waitFor("the frame's edit") { edits == 2 }
+        assertTrue(onMain { bridge.edited })
     }
 }
