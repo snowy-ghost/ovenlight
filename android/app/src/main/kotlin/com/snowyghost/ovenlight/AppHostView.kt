@@ -532,19 +532,30 @@ private fun SystemBarIcons(band: Color, behindButtons: Color, closing: Boolean) 
 private val keyboard: WindowInsets
     @Composable get() = OnceKeyboard(WindowInsets.imeAnimationSource, WindowInsets.imeAnimationTarget, WindowInsets.ime).only(WindowInsetsSides.Bottom)
 
-/**
- * The keyboard where it is, except while it is below where its move ends: then the smaller of where
- * the move started and where it ends, which for a show is where it started until it arrives.
- */
+/** [keyboardRoom] on each side of Compose's keyboard insets. */
 private class OnceKeyboard(private val source: WindowInsets, private val target: WindowInsets, private val ime: WindowInsets) : WindowInsets {
-    private fun pick(source: Int, target: Int, ime: Int) = if (ime >= target) ime else minOf(source, target)
     override fun getLeft(density: Density, layoutDirection: LayoutDirection) =
-        pick(source.getLeft(density, layoutDirection), target.getLeft(density, layoutDirection), ime.getLeft(density, layoutDirection))
-    override fun getTop(density: Density) = pick(source.getTop(density), target.getTop(density), ime.getTop(density))
+        keyboardRoom(source.getLeft(density, layoutDirection), target.getLeft(density, layoutDirection), ime.getLeft(density, layoutDirection))
+    override fun getTop(density: Density) = keyboardRoom(source.getTop(density), target.getTop(density), ime.getTop(density))
     override fun getRight(density: Density, layoutDirection: LayoutDirection) =
-        pick(source.getRight(density, layoutDirection), target.getRight(density, layoutDirection), ime.getRight(density, layoutDirection))
-    override fun getBottom(density: Density) = pick(source.getBottom(density), target.getBottom(density), ime.getBottom(density))
+        keyboardRoom(source.getRight(density, layoutDirection), target.getRight(density, layoutDirection), ime.getRight(density, layoutDirection))
+    override fun getBottom(density: Density) = keyboardRoom(source.getBottom(density), target.getBottom(density), ime.getBottom(density))
 }
+
+/**
+ * The room a page keeps for the keyboard, from where its move started ([source]) and ends
+ * ([target]) and where it is ([ime]). The keyboard, once it is where its move ends. Until then, the
+ * smaller of where the move started and the larger of where it ends and where the keyboard is: for
+ * a show, where it started, until it arrives, and as the keyboard goes down or dips, the keyboard
+ * where it is.
+ *
+ * A dispatch that reports the keyboard hidden partway through a show, as a page that drops its
+ * focus and takes it again can cause, leaves the start and end at 0 while the keyboard keeps
+ * rising, and the page stays where it was until a show ends. Room at rest needs the keyboard and
+ * where its move ends to agree, as every move seen here leaves them: a keyboard anywhere else gets
+ * at most where its move started.
+ */
+internal fun keyboardRoom(source: Int, target: Int, ime: Int) = if (ime == target) target else minOf(source, maxOf(target, ime))
 
 /**
  * Brings the page's focused field into view once the keyboard has come up and the page has made
