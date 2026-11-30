@@ -945,6 +945,7 @@ class AppPage(
      * page when it holds it, and the live app picks up there, unless the person moves on from there.
      */
     fun open(url: String, node: String) {
+        view.pageChanges += 1
         firstPage = url
         pinnedTap = PinnedTap(withoutFragment(url), node)
         if (!loaded.value) return
@@ -1680,6 +1681,10 @@ class AppPage(
             if (request.isForMainFrame && request.isRedirect && shareStarted) pendingShare = null
             if (request.isForMainFrame && !overridden) navigatingSince = SystemClock.elapsedRealtime()
             return overridden
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            this@AppPage.view.pageChanges += 1
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {

@@ -185,8 +185,7 @@ testTheGateSitsOnTheWindowOnlyWhileTheCoversPullsAreOn  # iPhone only: the windo
 testRemovalFromOneAppNamesTheApp  # Android's twin is its own SharingViewTests, which drive the app page's menu, confirmation and screen-lock reason (h2t-android 778c2a9f); the iPhone's alert and menus can't be driven from a unit test, so this pins the words they share
 testNoFraudulentWebsiteCheck  # Android's is the manifest's EnableSafeBrowsing false, which verify-bundle.sh checks in the built bundle
 testTheNodesScreenIsAnnouncedBeforeTheFirstLoad  # iPhone only: VoiceOver's announcement. Android's node screen is a TalkBack pane with the same words (AppHostView.kt:410-416)
-testTheLockComesUpAsOvenlightComesBack  # iPhone only: UIKit makes the page's window key as the scene enters the foreground, before it's active, so the lock comes up at willEnterForeground and again at didActivate. Android checks it at onStart, and a locked page is out of the window, with no focus or keys until the unlock (LockGate)
-testAReturnWithinTheDelayDoesNotLock  # iPhone only, as above: willEnterForeground's check within the delay
+testAReturnWithinTheDelayDoesNotLock  # iPhone only: UIKit makes the page's window key as the scene enters the foreground, before it's active, so the lock is checked at willEnterForeground and again at didActivate, where Android checks it once at onStart. This is willEnterForeground's check within the delay
 testALockThatCameDueOnTheWayComesUpAsOvenlightBecomesActive  # iPhone only, as above: didActivate's check
 testAWaitingShareIsUnreadableWhileLocked  # iPhone only: iOS file protection. The Android privacy page makes no such promise, and its hand-off sits in the app's own storage
 testPushKeysStayOnThisDevice  # iPhone only: Keychain accessibility. Android keeps its keys out of backups (verify-bundle.sh) and Keystore keys can't be exported
