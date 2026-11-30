@@ -1487,6 +1487,47 @@ class OpenPageTests {
     )
 
     /**
+     * Android only: a field at the page's bottom edge comes back above the keyboard on every
+     * return from the lock, five times over behind the gesture handle and three-button navigation,
+     * with the keyboard moving in one step and sliding as on a phone, and the page ends where a tap
+     * would have put it: scrolled as far as it goes.
+     */
+    @Test
+    fun testAndroidOnlyAFieldAtTheBottomComesBackAboveTheKeyboardOnEveryReturn() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        val misses = mutableListOf<String>()
+        try {
+            for (animated in listOf(false, true)) withSoftKeyboard(animated) {
+                for (mode in listOf("gestural", "threebutton")) {
+                    navigation(mode)
+                    loadPage(bottomPage, "bottom field")
+                    typeInTheField()
+                    for (n in 1..5) {
+                        val how = "return $n, $mode navigation, animations ${if (animated) "on" else "off"}"
+                        leaveAndComeBackLocked()
+                        closeThePrompt()
+                        unlock()
+                        waitFor("the keyboard back, $how", millis = 10_000) { keyboardShows() }
+                        waitOutTheGuard()
+                        val below = belowTheKeyboard(how)
+                        val scrolled = number("scrollY")
+                        val furthest = number("document.scrollingElement.scrollHeight - innerHeight")
+                        if (below > 2) misses += "the field under the keyboard by $below px: $how"
+                        if (Math.abs(scrolled - furthest) > 1) misses += "scrollY $scrolled, not the furthest, $furthest: $how"
+                    }
+                    onMain { WindowCompat.getInsetsController(window, page.view).hide(WindowInsetsCompat.Type.ime()) }
+                    waitFor("the keyboard gone") { !keyboardShows() }
+                }
+            }
+        } finally {
+            navigation(if (wasGestural) "gestural" else "threebutton")
+        }
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
      * Android only: a keyboard already coming up as a field takes the focus leaves the field in
      * view, on every page the keyboard tests use, behind the gesture handle and three-button
      * navigation, with the keyboard moving in one step and sliding as on a phone. Chromium makes
