@@ -5,8 +5,9 @@
 #   avds.sh list                 the set, and which of it exists
 #   avds.sh create               creates whatever of the set is missing, never deletes
 #   avds.sh boot <avd> <port>    boots headless from "ready" on that console port, read-only,
-#                                so nothing it does reaches the AVD's disk, waits for it,
-#                                unlocks it, and prints its serial and pid
+#                                so nothing it does reaches the AVD's disk, waits for it and
+#                                for its clock to match the host's, unlocks it, and prints
+#                                its serial and pid
 #   avds.sh stop <port>          stops the emulator this script started on that port
 #   avds.sh webview <port>       prints the running emulator's WebView version
 #   avds.sh snapshot <avd>       boots with fresh data, brings WebView to M144 or later, sets
@@ -180,6 +181,37 @@ unlock() {
 	! keyguard_showing || die "couldn't unlock $serial"
 }
 
+# A snapshot boots with the clock it was saved with, and network time moves it to now
+# 20 s to about 3 min later, so a test could run across the jump. Network time lands
+# within a second or two of the host's: 60 s apart is still a clock to wait for.
+clock_matches() {
+	host=$(date +%s)
+	device=$(sh_ date +%s 2> /dev/null | tr -d '\r')
+	case $device in '' | *[!0-9]*) return 1 ;; esac
+	skew=$((device - host))
+	[ "${skew#-}" -le 60 ]
+}
+
+# Waits up to 5 min, past the slowest jump seen, and never carries on with the wrong clock.
+wait_for_clock() {
+	since=$(date +%s)
+	until clock_matches; do
+		if [ $(($(date +%s) - since)) -ge 300 ]; then
+			echo "host:   $(date -r "$host" '+%Y-%m-%d %H:%M:%S %Z')" >&2
+			case $device in
+			'' | *[!0-9]*) echo "device: unreadable" >&2 ;;
+			*)
+				way=ahead
+				[ "$skew" -ge 0 ] || way=behind
+				echo "device: $(date -r "$device" '+%Y-%m-%d %H:%M:%S %Z'), ${skew#-} s $way" >&2
+				;;
+			esac
+			die "$serial's clock didn't match the host's within 5 min"
+		fi
+		sleep 2
+	done
+}
+
 enrolled() { sh_ dumpsys fingerprint | grep -q '"count":[1-9]'; }
 
 by_hand() {
@@ -299,6 +331,7 @@ boot)
 	start "$2" "$3" -snapshot ready -no-snapshot-save -read-only
 	grep -q "Successfully loaded snapshot 'ready'" "$run/$serial.log" ||
 		die "$2 has no usable ready snapshot (see $run/$serial.log); run avds.sh snapshot $2"
+	wait_for_clock
 	unlock
 	trap - EXIT
 	echo "$serial $pid"
