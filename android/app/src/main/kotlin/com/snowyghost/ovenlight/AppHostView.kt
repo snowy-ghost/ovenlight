@@ -555,12 +555,15 @@ private class OnceKeyboard(private val source: WindowInsets, private val target:
  * It starts as the page gets keyboard padding it didn't have, whoever brought the keyboard up, and
  * as a page is composed again under a keyboard already up. Then it waits for the page to be focused
  * in a focused window, unlocked, on screen and under no cover, with the padding landed and the view
- * at its size ([FIELD_BACK]), for up to [FIELD_BACK_BOUND_MILLIS]. A dialog the page itself raised
- * (an alert, confirm or prompt, or its ask to open a site or another app) holds the window's focus,
- * so that wait's clock stops while it is up on screen: on Android 10 the keyboard can stay up for a
- * field the page focuses as its prompt closes. A height change with the keyboard staying up never
- * starts it, and a touch after the start stops it: the person may have scrolled away from the field.
- * It reads only where things are on the page, keeps nothing and moves the page at most once.
+ * at its size ([FIELD_BACK]), for up to [FIELD_BACK_BOUND_MILLIS]. The padding can land first on a
+ * step short of the keyboard, as on the navigation bar alone on the API 36 emulator, so the script
+ * can start before the keyboard's full height arrives, or arrive after it to a page shorter than it
+ * was told, and no later change of height may end it. A dialog the page itself raised (an alert,
+ * confirm or prompt, or its ask to open a site or another app) holds the window's focus, so that
+ * wait's clock stops while it is up on screen: on Android 10 the keyboard can stay up for a field
+ * the page focuses as its prompt closes. A height change with the keyboard staying up never starts
+ * it, and a touch after the start stops it: the person may have scrolled away from the field. It
+ * reads only where things are on the page, keeps nothing and moves the page at most once.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -632,15 +635,17 @@ internal const val FIELD_BACK_BOUND_MILLIS = 1_200
 
 /**
  * The guard's page side, called with the view's height in CSS pixels. It waits for the frame whose
- * visual viewport, by its scale, is that height, giving up after [FIELD_BACK_BOUND_MILLIS]: a page
- * laid out wider than the screen is zoomed out and has a taller innerHeight. Then at least
- * [FIELD_BACK_AFTER_MILLIS], and until three frames pass with scrollY and the visual viewport still,
- * within [FIELD_BACK_BOUND_MILLIS] of the resize. Stillness alone would pass in the gap before
- * Chromium's scroll starts, and Chromium's scroll runs on over anything the guard does. A touch or a
- * wheel in that time stops it, as a touch-down stops Chromium's, and so does the view changing
- * height, as when the keyboard goes down. A touch inside a frame after the script starts isn't seen,
- * nor a wheel before it starts, and a cover that comes up after it starts doesn't stop it: the one
- * move it may make then is under the cover.
+ * visual viewport, by its scale, is at or below that height, giving up after
+ * [FIELD_BACK_BOUND_MILLIS]: a page laid out wider than the screen is zoomed out and has a taller
+ * innerHeight. Then at least [FIELD_BACK_AFTER_MILLIS], and until three frames pass with scrollY and
+ * the visual viewport still, within [FIELD_BACK_BOUND_MILLIS] of the resize. Stillness alone would
+ * pass in the gap before Chromium's scroll starts, and Chromium's scroll runs on over anything the
+ * guard does. A touch or a wheel in that time stops it, as a touch-down stops Chromium's. A touch
+ * inside a frame after the script starts isn't seen, nor a wheel before it starts, and a cover that
+ * comes up after it starts doesn't stop it: the one move it may make then is under the cover. Nor
+ * does a change of the page's height ([FieldInViewGuard] says why), so a keyboard put away with no
+ * touch inside that time still gets the move, which on a page that scrolled itself away from its
+ * focused field as it got shorter brings the field back.
  *
  * Then it moves the focused field ([FOCUSED_ELEMENT]) as Chromium does for a tap, only if its caret
  * is out of the visual viewport, or the field fits there and isn't wholly in: a field that fits to
@@ -653,7 +658,7 @@ internal const val FIELD_BACK_BOUND_MILLIS = 1_200
  * at its end on the field's side), and a page that lets the keyboard cover it. A hidden field at
  * the caret, as code editors keep, comes into view as a tap brings it.
  */
-private val FIELD_BACK = """
+internal val FIELD_BACK = """
     (height) => {
         const start = performance.now();
         let resized = null, last = null, still = 0, touched = false;
@@ -703,13 +708,12 @@ private val FIELD_BACK = """
         // Whether to look again next frame.
         const waits = now => {
             if (touched) return false;
-            const v = visualViewport, sized = Math.abs(v.height * v.scale - height) < 1;
             if (resized === null) {
-                if (!sized) return now - start < $FIELD_BACK_BOUND_MILLIS;
+                if (visualViewport.height * visualViewport.scale - height >= 1) return now - start < $FIELD_BACK_BOUND_MILLIS;
                 resized = now;
             }
-            if (!sized || now - resized > $FIELD_BACK_BOUND_MILLIS) return false;
-            const seen = [scrollY, v.offsetLeft, v.offsetTop, v.height].join(' ');
+            if (now - resized > $FIELD_BACK_BOUND_MILLIS) return false;
+            const v = visualViewport, seen = [scrollY, v.offsetLeft, v.offsetTop, v.height].join(' ');
             still = seen === last ? still + 1 : 0;
             last = seen;
             if (now - resized < $FIELD_BACK_AFTER_MILLIS || still < 3) return true;

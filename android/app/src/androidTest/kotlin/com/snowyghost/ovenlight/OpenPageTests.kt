@@ -1654,59 +1654,32 @@ class OpenPageTests {
     }
 
     /**
-     * Android only: a keyboard put away with no touch, as Back puts it away, before the guard has
-     * moved the page leaves the page where it is. Here the page scrolls itself away from its focused
-     * field as it gets shorter, and the keyboard goes inside the guard's wait. The page logs when it
-     * grew back and each call that brings an element into view, so the test judges their order, not
-     * the clock: a move before the page grew back means the hide came too late to tell, and the try
-     * runs again, up to three times.
+     * Android only: the guard's script brings the field into view when it arrives to a page already
+     * shorter than the height it was sent with, as when the keyboard lands in two steps and the
+     * script, sent at the first, comes after the second. The page scrolls its field under the
+     * keyboard by itself, and the test runs the script as the host does, with the view's height plus
+     * the navigation bar's 48 dp, the first step seen on the API 36 emulator.
      */
     @Test
-    fun testAndroidOnlyAKeyboardGoneBeforeTheGuardMovesLeavesThePage() {
+    fun testAndroidOnlyTheGuardsScriptFindingAShorterPageBringsTheFieldIntoView() {
         lateinit var window: Window
         scenario.onActivity { window = it.window }
         val ime = WindowInsetsCompat.Type.ime()
-        val scrollsAway = """
-            <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
-            <title>scrolls away</title><body style='margin:0'>
-            <input id=field aria-label='Top field' style='display:block;width:100%;height:48px;box-sizing:border-box;margin:0;font-size:20px'>
-            <div style='height:3000px'></div>
-            <script>
-                const full = innerHeight, was = Element.prototype.scrollIntoView;
-                window.moves = [];
-                Element.prototype.scrollIntoView = function (...a) { moves.push(performance.now()); return was.apply(this, a); };
-                visualViewport.addEventListener('resize', () => {
-                    const h = visualViewport.height;
-                    if (window.shrunk === undefined) { if (h < full - 1) { window.shrunk = h; scrollTo(0, 2000); } }
-                    else if (window.grew === undefined && h > shrunk + 1) window.grew = performance.now();
-                });
-            </script>
-        """.trimIndent()
         withSoftKeyboard {
-            for (attempt in 1..3) {
-                loadPage(scrollsAway, "scrolls away")
-                // A tap away from the field first, as in testAndroidOnlyAKeyboardUpBeforeTheFocusLeavesTheFieldInView.
-                evaluate("window.tapped = false; addEventListener('click', () => { window.tapped = true }, { capture: true, once: true })")
-                tap(onMain { IntArray(2).also(page.view::getLocationOnScreen).let { it[0] + page.view.width * 0.5f to it[1] + page.view.height * 0.5f } })
-                waitFor("the tap's click on the page") { evaluate("window.tapped") == "true" }
-                onMain {
-                    WindowCompat.getInsetsController(window, page.view).show(ime)
-                    page.view.evaluateJavascript("document.getElementById('field').focus()", null)
-                }
-                waitFor("the page scrolled away as it got shorter", millis = 10_000) { evaluate("window.shrunk !== undefined") == "true" }
-                // Past the guard's start, which waits for the view to take its size.
-                Thread.sleep(100)
-                onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
-                waitFor("the keyboard gone", millis = 10_000) { !keyboardShows() && inset(ime).bottom == 0 }
-                Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
-                val (grew, before, after) = evaluate("(g => [window.grew ?? -1, moves.filter(t => t < g).length, moves.filter(t => t >= g).length].join(' '))(window.grew ?? Infinity)")
-                    ?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
-                assertTrue("the page never grew back once the keyboard went", grew >= 0)
-                assertEquals("the guard's moves after the keyboard went", 0.0, after, 0.0)
-                if (before == 0.0) return@withSoftKeyboard
-                Log.i("OvenlightTest", "the guard moved the page before the hide reached it, try $attempt")
+            loadPage(lowFieldPage, "low field")
+            onMain {
+                WindowCompat.getInsetsController(window, page.view).show(ime)
+                page.view.evaluateJavascript("document.getElementById('field').focus()", null)
             }
-            throw AssertionError("the hide never got in before the guard's move, in 3 tries")
+            waitOutTheGuard()
+            evaluate("scrollTo(0, 0)")
+            assertTrue("the page put its field under the keyboard", belowTheKeyboard("with the field scrolled away") > 2)
+            countTheGuardsMoves()
+            onMain { page.view.evaluateJavascript("($FIELD_BACK)(${page.view.height / page.view.resources.displayMetrics.density + 48})", null) }
+            Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
+            assertEquals("the script's moves", "1", evaluate("String(guardMoves)")?.trim('"'))
+            val under = belowTheKeyboard("after the script")
+            assertTrue("the field's bottom $under px under the keyboard", under <= 2)
         }
     }
 
