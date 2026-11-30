@@ -772,8 +772,10 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   lights the launcher, the lock screen and the privacy cover; the colors are asset
   catalog color sets. Grouped lists and forms (Settings, People & Sharing, the join
   sheet) sit on `GroupedBackground`, a warm paper in place of the system's cool grey. New
-  York is the typeface for the wordmark, titles and monograms. The icon is an Icon
-  Composer document, `Ovenlight/Resources/AppIcon.icon`, written by
+  York is the typeface for titles and monograms. The name on the lock screen and the
+  privacy cover is Ovenlight Wordmark (`Ovenlight/Resources/OvenlightWordmark-Display.ttf`),
+  a font modified from Source Serif 4 that holds only the letters of "Ovenlight". The
+  icon is an Icon Composer document, `Ovenlight/Resources/AppIcon.icon`, written by
   `design/icon/generate.py`; Xcode renders every appearance and older iOS from it.
 - **Presentation** is `Router`, in `OvenlightApp.swift`.
 
@@ -802,7 +804,8 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
   detail, without the sign-in link), how far opening it got, and the Ovenlight and iOS
   versions. Settings, Support has Contact Us, the privacy policy
   (`AppLinks` in `Support.swift`) and Acknowledgements, the licenses
-  `scripts/build-tailscalekit.sh` puts in the framework.
+  `scripts/build-tailscalekit.sh` puts in the framework, then the wordmark font's
+  (`Ovenlight/Resources/OvenlightWordmark-OFL.txt`).
 - **Leaving.** Settings' Shared with You row names who shared (one name, two, or a count
   such as "3 People") and opens a page with each person's apps, any invite still joining,
   and their Leave (`SharedWithYouView`), which asks first. Leave there or in a shared
