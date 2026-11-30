@@ -205,14 +205,23 @@ private struct WordmarkStyle: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let look = WordmarkLook.at(level: level, dark: colorScheme == .dark, contrast: contrast == .increased)
         let color = { (rgb: SIMD3<Double>) in Color(.sRGB, red: rgb.x, green: rgb.y, blue: rgb.z) }
-        content
-            // Over the text's own frame, the font's line from ascender to descender.
-            .foregroundStyle(look.flat ? AnyShapeStyle(.primary)
-                                       : AnyShapeStyle(LinearGradient(stops: [.init(color: color(look.top), location: 0.32),
-                                                                              .init(color: color(look.bottom), location: 0.79)],
-                                                                      startPoint: .top, endPoint: .bottom)))
-            // The radius is the design's blur, a Gaussian's sigma: about half a CSS box-shadow's blur.
-            .shadow(color: color(look.shadow).opacity(look.shadowOpacity), radius: look.blur, y: look.drop)
+        Group {
+            if look.flat {
+                content.foregroundStyle(.primary)
+            } else {
+                // A gradient set as the text's style spans a box shorter than the text's frame, so
+                // the gradient fills the frame, the font's line from ascender to descender, and the
+                // letters cut it out.
+                content.hidden().overlay {
+                    LinearGradient(stops: [.init(color: color(look.top), location: 0.32),
+                                           .init(color: color(look.bottom), location: 0.79)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .mask { content }
+                }
+            }
+        }
+        // The radius is the design's blur, a Gaussian's sigma: about half a CSS box-shadow's blur.
+        .shadow(color: color(look.shadow).opacity(look.shadowOpacity), radius: look.blur, y: look.drop)
     }
 }
 

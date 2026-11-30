@@ -13,7 +13,7 @@ enum Design {
 }
 
 extension Font {
-    /// Ovenlight's own voice: New York, for the wordmark, titles and monograms. Anything
+    /// Ovenlight's own voice: New York, for titles and monograms. Anything
     /// tappable stays SF Pro, so the app still reads as iOS.
     static func display(_ style: TextStyle, weight: Weight = .semibold) -> Font {
         .system(style, design: .serif, weight: weight)

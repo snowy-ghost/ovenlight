@@ -4,10 +4,8 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -62,7 +60,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -110,6 +110,21 @@ data class WordmarkLook(
 }
 
 /**
+ * The name's size: at most 1.5 times its own in dp, which leaves about 25 dp clear at each side of
+ * a 360 dp phone. The cap is in dp because Compose scales large text by less than the font scale,
+ * on every Android version.
+ */
+fun wordmarkSize(density: Density): TextUnit =
+    with(density) { minOf(OvenType.wordmark.fontSize.toDp(), (OvenType.wordmark.fontSize.value * 1.5f).dp).toSp() }
+
+/** Whether the name takes its flat look: the contrast setting, or High contrast text where Android can read it. */
+@Composable
+fun rememberWordmarkContrast(): Boolean {
+    val highContrastText = rememberHighContrastText()
+    return LocalHighContrast.current || highContrastText
+}
+
+/**
  * Shown whenever Ovenlight is locked, and as it fades away after an unlock. The system's
  * unlock prompt opens on its own when Ovenlight comes to the front locked; the button is for
  * trying again.
@@ -123,9 +138,8 @@ fun LockScreen(isLocked: Boolean, isAuthenticating: Boolean, lastError: String?,
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
     val level = if (appeared && (isAuthenticating || !isLocked)) 1f else RESTING_LAMP_LEVEL
-    // On the light's own spring (LampLight), so the name and the light keep step.
-    val nameLevel by animateFloatAsState(level, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow), label = "wordmark")
-    val highContrastText = rememberHighContrastText()
+    val nameLevel by animateFloatAsState(level, LampSpring, label = "wordmark")
+    val contrast = rememberWordmarkContrast()
     val view = LocalView.current
     val density = LocalDensity.current
     // A failed unlock shakes the message, with the iOS keyframes, and a reject haptic.
@@ -158,27 +172,31 @@ fun LockScreen(isLocked: Boolean, isAuthenticating: Boolean, lastError: String?,
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    val look = WordmarkLook.at(nameLevel, isSystemInDarkTheme(), LocalHighContrast.current || highContrastText)
+                    val look = WordmarkLook.at(nameLevel, isSystemInDarkTheme(), contrast)
+                    val name = OvenType.wordmark.copy(fontSize = wordmarkSize(density))
+                    val shadowColor = look.shadow.copy(alpha = look.shadowOpacity)
+                    // Android blurs a radius r with a sigma of 0.57735 r + 0.5 px.
+                    val shadow = Shadow(shadowColor, Offset(0f, look.drop * density.density), (look.blur * density.density - 0.5f) / 0.57735f)
                     // The message speaks for the whole block.
-                    Text(
-                        "Ovenlight",
-                        // High contrast text takes its ink from this color and ignores a brush.
-                        color = if (look.flat) look.top else Color.Unspecified,
-                        style = OvenType.wordmark.copy(
-                            // At most 1.5 times its size in dp, the most a 360 dp phone fits on one line. The cap
-                            // is in dp because Compose scales large text by less than the font scale, on every Android version.
-                            fontSize = with(density) { minOf(OvenType.wordmark.fontSize.toDp(), (OvenType.wordmark.fontSize.value * 1.5f).dp).toSp() },
-                            // Over the text's own box, the font's line from ascender to descender.
-                            brush = if (look.flat) null else Brush.verticalGradient(0.32f to look.top, 0.79f to look.bottom),
-                            // Android blurs a radius r with a sigma of 0.57735 r + 0.5 px.
-                            shadow = Shadow(
-                                look.shadow.copy(alpha = look.shadowOpacity),
-                                Offset(0f, look.drop * density.density),
-                                (look.blur * density.density - 0.5f) / 0.57735f,
+                    Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
+                        // Android draws a shadow in the brush's colors, so the shaded name's shadow comes from a
+                        // copy beneath it, whose ink at 1/255 shows nothing. Android documents an opaque shadow
+                        // as taking the ink's alpha, so the copy's shadow stops short of opaque.
+                        if (!look.flat) {
+                            val under = shadow.copy(color = shadowColor.copy(alpha = minOf(look.shadowOpacity, 254 / 255f)))
+                            Text("Ovenlight", color = shadowColor.copy(alpha = 1 / 255f), style = name.copy(shadow = under))
+                        }
+                        Text(
+                            "Ovenlight",
+                            // High contrast text takes its ink from this color and ignores a brush.
+                            color = if (look.flat) look.top else Color.Unspecified,
+                            style = name.copy(
+                                // Over the text's own box, the font's line from ascender to descender.
+                                brush = if (look.flat) null else Brush.verticalGradient(0.32f to look.top, 0.79f to look.bottom),
+                                shadow = if (look.flat) shadow else null,
                             ),
-                        ),
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
+                        )
+                    }
                     AnimatedContent(lastError, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "lock message") { error ->
                         Box(
                             Modifier

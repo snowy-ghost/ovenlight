@@ -354,6 +354,9 @@ private object LampWarmUp {
     fun progress(now: Long): Float = litAt?.let { ((now - it).toFloat() / DURATION_MS).coerceIn(0f, 1f) } ?: 0f
 }
 
+/** How the lamp's level moves, and the lock screen's name with it, so the two keep step. */
+val LampSpring = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
+
 /**
  * The oven light: a cone of warm light falls from the camera across the screen, with a soft
  * halo where it leaves. The lock screen and the launcher are the same room lit to different
@@ -376,7 +379,7 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
     val right = cutout?.boundingRectRight.asCutout()
     val dark = isSystemInDarkTheme()
     val oven = LocalOvenColors.current
-    val lit by animateFloatAsState(level / 0.6f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow), label = "lamp")
+    val lit by animateFloatAsState(level / 0.6f, LampSpring, label = "lamp")
     val warm = remember { Animatable(LampWarmUp.progress(SystemClock.uptimeMillis())) }
     LaunchedEffect(Unit) {
         val now = SystemClock.uptimeMillis()
