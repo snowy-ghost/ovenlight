@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -20,12 +22,14 @@ import android.webkit.WebResourceResponse
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.webkit.WebViewCompat
 import java.net.URI
 import java.time.Instant
 import java.util.Base64
@@ -783,14 +787,26 @@ class OpenPageTests {
         waitForAFrame(page.view)
     }
 
-    /** Lets the soft keyboard show on the emulator, which has a hardware keyboard, and restores the setting after [block]. */
-    private fun withSoftKeyboard(block: () -> Unit) {
+    /**
+     * Lets the soft keyboard show on the emulator, which has a hardware keyboard, and restores the
+     * setting after [block]. [animated] also puts the three animation scales at 1 for [block], as a
+     * phone has them, so the keyboard slides and the page follows it: the emulators run with them at
+     * 0 (avds.sh), where both move in one step and a test of the keyboard tells nothing of a phone.
+     */
+    private fun withSoftKeyboard(animated: Boolean = false, block: () -> Unit) {
         val was = String(shell("settings get secure show_ime_with_hard_keyboard")).trim()
+        val scales = if (animated) listOf(Settings.Global.WINDOW_ANIMATION_SCALE, Settings.Global.TRANSITION_ANIMATION_SCALE, Settings.Global.ANIMATOR_DURATION_SCALE) else emptyList()
+        val scalesWere = scales.associateWith { Settings.Global.getString(instrumentation.targetContext.contentResolver, it) }
         shell("settings put secure show_ime_with_hard_keyboard 1")
         try {
+            for (scale in scales) shell("settings put global $scale 1")
+            if (animated) waitFor("animations on") { onMain { ValueAnimator.areAnimatorsEnabled() } }
             block()
         } finally {
             shell(if (was == "null" || was.isEmpty()) "settings delete secure show_ime_with_hard_keyboard" else "settings put secure show_ime_with_hard_keyboard $was")
+            for ((scale, value) in scalesWere) shell(if (value == null) "settings delete global $scale" else "settings put global $scale $value")
+            val animatorsWere = (scalesWere[Settings.Global.ANIMATOR_DURATION_SCALE] ?: "1").toFloat() > 0
+            if (animated) waitFor("animations as they were") { onMain { ValueAnimator.areAnimatorsEnabled() == animatorsWere } }
         }
     }
 
@@ -799,7 +815,7 @@ class OpenPageTests {
      * the bottom of a page, and a field in its flow low on the screen, once tapped, show above the
      * keyboard, and the part of the page a person sees (the visual viewport) ends where the
      * keyboard starts: on a page that covers the screen and one that doesn't, behind the gesture
-     * handle and three-button navigation.
+     * handle and three-button navigation, with the keyboard sliding as on a phone.
      */
     @Test
     fun testTheKeyboardKeepsTheFocusedFieldInView() {
@@ -820,7 +836,7 @@ class OpenPageTests {
         val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
         // Every case runs and each miss is named, so one run shows which the keyboard covers.
         val misses = mutableListOf<String>()
-        withSoftKeyboard {
+        withSoftKeyboard(animated = true) {
             try {
                 for (mode in listOf("gestural", "threebutton")) for (cover in listOf(true, false)) for (field in listOf("composer", "inflow")) {
                     // A cover page's bottom safe area is 0 in WebView on Android 10.
@@ -864,6 +880,245 @@ class OpenPageTests {
             }
         }
         assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /** Loads [html] into the app's page and waits for it, by its [title]. */
+    private fun loadPage(html: String, title: String) {
+        // The page before may be this one: a mark on its window tells it from the new document's.
+        evaluate("window.left = true")
+        onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), html, "text/html", "utf-8", null) }
+        waitFor("the $title page") { evaluate("!window.left && document.readyState == 'complete' && document.title") == "\"$title\"" }
+        waitForAFrame(page.view)
+    }
+
+    /** A page as tall as the screen at load and no taller, so its field ends at its bottom. */
+    private val bottomPage = """
+        <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
+        <title>bottom field</title><body style='margin:0'><div id=notes>Notes</div>
+        <input id=field aria-label='Bottom field' style='display:block;width:100%;height:40px;box-sizing:border-box;margin:0;font-size:16px'>
+        <script>document.getElementById('notes').style.height = (innerHeight - 40) + 'px';</script>
+    """.trimIndent()
+
+    /** An ordinary page, with a field whose bottom is 600 CSS px down and more page below it. */
+    private val lowFieldPage = """
+        <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
+        <title>low field</title><body style='margin:0'><div style='height:552px'>Notes</div>
+        <input id=field aria-label='Low field' style='display:block;width:100%;height:48px;box-sizing:border-box;margin:0;font-size:20px'>
+        <div style='height:1500px'></div>
+    """.trimIndent()
+
+    /**
+     * Android only: the page sees one viewport as the keyboard comes and goes. In every frame of a
+     * show and a hide, its layout (innerHeight) and the part a person sees (the visual viewport)
+     * are the same height: the view resizes for the keyboard, and WebView isn't also handed the
+     * keyboard to cut its visual viewport by, or Chromium's one scroll to the field may center it
+     * in a viewport that lasts a frame, and the page jumps or carries the field off its top. Then a
+     * field in a page laid out by its height stays where it is, and one low in an ordinary page or
+     * at a page's very bottom comes up into view, behind the gesture handle and three-button
+     * navigation, with the keyboard sliding as on a phone: the page makes room once, as the slide
+     * ends, so Chromium's one scroll to the field is spent on the room the keyboard leaves. Where
+     * Chromium makes none, as for a tap just after a load, the guard brings the field up, so the page
+     * is read once the guard's time is up.
+     */
+    @Test
+    fun testThePageSeesOneViewportAsTheKeyboardMoves() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val ime = WindowInsetsCompat.Type.ime()
+        val webView = WebViewCompat.getCurrentWebViewPackage(instrumentation.targetContext)?.versionName
+        Log.i("OvenlightTest", "WebView $webView")
+        val pages = listOf(
+            Triple("a page laid out by its height", "inflow") { loadComposerPage(cover = false) },
+            Triple("an ordinary page", "field") { loadPage(lowFieldPage, "low field") },
+            Triple("a page's bottom edge", "field") { loadPage(bottomPage, "bottom field") },
+        )
+        // Every frame and resize where the two heights part by a CSS pixel or more, until read.
+        val watch = "(() => { window.twoViewports = []; const look = () => { if (Math.abs(innerHeight - visualViewport.height) >= 1) " +
+            "twoViewports.push(innerHeight + ' and ' + visualViewport.height.toFixed(2)); }; " +
+            "const frame = () => { look(); requestAnimationFrame(frame); }; frame(); " +
+            "visualViewport.addEventListener('resize', look); addEventListener('resize', look); return true; })()"
+        // The visual viewport's offset and height, scrollY, and the field's top and bottom, in CSS pixels.
+        fun state(field: String) = evaluate(
+            "(r => [visualViewport.offsetTop, visualViewport.height, scrollY, r.top, r.bottom])(document.getElementById('$field').getBoundingClientRect()).join(' ')",
+        )?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        val misses = mutableListOf<String>()
+        withSoftKeyboard(animated = true) {
+            try {
+                for (mode in listOf("gestural", "threebutton")) for ((name, field, open) in pages) {
+                    val how = "$name, $mode navigation, WebView $webView"
+                    navigation(mode)
+                    open()
+                    val full = onMain { page.view.height }
+                    assertEquals("true", evaluate(watch))
+                    tap(element(field))
+                    waitFor("the field focused, $how") { evaluate("document.activeElement.id") == "\"$field\"" }
+                    onMain { WindowCompat.getInsetsController(window, page.view).show(ime) }
+                    waitFor("the keyboard, $how", millis = 30_000) { inset(ime).bottom > 0 }
+                    waitOutTheGuard()
+                    // Settled: the same twice, 400 ms apart, past the keyboard's slide and Chromium's 200 ms scroll.
+                    var last = emptyList<Double>()
+                    waitFor("the page to settle, $how") {
+                        Thread.sleep(400)
+                        val now = state(field)
+                        (now == last).also { last = now }
+                    }
+                    val (offset, seen, scrolled, top, bottom) = last
+                    val facts = "$how: field $top to $bottom, visual viewport $seen tall at $offset, scrollY $scrolled"
+                    if (top < offset - 1 || bottom > offset + seen + 1) misses += "the field out of view: $facts"
+                    if (field == "inflow" && scrolled > 1) misses += "the page scrolled a field already in view: $facts"
+                    onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
+                    waitFor("the keyboard gone, $how", millis = 30_000) { inset(ime).bottom == 0 && onMain { page.view.height } == full }
+                    Thread.sleep(400)
+                    val parted = evaluate("twoViewports.length + (twoViewports.length ? ': ' + twoViewports.slice(0, 4).join(', ') : '')")
+                    if (parted != "\"0\"") misses += "two viewports in $parted frames or resizes: $how"
+                    evaluate("document.activeElement.blur()")
+                }
+            } finally {
+                navigation(if (wasGestural) "gestural" else "threebutton")
+            }
+        }
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
+     * A back swipe from the left edge at 35% of the screen's height, drawn slowly out to 35% of its
+     * width and back to 1%, then let go there, so the system's back is called off. Whether [during]
+     * held at some moment with the finger out, which it waits for up to 1.5 s. [each] runs at every
+     * step of the finger and for half a second after it lets go.
+     */
+    private fun backSwipeLetGo(each: () -> Unit, during: () -> Boolean): Boolean {
+        val (width, height) = onMain { page.view.rootView.width.toFloat() to page.view.rootView.height.toFloat() }
+        val y = height * 0.35f
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            instrumentation.uiAutomation.injectInputEvent(event, true)
+            event.recycle()
+        }
+        fun draw(from: Float, to: Float) {
+            for (step in 1..40) {
+                Thread.sleep(16)
+                send(MotionEvent.ACTION_MOVE, from + (to - from) * step / 40)
+                each()
+            }
+        }
+        var held = false
+        send(MotionEvent.ACTION_DOWN, 1f)
+        try {
+            draw(1f, width * 0.35f)
+            val until = SystemClock.uptimeMillis() + 1_500
+            while (!held && SystemClock.uptimeMillis() < until) {
+                held = during()
+                each()
+                if (!held) Thread.sleep(20)
+            }
+            draw(width * 0.35f, width * 0.01f)
+        } finally {
+            send(MotionEvent.ACTION_UP, width * 0.01f)
+        }
+        val after = SystemClock.uptimeMillis() + 500
+        while (SystemClock.uptimeMillis() < after) {
+            each()
+            Thread.sleep(16)
+        }
+        return held
+    }
+
+    /**
+     * The keyboard's top on screen as it moves, from the window's insets animation: the root's
+     * insets say only where a move will end, as a back swipe's hidden while the keyboard is still up.
+     */
+    private inner class KeyboardAsItMoves : AutoCloseable {
+        private val ime = WindowInsetsCompat.Type.ime()
+        private val decor: View = onMain { page.view.rootView }
+        // Main thread only.
+        private var moving = false
+        private var inset = 0
+
+        init {
+            onMain {
+                ViewCompat.setWindowInsetsAnimationCallback(
+                    decor,
+                    object : WindowInsetsAnimationCompat.Callback(WindowInsetsAnimationCompat.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                        override fun onPrepare(animation: WindowInsetsAnimationCompat) {
+                            if (animation.typeMask and ime == 0) return
+                            inset = ViewCompat.getRootWindowInsets(decor)?.getInsets(ime)?.bottom ?: 0
+                            moving = true
+                        }
+
+                        override fun onProgress(insets: WindowInsetsCompat, running: List<WindowInsetsAnimationCompat>): WindowInsetsCompat {
+                            if (running.any { it.typeMask and ime != 0 }) inset = insets.getInsets(ime).bottom
+                            return insets
+                        }
+
+                        override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                            if (animation.typeMask and ime != 0) moving = false
+                        }
+                    },
+                )
+            }
+        }
+
+        private fun now() = onMain { if (moving) inset else ViewCompat.getRootWindowInsets(decor)?.getInsets(ime)?.bottom ?: 0 }
+
+        /**
+         * How far the field's bottom is below the keyboard's top, in screen pixels: above it at 0 or
+         * less. The page answers a frame or two after the keyboard is read, so the keyboard counts
+         * at the lower of its readings either side.
+         */
+        fun fieldBelow(): Double {
+            val density = onMain { page.view.resources.displayMetrics.density }
+            val first = now()
+            val (offset, scale, bottom) = evaluate("(r => [visualViewport.offsetTop, visualViewport.scale, r.bottom])(document.getElementById('field').getBoundingClientRect()).join(' ')")
+                ?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
+            val keyboard = minOf(first, now())
+            val (viewAt, height) = onMain { IntArray(2).also(page.view::getLocationOnScreen)[1] to decor.height }
+            return viewAt + (bottom - offset) * density * scale - (height - keyboard)
+        }
+
+        override fun close() = onMain { ViewCompat.setWindowInsetsAnimationCallback(decor, null) }
+    }
+
+    /**
+     * Android only: a back swipe begun and let go with the keyboard up keeps the field at the page's
+     * bottom edge above the keyboard throughout. As the swipe starts, the keyboard's end turns to
+     * hidden, while the keyboard itself dips only a little with the finger and comes back up as it
+     * lets go: the page makes room for the keyboard where it is, never for where it would end, so it
+     * doesn't grow under a keyboard still on screen.
+     */
+    @Test
+    fun testAndroidOnlyABackSwipeLetGoLeavesTheFieldAboveTheKeyboard() {
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        withSoftKeyboard(animated = true) {
+            val keyboard = KeyboardAsItMoves()
+            try {
+                navigation("gestural")
+                loadPage(bottomPage, "bottom field")
+                typeInTheField()
+                waitOutTheGuard()
+                val before = belowTheKeyboard("with the keyboard up")
+                assertTrue("the field under the keyboard before the swipe, by $before px", before <= 2)
+                var deepest = Double.NEGATIVE_INFINITY
+                // The swipe has taken the keyboard once its end reads hidden. Android 16 moves the
+                // keyboard with every back swipe; before it, the swipe may leave the keyboard be.
+                // Android's back gesture now and then calls off an injected swipe before the app
+                // sees it, so on Android 16 one that took nothing is drawn again, up to three times.
+                var taken = false
+                repeat(if (Build.VERSION.SDK_INT >= 36) 3 else 1) {
+                    if (!taken) taken = backSwipeLetGo(each = { deepest = maxOf(deepest, keyboard.fieldBelow()) }) { inset(WindowInsetsCompat.Type.ime()).bottom == 0 }
+                }
+                if (Build.VERSION.SDK_INT >= 36) assertTrue("the back swipe never took the keyboard", taken)
+                assertTrue("the field under the keyboard during the swipe, by as much as $deepest px", deepest <= 2)
+                waitOutTheGuard()
+                val after = belowTheKeyboard("after the let-go")
+                assertEquals("the page's room for the keyboard", inset(WindowInsetsCompat.Type.ime()).bottom, viewGap())
+                assertTrue("the field under the keyboard after the let-go, by $after px", after <= 2)
+            } finally {
+                keyboard.close()
+                navigation(if (wasGestural) "gestural" else "threebutton")
+            }
+        }
     }
 
     /**
@@ -1179,37 +1434,13 @@ class OpenPageTests {
 
     /**
      * A field at the page's bottom edge comes back above the keyboard after the unlock, as it was
-     * when the person locked: the focus that gives the keyboard back may scroll the page to it.
-     * Measured as testTheKeyboardKeepsTheFocusedFieldInView measures.
+     * when the person locked: the keyboard's show scrolls the field above it as the page makes room.
+     * Measured as testTheKeyboardKeepsTheFocusedFieldInView measures, with the keyboard sliding as on a phone.
      */
     @Test
     fun testAFieldAtTheBottomComesBackAboveTheKeyboard() {
-        // The page is as tall as the screen at load and no taller, so the field ends at its bottom.
-        val bottomPage = """
-            <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
-            <title>bottom field</title><body style='margin:0'><div id=notes>Notes</div>
-            <input id=field aria-label='Bottom field' style='display:block;width:100%;height:40px;box-sizing:border-box;margin:0;font-size:16px'>
-            <script>document.getElementById('notes').style.height = (innerHeight - 40) + 'px';</script>
-        """.trimIndent()
-        onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), bottomPage, "text/html", "utf-8", null) }
-        waitFor("the bottom field page") { evaluate("document.readyState == 'complete' && document.title") == "\"bottom field\"" }
-        waitForAFrame(page.view)
-        val density = onMain { page.view.resources.displayMetrics.density }
-        // How far the field's bottom ends below the keyboard's top, in screen pixels, once the page settles.
-        fun belowTheKeyboard(moment: String): Double {
-            var last = emptyList<Double>()
-            waitFor("the page to settle $moment") {
-                Thread.sleep(400)
-                val seen = evaluate("(r => [visualViewport.offsetTop, visualViewport.scale, r.bottom])(document.getElementById('field').getBoundingClientRect()).join(' ')")
-                    ?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
-                val keyboardTop = onMain { page.view.rootView.height } - inset(WindowInsetsCompat.Type.ime()).bottom
-                val now = seen + viewTop().toDouble() + keyboardTop.toDouble()
-                (now == last).also { last = now }
-            }
-            val (offset, scale, bottom, viewAt, keyboardTop) = last
-            return viewAt + (bottom - offset) * density * scale - keyboardTop
-        }
-        withSoftKeyboard {
+        loadPage(bottomPage, "bottom field")
+        withSoftKeyboard(animated = true) {
             typeInTheField()
             val before = belowTheKeyboard("with the keyboard up")
             assertTrue("the field under the keyboard before the lock, by $before px", before <= 2)
@@ -1219,6 +1450,289 @@ class OpenPageTests {
             waitFor("the keyboard back after the unlock", millis = 10_000) { keyboardShows() }
             val after = belowTheKeyboard("after the unlock")
             assertTrue("the field under the keyboard after the unlock, by $after px", after <= 2)
+        }
+    }
+
+    /** How far the bottom of the page's field ends below the keyboard's top, in screen pixels, once the page settles. */
+    private fun belowTheKeyboard(moment: String): Double {
+        val density = onMain { page.view.resources.displayMetrics.density }
+        var last = emptyList<Double>()
+        waitFor("the page to settle $moment") {
+            Thread.sleep(400)
+            val seen = evaluate("(r => [visualViewport.offsetTop, visualViewport.scale, r.bottom])(document.getElementById('field').getBoundingClientRect()).join(' ')")
+                ?.trim('"')?.split(' ')?.map(String::toDouble) ?: error("no page state")
+            val keyboardTop = onMain { page.view.rootView.height } - inset(WindowInsetsCompat.Type.ime()).bottom
+            val now = seen + viewTop().toDouble() + keyboardTop.toDouble()
+            (now == last).also { last = now }
+        }
+        val (offset, scale, bottom, viewAt, keyboardTop) = last
+        return viewAt + (bottom - offset) * density * scale - keyboardTop
+    }
+
+    // The guard that brings the focused field back into view (FieldInViewGuard)
+
+    /**
+     * The keyboard up and the page's room for it made, then a wait past the longest the guard may take
+     * to move the page: twice its bound, the script's wait for the viewport and then for Chromium.
+     */
+    private fun waitOutTheGuard() {
+        waitFor("the keyboard up and the page above it", millis = 10_000) {
+            val keyboard = inset(WindowInsetsCompat.Type.ime()).bottom
+            keyboardShows() && keyboard > 0 && viewGap() == keyboard
+        }
+        Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
+    }
+
+    /**
+     * Counts the page's calls to scrollIntoView in `window.guardMoves`, from now on. The test pages
+     * make none and Chromium's own scroll to the field goes another way, so each is the guard's.
+     */
+    private fun countTheGuardsMoves() = evaluate(
+        "window.guardMoves = 0; { const was = Element.prototype.scrollIntoView; " +
+            "Element.prototype.scrollIntoView = function (...a) { window.guardMoves++; return was.apply(this, a); }; }",
+    )
+
+    /**
+     * Android only: a field at the page's bottom edge comes back above the keyboard on every
+     * return from the lock, five times over behind the gesture handle and three-button navigation,
+     * with the keyboard moving in one step and sliding as on a phone, and the page ends where a tap
+     * would have put it: scrolled as far as it goes.
+     */
+    @Test
+    fun testAndroidOnlyAFieldAtTheBottomComesBackAboveTheKeyboardOnEveryReturn() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        val misses = mutableListOf<String>()
+        try {
+            for (animated in listOf(false, true)) withSoftKeyboard(animated) {
+                for (mode in listOf("gestural", "threebutton")) {
+                    navigation(mode)
+                    loadPage(bottomPage, "bottom field")
+                    typeInTheField()
+                    for (n in 1..5) {
+                        val how = "return $n, $mode navigation, animations ${if (animated) "on" else "off"}"
+                        leaveAndComeBackLocked()
+                        closeThePrompt()
+                        unlock()
+                        waitFor("the keyboard back, $how", millis = 10_000) { keyboardShows() }
+                        waitOutTheGuard()
+                        val below = belowTheKeyboard(how)
+                        val scrolled = number("scrollY")
+                        val furthest = number("document.scrollingElement.scrollHeight - innerHeight")
+                        if (below > 2) misses += "the field under the keyboard by $below px: $how"
+                        if (Math.abs(scrolled - furthest) > 1) misses += "scrollY $scrolled, not the furthest, $furthest: $how"
+                    }
+                    onMain { WindowCompat.getInsetsController(window, page.view).hide(WindowInsetsCompat.Type.ime()) }
+                    waitFor("the keyboard gone") { !keyboardShows() }
+                }
+            }
+        } finally {
+            navigation(if (wasGestural) "gestural" else "threebutton")
+        }
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
+     * Android only: a keyboard already coming up as a field takes the focus leaves the field in view, on
+     * every page the keyboard tests use, behind the gesture handle and three-button navigation, with the
+     * keyboard moving in one step and sliding as on a phone. On Android 16 Chromium makes its one scroll
+     * then while the page is still its full height, and none as the page shrinks. On Android 14 and 15,
+     * read in source and not run, Chromium's own show can be answered after the page has shrunk, and
+     * then it makes no scroll at all. Either way the field comes into view by the guard alone, and the
+     * guard moves no page whose field is in view already. The pages with a low field include an app
+     * shell that scrolls inside itself, one fixed to the screen, and one laid out wider than the screen
+     * and shown zoomed out, as a page with no viewport tag is. Each row logs how long after the page
+     * made room the field came into view, which is what a person waits there.
+     */
+    @Test
+    fun testAndroidOnlyAKeyboardUpBeforeTheFocusLeavesTheFieldInView() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val ime = WindowInsetsCompat.Type.ime()
+        val pages = listOf(
+            Triple("the composer page", "composer") { loadComposerPage(cover = false) },
+            Triple("a page laid out by its height", "inflow") { loadComposerPage(cover = false) },
+            Triple("a cover page", "composer") { loadComposerPage(cover = true) },
+            Triple("an ordinary page", "field") { loadPage(lowFieldPage, "low field") },
+            Triple("a page's bottom edge", "field") { loadPage(bottomPage, "bottom field") },
+            Triple("an app shell", "field") { loadPage(shellPage("app shell", "<body style='margin:0;height:100dvh;overflow:hidden'>", ""), "app shell") },
+            Triple("a fixed app shell", "field") { loadPage(shellPage("fixed shell", "<body style='margin:0'><div style='position:fixed;inset:0'>", "</div>"), "fixed shell") },
+            Triple("a page with no viewport tag", "field") { loadPage(zoomedOutPage, "zoomed out") },
+        )
+        // From the frame where the page first gets shorter, the start of the last run of frames
+        // with the field wholly in the visual viewport, by the page's clock.
+        fun watch(field: String) = "(() => { const tall = () => visualViewport.height * visualViewport.scale, full = tall(), " +
+            "el = document.getElementById('$field'); window.fieldWait = { resized: null, inView: null }; const frame = now => { const w = fieldWait; " +
+            "if (w.resized === null && tall() < full - 1) w.resized = now; " +
+            "if (w.resized !== null) { const r = el.getBoundingClientRect(), v = visualViewport; " +
+            "w.inView = r.top >= v.offsetTop - 1 && r.bottom <= v.offsetTop + v.height + 1 ? w.inView ?? now : null; } " +
+            "requestAnimationFrame(frame); }; requestAnimationFrame(frame); return true; })()"
+        val wasGestural = Settings.Secure.getInt(instrumentation.targetContext.contentResolver, "navigation_mode", 0) == 2
+        val misses = mutableListOf<String>()
+        try {
+            for (animated in listOf(false, true)) withSoftKeyboard(animated) {
+                for (mode in listOf("gestural", "threebutton")) for ((name, field, open) in pages) {
+                    val how = "$name, $mode navigation, animations ${if (animated) "on" else "off"}"
+                    navigation(mode)
+                    open()
+                    countTheGuardsMoves()
+                    assertEquals("true", evaluate(watch(field)))
+                    // A tap away from the field, so the page may bring the keyboard up for a focus() as for a tap.
+                    // A page that can zoom holds a tap's click 300 ms for a second tap, and a late click blurs the field.
+                    evaluate("window.tapped = false; addEventListener('click', () => { window.tapped = true }, { capture: true, once: true })")
+                    tap(onMain { IntArray(2).also(page.view::getLocationOnScreen).let { it[0] + page.view.width * 0.25f to it[1] + page.view.height * 0.25f } })
+                    waitFor("the tap's click on the page, $how") { evaluate("window.tapped") == "true" }
+                    onMain {
+                        WindowCompat.getInsetsController(window, page.view).show(ime)
+                        page.view.evaluateJavascript("document.getElementById('$field').focus()", null)
+                    }
+                    waitFor("the field focused, $how") { evaluate("document.activeElement.id") == "\"$field\"" }
+                    waitOutTheGuard()
+                    val (resized, inView, moves) = evaluate("[fieldWait.resized, fieldWait.inView, guardMoves].join(' ')")
+                        ?.trim('"')?.split(' ')?.map(String::toDoubleOrNull) ?: error("no page state")
+                    val took = if (resized != null && inView != null) "${Math.round(inView - resized)} ms" else "never"
+                    Log.i("OvenlightTest", "the field in view $took after the page made room: $how")
+                    val facts = "$how: in view $took after the page made room, the guard moved the page ${moves?.toInt()} times"
+                    if (resized == null) {
+                        // Whether a keyboard inset reached the window, and whether the view made room for it.
+                        val (viewHeight, windowHeight) = onMain { page.view.height to page.view.rootView.height }
+                        misses += "the page never made room: $facts; the root's keyboard inset ${inset(ime).bottom} px, the view $viewHeight px of a window $windowHeight px tall, ${viewGap()} px above its bottom"
+                    }
+                    if (inView == null) misses += "the field out of view: $facts"
+                    if (field != "field" && moves != 0.0) misses += "the guard moved a page whose field was in view: $facts"
+                    onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
+                    waitFor("the keyboard gone, $how", millis = 30_000) { !keyboardShows() && inset(ime).bottom == 0 }
+                    evaluate("document.activeElement.blur()")
+                }
+            }
+        } finally {
+            navigation(if (wasGestural) "gestural" else "threebutton")
+        }
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
+     * Android only: a field a page focuses as its prompt closes ends in view when the keyboard
+     * stays up for it, as Android 10 keeps it now and then. The page made room for the prompt's
+     * keyboard while the prompt was up, so the field comes into view by the guard alone, once the
+     * prompt is answered. Five prompts, each answered with its own keyboard up, the keyboard
+     * sliding as on a phone.
+     */
+    @Test
+    fun testAndroidOnlyAFieldFocusedAsAPromptClosesEndsInView() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val ime = WindowInsetsCompat.Type.ime()
+        val answer = instrumentation.targetContext.getString(R.string.page_prompt_field)
+        val misses = mutableListOf<String>()
+        var kept = 0
+        withSoftKeyboard(animated = true) {
+            for (i in 1..5) {
+                loadPage(lowFieldPage, "low field")
+                evaluate("setTimeout(() => { prompt('Name'); document.getElementById('field').focus() })")
+                waitFor("prompt $i") { find(answer) != null }
+                tap(find(answer)!!)
+                waitFor("prompt $i's keyboard", millis = 10_000) { keyboardShows() }
+                // The keyboard and the page under the prompt settled.
+                Thread.sleep(1_500)
+                tap(find("OK")!!)
+                waitFor("the page's field focused after prompt $i") { evaluate("document.activeElement.id") == "\"field\"" }
+                Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
+                if (keyboardShows()) {
+                    kept++
+                    val under = belowTheKeyboard("after prompt $i")
+                    if (under > 2) misses += "prompt $i: the field's bottom $under px under the keyboard"
+                }
+                onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
+                waitFor("the keyboard gone after prompt $i", millis = 30_000) { !keyboardShows() && inset(ime).bottom == 0 }
+                evaluate("document.activeElement.blur()")
+            }
+        }
+        Log.i("OvenlightTest", "the keyboard stayed up for the page's field after $kept of 5 prompts")
+        assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
+     * Android only: the guard's script brings the field into view when it arrives to a page already
+     * shorter than the height it was sent with, as when the keyboard lands in two steps and the
+     * script, sent at the first, comes after the second. The page scrolls its field under the
+     * keyboard by itself, and the test runs the script as the host does, with the view's height plus
+     * the navigation bar's 48 dp, the first step seen on the API 36 emulator.
+     */
+    @Test
+    fun testAndroidOnlyTheGuardsScriptFindingAShorterPageBringsTheFieldIntoView() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val ime = WindowInsetsCompat.Type.ime()
+        withSoftKeyboard {
+            loadPage(lowFieldPage, "low field")
+            onMain {
+                WindowCompat.getInsetsController(window, page.view).show(ime)
+                page.view.evaluateJavascript("document.getElementById('field').focus()", null)
+            }
+            waitOutTheGuard()
+            evaluate("scrollTo(0, 0)")
+            assertTrue("the page put its field under the keyboard", belowTheKeyboard("with the field scrolled away") > 2)
+            countTheGuardsMoves()
+            onMain { page.view.evaluateJavascript("($FIELD_BACK)(${page.view.height / page.view.resources.displayMetrics.density + 48})", null) }
+            Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
+            assertEquals("the script's moves", "1", evaluate("String(guardMoves)")?.trim('"'))
+            val under = belowTheKeyboard("after the script")
+            assertTrue("the field's bottom $under px under the keyboard", under <= 2)
+        }
+    }
+
+    /**
+     * A page that doesn't scroll itself, as an app shell is, opened by [opens] and closed by
+     * [closes]: everything scrolls in a box as tall as the screen, with a field whose bottom is 600
+     * CSS px down and more below it.
+     */
+    private fun shellPage(title: String, opens: String, closes: String) = """
+        <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
+        <title>$title</title>$opens<div style='height:100%;overflow-y:auto'><div style='height:552px'>Notes</div>
+        <input id=field aria-label='Shell field' style='display:block;width:100%;height:48px;box-sizing:border-box;margin:0;font-size:20px'>
+        <div style='height:1500px'></div></div>$closes
+    """.trimIndent()
+
+    /**
+     * A page with no viewport tag, which the WebView lays out 980 CSS px wide and shows zoomed out
+     * to the screen's width, with its field at the bottom edge as [bottomPage] has it.
+     */
+    private val zoomedOutPage = """
+        <!doctype html><title>zoomed out</title><body style='margin:0'><div id=notes>Notes</div>
+        <input id=field aria-label='Zoomed out field' style='display:block;width:100%;height:80px;box-sizing:border-box;margin:0;font-size:40px'>
+        <script>document.getElementById('notes').style.height = (innerHeight - 80) + 'px';</script>
+    """.trimIndent()
+
+    /**
+     * Android only: a field a page keeps where no scroll reaches, as a terminal keeps the textarea
+     * its keys go to, never moves the page: the guard leaves it where Chromium left it, with the
+     * terminal at the bottom of the page in view.
+     */
+    @Test
+    fun testAndroidOnlyAFieldKeptOffThePageNeverMovesIt() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val terminal = """
+            <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
+            <title>terminal</title><body style='margin:0'><div style='height:2000px'>Scrollback</div>
+            <div id=terminal style='height:120px;background:#111;color:#eee;font:16px monospace'>$ _</div>
+            <textarea id=keys aria-label='Terminal input' style='position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0'></textarea>
+            <script>document.getElementById('terminal').addEventListener('click', () => document.getElementById('keys').focus());</script>
+        """.trimIndent()
+        loadPage(terminal, "terminal")
+        evaluate("scrollTo(0, document.scrollingElement.scrollHeight)")
+        val atBottom = number("scrollY")
+        countTheGuardsMoves()
+        withSoftKeyboard(animated = true) {
+            tap(element("terminal"))
+            waitFor("the terminal's textarea focused") { evaluate("document.activeElement.id") == "\"keys\"" }
+            onMain { WindowCompat.getInsetsController(window, page.view).show(WindowInsetsCompat.Type.ime()) }
+            waitFor("the keyboard", millis = 30_000) { keyboardShows() }
+            waitOutTheGuard()
+            val scrolled = number("scrollY")
+            assertEquals("the guard moved the page, scrollY $atBottom before the keyboard and $scrolled after", 0.0, number("window.guardMoves"), 0.0)
         }
     }
 
@@ -1403,6 +1917,9 @@ class OpenPageTests {
         withSoftKeyboard {
             try {
                 typeInTheField()
+                // Giving the keyboard back takes the field's focus and gives it back (FOCUS_AGAIN). The page's own
+                // focus events can't tell, since the page gets the focus again whenever Ovenlight's window does.
+                evaluate("window.blurs = 0; const blur = HTMLElement.prototype.blur; HTMLElement.prototype.blur = function () { window.blurs++; return blur.call(this); }")
                 leaveAndComeBackLocked()
                 closeThePrompt()
                 onMain {
@@ -1413,6 +1930,7 @@ class OpenPageTests {
                 waitFor("the picker past the lock") { onMain { model.router.sheet.value == RootSheet.Share } }
                 Thread.sleep(2_000)
                 assertFalse("the keyboard over the picker", keyboardShows())
+                assertEquals("the field's focus taken and given back under the picker", 0.0, number("window.blurs"), 0.0)
                 onMain {
                     model.router.sheet.value = null
                     model.shareHandoff.delete()
