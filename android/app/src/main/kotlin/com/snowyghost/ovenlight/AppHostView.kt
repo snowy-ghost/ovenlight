@@ -5,8 +5,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Insets
 import android.os.Build
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -67,6 +69,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +84,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -96,6 +101,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.doOnAttach
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -251,6 +257,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 modifier = Modifier.fillMaxSize().windowInsetsPadding(if (look.cover) keyboard else insideBars.union(keyboard)).clipToBounds(),
                 update = { page.view.coveredBy(showing) },
             )
+            FieldInViewGuard(page, covered = showing.covers) { !model.lock.isLocked.value && model.pool.onScreen == app.id }
         }
         // The page takes no touches under a cover, and TalkBack doesn't reach it either: the cover does.
         CoverLayer(showing, plain, openingColor, tint) { cover ->
@@ -532,6 +539,170 @@ private class OnceKeyboard(private val source: WindowInsets, private val upTo: W
     override fun getRight(density: Density, layoutDirection: LayoutDirection) = minOf(source.getRight(density, layoutDirection), upTo.getRight(density, layoutDirection))
     override fun getBottom(density: Density) = minOf(source.getBottom(density), upTo.getBottom(density))
 }
+
+/**
+ * Brings the page's focused field into view once the keyboard has come up and the page has made
+ * room for it, if Chromium left it out of view. Chromium scrolls the field into view only for a
+ * keyboard the WebView's own show brings up, at the view's next shrink: a keyboard another show
+ * brought up first leaves the field under it.
+ *
+ * It starts as the page gets keyboard padding it didn't have, whoever brought the keyboard up, and
+ * as a page is composed again under a keyboard already up. Then it waits for the page to be
+ * focused in a focused window, unlocked, on screen and under no cover, with the padding landed and
+ * the view at its size ([FIELD_BACK]). A height change with the keyboard staying up never starts
+ * it, and a touch after the start stops it: the person may have scrolled away from the field. It
+ * reads only where things are on the page, keeps nothing and moves the page at most once.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Boolean) {
+    val root = LocalView.current
+    val density = LocalDensity.current
+    val padding = keyboard
+    val target = WindowInsets.imeAnimationTarget
+    val ime = WindowInsets.ime
+    val scope = rememberCoroutineScope()
+    val wanted = rememberUpdatedState { !covered && onScreen() && page.view.isFocused && page.view.hasWindowFocus() }
+    DisposableEffect(page, density) {
+        val view = page.view
+        fun padded() = padding.getBottom(density) > 0
+        // The padding has landed on the keyboard's height, and the view has taken its size.
+        fun landed(): Boolean {
+            val bottom = target.getBottom(density)
+            if (bottom == 0 || padding.getBottom(density) != bottom || ime.getBottom(density) != bottom) return false
+            val at = IntArray(2).also(view::getLocationInWindow)
+            return view.rootView.height - at[1] - view.height == bottom
+        }
+        var wasPadded = false
+        var guard: Job? = null
+        fun look() {
+            val now = padded()
+            if (now && !wasPadded) {
+                guard?.cancel()
+                guard = scope.launch {
+                    val from = SystemClock.elapsedRealtime()
+                    while (!(wanted.value() && landed())) {
+                        if (!padded() || SystemClock.elapsedRealtime() - from > FIELD_BACK_BOUND_MILLIS) return@launch
+                        delay(16)
+                    }
+                    if (view.lastTouch?.let { it < from } != false) view.evaluateJavascript("($FIELD_BACK)(${view.height / view.resources.displayMetrics.density})", null)
+                }
+            }
+            wasPadded = now
+        }
+        val layout = ViewTreeObserver.OnGlobalLayoutListener { look() }
+        look()
+        root.viewTreeObserver.addOnGlobalLayoutListener(layout)
+        onDispose {
+            root.viewTreeObserver.removeOnGlobalLayoutListener(layout)
+            guard?.cancel()
+        }
+    }
+}
+
+/**
+ * How long after the page's resize the guard leaves the field to Chromium: just above the largest
+ * wait seen from the resize to Chromium's first scroll, 564 ms on the API 36 emulator with
+ * animations on. Short is the safe side: a guard that goes first puts the field where Blink would,
+ * and Chromium's own scroll then finds it in view, at the cost of an instant move for a smooth one.
+ */
+internal const val FIELD_BACK_AFTER_MILLIS = 600
+
+/**
+ * How long the guard waits from the page's resize for the page to settle: [FIELD_BACK_AFTER_MILLIS]
+ * and as long again, for a Chromium scroll that starts near its end to run and three still frames
+ * to follow. The same bounds the wait for the resize from the script's start, and the host's wait
+ * from the padding's start for the page to be ready and the view at its size.
+ */
+internal const val FIELD_BACK_BOUND_MILLIS = 1_200
+
+/**
+ * The guard's page side, called with the view's height in CSS pixels. It waits for the frame whose
+ * visual viewport, by its scale, is that height, giving up after [FIELD_BACK_BOUND_MILLIS]: a page
+ * laid out wider than the screen is zoomed out and has a taller innerHeight. Then at least
+ * [FIELD_BACK_AFTER_MILLIS], and until three frames pass with scrollY and the visual viewport
+ * still, within [FIELD_BACK_BOUND_MILLIS] of the resize. Stillness alone would pass in the gap
+ * before Chromium's scroll starts, and Chromium's scroll runs on over anything the guard does.
+ * A touch or a wheel in that time stops it, as a touch-down stops Chromium's. A touch inside a
+ * frame after the script starts isn't seen.
+ *
+ * Then it moves the focused field ([FOCUSED_ELEMENT]) as Chromium does for a tap, only if its caret
+ * is out of the visual viewport, or the field fits there and isn't wholly in: a field that fits to
+ * the middle, a taller one to the top, or as far as shows its caret. The caret is the selection's
+ * in an editable element and the field itself otherwise, which counts as shown when any of it is,
+ * so a field taller than the view may keep its caret out of view until a key is typed, when Blink
+ * shows it. It moves no more and no less than a tap would: a field with no area or wholly above or
+ * left of the page is left as it is, and so is one fixed in place by itself or what holds it with
+ * no scroller between that can still move toward it (one that scrolls, has more to show, and isn't
+ * at its end on the field's side), and a page that lets the keyboard cover it. A hidden field at
+ * the caret, as code editors keep, comes into view as a tap brings it.
+ */
+private val FIELD_BACK = """
+    (height) => {
+        const start = performance.now();
+        let resized = null, last = null, still = 0, touched = false;
+        const touch = () => touched = true, kinds = ['pointerdown', 'touchstart', 'wheel'];
+        kinds.forEach(k => addEventListener(k, touch, { capture: true, passive: true }));
+        const bring = () => {
+            $FOCUSED_ELEMENT
+            if (!e || e === e.ownerDocument.body || e === e.ownerDocument.documentElement) return;
+            const meta = document.querySelector('meta[name=viewport]')?.content ?? '';
+            if (navigator.virtualKeyboard?.overlaysContent || /interactive-widget\s*=\s*overlays-content/.test(meta)) return;
+            const lift = r => {
+                let x = 0, y = 0;
+                for (let w = e.ownerDocument.defaultView; w !== window; w = w.parent) {
+                    const f = w.frameElement, b = f.getBoundingClientRect();
+                    x += b.left + f.clientLeft; y += b.top + f.clientTop;
+                }
+                return { left: r.left + x, right: r.right + x, top: r.top + y, bottom: r.bottom + y, width: r.width, height: r.height };
+            };
+            const selection = e.isContentEditable ? e.ownerDocument.getSelection() : null;
+            const caret = () => {
+                const r = selection?.rangeCount ? selection.getRangeAt(0).getBoundingClientRect() : null;
+                return r?.height ? lift(r) : null;
+            };
+            const box = lift(e.getBoundingClientRect());
+            if (box.width <= 0 || box.height <= 0) return;
+            if (box.right + scrollX <= 0 || box.bottom + scrollY <= 0) return;
+            const v = visualViewport, vLeft = v.offsetLeft, vTop = v.offsetTop, vRight = vLeft + v.width, vBottom = vTop + v.height;
+            const inside = r => r.left >= vLeft - 1 && r.right <= vRight + 1 && r.top >= vTop - 1 && r.bottom <= vBottom + 1;
+            const meets = r => r.right > vLeft && r.left < vRight && r.bottom > vTop && r.top < vBottom;
+            const fits = box.width <= v.width && box.height <= v.height, at = caret();
+            if ((at ? inside(at) : meets(box)) && (!fits || inside(box))) return;
+            // Whether a scroller can still move toward the field: down to one below the visual viewport, else up.
+            const down = box.bottom > vBottom;
+            const moves = n => {
+                const y = n.ownerDocument.defaultView.getComputedStyle(n).overflowY;
+                const scrolls = n === n.ownerDocument.scrollingElement ? y !== 'hidden' && y !== 'clip' : y === 'auto' || y === 'scroll';
+                return scrolls && n.scrollHeight > n.clientHeight && (down ? n.scrollTop + n.clientHeight < n.scrollHeight - 1 : n.scrollTop > 0);
+            };
+            for (let n = e, free = false; n && !free; n = n.parentElement ?? n.getRootNode().host ?? n.ownerDocument.defaultView.frameElement) {
+                free = n !== e && moves(n);
+                if (!free && n.ownerDocument.defaultView.getComputedStyle(n).position === 'fixed') return;
+            }
+            e.scrollIntoView({ block: fits ? 'center' : 'start', inline: 'nearest', behavior: 'instant' });
+            const under = fits ? 0 : (caret()?.bottom ?? -Infinity) + 10 - (v.offsetTop + v.height);
+            if (under > 0) scrollBy({ top: under, behavior: 'instant' });
+        };
+        // Whether to look again next frame.
+        const waits = now => {
+            if (touched) return false;
+            if (resized === null) {
+                if (Math.abs(visualViewport.height * visualViewport.scale - height) >= 1) return now - start < $FIELD_BACK_BOUND_MILLIS;
+                resized = now;
+            }
+            if (now - resized > $FIELD_BACK_BOUND_MILLIS) return false;
+            const v = visualViewport, seen = [scrollY, v.offsetLeft, v.offsetTop, v.height].join(' ');
+            still = seen === last ? still + 1 : 0;
+            last = seen;
+            if (now - resized < $FIELD_BACK_AFTER_MILLIS || still < 3) return true;
+            bring();
+            return false;
+        };
+        const frame = now => waits(now) ? requestAnimationFrame(frame) : kinds.forEach(k => removeEventListener(k, touch, true));
+        requestAnimationFrame(frame);
+    }
+""".trimIndent()
 
 /**
  * Where a page that doesn't cover the screen sits below the band: inside the cutout and side bars,

@@ -439,18 +439,24 @@ private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock, showing:
 private const val KEYBOARD_BACK_MILLIS = 1_000L
 
 /**
+ * The start of a function that sets `e` to what has the focus in the page, going down through open
+ * shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and returns
+ * at a frame it can't see into. [FOCUS_AGAIN]'s, and the keyboard's guard's (AppHostView).
+ */
+internal const val FOCUSED_ELEMENT =
+    "let e = document.activeElement; " +
+        "while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') { " +
+        "if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; } " +
+        "let inner = null; try { inner = e.contentDocument?.activeElement; } catch {} if (!inner) return; e = inner; } "
+
+/**
  * Takes the focus from what has it in the page and gives it back a frame later, so that the
  * WebView sees the field go and come back in that order and shows the keyboard for it. The focus
  * itself scrolls nothing, since the page still has its full height then: the WebView's show
- * scrolls the field above the keyboard as the page makes room for it. The walk goes down through
- * open shadow roots and same-origin frames to the field itself, as AppPage's useScript does, and
- * stops at a frame it can't see into.
+ * scrolls the field above the keyboard as the page makes room for it.
  */
 private const val FOCUS_AGAIN =
-    "(() => { let e = document.activeElement; " +
-        "while (e?.shadowRoot?.activeElement || e?.tagName === 'IFRAME') { " +
-        "if (e.tagName !== 'IFRAME') { e = e.shadowRoot.activeElement; continue; } " +
-        "let inner = null; try { inner = e.contentDocument?.activeElement; } catch {} if (!inner) return; e = inner; } " +
+    "(() => { $FOCUSED_ELEMENT" +
         "if (e && e !== e.ownerDocument.body) { e.blur(); " +
         "requestAnimationFrame(() => requestAnimationFrame(() => e.focus())); } })()"
 
