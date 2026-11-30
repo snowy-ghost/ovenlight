@@ -85,6 +85,19 @@ open class TestWebViewClient : WebViewClient() {
     }
 }
 
+/**
+ * Waits for a frame of [view]'s page as it is now to draw. A test acts as a person does, and a
+ * person can't touch or type into a page that hasn't drawn: the first input to a page a test
+ * loaded waits for this, or in the app's own window for its cover to lift. A page a test hosts
+ * without putting it on screen stays paused, as AppPage leaves every page until the pool shows
+ * it, and never draws: there is nothing to wait for.
+ */
+fun waitForAFrame(view: WebView) {
+    val drawn = CountDownLatch(1)
+    onMain { view.postVisualStateCallback(0, object : WebView.VisualStateCallback() { override fun onComplete(requestId: Long) = drawn.countDown() }) }
+    assertTrue("no frame of the page drew", drawn.await(15, TimeUnit.SECONDS))
+}
+
 /** A real tap at a point on screen, which WebView counts as a user gesture. */
 fun tap(at: Pair<Float, Float>) {
     val (x, y) = at

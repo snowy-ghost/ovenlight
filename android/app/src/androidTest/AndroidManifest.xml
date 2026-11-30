@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test APK's own: nothing here reaches the app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- The tests' own keyboard (TestKeyboard), which only the system may bind. -->
+        <service
+            android:name="com.snowyghost.ovenlight.TestKeyboard"
+            android:exported="true"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data android:name="android.view.im" android:resource="@xml/test_keyboard" />
+        </service>
+    </application>
+</manifest>

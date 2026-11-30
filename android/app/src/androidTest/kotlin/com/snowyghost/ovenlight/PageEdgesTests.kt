@@ -149,23 +149,25 @@ class PageEdgesTests {
     private fun document(body: String) =
         "<!doctype html><meta name=viewport content='width=device-width, initial-scale=1'><title>ready</title><body style='margin:0'>$body"
 
-    /** Loads a page of the app's own origin and waits for it. */
+    /** Loads a page of the app's own origin and waits for it to draw. */
     private fun load(body: String) {
         onMain { view.loadDataWithBaseURL(base, document(body), "text/html", "utf-8", base) }
         waitFor("the page") { title() == "ready" && onMain { view.progress } == 100 }
+        waitForAFrame(view)
     }
 
     /** What shouldInterceptRequest serves at the app's page.html. */
     @Volatile private var served = ""
 
     /**
-     * Opens a page at the app's own address and waits for it. A dialog is titled by the address
+     * Opens a page at the app's own address and waits for it to draw. A dialog is titled by the address
      * WebView gives for its frame, which for a [load]ed page doesn't read as the app's.
      */
     private fun open(body: String) {
         served = document(body)
         onMain { view.loadUrl("${base}page.html") }
         waitFor("the page") { title() == "ready" && onMain { view.progress } == 100 }
+        waitForAFrame(view)
     }
 
     /** A page that is one big link, so a tap anywhere on it is a tap on the link. */

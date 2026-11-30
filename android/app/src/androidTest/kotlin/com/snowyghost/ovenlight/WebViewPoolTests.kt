@@ -1,11 +1,15 @@
 package com.snowyghost.ovenlight
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.view.KeyCharacterMap
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -3013,32 +3017,90 @@ class WebViewPoolTests {
     /**
      * Keys typed into an editor that cancels their beforeinput and writes the text itself hold the
      * copy. Android only: Chromium sends execCommand no beforeinput, so the hold's table can't pin it.
+     * The keys go straight to the view, past the soft keyboard, which on some images composes them
+     * instead: the composition has its own test, below.
      */
     @Test
-    fun testAndroidOnlyAnEditorThatCancelsBeforeInputHoldsTheCopy() {
+    fun testAndroidOnlyAnEditorThatCancelsBeforeInputHoldsTheCopy() = typedTextHoldsTheCopy(
+        "editor.addEventListener('beforeinput', event => { event.preventDefault(); if (event.data) editor.textContent += event.data; })",
+    ) { view ->
+        val keys = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents("milk".toCharArray())
+        onMain { keys.forEach(view::dispatchKeyEvent) }
+    }
+
+    /**
+     * Text a soft keyboard composes, as one that builds each word in its suggestion strip does,
+     * holds the copy: each change comes as a key named Unidentified and an insertCompositionText
+     * the page can't cancel. Android only, through the tests' own keyboard ([TestKeyboard]), so it
+     * doesn't depend on the keyboard an image ships.
+     */
+    @Test
+    fun testAndroidOnlyComposedTextHoldsTheCopy() = typedTextHoldsTheCopy("") { composeThroughTheTestKeyboard("milk") }
+
+    /**
+     * The copy, shown in the test's window with a focused editor that [listen] sets up, holds once
+     * [type] writes "milk" in it, though their keys' activation has run out.
+     */
+    private fun typedTextHoldsTheCopy(listen: String, type: (WebView) -> Unit) {
         val app = recipes()
         val reachable = AtomicBoolean(false)
         val page = open(app, online = false, reachable = reachable::get) { if (copyMade.value != null) null else live() }
         inWindow(page, app)
         waitFor("the copy") { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        // A person types only into a page they see.
+        waitFor("the copy shows") { onMain { page.hasDrawn.value } }
         val editor = """(() => {
             const editor = document.createElement('div');
             editor.contentEditable = 'true';
-            editor.addEventListener('beforeinput', event => { event.preventDefault(); if (event.data) editor.textContent += event.data; });
+            $listen;
             document.body.append(editor);
             editor.focus();
             return document.activeElement === editor;
         })()"""
         assertEquals("true", evaluate(page.view, editor))
-        // The keys go to the focused window.
+        // WebView takes keys once its window has focus.
         waitFor("a focused window") { onMain { page.view.hasWindowFocus() } }
-        InstrumentationRegistry.getInstrumentation().sendStringSync("milk")
-        waitFor("the editor's own text") { evaluate(page.view, "document.activeElement.textContent") == "milk" }
+        type(page.view)
+        waitFor("the editor's text") { evaluate(page.view, "document.activeElement.textContent") == "milk" }
         // The keys' activation, which holds the copy by itself, has run out.
         Thread.sleep(6_000)
         reachable.set(true)
         waitFor("the offer", 2 * AppLoadGate.quietRetryInterval.inWholeMilliseconds + 5_000) { onMain { page.offersLive.value } }
         assertNotNull("went live over the editor's text", onMain { page.copyMade.value })
+    }
+
+    /**
+     * Composes [text] in the field with the focus through [TestKeyboard], chosen as the input method
+     * for the time being, and the one before it chosen again after.
+     */
+    private fun composeThroughTheTestKeyboard(text: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { String(it.readBytes()).trim() }
+        // The keyboard's answer to a broadcast: whether it is on Ovenlight's field, and had it composed [text].
+        fun ask(text: String?): Int {
+            val answered = CountDownLatch(1)
+            var answer = TestKeyboard.NOT_THERE
+            val intent = Intent(TestKeyboard.ASK).setPackage(instrumentation.context.packageName).apply { text?.let { putExtra(TestKeyboard.TEXT, it) } }
+            val result = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    answer = resultCode
+                    answered.countDown()
+                }
+            }
+            context.sendOrderedBroadcast(intent, null, result, Handler(Looper.getMainLooper()), TestKeyboard.NOT_THERE, null, null)
+            assertTrue("no answer from the test keyboard", answered.await(5, TimeUnit.SECONDS))
+            return answer
+        }
+        val before = shell("settings get secure default_input_method")
+        try {
+            shell("ime enable ${TestKeyboard.ID}")
+            shell("ime set ${TestKeyboard.ID}")
+            waitFor("the test keyboard on the field") { ask(null) == TestKeyboard.THERE }
+            assertEquals("the test keyboard composed", TestKeyboard.THERE, ask(text))
+        } finally {
+            if (before.isNotEmpty() && before != "null") shell("ime set $before")
+            shell("ime disable ${TestKeyboard.ID}")
+        }
     }
 
     /**

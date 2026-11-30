@@ -129,6 +129,10 @@ class OpenPageTests {
         waitFor("the page's view in the window") { onMain { page.view.isAttachedToWindow } }
         onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), html, "text/html", "utf-8", app.startURL.toString()) }
         waitFor("the page") { evaluate("document.title") == "\"ready\"" && onMain { page.hasLoadedOnce.value } }
+        // A person touches only a page they see. Until the cover lifts it takes every touch
+        // (CoverLayer), and it lifts as the screen recomposes, a frame or more after hasDrawn,
+        // in the same pass that gives the page its keys back (coveredBy).
+        waitFor("the page shows") { onMain { page.hasDrawn.value && page.view.isFocusable } }
     }
 
     @After
@@ -776,6 +780,7 @@ class OpenPageTests {
         waitFor("the composer page") {
             evaluate("document.readyState == 'complete' && document.title") == "\"$title\"" && onMain { page.look.value.cover == cover }
         }
+        waitForAFrame(page.view)
     }
 
     /** Lets the soft keyboard show on the emulator, which has a hardware keyboard, and restores the setting after [block]. */
@@ -1188,6 +1193,7 @@ class OpenPageTests {
         """.trimIndent()
         onMain { page.view.loadDataWithBaseURL(app.startURL.toString(), bottomPage, "text/html", "utf-8", null) }
         waitFor("the bottom field page") { evaluate("document.readyState == 'complete' && document.title") == "\"bottom field\"" }
+        waitForAFrame(page.view)
         val density = onMain { page.view.resources.displayMetrics.density }
         // How far the field's bottom ends below the keyboard's top, in screen pixels, once the page settles.
         fun belowTheKeyboard(moment: String): Double {
