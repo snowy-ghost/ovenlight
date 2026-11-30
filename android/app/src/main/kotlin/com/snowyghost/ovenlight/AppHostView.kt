@@ -361,11 +361,12 @@ internal fun CoverLayer(showing: Cover, plain: Color, opening: Color? = null, he
 
 /**
  * Hands the page its window insets with no keyboard in them. The padding around it already makes
- * room for the keyboard, and from M139 on Android 11 and later WebView also cuts its visual viewport
- * by the keyboard inset it is handed: for a frame or more around each resize, the page would see a
- * viewport shorter than its view, and Chromium's scroll to the focused field would center the field
- * in that, jumping the page or carrying the field off its top. On this parent, never on the web view,
- * whose own insets listener on Android 9 to 11 is WebView's. The root's insets keep the keyboard.
+ * room for the keyboard, and on Android 11 and later WebView also cuts its visual viewport by the
+ * keyboard inset it is handed (on WebView 144, Ovenlight's minimum, and later): for a frame or more
+ * around each resize, the page would see a viewport shorter than its view, and Chromium's scroll to
+ * the focused field would center the field in that, jumping the page or carrying the field off its
+ * top. On this parent, never on the web view, whose own insets listener on Android 9 to 11 is
+ * WebView's. The root's insets keep the keyboard.
  */
 private class NoKeyboardInsets(context: Context) : FrameLayout(context) {
     override fun onApplyWindowInsets(insets: android.view.WindowInsets): android.view.WindowInsets =
@@ -636,8 +637,10 @@ internal const val FIELD_BACK_BOUND_MILLIS = 1_200
  * [FIELD_BACK_AFTER_MILLIS], and until three frames pass with scrollY and the visual viewport
  * still, within [FIELD_BACK_BOUND_MILLIS] of the resize. Stillness alone would pass in the gap
  * before Chromium's scroll starts, and Chromium's scroll runs on over anything the guard does.
- * A touch or a wheel in that time stops it, as a touch-down stops Chromium's. A touch inside a
- * frame after the script starts isn't seen.
+ * A touch or a wheel in that time stops it, as a touch-down stops Chromium's, and so does the
+ * keyboard going down. A touch inside a frame after the script starts isn't seen, nor a wheel
+ * before it starts, and a cover that comes up after it starts doesn't stop it: the one move it may
+ * make then is under the cover.
  *
  * Then it moves the focused field ([FOCUSED_ELEMENT]) as Chromium does for a tap, only if its caret
  * is out of the visual viewport, or the field fits there and isn't wholly in: a field that fits to
@@ -700,12 +703,13 @@ private val FIELD_BACK = """
         // Whether to look again next frame.
         const waits = now => {
             if (touched) return false;
+            const v = visualViewport, sized = Math.abs(v.height * v.scale - height) < 1;
             if (resized === null) {
-                if (Math.abs(visualViewport.height * visualViewport.scale - height) >= 1) return now - start < $FIELD_BACK_BOUND_MILLIS;
+                if (!sized) return now - start < $FIELD_BACK_BOUND_MILLIS;
                 resized = now;
             }
-            if (now - resized > $FIELD_BACK_BOUND_MILLIS) return false;
-            const v = visualViewport, seen = [scrollY, v.offsetLeft, v.offsetTop, v.height].join(' ');
+            if (!sized || now - resized > $FIELD_BACK_BOUND_MILLIS) return false;
+            const seen = [scrollY, v.offsetLeft, v.offsetTop, v.height].join(' ');
             still = seen === last ? still + 1 : 0;
             last = seen;
             if (now - resized < $FIELD_BACK_AFTER_MILLIS || still < 3) return true;

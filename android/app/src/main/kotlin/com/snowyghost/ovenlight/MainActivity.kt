@@ -393,8 +393,8 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock, showing: 
  * Ovenlight's (a sheet, the system's or another app's). Where it led is what Ovenlight shows past
  * the lock, its open app or a sheet by id as the unlock sets it, not which window gets the focus
  * first. Where a sheet's own window, such as the share picker's, takes the focus first, the wait
- * runs out and the keyboard is hidden. The check of what shows decides only when Ovenlight's window
- * gets the focus first.
+ * runs out and the keyboard stays down. The check of what shows decides only when Ovenlight's
+ * window gets the focus first.
  *
  * The page's focused field gets the focus anew ([FOCUS_AGAIN]), and the WebView brings its
  * keyboard up as for any field a page focuses after the person has tapped in it. Out of its
@@ -403,7 +403,7 @@ private fun WatchKeyboard(lock: LockManager, keyboard: KeyboardAtLock, showing: 
  * none. With the window's ask for a keyboard cleared as the lock came ([WatchKeyboard]) and
  * Android's own return held off, the WebView's show is the only one, so Chromium's scroll to the
  * field lands as the page makes room. A field the walk can't reach, such as one in a cross-origin
- * frame, keeps what it has today: a keyboard at one tap.
+ * frame, gets its keyboard back at one tap.
  */
 @Composable
 private fun GiveKeyboardBack(locked: Boolean, keyboard: KeyboardAtLock, showing: () -> Any?) {

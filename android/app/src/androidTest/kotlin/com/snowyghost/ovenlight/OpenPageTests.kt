@@ -1471,10 +1471,16 @@ class OpenPageTests {
 
     // The guard that brings the focused field back into view (FieldInViewGuard)
 
-    /** The keyboard up and the page's room for it made, then a wait past the longest the guard takes to move the page. */
+    /**
+     * The keyboard up and the page's room for it made, then a wait past the longest the guard may take
+     * to move the page: twice its bound, the script's wait for the viewport and then for Chromium.
+     */
     private fun waitOutTheGuard() {
-        waitFor("the keyboard up and the page above it", millis = 10_000) { keyboardShows() && viewGap() == inset(WindowInsetsCompat.Type.ime()).bottom }
-        Thread.sleep(FIELD_BACK_BOUND_MILLIS + 500L)
+        waitFor("the keyboard up and the page above it", millis = 10_000) {
+            val keyboard = inset(WindowInsetsCompat.Type.ime()).bottom
+            keyboardShows() && keyboard > 0 && viewGap() == keyboard
+        }
+        Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
     }
 
     /**
@@ -1528,16 +1534,16 @@ class OpenPageTests {
     }
 
     /**
-     * Android only: a keyboard already coming up as a field takes the focus leaves the field in
-     * view, on every page the keyboard tests use, behind the gesture handle and three-button
-     * navigation, with the keyboard moving in one step and sliding as on a phone. Chromium makes
-     * its one scroll then while the page is still its full height, and none as the page shrinks,
-     * as on Android 14 and 15 when the keyboard's word that it showed comes after the page has
-     * shrunk; so the field comes into view by the guard alone, and the guard moves no page whose
-     * field is in view already. The pages with a low field include an app shell that scrolls inside
-     * itself, one fixed to the screen, and one laid out wider than the screen and shown zoomed out,
-     * as a page with no viewport tag is. Each row logs how long after the page made room the field came
-     * into view, which is what a person waits there.
+     * Android only: a keyboard already coming up as a field takes the focus leaves the field in view, on
+     * every page the keyboard tests use, behind the gesture handle and three-button navigation, with the
+     * keyboard moving in one step and sliding as on a phone. On Android 16 Chromium makes its one scroll
+     * then while the page is still its full height, and none as the page shrinks. On Android 14 and 15,
+     * read in source and not run, Chromium's own show can be answered after the page has shrunk, and
+     * then it makes no scroll at all. Either way the field comes into view by the guard alone, and the
+     * guard moves no page whose field is in view already. The pages with a low field include an app
+     * shell that scrolls inside itself, one fixed to the screen, and one laid out wider than the screen
+     * and shown zoomed out, as a page with no viewport tag is. Each row logs how long after the page
+     * made room the field came into view, which is what a person waits there.
      */
     @Test
     fun testAndroidOnlyAKeyboardUpBeforeTheFocusLeavesTheFieldInView() {
@@ -1588,7 +1594,11 @@ class OpenPageTests {
                     val took = if (resized != null && inView != null) "${Math.round(inView - resized)} ms" else "never"
                     Log.i("OvenlightTest", "the field in view $took after the page made room: $how")
                     val facts = "$how: in view $took after the page made room, the guard moved the page ${moves?.toInt()} times"
-                    if (resized == null) misses += "the page never made room: $facts"
+                    if (resized == null) {
+                        // Whether a keyboard inset reached the window, and whether the view made room for it.
+                        val (viewHeight, windowHeight) = onMain { page.view.height to page.view.rootView.height }
+                        misses += "the page never made room: $facts; the root's keyboard inset ${inset(ime).bottom} px, the view $viewHeight px of a window $windowHeight px tall, ${viewGap()} px above its bottom"
+                    }
                     if (inView == null) misses += "the field out of view: $facts"
                     if (field != "field" && moves != 0.0) misses += "the guard moved a page whose field was in view: $facts"
                     onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
@@ -1641,6 +1651,51 @@ class OpenPageTests {
         }
         Log.i("OvenlightTest", "the keyboard stayed up for the page's field after $kept of 5 prompts")
         assertTrue(misses.joinToString("\n"), misses.isEmpty())
+    }
+
+    /**
+     * Android only: a keyboard put away with no touch, as Back puts it away, before the guard has
+     * moved the page leaves the page where it is. Here the page scrolls itself away from its focused
+     * field as it gets shorter, and the keyboard goes before the guard's wait ends.
+     */
+    @Test
+    fun testAndroidOnlyAKeyboardGoneBeforeTheGuardMovesLeavesThePage() {
+        lateinit var window: Window
+        scenario.onActivity { window = it.window }
+        val ime = WindowInsetsCompat.Type.ime()
+        loadPage(
+            """
+            <!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>
+            <title>scrolls away</title><body style='margin:0'>
+            <input id=field aria-label='Top field' style='display:block;width:100%;height:48px;box-sizing:border-box;margin:0;font-size:20px'>
+            <div style='height:3000px'></div>
+            <script>
+                const full = innerHeight;
+                visualViewport.addEventListener('resize', () => {
+                    if (!window.away && visualViewport.height < full - 1) { window.away = true; scrollTo(0, 2000); }
+                });
+            </script>
+            """.trimIndent(),
+            "scrolls away",
+        )
+        withSoftKeyboard {
+            countTheGuardsMoves()
+            // A tap away from the field first, as in testAndroidOnlyAKeyboardUpBeforeTheFocusLeavesTheFieldInView.
+            evaluate("window.tapped = false; addEventListener('click', () => { window.tapped = true }, { capture: true, once: true })")
+            tap(onMain { IntArray(2).also(page.view::getLocationOnScreen).let { it[0] + page.view.width * 0.5f to it[1] + page.view.height * 0.5f } })
+            waitFor("the tap's click on the page") { evaluate("window.tapped") == "true" }
+            onMain {
+                WindowCompat.getInsetsController(window, page.view).show(ime)
+                page.view.evaluateJavascript("document.getElementById('field').focus()", null)
+            }
+            waitFor("the page scrolled away as it got shorter", millis = 10_000) { evaluate("window.away === true") == "true" }
+            // Well inside the guard's wait from the page's resize.
+            Thread.sleep(200)
+            onMain { WindowCompat.getInsetsController(window, page.view).hide(ime) }
+            waitFor("the keyboard gone", millis = 10_000) { !keyboardShows() && inset(ime).bottom == 0 }
+            Thread.sleep(2 * FIELD_BACK_BOUND_MILLIS + 300L)
+            assertEquals("the page's scroll and the guard's moves", "\"2000 0\"", evaluate("[scrollY, guardMoves].join(' ')"))
+        }
     }
 
     /**
