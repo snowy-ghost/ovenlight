@@ -5654,11 +5654,13 @@ final class ConnectionStateTests: XCTestCase {
 }
 
 final class AcknowledgementsTests: XCTestCase {
-    /// scripts/build-tailscalekit.sh writes the licenses into the framework the app embeds.
+    /// scripts/build-tailscalekit.sh writes the licenses into the framework the app embeds,
+    /// and the app bundles the wordmark font's.
     func testTheAppShipsTheLicenses() throws {
         let notices = try XCTUnwrap(AcknowledgementsView.notices)
         XCTAssertTrue(notices.contains("Go standard library"))
         XCTAssertTrue(notices.contains("github.com/tailscale/libtailscale"))
+        XCTAssertTrue(AcknowledgementsView.paragraphs.contains { $0.isHeading && $0.text == "Source Serif 4" }, "the font's license has its own heading")
     }
 
     /// A module's title underlined with `=` shows as a heading.

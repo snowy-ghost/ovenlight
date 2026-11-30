@@ -39,6 +39,7 @@
 		513BC2358AF8015507E883FD /* OvenlightShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9A5507FF0291B1C42F740AC9 /* OvenlightShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		52F345172DB92D2849BE3E52 /* KeepWarmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8DF601D5BAB91D35502E9A1 /* KeepWarmTests.swift */; };
 		5462F24081E1B4467B65EFA0 /* CopyFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CEE1F121CFF8606D93FFE7C /* CopyFetcher.swift */; };
+		55C55F1054FA26FCBE2F5F83 /* OvenlightWordmark-OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = E4EF29AF16B430F09FF75579 /* OvenlightWordmark-OFL.txt */; };
 		570D6B5F4B946D0F82BF8702 /* OvenlightNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D2355D18CB2D82DFF4815045 /* OvenlightNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5D402442123FF7251B742523 /* PushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA9019BF548271982DDBC23 /* PushRegistration.swift */; };
 		661736FD22E60D7BD1F4DFFA /* OvenlightWordmark-Display.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 941EBB27D36C45BDDE73DDAA /* OvenlightWordmark-Display.ttf */; };
@@ -203,6 +204,7 @@
 		D7370F0801FE71A968F43D74 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		DA10F7C225EDDDA1CEE8F914 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		E13DB469F540832BB8687E61 /* AdminAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminAPI.swift; sourceTree = "<group>"; };
+		E4EF29AF16B430F09FF75579 /* OvenlightWordmark-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "OvenlightWordmark-OFL.txt"; sourceTree = "<group>"; };
 		E5A517BD84018B2828BC72D4 /* OvenlightApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OvenlightApp.swift; sourceTree = "<group>"; };
 		E98CA3450D0B87A45892308A /* Guests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Guests.swift; sourceTree = "<group>"; };
 		ECD80721744FB677A2D02578 /* OvenlightTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OvenlightTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -311,6 +313,7 @@
 				25CC6DD33E19561CA854D831 /* AppIcon.icon */,
 				0EC8FC82953D2DED0255C82F /* Assets.xcassets */,
 				941EBB27D36C45BDDE73DDAA /* OvenlightWordmark-Display.ttf */,
+				E4EF29AF16B430F09FF75579 /* OvenlightWordmark-OFL.txt */,
 				F345A4265BE4AA546DB255C6 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Resources;
@@ -571,6 +574,7 @@
 				99BEA87EE2858C372C08A9B1 /* AppIcon.icon in Resources */,
 				A558B2382D8C97DCAAA12520 /* Assets.xcassets in Resources */,
 				661736FD22E60D7BD1F4DFFA /* OvenlightWordmark-Display.ttf in Resources */,
+				55C55F1054FA26FCBE2F5F83 /* OvenlightWordmark-OFL.txt in Resources */,
 				48A764890D068775FC21A634 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
