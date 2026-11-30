@@ -41,6 +41,7 @@
 		5462F24081E1B4467B65EFA0 /* CopyFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CEE1F121CFF8606D93FFE7C /* CopyFetcher.swift */; };
 		570D6B5F4B946D0F82BF8702 /* OvenlightNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = D2355D18CB2D82DFF4815045 /* OvenlightNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		5D402442123FF7251B742523 /* PushRegistration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA9019BF548271982DDBC23 /* PushRegistration.swift */; };
+		661736FD22E60D7BD1F4DFFA /* OvenlightWordmark-Display.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 941EBB27D36C45BDDE73DDAA /* OvenlightWordmark-Display.ttf */; };
 		662688E2DA4B0B24E73CC5E3 /* SharePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD69BB0308ECE77F0D8CE125 /* SharePicker.swift */; };
 		72C9CEFC1CDB41327A52B429 /* CopyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FBA03625ECDD3E89335DDB9 /* CopyStore.swift */; };
 		735CFFE5CA53CF0BCDD1D122 /* WebApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51212A5A116057694741D83E /* WebApp.swift */; };
@@ -177,6 +178,7 @@
 		8FBA03625ECDD3E89335DDB9 /* CopyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyStore.swift; sourceTree = "<group>"; };
 		90DFE2F0AD8470152DE248ED /* LaunchTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchTransition.swift; sourceTree = "<group>"; };
 		91BCEE0C5FE4C063CF5873C9 /* SetUpComputer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetUpComputer.swift; sourceTree = "<group>"; };
+		941EBB27D36C45BDDE73DDAA /* OvenlightWordmark-Display.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "OvenlightWordmark-Display.ttf"; sourceTree = "<group>"; };
 		963067FAE28F9BF6529BFC25 /* AppLoadGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLoadGate.swift; sourceTree = "<group>"; };
 		9A5507FF0291B1C42F740AC9 /* OvenlightShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = OvenlightShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9ADA1757A23B00C0E9AFAE93 /* NodeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NodeManager.swift; sourceTree = "<group>"; };
@@ -308,6 +310,7 @@
 			children = (
 				25CC6DD33E19561CA854D831 /* AppIcon.icon */,
 				0EC8FC82953D2DED0255C82F /* Assets.xcassets */,
+				941EBB27D36C45BDDE73DDAA /* OvenlightWordmark-Display.ttf */,
 				F345A4265BE4AA546DB255C6 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Resources;
@@ -567,6 +570,7 @@
 			files = (
 				99BEA87EE2858C372C08A9B1 /* AppIcon.icon in Resources */,
 				A558B2382D8C97DCAAA12520 /* Assets.xcassets in Resources */,
+				661736FD22E60D7BD1F4DFFA /* OvenlightWordmark-Display.ttf in Resources */,
 				48A764890D068775FC21A634 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

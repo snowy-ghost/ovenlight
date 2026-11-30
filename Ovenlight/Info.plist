@@ -60,6 +60,10 @@
 	<string>Apps you open in Ovenlight can record audio when you ask them to, for example to record a voice note.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Ovenlight saves images you choose from your apps to your photo library.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>OvenlightWordmark-Display.ttf</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
