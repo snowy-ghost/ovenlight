@@ -3397,9 +3397,34 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightTip.line(for: ["a": try status([refused]), "b": try status([waited])], name: name),
                        "Sam waited 10 minutes to join Recipe Box. With Pilot Light, they’d have seen a copy right away.")
         XCTAssertEqual(PilotLightTip.line(for: ["a": .tooOld(.install), "b": try status([["slug": "chores", "missing": 2, "old": 1]])], name: name),
-                       PilotLightCopy.cardMissed(app: "Chores", count: 3))
+                       PilotLightCopy.cardMissed(app: "Chores", count: 2))
         guard case .status(let decoded) = try status([waited]) else { return XCTFail() }
         XCTAssertEqual(PilotLightCopy.missedLines(decoded.apps[0]), ["Sam waited 10 minutes to join."])
+        XCTAssertEqual(PilotLightCopy.cardMissed(app: "Chores", count: 1),
+                       "Someone opened Chores once this week while your computer couldn’t be reached, and found no saved copy. With Pilot Light, they’d have seen the latest.")
+        XCTAssertEqual(PilotLightCopy.cardMissed(app: "Chores", count: 3),
+                       "People opened Chores 3 times this week while your computer couldn’t be reached, and found no saved copy. With Pilot Light, they’d have seen the latest.")
+    }
+
+    /// A subscriber's week with an open of an old copy and a refused notification shows the old
+    /// copy, as on Android; the plans show the refusal.
+    @MainActor
+    func testASubscribersOldCopyComesBeforeARefusal() throws {
+        let computers = ["a": try missedStatus([["slug": "Budget", "old": 2], ["slug": "Notes", "refused": 5]])]
+        XCTAssertEqual(PilotLightComputers.fact(computers, covered: true, apps: []), "Budget opened 2 times with a copy over a day old.")
+        XCTAssertEqual(PilotLightComputers.fact(computers, covered: false, apps: []), "Notes had 5 notifications with no server to deliver them.")
+    }
+
+    /// An old copy may already have been the latest, so a week whose only misses are old copies
+    /// shows no card, and the card's app is one with an open that found no copy.
+    func testAWeekOfOnlyOldCopiesShowsNoCard() throws {
+        func status(_ apps: [[String: Any]]) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": apps])))
+        }
+        let name: (String, String) -> String = { slug, _ in slug == "chores" ? "Chores" : "Recipe Box" }
+        XCTAssertNil(PilotLightTip.line(for: ["a": try status([["slug": "chores", "old": 4]])], name: name))
+        XCTAssertEqual(PilotLightTip.line(for: ["a": try status([["slug": "chores", "old": 4]]), "b": try status([["slug": "recipes", "missing": 1]])], name: name),
+                       PilotLightCopy.cardMissed(app: "Recipe Box", count: 1))
     }
 
     /// A wait under a minute reads as such, not as "0 minutes".
@@ -3439,8 +3464,8 @@ final class PilotLightActivationTests: XCTestCase {
         }
         XCTAssertEqual(try lines(["slug": "a", "missing": 1]), ["Opened once with no saved copy."])
         XCTAssertEqual(try lines(["slug": "a", "missing": 3]), ["Opened 3 times with no saved copy."])
-        XCTAssertEqual(try lines(["slug": "a", "old": 1]), ["Opened once with an old copy."])
-        XCTAssertEqual(try lines(["slug": "a", "old": 3]), ["Opened 3 times with an old copy."])
+        XCTAssertEqual(try lines(["slug": "a", "old": 1]), ["Opened once with a copy over a day old."])
+        XCTAssertEqual(try lines(["slug": "a", "old": 3]), ["Opened 3 times with a copy over a day old."])
         XCTAssertEqual(try lines(["slug": "a", "refused": 1]), ["1 notification had no server to deliver it."])
         XCTAssertEqual(try lines(["slug": "a", "refused": 4]), ["4 notifications had no server to deliver them."])
         XCTAssertEqual(try lines(["slug": "a", "waits": [["name": "Sam", "seconds": 7200]]]), ["Sam waited 2 hours to join."])
@@ -3449,7 +3474,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(try lines(["slug": "a", "tooLarge": true]), ["Its copies are too large to send through Pilot Light."])
         XCTAssertEqual(try lines(["slug": "a"]), [], "nothing missed")
         XCTAssertEqual(try lines(["slug": "a", "refused": 4, "missing": 1, "old": 3, "waits": [["name": "Sam", "seconds": 7200]]]),
-                       ["Opened once with no saved copy.", "Opened 3 times with an old copy.", "4 notifications had no server to deliver them.", "Sam waited 2 hours to join."])
+                       ["Opened once with no saved copy.", "Opened 3 times with a copy over a day old.", "4 notifications had no server to deliver them.", "Sam waited 2 hours to join."])
     }
 
     private func missedStatus(_ apps: [[String: Any]], active: Bool = false) throws -> PilotLightStore.Computer {
@@ -3496,8 +3521,8 @@ final class PilotLightActivationTests: XCTestCase {
             XCTAssertEqual(try fact([["slug": "Budget", "missing": 1, "old": 5], ["slug": "Recipes", "missing": 3]], covered: covered),
                            "Recipes opened 3 times with no saved copy.")
             XCTAssertEqual(try fact([["slug": "Budget", "missing": 1, "old": 5]], covered: covered), "Budget opened once with no saved copy.")
-            XCTAssertEqual(try fact([["slug": "Budget", "old": 2]], covered: covered), "Budget opened 2 times with an old copy.")
-            XCTAssertEqual(try fact([["slug": "Budget", "old": 1]], covered: covered), "Budget opened once with an old copy.")
+            XCTAssertEqual(try fact([["slug": "Budget", "old": 2]], covered: covered), covered ? "Budget opened 2 times with a copy over a day old." : nil)
+            XCTAssertEqual(try fact([["slug": "Budget", "old": 1]], covered: covered), covered ? "Budget opened once with a copy over a day old." : nil)
             XCTAssertEqual(try fact([["slug": "Recipes", "refused": 3]], covered: covered), "Recipes had 3 notifications with no server to deliver them.")
             XCTAssertEqual(try fact([["slug": "Recipes", "refused": 1]], covered: covered), "Recipes had 1 notification with no server to deliver it.")
             XCTAssertNil(try fact([["slug": "Budget"]], covered: covered), "nothing missed")
@@ -3522,7 +3547,7 @@ final class PilotLightActivationTests: XCTestCase {
         }
         // Across computers, in the list's order.
         XCTAssertEqual(PilotLightComputers.fact(["b": try missedStatus([["slug": "Chores", "old": 2]]), "a": try missedStatus([["slug": "Budget", "old": 2]]), "c": .tooOld(.install)],
-                                                covered: false, apps: []), "Budget opened 2 times with an old copy.")
+                                                covered: true, apps: []), "Budget opened 2 times with a copy over a day old.")
     }
 
     /// How It Works, the same page with Pilot Light off or on, shows the agent's line in full,

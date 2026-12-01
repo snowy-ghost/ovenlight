@@ -983,7 +983,7 @@ struct PilotLightStatus: Decodable, Equatable {
         private enum CodingKeys: String, CodingKey { case slug, refused, phoneLimit, waits, missing, old, copiesOff, tooLarge }
 
         /// Whether Pilot Light would have helped: what the card and the screen speak of.
-        var missed: Bool { refused > 0 || !waits.isEmpty || missing > 0 || old > 0 }
+        var missed: Bool { refused > 0 || !waits.isEmpty || missing > 0 }
     }
 
     init(from decoder: Decoder) throws {
@@ -1940,7 +1940,7 @@ struct PilotLightTip: Tip {
             return PilotLightCopy.cardRefused(app: name(counts.slug, host), count: counts.refused)
         }
         if let (host, counts) = found.first {
-            return PilotLightCopy.cardMissed(app: name(counts.slug, host), count: counts.missing + counts.old)
+            return PilotLightCopy.cardMissed(app: name(counts.slug, host), count: counts.missing)
         }
         return nil
     }
@@ -2217,7 +2217,7 @@ enum PilotLightCopy {
     }
 
     static func cardMissed(app: String, count: Int) -> String {
-        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and saw an old copy or none. With Pilot Light, they’d have seen the latest."
+        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and found no saved copy. With Pilot Light, they’d have seen the latest."
     }
 
     static let missedHeading = "Missed This Week"
@@ -2235,7 +2235,7 @@ enum PilotLightCopy {
     /// it never says nothing was missed over a page that lists something.
     enum MissedFact: CaseIterable {
         case wait, missing, old, refused, phoneLimit, copiesOff, tooLarge
-        static let plans: [MissedFact] = [.wait, .missing, .old, .refused]
+        static let plans: [MissedFact] = [.wait, .missing, .refused]
         static let subscriber = allCases
 
         /// How much of it the app has, none at 0: for a wait, the longest.
@@ -2258,7 +2258,7 @@ enum PilotLightCopy {
                 let wait = counts.waits.max { $0.seconds < $1.seconds }
                 return "\(wait?.name ?? "") waited \(waited(wait?.seconds ?? 0)) to join \(app)."
             case .missing: return "\(opened(counts.missing)) with no saved copy."
-            case .old: return "\(opened(counts.old)) with an old copy."
+            case .old: return "\(opened(counts.old)) with a copy over a day old."
             case .refused:
                 return counts.refused == 1 ? "\(app) had 1 notification with no server to deliver it."
                     : "\(app) had \(counts.refused) notifications with no server to deliver them."
@@ -2283,7 +2283,7 @@ enum PilotLightCopy {
         func notifications(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 notification \(one)" : "\(n) notifications \(many)" }
         var lines: [String] = []
         if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
-        if counts.old > 0 { lines.append("\(opened(counts.old)) with an old copy.") }
+        if counts.old > 0 { lines.append("\(opened(counts.old)) with a copy over a day old.") }
         if counts.refused > 0 {
             lines.append(notifications(counts.refused, "had no server to deliver it.", "had no server to deliver them."))
         }

@@ -110,7 +110,7 @@ final class LaunchSweepTests: XCTestCase {
             counts.refused = 0
             status.apps = [counts]
             let line = timed("the card over \(sent)") { PilotLightTip.line(for: ["mac.t.ts.net": .status(status)], name: { slug, _ in slug }) }
-            XCTAssertEqual(line, PilotLightCopy.cardMissed(app: "notes", count: read + read), sent)
+            XCTAssertEqual(line, PilotLightCopy.cardMissed(app: "notes", count: read), sent)
         }
     }
 
