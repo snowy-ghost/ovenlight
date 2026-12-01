@@ -186,6 +186,7 @@ testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Bu
 testTheCancelByDayLeavesApple24Hours  # iPhone only: Apple needs 24 hours, and Play takes a cancel until the end, so Android's day is the one before the end day
 testThePlansTermsStateTheRenewalInBold  # iPhone only: the bold comes from Markdown in the terms' Text, which Android doesn't use
 testThePilotLightPageMovesNothingWithReduceMotion  # iPhone only: each SwiftUI view reads Reduce Motion itself. Android's Compose animations follow the system's animation scale, which Remove animations sets to none
+testTheFirstReadLandsOnlyOnceRenewalIsRead  # iPhone only: StoreKit reads renewal in a second await after the purchase. Play Billing's Purchase carries isAutoRenewing, so Android's read lands in one step
 testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
 testTheTrialRemindersComeSixteenAndThreeDaysBefore  # Android's twin of the same name, in PilotLightTests, arrives with prod-fix-android-purchase-rounds: this line goes when that branch merges
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)
