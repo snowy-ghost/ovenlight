@@ -85,6 +85,7 @@ testOpensWhatTheConnectorSealed                # Android seals with the Go core,
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Android has no trial reminder, since Google emails its own before a trial ends, and Play gives a restored purchase no expiry or offer to time one by
 testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
 testTheTrialRemindersTapWaitsForAHold          # StoreKit only, as above
+testATapIsAnsweredOnTheMainThread              # iPhone only: the completion handler is UIKit's, which stops the app when it comes off the main thread for a tap that launched or resumed it
 testWhoPaysAndTheFreeMonthShowAboveThePlans    # iPhone only: Android's pinned plans are taller, so at 360 dp only the reasons fit above them (FitTests)
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit only: Apple's refund sheet has no Play twin, and Android's row asks the relay (testARefundRequestCarriesTheOrderAndEndsThePurchaseHere)

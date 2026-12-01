@@ -1289,13 +1289,22 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
     }
 
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let tap = Self.tap(of: response.notification.request.content.userInfo,
-                                 remote: response.notification.request.trigger is UNPushNotificationTrigger, keys: PushKeys.all() ?? []) else { return }
-        await MainActor.run {
-            guard let router else { return pendingTap = tap }
-            open(tap, with: router)
+    /// The completion-handler form, called on the main thread: the async form calls it on
+    /// Swift's own threads, and UIKit stops the app when a tap launched or resumed it.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler done: @escaping () -> Void) {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return done() }
+        let request = response.notification.request
+        let userInfo = request.content.userInfo, remote = request.trigger is UNPushNotificationTrigger
+        // The keys are read off the main thread.
+        Task {
+            let tap = Self.tap(of: userInfo, remote: remote, keys: PushKeys.all() ?? [])
+            await MainActor.run {
+                defer { done() }
+                guard let tap else { return }
+                guard let router else { return pendingTap = tap }
+                open(tap, with: router)
+            }
         }
     }
 }

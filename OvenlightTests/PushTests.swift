@@ -583,6 +583,17 @@ final class PushMessageTests: XCTestCase {
     }
 }
 
+/// Hands `init(coder:)` its values by key: a notification and its response have no other way
+/// to be made outside iOS.
+private final class Fields: NSCoder {
+    let fields: [String: Any]
+    init(_ fields: [String: Any]) { self.fields = fields }
+    override var allowsKeyedCoding: Bool { true }
+    override func containsValue(forKey key: String) -> Bool { fields[key] != nil }
+    override func decodeObject(forKey key: String) -> Any? { fields[key] }
+    override func __decodeObject(ofClasses classes: Set<AnyHashable>?, forKey key: String) -> Any? { fields[key] }
+}
+
 @MainActor
 final class PushRegistrationTests: XCTestCase {
     /// No test starts with the requests of the tests before it.
@@ -631,6 +642,31 @@ final class PushRegistrationTests: XCTestCase {
         PushRegistration.shared.open(.pilotLight, with: router)
         XCTAssertNil(router.sheet)
         router.hold(hold, false)
+        guard case .pilotLight = router.sheet else { return XCTFail("\(String(describing: router.sheet))") }
+    }
+
+    /// iOS hands a tap to the delegate on the main thread, and UIKit stops the app when the
+    /// tap launched or resumed it and the answer comes on another thread. The answer comes on
+    /// the main thread, once the tap has opened what it opens.
+    func testATapIsAnsweredOnTheMainThread() async throws {
+        let request = UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil)
+        let notification = try XCTUnwrap(UNNotification(coder: Fields(["date": Date(), "request": request])))
+        let response = try XCTUnwrap(UNNotificationResponse(coder: Fields(["notification": notification,
+                                                                           "actionIdentifier": UNNotificationDefaultActionIdentifier])))
+        XCTAssertEqual(response.notification.request.identifier, TrialReminder.id)
+        XCTAssertEqual(response.actionIdentifier, UNNotificationDefaultActionIdentifier)
+        let registration = PushRegistration(defaults: .throwaway(for: self), directory: .throwaway(for: self))
+        let router = Router()
+        registration.router = router
+        let answered = expectation(description: "answered")
+        var onMain: Bool?
+        let delegate: UNUserNotificationCenterDelegate = registration
+        delegate.userNotificationCenter?(.current(), didReceive: response, withCompletionHandler: {
+            onMain = Thread.isMainThread
+            answered.fulfill()
+        })
+        await fulfillment(of: [answered], timeout: 10)
+        XCTAssertEqual(onMain, true)
         guard case .pilotLight = router.sheet else { return XCTFail("\(String(describing: router.sheet))") }
     }
 
