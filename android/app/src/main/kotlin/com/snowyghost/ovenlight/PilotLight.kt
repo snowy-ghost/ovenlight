@@ -569,10 +569,7 @@ class PilotLightStore(
         get() = preferences.getString(TEST_OWED_KEY)
         set(value) = if (value == null) preferences.remove(TEST_OWED_KEY) else preferences.putString(TEST_OWED_KEY, value)
 
-    /** The card hadn't shown before this launch, so a showing that spent it ([cardShown]) is this launch's. */
-    private val cardDueAtLaunch = !preferences.getBoolean(CARD_KEY)
-
-    private val mutableCardDue = MutableStateFlow(cardDueAtLaunch)
+    private val mutableCardDue = MutableStateFlow(!preferences.getBoolean(CARD_KEY))
 
     /**
      * The launcher's card may show: in one launch only, as the iPhone's tip shows once, and
@@ -790,11 +787,9 @@ class PilotLightStore(
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
         // Play offers no plan here: the card would lead to nothing to buy, so it goes for this
-        // launch, and a showing this launch doesn't spend it.
-        if (plans == PlayPlans.Failed(BillingProblem.NotSold)) {
-            mutableCardDue.value = false
-            if (cardDueAtLaunch) preferences.remove(CARD_KEY)
-        }
+        // launch. One that hasn't shown isn't spent, so a later launch can show it, and one that
+        // has stays spent.
+        if (plans == PlayPlans.Failed(BillingProblem.NotSold)) mutableCardDue.value = false
         restore(asking = false, since = since)
         reads.join()
     }

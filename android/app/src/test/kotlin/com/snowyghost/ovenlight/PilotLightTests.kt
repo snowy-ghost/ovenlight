@@ -2874,27 +2874,33 @@ class PilotLightTests {
     }
 
     /**
-     * Android only: while Play offers no plan here, the card goes for the launch and a showing
-     * this launch doesn't spend it, so it shows in a later launch. One spent before stays spent.
+     * Android only: while Play offers no plan here, the card goes for the launch. One that hasn't
+     * shown isn't spent, so it shows in a later launch, and one that has shown, or was spent
+     * before, stays spent.
      */
     @Test
     fun testTheCardIsntSpentWhilePlayOffersNoPlan() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
-        val launch = store(computers)
-        launch.cardShown()
         plansProblem = BillingProblem.NotSold
+        val launch = store(computers)
         launch.opened(emptyList())
         assertFalse("gone for this launch", launch.cardDue.value)
-        assertTrue("due at the next", store(computers).cardDue.value)
+        val next = store(computers)
+        assertTrue("due at the next", next.cardDue.value)
+        next.cardShown()
+        next.opened(emptyList())
+        assertFalse(next.cardDue.value)
+        assertFalse("shown, it stays spent", store(computers).cardDue.value)
         val spent = MemoryStore().apply { putBoolean(PilotLightStore.CARD_KEY, true) }
         store(computers, spent).opened(emptyList())
         assertTrue(spent.getBoolean(PilotLightStore.CARD_KEY))
         plansProblem = BillingProblem.Offline
-        val offline = store(computers)
+        val fresh = MemoryStore()
+        val offline = store(computers, fresh)
         offline.cardShown()
         offline.opened(emptyList())
-        assertTrue("only no plan keeps it", offline.cardDue.value)
-        assertFalse(store(computers).cardDue.value)
+        assertTrue("only no plan takes it from this launch", offline.cardDue.value)
+        assertFalse(store(computers, fresh).cardDue.value)
     }
 
     /**
