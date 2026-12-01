@@ -10388,20 +10388,33 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 }
 
-// An app left out of the mailbox for its size that then turns Keep Warm off isn't left out
-// from the next round on, with no restart.
+// An app left out of the mailbox for its size that then turns Keep Warm off, or is
+// unpublished, isn't left out from the next round on, with no restart.
 func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
-	s := newScene(t, keepWarmEveryone)
-	s.phone("coach", ownerID, "Alex", "a1", true)
-	s.round(0)
-	box := s.d.pilot.box
-	box.mu.Lock()
-	box.tooLarge = map[string]bool{"coach": true} // as a round that found it past maxBoxApp leaves it
-	box.mu.Unlock()
-	s.keepWarm("coach", keepWarmOff)
-	s.round(mailboxPace)
-	if box.tooLargeApps()["coach"] {
-		t.Error("coach is still left out for its size with Keep Warm off")
+	for name, stop := range map[string]func(s *scene){
+		"Keep Warm off": func(s *scene) { s.keepWarm("coach", keepWarmOff) },
+		"unpublished": func(s *scene) {
+			s.d.mu.Lock()
+			s.d.cfg.Apps = nil
+			delete(s.d.nodes, "coach")
+			s.d.mu.Unlock()
+			s.d.sweepPush(nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			box := s.d.pilot.box
+			box.mu.Lock()
+			box.tooLarge = map[string]bool{"coach": true} // as a round that found it past maxBoxApp leaves it
+			box.mu.Unlock()
+			stop(s)
+			s.round(mailboxPace)
+			if box.tooLargeApps()["coach"] {
+				t.Error("coach is still left out for its size")
+			}
+		})
 	}
 }
 
