@@ -2143,6 +2143,31 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: a free month over by its own dates goes, with its jobs, when Ovenlight next
+     * starts, though Play is never asked.
+     */
+    @Test
+    fun testAFreeMonthOverGoesAtStart() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        val takenBack = remindersTakenBack
+        val made = billingsMade
+        wall = Instant.parse("2027-02-15T07:59:59Z")
+        store(computers)
+        assertNotNull("not over yet", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(2, reminders.size)
+        wall = Instant.parse("2027-02-15T08:00:00Z")
+        store(computers)
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+        assertEquals(takenBack + 1, remindersTakenBack)
+        assertEquals("Play isn't asked", made, billingsMade)
+    }
+
+    /**
      * Android only: a reminder that comes shows nothing once Play says the purchase is canceled
      * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back only
      * one already shown, keeping both jobs and their record. Where Play can't say, it shows

@@ -689,6 +689,11 @@ class PilotLightStore(
         get() = preferences.getString(FREE_MONTH_KEY)?.let(PilotLightReminder.Record::decode)
         set(value) = if (value == null) preferences.remove(FREE_MONTH_KEY) else preferences.putString(FREE_MONTH_KEY, value.encoded)
 
+    init {
+        // Over by its own dates, the free month goes as Ovenlight starts, with no answer from Play needed.
+        freeMonth?.let { if (freeMonthOver(it)) forgetFreeMonth() }
+    }
+
     /**
      * The background job's turn (see [settleLater]): Play is asked again, for a purchase the
      * person made (rule 6). True once it's settled or gone, else the job goes again later.
