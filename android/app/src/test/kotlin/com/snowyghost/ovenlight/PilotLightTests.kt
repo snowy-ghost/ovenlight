@@ -1766,6 +1766,29 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: an answer from Play that never comes ends as a failure after
+     * [PlayBilling.ANSWER_WAIT], a connection attempt's too, so nothing that waits on Play (a
+     * restore's lock, say) holds on for ever, and the next caller starts a new attempt.
+     */
+    @Test
+    fun testAnAnswerPlayNeverGivesEndsAsAFailure() = runTest {
+        val attempts = mutableListOf<(Int) -> Unit>()
+        val connection = SharedConnection { attempts += it }
+        val first = async { connection.await() }
+        advanceTimeBy(PlayBilling.ANSWER_WAIT.inWholeMilliseconds - 1)
+        assertFalse("not before the bound", first.isCompleted)
+        advanceTimeBy(2)
+        assertEquals(com.android.billingclient.api.BillingClient.BillingResponseCode.ERROR, first.await())
+        assertEquals(BillingProblem.Failed, PlayBilling.problem(first.await()))
+        val second = async { connection.await() }
+        runCurrent()
+        assertEquals("a new attempt", 2, attempts.size)
+        attempts[1](0)
+        assertEquals(0, second.await())
+        assertNull("a query's answer too", PlayBilling.answered { CompletableDeferred<PlayPurchases>().await() })
+    }
+
+    /**
      * Opening Pilot Light shows the plans at once, looking for the computer while this opening's
      * reads are out, and a covering answer replaces them. A look the launcher started before the
      * opening is joined, not this opening's.

@@ -374,6 +374,8 @@ data class PlayPurchase(
     val autoRenewing: Boolean,
     /** Play's order ID, which a refund request carries: null for a pending purchase. Held in memory only, never saved, handed to a computer or logged. */
     val order: String? = null,
+    /** When Play says it was bought, in milliseconds: what tells the free month this phone bought from another purchase ([PilotLightReminder.Record]). */
+    val time: Long? = null,
 ) {
     /** [OnHold]: Play suspended it for a payment it couldn't take (account hold) or a pause, which the relay doesn't count. */
     enum class State { Purchased, Pending, OnHold, Other }
