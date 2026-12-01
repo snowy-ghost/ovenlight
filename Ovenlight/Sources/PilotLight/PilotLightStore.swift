@@ -381,7 +381,8 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Restore Subscription where a computer covers: what it found, for the screen that asked
-    /// to show for its visit, or nil when the person cancelled the sign-in.
+    /// to show for its visit, or nil when the person cancelled the sign-in. None found only
+    /// while StoreKit shows no subscription either, one in billing retry included.
     func restore(sync: () async throws -> Void = { try await AppStore.sync() }) async -> String? {
         guard !restoring else { return nil }
         restoring = true
@@ -397,7 +398,7 @@ final class PilotLightStore: ObservableObject {
         await refresh(handingOff: false)
         // As after a purchase: what was found shows at once, and the computers hear after.
         Task { await handOn() }
-        return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
+        return problem ?? (shownCoverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
     /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this

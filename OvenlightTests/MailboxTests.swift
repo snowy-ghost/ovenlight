@@ -4635,7 +4635,8 @@ final class PilotLightStoreKitTests: XCTestCase {
 
     /// Restore where a computer covers hands back what it found: nothing of this Apple
     /// Account's, or why the App Store couldn't be asked. A cancelled sign-in says nothing. The
-    /// store keeps none of it, so it ends with the visit of the screen that asked.
+    /// store keeps none of it, so it ends with the visit of the screen that asked. A purchase of
+    /// this Apple Account's in billing retry is one found, though it doesn't cover.
     @MainActor
     func testARestoreThatFindsNothingSaysSo() async throws {
         let pilot = PilotLightStore.shared
@@ -4651,6 +4652,11 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(failed, offline.localizedDescription)
         let cancelled = await pilot.restore(sync: { throw StoreKitError.userCancelled })
         XCTAssertNil(cancelled, "the person cancelled")
+        pilot.pretend(purchase: nil, lapsing: true)
+        defer { pilot.pretend(purchase: nil, lapsing: false) }
+        XCTAssertEqual(pilot.coverage, .elsewhere, "billing retry doesn't cover")
+        let retrying = await pilot.restore(sync: {})
+        XCTAssertNil(retrying, "this Apple Account's purchase, in billing retry")
     }
 
 
