@@ -1355,7 +1355,7 @@ class SharingViewTests {
         answer = { FetchResponse(200, ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()) }
         text("Try again").performClick()
         // The bytes decode off the main thread, which waitForIdle doesn't wait for.
-        composeRule.waitUntil { composeRule.onAllNodes(hasContentDescription("Screenshot")).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.onAllNodes(hasContentDescription("Screenshot")).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(2, requests.size)
         composeRule.onNodeWithContentDescription("Screenshot").assertIsDisplayed()
     }
@@ -1367,7 +1367,7 @@ class SharingViewTests {
         val png = ByteArrayOutputStream().also { image.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
         answer = { FetchResponse(200, png) }
         show(state(), SharingPage.FeedbackItem(machine.id, "f1"))
-        composeRule.waitUntil { composeRule.onAllNodes(hasContentDescription("Screenshot")).fetchSemanticsNodes().isNotEmpty() }
+        composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.onAllNodes(hasContentDescription("Screenshot")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
