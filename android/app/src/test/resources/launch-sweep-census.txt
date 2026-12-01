@@ -48,6 +48,7 @@ pref settings/pilotLight.playAcknowledged written by Ovenlight alone, decoded in
 pref settings/pilotLight.playBought written by Ovenlight alone, decoded in runCatching and never counted on
 pref settings/pilotLight.playBoughtHere written by Ovenlight alone, decoded in runCatching and never counted on
 pref settings/pilotLight.playBuying written by Ovenlight alone, decoded in runCatching and never counted on
+pref settings/pilotLight.playBuyingSince written by Ovenlight alone, decoded in runCatching and never counted on
 pref settings/pilotLight.playHeardNone written by Ovenlight alone, decoded in runCatching and never counted on
 pref settings/pilotLight.playLapsed written by Ovenlight alone, decoded in runCatching and never counted on
 pref settings/pilotLight.playToken written by Ovenlight alone, decoded in runCatching and never counted on

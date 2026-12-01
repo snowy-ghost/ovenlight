@@ -418,7 +418,7 @@ sealed interface PlayPurchases {
 
 /**
  * Google Play's billing, behind a seam the JVM tests fake (PlayBilling is the phone's). Made only
- * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
+ * for an owner's phone or one that bought (see [PilotLightStore.cameToFront]), and connected on first use.
  */
 interface Billing {
     /** The plans for Pilot Light, monthly first. */
@@ -464,11 +464,16 @@ class PilotLightStore(
     /** Has [settle] run in the background once there's a network, with Ovenlight closed too. */
     private val settleLater: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
-    /** The time of day, for a remembered computer's expiry and the month after a lapse, which a reboot doesn't restart. */
+    /** The time of day, for a remembered computer's expiry and how long a purchase sheet is waited on ([buying]), which a reboot doesn't restart. */
     private val clock: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
     /** Request a refund: the relay's answer (see [PilotLightRefund.post]). */
     private val requestRefund: suspend (proof: String, order: String) -> String? = { _, _ -> null },
+    /**
+     * This phone is signed in to the owner's own computers, so each return asks Play (see
+     * [cameToFront]). A guest's phone never is: guests never pay.
+     */
+    private val signedIn: () -> Boolean = { false },
 ) {
     private var billing: Billing? = null
 
@@ -591,9 +596,6 @@ class PilotLightStore(
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
         set(value) {
-            // When a purchase this phone held went, by the calendar: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
-            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, clock().toString())
-            if (value != null) preferences.remove(LAPSED_KEY)
             if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
         }
 
@@ -618,12 +620,16 @@ class PilotLightStore(
     val renewsHere: Boolean get() = mutablePurchase.value?.autoRenewing == true
 
     /**
-     * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
-     * Ovenlight's process ended, before its listener ran, is found at the next return.
+     * Play's purchase sheet was shown and nothing has said how it ended: a purchase it took while
+     * Ovenlight's process ended, before its listener ran, is found by the background job or the
+     * next return. It ends with the listener's answer, a purchase Play shows, or [BUYING_ENDS]
+     * after the sheet showed. An answer from Play with none doesn't end it, since the person may
+     * still be paying. Saved as the second the sheet showed.
      */
     private var buying: Boolean
-        get() = preferences.getBoolean(BUYING_KEY)
-        set(value) = if (value) preferences.putBoolean(BUYING_KEY, true) else preferences.remove(BUYING_KEY)
+        get() = preferences.getString(BUYING_KEY)?.toLongOrNull()?.takeIf { it in AdminAPI.EPOCH_SECONDS }
+            ?.let { clock().isBefore(Instant.ofEpochSecond(it).plus(BUYING_ENDS)) } == true
+        set(value) = if (value) preferences.putString(BUYING_KEY, clock().epochSecond.toString()) else preferences.remove(BUYING_KEY)
 
     /** The token whose acknowledgment is on its way to Play, so a second answer meanwhile doesn't send it again. */
     private var acknowledging: String? = null
@@ -638,14 +644,29 @@ class PilotLightStore(
         get() = preferences.getBoolean(HEARD_NONE_KEY)
         set(value) = if (value) preferences.putBoolean(HEARD_NONE_KEY, true) else preferences.remove(HEARD_NONE_KEY)
 
-    /** A purchase this phone made isn't settled: its payment waits, or Play didn't take its acknowledgment. */
-    val unsettled: Boolean get() = holdsOne && (token == null || acknowledged != token)
+    /**
+     * A purchase this phone made isn't settled: its payment waits, Play didn't take its
+     * acknowledgment, or Play's sheet was shown and nothing has said how it ended ([buying]).
+     */
+    val unsettled: Boolean get() = buying || holdsOne && (token == null || acknowledged != token)
+
+    /**
+     * Play's sheet is up in this process, and its listener hasn't answered: it will, a sheet
+     * closed with nothing bought included, so the background job doesn't ask Play meanwhile, and
+     * a second tap opens no second sheet. Kept in memory only, so it never outlives the sheet: in
+     * a later process, the sheet's answer can come only from Play.
+     */
+    private var sheetUp = false
+
+    /** The plan whose sheet is up ([sheetUp]), in memory only: a purchase it makes is this phone's own. */
+    private var launched: PilotLightPlan? = null
 
     /**
      * The background job's turn (see [settleLater]): Play is asked again, for a purchase the
      * person made (rule 6). True once it's settled or gone, else the job goes again later.
      */
     suspend fun settle(): Boolean {
+        if (sheetUp) return false
         if (unsettled) restore(asking = false)
         return !unsettled
     }
@@ -883,11 +904,18 @@ class PilotLightStore(
     /** Play's last answer, as [take] had it. */
     private var answer = emptyList<PlayPurchase>()
 
-    /** Shows Play's purchase sheet. */
+    /**
+     * Shows Play's purchase sheet, unless it's up already, and has the background job ask Play
+     * once the sheet has answered, or once this process is gone: a payment the sheet took is
+     * acknowledged though Ovenlight isn't opened again.
+     */
     fun buy(plan: PilotLightPlan, activity: Activity?) {
+        if (sheetUp) return
         buying = true
         val problem = billing().buy(plan, activity)
-        if (problem != null) buying = false
+        sheetUp = problem == null
+        launched = plan.takeIf { sheetUp }
+        if (problem != null) buying = false else settleLater()
         mutableProblem.value = problem?.message
     }
 
@@ -896,6 +924,9 @@ class PilotLightStore(
     }
 
     private suspend fun updated(update: PurchaseUpdate) {
+        launched = null
+        sheetUp = false
+        buying = false
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
@@ -960,11 +991,13 @@ class PilotLightStore(
      * subscription ended, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
-        buying = false
         answer = purchases
         val ours = purchases.filter { PRODUCT in it.products && it.token !in over }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
+        // An answer ends the sheet's wait ([buying]) only with a purchase in it: one with none may
+        // have been asked before the sheet showed, or while the person was still paying.
+        if (bought != null || mutablePending.value) buying = false
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
         mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
@@ -976,10 +1009,8 @@ class PilotLightStore(
         // [forward]), and a restore Play didn't answer changes neither.
         if (bought != null && leftOut) sent.clear()
         leftOut = bought == null
-        // A launch asks Play only while it holds one of ours: a payment that comes through
-        // while Ovenlight is closed is found then. Once the subscription ends, or the phone is
-        // on another Play account, none does, but for the month after this phone's purchase went
-        // (see [cameToFront]).
+        // A return asks Play while this phone holds one of ours, signed in or not, so a payment
+        // that comes through while Ovenlight is closed is found then (see [cameToFront]).
         // An acknowledgment Play didn't take stays owed through one answer with no purchase: Play
         // refunds one not acknowledged in 3 days, and the job that asks again ends once it's taken.
         val owed = bought == null && token.let { it != null && acknowledged != it } && !heardNone
@@ -1002,34 +1033,29 @@ class PilotLightStore(
         if (unsettled) settleLater()
     }
 
-    /** This phone's purchase went less than a month ago. A marker that isn't a time of day reads as long gone. */
-    private fun lapsedRecently(): Boolean =
-        preferences.getString(LAPSED_KEY)?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { Duration.between(it, clock()) < LAPSED_ASKS } == true
-
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
     private fun testPurchase(asking: Boolean) {
         if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it, asking) } }
     }
 
     /**
-     * Ovenlight came to the front, at launch too: Play is asked again each time until this
-     * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
-     * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
-     * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
-     * already (rule 6). For a month after this phone's purchase went, Play is asked too: each
-     * launch asks once, and a return within a launch at most every four hours, since the time of
-     * the last ask is kept in memory. A resubscribe in the Play Store is acknowledged though no
-     * computer answers.
+     * Ovenlight came to the front, at launch too: Play is asked once each return, as Play's own
+     * guide says, on a phone signed in to the owner's computers ([signedIn]), and on any phone
+     * that holds a purchase, waits on one or had Play's sheet outlive its process. Nothing saved
+     * decides it, so a reinstalled buyer's phone, with nothing saved, knows its purchase from the
+     * first return. Settings and the sign-out questions then know it with no page open, and a new
+     * purchase (a payment that cleared while Ovenlight was closed, a resubscribe in the Play
+     * Store, a hold paid) is acknowledged though no computer answers: Play refunds one not
+     * acknowledged in 3 days. A guest's phone asks nothing.
      */
     suspend fun cameToFront() {
-        val settled = token != null && acknowledged == token
-        // One held or paused may have been resumed or paid in Google Play meanwhile.
-        val lapsed = token == null && lapsedRecently() && lastRestore?.let { now() - it < RESTORE_EVERY } != true
-        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value) || lapsed) restore(asking = false)
+        val asks = signedIn() || token != null || holdsOne || buying || mutableOnHold.value
+        val found = asks && restore(asking = false) == null && mutablePurchase.value != null
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
-        // A test the relay couldn't get to this phone goes again, once a return.
-        testOwed?.let { test(it) }
+        // A test the relay couldn't get to this phone goes again, once a return: the purchase
+        // Play just found has its test asked for by that restore (see [testPurchase]).
+        testOwed?.takeUnless { found && it == ownProof }?.let { test(it) }
     }
 
     /**
@@ -1331,10 +1357,9 @@ class PilotLightStore(
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
-        const val BUYING_KEY = "pilotLight.playBuying"
+        const val BUYING_KEY = "pilotLight.playBuyingSince"
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
-        const val LAPSED_KEY = "pilotLight.playLapsed"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
 
         /** The purchase Android's notification question was asked for. */
@@ -1346,6 +1371,13 @@ class PilotLightStore(
 
         /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
         private val GRACE = Duration.ofDays(3)
+
+        /**
+         * How long after Play's sheet showed a purchase it may have taken is still looked for
+         * ([buying]): Play refunds a purchase not acknowledged within 3 days, so asking later
+         * saves nothing.
+         */
+        private val BUYING_ENDS = Duration.ofDays(3)
 
         /**
          * The computers not heard from this launch whose Pilot Light was on when they last
@@ -1369,9 +1401,6 @@ class PilotLightStore(
         private const val WATCH_LOOK_FIRST = 15_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
         private const val RESTORE_EVERY = 4 * 3_600_000L
-
-        /** How long after this phone's purchase went a return still asks Play (see [cameToFront]). */
-        private val LAPSED_ASKS = Duration.ofDays(30)
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds

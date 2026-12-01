@@ -18,8 +18,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Google Play's billing for Pilot Light. Made only when the person opens Pilot Light or
- * Ovenlight restores (see PilotLightStore), and connected on its first request. [updated] gets
+ * Google Play's billing for Pilot Light. Made only for an owner's phone or one that bought (see
+ * PilotLightStore.cameToFront), and connected on its first request. [updated] gets
  * what Play's purchase sheet bought, on Play's thread.
  */
 class PlayBilling(context: Context, private val updated: (PurchaseUpdate) -> Unit) : Billing {

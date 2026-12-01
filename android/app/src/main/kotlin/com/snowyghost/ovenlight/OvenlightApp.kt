@@ -189,7 +189,7 @@ class AppModel(context: Context) {
     }
     val sharing = OwnerSharing(nodes, preferences, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
-    /** The owner's Pilot Light: Google Play's billing starts only when they open it or it restores (see [PilotLightStore]). */
+    /** The owner's Pilot Light: Google Play's billing starts only on an owner's phone or one that bought (see [PilotLightStore.cameToFront]). */
     val pilotLight = PilotLightStore(
         preferences,
         OwnerComputers(nodes, sharing),
@@ -209,6 +209,8 @@ class AppModel(context: Context) {
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
         requestRefund = { proof, order -> PilotLightRefund.post(relay, relaySession, proof, order) },
+        // Where guests are left out: owner mode on and an account signed in, which a guest's phone never has.
+        signedIn = { nodes.ownerEnabled.value && !nodes.ownerHasNoAccount },
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
@@ -613,7 +615,7 @@ class AppModel(context: Context) {
         push.cameToFront()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
-        // Starts Play's billing only while this phone's purchase isn't settled, or for the month after it went (rule 6, see PilotLightStore.cameToFront).
+        // Asks Play once a return while signed in to the owner's computers, or holding a purchase (see PilotLightStore.cameToFront).
         scope.launch { pilotLight.cameToFront() }
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.
