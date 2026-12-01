@@ -22,11 +22,12 @@ struct HomeGridLayout: Equatable {
         // Four across in portrait (three with large text), as many as fit in landscape.
         let usable = width - 2 * Self.sideMargin(width)
         columns = largeText ? max(3, Int(usable / 140)) : max(4, Int(usable / 92))
-        iconSize = largeText ? 72 : (width >= 400 ? 64 : 60)
+        iconSize = Self.iconSize(width: width, largeText: largeText)
         tileHeight = iconSize + Self.labelGap + labelHeight
         tileGap = largeText ? 12 : 4
     }
 
+    static func iconSize(width: CGFloat, largeText: Bool) -> CGFloat { largeText ? 72 : (width >= 400 ? 64 : 60) }
     static func sideMargin(_ width: CGFloat) -> CGFloat { (width * 0.064).rounded() }
     var sideMargin: CGFloat { Self.sideMargin(width) }
     var columnWidth: CGFloat { (width - 2 * sideMargin) / CGFloat(columns) }
@@ -142,7 +143,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View, Footer: View>: Vi
                 .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
                 .background { background }
             }
-            .statusAtFoot { footer }
+            // Not while editing, as in the row.
+            .statusAtFoot { if !isEditing { footer } }
             .scrollDisabled(drag != nil)
             // Pulls down even when everything fits, for the refresh.
             .refreshable { await refresh() }

@@ -112,24 +112,57 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
 extension EdgeInsets {
     /// Where the launcher's controls start while a status bar runs down one side
     /// (`statusBarEdge`), from the top leading corner of a safe area `size` big: centred on the
-    /// system's glyphs, 36 pt in from the bar's inner edge, and 21 pt under them. Nil on every
+    /// system's glyphs, 36 pt in from the bar's inner edge, and 21 pt under them. Where iOS hides
+    /// the glyphs (`glyphsHidden`, the cover on its side), Lock is level with the grid's first row
+    /// of icons, or 21 pt under the cover's camera where that sits at the bar's top. Nil on every
     /// other screen.
-    func sideBarControls(within size: CGSize) -> CGPoint? {
+    func sideBarControls(within size: CGSize, glyphsHidden: Bool, largeText: Bool, rightToLeft: Bool) -> CGPoint? {
         guard let edge = statusBarEdge else { return nil }
         // Measured on the iPhone Duo simulator's captures at 3 px a point and on a photo of a
         // Duo's cover: the glyphs end at 151 pt on the cover, taller than wide, under its
-        // camera, and at 98 pt open.
-        let top: CGFloat = size.height + self.top + bottom > size.width + leading + trailing ? 172 : 119
+        // camera, and at 98 pt open; on its side, the camera ends 66 pt down when the bar is on
+        // the left, and sits at the bar's foot when it's on the right.
+        let top: CGFloat
+        if glyphsHidden {
+            let firstRow = AppChrome.statusBarTaps + HomeGridLayout.topMargin
+                + HomeGridLayout.iconSize(width: size.width, largeText: largeText) / 2 - 22
+            top = (edge == .leading) != rightToLeft ? max(firstRow, 66 + 21) : firstRow
+        } else {
+            top = size.height + self.top + bottom > size.width + leading + trailing ? 172 : 119
+        }
         let middle = edge == .trailing ? size.width + 36 : -36
         return CGPoint(x: middle - 22, y: top)
     }
 }
 
+/// Keeps `sideBar` at `EdgeInsets.sideBarControls` for the view, which fills the safe area.
+private struct SideBarReader: ViewModifier {
+    @Binding var sideBar: CGPoint?
+    /// iOS hides the status bar where the height is compact.
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.layoutDirection) private var direction
+    @State private var area: Area?
+
+    private struct Area: Equatable { var size: CGSize, insets: EdgeInsets }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: Area.self) { Area(size: $0.size, insets: $0.safeAreaInsets) } action: { area = $0; place($0) }
+            .onChange(of: [heightClass == .compact, typeSize.isAccessibilitySize, direction == .rightToLeft]) { place(area) }
+    }
+
+    private func place(_ area: Area?) {
+        sideBar = area.flatMap {
+            $0.insets.sideBarControls(within: $0.size, glyphsHidden: heightClass == .compact, largeText: typeSize.isAccessibilitySize,
+                                      rightToLeft: direction == .rightToLeft)
+        }
+    }
+}
+
 extension View {
     /// Keeps `sideBar` at `EdgeInsets.sideBarControls` for this view, which fills the safe area.
-    func readingSideBar(_ sideBar: Binding<CGPoint?>) -> some View {
-        onGeometryChange(for: CGPoint?.self) { $0.safeAreaInsets.sideBarControls(within: $0.size) } action: { sideBar.wrappedValue = $0 }
-    }
+    func readingSideBar(_ sideBar: Binding<CGPoint?>) -> some View { modifier(SideBarReader(sideBar: sideBar)) }
 
     /// Beside a status bar down one side, where no row crosses the top, the connection status
     /// (`TailnetStatusPill`, with its `footing`) shows centred at the foot of the screen, over

@@ -1915,9 +1915,12 @@ final class TopBarInsetTests: XCTestCase {
     }
 
     private func controls(_ insets: UIEdgeInsets, size: CGSize, editing: Bool = false, showsLock: Bool = true,
-                          showsAddApp: Bool = false) async throws -> [String: CGRect] {
+                          showsAddApp: Bool = false, heightClass: UserInterfaceSizeClass = .regular,
+                          typeSize: DynamicTypeSize = .large, direction: LayoutDirection = .leftToRight) async throws -> [String: CGRect] {
         try await frames(of: ["Lock Ovenlight", "More", "Add App", "Done", "Below"],
-                         in: Stack(editing: editing, showsLock: showsLock, showsAddApp: showsAddApp), insets: insets, size: size)
+                         in: Stack(editing: editing, showsLock: showsLock, showsAddApp: showsAddApp)
+                            .environment(\.verticalSizeClass, heightClass).dynamicTypeSize(typeSize).environment(\.layoutDirection, direction),
+                         insets: insets, size: size)
     }
 
     private func circle(x: CGFloat, y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 44, height: 44) }
@@ -1951,6 +1954,24 @@ final class TopBarInsetTests: XCTestCase {
         let duo = try await controls(UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), size: cover)
         XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 26, y: 172))
         XCTAssertEqual(duo["More"], circle(x: 26, y: 224))
+    }
+
+    /// The cover on its side, where iOS hides the glyphs: Lock is level with the grid's first row
+    /// of icons, at their size, and with the bar on the left, where the camera sits at its top,
+    /// 21 under the camera. The camera is where the bar is in either direction of writing.
+    func testOnItsSideTheControlsRiseToTheFirstRow() async throws {
+        let sideways = CGSize(width: 678, height: 466)
+        let onTheRight = UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84), onTheLeft = UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0)
+        let right = try await controls(onTheRight, size: sideways, heightClass: .compact)
+        XCTAssertEqual(right["Lock Ovenlight"], circle(x: 608, y: 50))
+        XCTAssertEqual(right["More"], circle(x: 608, y: 102))
+        let large = try await controls(onTheRight, size: sideways, heightClass: .compact, typeSize: .accessibility1)
+        XCTAssertEqual(large["Lock Ovenlight"]?.minY, 54)
+        let left = try await controls(onTheLeft, size: sideways, heightClass: .compact)
+        XCTAssertEqual(left["Lock Ovenlight"], circle(x: 26, y: 87))
+        XCTAssertEqual(left["More"], circle(x: 26, y: 139))
+        let rightToLeft = try await controls(onTheLeft, size: sideways, heightClass: .compact, direction: .rightToLeft)
+        XCTAssertEqual(rightToLeft["Lock Ovenlight"], circle(x: 26, y: 87))
     }
 
     /// The scroll view under the bar's controls doesn't take their taps.
@@ -1987,6 +2008,21 @@ final class TopBarInsetTests: XCTestCase {
         let guest = try await controls(barOnTheRight, size: cover, editing: true)
         XCTAssertEqual(guest["Done"], circle(x: 396, y: 172))
         XCTAssertNil(guest["Add App"])
+    }
+
+    /// The status at the foot of the apps hides while editing, as the row's does.
+    func testTheStatusAtTheFootHidesWhileEditing() async throws {
+        let registry = AppRegistry(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                   session: { _ in nil })
+        func foot(editing: Bool) async throws -> CGRect? {
+            let grid = HomeScreenGrid(apps: [], ownerEnabled: false, isEditing: .constant(editing), isOffline: { _ in false },
+                                      copyMade: { _ in nil }, open: { _ in }, move: { _, _ in }, remove: { _ in }, addApp: {},
+                                      refresh: {}) { _ in EmptyView() } preview: { _ in EmptyView() } header: { EmptyView() } footer: { Text("Offline") }
+            return try await frames(of: ["Offline"], in: grid.environmentObject(registry), insets: barOnTheRight, size: cover)["Offline"]
+        }
+        let shown = try await foot(editing: false), editing = try await foot(editing: true)
+        XCTAssertNotNil(shown)
+        XCTAssertNil(editing)
     }
 
     /// The status at the foot of the apps pads itself: it insets them by nothing while it shows

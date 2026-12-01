@@ -85,9 +85,11 @@ testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone only: the iPhone
 testOpenTheControlsSitUnderTheShorterGlyphs   # iPhone only, as above
 testABarOnTheLeftMirrorsTheControls            # iPhone only, as above
 testTheControlsInTheBarTakeTheirTaps           # iPhone only, as above
+testOnItsSideTheControlsRiseToTheFirstRow      # iPhone only, as above
 testEditingPutsAddAppAndDoneInTheBar           # iPhone only, as above
 testAControlAloneTakesTheFirstPlace            # iPhone only, as above
 testTheStatusAtTheFootInsetsNothingWhileItShowsNothing # iPhone only: the status goes to the foot only beside the iPhone Duo's status bar down a side, and Android has no Duo layout
+testTheStatusAtTheFootHidesWhileEditing        # iPhone only, as above
 testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
 testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Android has no trial reminder, since Google emails its own before a trial ends, and Play gives a restored purchase no expiry or offer to time one by

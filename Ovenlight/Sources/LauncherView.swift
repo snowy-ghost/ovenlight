@@ -103,8 +103,7 @@ struct LauncherView: View {
                 // The reader's own size: the grid's limit is for its names.
                 .dynamicTypeSize(typeSize)
             } footer: {
-                // Not while editing, as in the row.
-                if sideBar != nil && !isEditing { status }
+                if sideBar != nil { status }
             }
             // Any larger and names break inside words.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
