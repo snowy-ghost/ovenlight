@@ -4204,17 +4204,39 @@ class NotificationTapTests {
         assertFalse("an Offline Alert's tap isn't the reminder's", AndroidNotices.reminder(Intent(AndroidNotices.OPEN_NOTIFICATION).putExtra(AndroidNotices.SEALED, "sealed")))
     }
 
-    /** Android only: once Play shows the free month's purchase no longer renews, a reminder still in the shade goes, and nothing else does. */
+    /**
+     * Android only: once Play shows the free month's purchase no longer renews, the reminder the
+     * store showed goes from the shade, and nothing else does. The store is wired to the shade
+     * as Ovenlight wires it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun testAShownReminderIsTakenBack() {
+    fun testAShownReminderIsTakenBack() = runTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val manager = context.getSystemService(NotificationManager::class.java)
         val notices = AndroidNotices(context)
+        val preferences = MemoryStore()
+        var wall = Instant.parse("2027-01-15T08:00:00Z")
+        var owned = emptyList<PlayPurchase>()
+        var billing: FakeBilling? = null
+        val store = PilotLightStore(
+            preferences, FakeComputers("a.ts.net" to PilotLightStatus()), makeBilling = { updated -> FakeBilling(preferences, { owned }, updated).also { billing = it } },
+            scope = this, clock = { wall }, zone = { java.time.ZoneOffset.UTC },
+            postReminder = notices::postReminder, takeBackReminder = notices::takeBackReminder,
+        )
+        store.opened(emptyList())
+        store.buy(store.plans.value!!.first(), activity = null)
+        val made = PlayPurchase("free", listOf(PilotLightStore.PRODUCT), PlayPurchase.State.Purchased, acknowledged = true, autoRenewing = true, time = wall.toEpochMilli())
+        owned = listOf(made)
+        billing!!.updated(PurchaseUpdate.Purchases(owned))
+        runCurrent()
         notices.post(PushChannels.COMPUTERS, "alert", PushPresentation("Asleep", "", "Mac mini", PushChannels.COMPUTERS, quiet = false), "sealed", null)
-        notices.postReminder("Your Pilot Light free month ends Feb 15", "Then it renews")
+        wall = Instant.parse("2027-01-29T10:00:00Z")
+        assertTrue(store.remind())
         assertEquals(setOf("alert", PilotLightReminder.ID), manager.activeNotifications.map { it.tag }.toSet())
-        notices.takeBackReminder()
+        owned = listOf(made.copy(autoRenewing = false))
+        store.restore(asking = false)
         assertEquals(listOf("alert"), manager.activeNotifications.map { it.tag })
     }
 
