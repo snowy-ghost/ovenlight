@@ -91,6 +91,8 @@ testWhoPaysAndTheFreeMonthShowAboveThePlans    # iPhone only: Android's pinned p
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit only: Apple's refund sheet has no Play twin, and Android's row asks the relay (testARefundRequestCarriesTheOrderAndEndsThePurchaseHere)
 testThePlanLineNamesThePlanAndItsPrice         # Play Billing's Purchase names no base plan, so Android's subscriber screen has no plan line
+testAPlanThatWontRenewSaysTheDayItEnds         # iPhone only, as above: no plan line on Android
+testAPaidPlanThatWontRenewPublishesItsEnd      # StoreKit only, as above: the end the plan line gives
 testAGuestNodeGoesOnceNothingHoldsIt           # iPhone only: ARC's retain cycle. The JVM's collector frees a node its own handlers capture (GuestManager.wire)
 testAPurchaseTheScreenNeverHearsEndGoesWithIt  # iPhone only: StoreKit's store view holds its plans up until the purchase it began ends. Play's sheet is its own, and a purchase it took is found at the next return (PilotLight.cameToFront)
 testOnlyARevokedLatestTransactionEndsAPurchase  # Android has no on-device revocation signal: Play Billing drops a refunded purchase as it drops another account's, so only the computer's 402 uncovers (offer design, Refund residual)

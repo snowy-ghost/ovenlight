@@ -42,6 +42,9 @@ final class PilotLightStore: ObservableObject {
     @Published private(set) var plan: Product?
     /// When the free month this iPhone's purchase is in ends: nil outside one.
     @Published private(set) var freeUntil: Date?
+    /// When the paid period this iPhone's purchase is in ends: nil in the free month and with
+    /// no purchase. Kept in memory only, for the plan line.
+    @Published private(set) var paidUntil: Date?
     /// A renewal that failed and may still go through (billing grace or retry): the screen
     /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
     /// purchase in billing retry, so Settings doesn't say On.
@@ -459,6 +462,7 @@ final class PilotLightStore: ObservableObject {
         readOnce = true
         refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
         freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? $0.expires : nil }
+        paidUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.expires }
         if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
         // Asked of the store again only as the plan changes, or until it answers.
@@ -1334,13 +1338,12 @@ struct PilotLightView: View {
         .animation(.easeInOut(duration: 0.3), value: store.computerHasIt)
     }
 
-    /// This iPhone's plan and price, or in the free month when it ends.
+    /// This iPhone's plan and price, or in the free month when it ends, or once a paid plan
+    /// won't renew the day it ends (`PilotLightCopy.planLine`).
     private var planLine: String? {
         guard let plan = store.plan else { return nil }
-        if let ends = store.freeUntil {
-            return PilotLightCopy.freeUntil(ends, plan: plan.id, price: store.willAutoRenew ? plan.displayPrice : nil)
-        }
-        return PilotLightCopy.plan(plan.id, price: plan.displayPrice)
+        return PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
+                                       renews: store.willAutoRenew, now: .now)
     }
 
     /// Missed This Week, with the week's one fact (`PilotLightComputers.fact`), once a computer
@@ -2040,6 +2043,20 @@ enum PilotLightCopy {
         case PilotLightStore.monthly: "Monthly plan, \(price) a month"
         default: nil
         }
+    }
+    /// The line under This iPhone's plan: in the free month when it ends (`freeUntil`), past it
+    /// the plan and its price while it renews, and once it won't, the plan and the day it ends.
+    static func planLine(_ productID: String, price: String, freeUntil free: Date?, paidUntil: Date?, renews: Bool, now: Date) -> String? {
+        if let free { return freeUntil(free, plan: productID, price: renews ? price : nil) }
+        guard !renews, let paidUntil,
+              let name = productID == PilotLightStore.yearly ? "Yearly" : productID == PilotLightStore.monthly ? "Monthly" : nil else {
+            return plan(productID, price: price)
+        }
+        return "\(name) plan until \(day(paidUntil, from: now))"
+    }
+    /// A day as a paid plan's end gives it: "Dec 28", with the year when it isn't `now`'s.
+    static func day(_ date: Date, from now: Date) -> String {
+        Calendar.current.isDate(date, equalTo: now, toGranularity: .year) ? day(date) : date.formatted(.dateTime.month(.abbreviated).day().year())
     }
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     static let openSettings = "Open Settings"
