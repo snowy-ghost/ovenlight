@@ -2045,10 +2045,11 @@ enum PilotLightCopy {
         }
     }
     /// The line under This iPhone's plan: in the free month when it ends (`freeUntil`), past it
-    /// the plan and its price while it renews, and once it won't, the plan and the day it ends.
+    /// the plan and its price while it renews or its end has passed (billing grace), and once it
+    /// won't renew, the plan and the day it ends.
     static func planLine(_ productID: String, price: String, freeUntil free: Date?, paidUntil: Date?, renews: Bool, now: Date) -> String? {
         if let free { return freeUntil(free, plan: productID, price: renews ? price : nil) }
-        guard !renews, let paidUntil,
+        guard !renews, let paidUntil, paidUntil > now,
               let name = productID == PilotLightStore.yearly ? "Yearly" : productID == PilotLightStore.monthly ? "Monthly" : nil else {
             return plan(productID, price: price)
         }

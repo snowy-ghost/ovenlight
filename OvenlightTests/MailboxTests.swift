@@ -4001,6 +4001,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(line(monthly, paid: try day(2027, 1, 28), renews: false), "Monthly plan until Jan 28, 2027")
         XCTAssertEqual(line(yearly, paid: try day(2026, 12, 28), renews: false), "Yearly plan until Dec 28")
         XCTAssertEqual(line(yearly, paid: try day(2027, 12, 28), renews: false), "Yearly plan until Dec 28, 2027")
+        XCTAssertEqual(line(monthly, paid: try day(2026, 11, 28), renews: false), "Monthly plan, $4.99 a month", "an end already past, as in billing grace")
         XCTAssertNil(line("com.snowyghost.ovenlight.pilotlight.weekly", paid: try day(2026, 12, 28), renews: false))
         XCTAssertEqual(line(monthly, paid: try day(2026, 12, 28), renews: true), "Monthly plan, $4.99 a month")
         XCTAssertEqual(line(yearly, paid: try day(2027, 12, 28), renews: true), "Yearly plan, $39.99 a year")
@@ -5106,10 +5107,15 @@ final class PilotLightStoreKitTests: XCTestCase {
         let latest = await Transaction.latest(for: product)
         let paid = try XCTUnwrap(latest).unsafePayloadValue
         try session.disableAutoRenewForTransaction(identifier: UInt(paid.id))
-        try await refreshed("auto-renew off past the free month", handingOff: true) { !store.willAutoRenew && store.freeUntil == nil }
+        // Compared with the latest transaction as the store reads it: a second forced renewal
+        // may land after `paid` was read.
+        func latestEnd() async -> Date? { await Transaction.latest(for: product)?.unsafePayloadValue.expirationDate }
+        try await refreshed("auto-renew off past the free month, with its end", handingOff: true) {
+            let end = await latestEnd()
+            return !store.willAutoRenew && store.freeUntil == nil && end != nil && store.paidUntil == end
+        }
         XCTAssertNil(store.freeUntil, "past the free month")
-        let ends = try XCTUnwrap(paid.expirationDate)
-        XCTAssertEqual(store.paidUntil, ends)
+        let ends = try XCTUnwrap(store.paidUntil)
         let plan = try XCTUnwrap(store.plan, "the plan line's plan")
         XCTAssertEqual(PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
                                                renews: store.willAutoRenew, now: .now),
