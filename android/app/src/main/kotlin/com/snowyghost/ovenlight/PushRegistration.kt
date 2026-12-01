@@ -73,6 +73,8 @@ class PushRegistration(
     private val forgetPage: (host: String, gone: Boolean) -> Unit = { _, _ -> },
     /** Closes every page at the hosts, as their app node changes ([followNodes]). */
     private val closePages: (hosts: Set<String>) -> Unit = {},
+    /** Android's API level (Build.VERSION.SDK_INT in the app): from 33, Android shows notifications only once asked. */
+    private val sdk: Int = 0,
 ) {
     /**
      * What each connector took since Ovenlight last came to the front, through this phone's node as
@@ -341,7 +343,13 @@ class PushRegistration(
         val to = if (host in wanted) withGrant(key, keys.binding().getOrElse { return null }) else null
         // Its grant isn't in the set the relay holds yet, as for a key just made.
         if (to == null && host in wanted && fcmAddress != null) scope.launch { syncGrants(look = true) }
-        val body = body(keys.publicKey(key), to, alerts = alerts(app), sleep = !app.isShared && sleep())
+        // A phone Ovenlight hasn't asked yet counts as taking the app's notifications while its
+        // computer has no Pilot Light: Ovenlight asks only once Pilot Light is on, so the phone's
+        // silence is our timing, not the person's no. With Pilot Light the phone is asked at once,
+        // and a registration with the address is made only after notifying gains the host, so
+        // it says off until the person allows them.
+        val unasked = sdk >= 33 && isOn(app) && !notices.enabled && !preferences.getBoolean(ASKED_KEY) && host !in notifying
+        val body = body(keys.publicKey(key), to, alerts = alerts(app) || unasked, sleep = !app.isShared && sleep())
         val missed = misses.counts(host)
         return (body to missed).takeIf { sent[host] != body || missed != null }
     }

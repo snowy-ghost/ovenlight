@@ -157,7 +157,7 @@ class AppModel(context: Context) {
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
         log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession, forgetPage = router::forgetPage,
-        closePages = { guests.closePages(appsAt(it)) },
+        closePages = { guests.closePages(appsAt(it)) }, sdk = Build.VERSION.SDK_INT,
     )
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim, node = push::pinnedNode) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
