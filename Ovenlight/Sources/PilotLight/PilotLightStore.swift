@@ -845,6 +845,8 @@ enum TrialReminder {
         let renewing = willAutoRenew ? Self.ends(transaction) : nil
         let due = Self.due(ends: renewing, now: now)
         center.removePendingNotificationRequests(withIdentifiers: ids.filter { id in !due.contains { $0.id == id } })
+        // One already shown says the free month renews, which is no longer so.
+        if renewing == nil { center.removeDeliveredNotifications(withIdentifiers: ids) }
         guard let renewing, let price else { return }
         for (id, at) in due {
             try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: price),

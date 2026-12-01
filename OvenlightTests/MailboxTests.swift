@@ -5074,14 +5074,17 @@ final class PilotLightStoreKitTests: XCTestCase {
     }
 
     /// The plan line says when this iPhone's free month ends, and the reminders come 16 and 3 days
-    /// before it while the plan renews.
+    /// before it while the plan renews. Once it won't renew, one already shown goes too.
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
-        addTeardownBlock { session.clearTransactions() }
+        addTeardownBlock {
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: TrialReminder.ids)
+        }
         let product = "com.snowyghost.ovenlight.pilotlight.monthly"
         // Bought through the session itself, never the App Store sandbox, which asks for a sign-in.
         // The session refuses an app without get-task-allow (notEntitled): see project.yml.
@@ -5126,6 +5129,15 @@ final class PilotLightStoreKitTests: XCTestCase {
         await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true)
         scheduled = await times()
         XCTAssertEqual(scheduled, both, "a refresh redoes both")
+        // The 16-day one shown, as the day it comes shows it.
+        _ = try? await center.requestAuthorization(options: [.alert, .provisional])
+        let shownReminder = try XCTUnwrap(reminder.mutableCopy() as? UNMutableNotificationContent)
+        shownReminder.interruptionLevel = .passive
+        try await center.add(UNNotificationRequest(identifier: TrialReminder.ids[0], content: shownReminder, trigger: nil))
+        func shown() async -> Bool { await center.deliveredNotifications().contains { TrialReminder.ids.contains($0.request.identifier) } }
+        for _ in 0..<50 where await !shown() { try await Task.sleep(for: .milliseconds(100)) }
+        let delivered = await shown()
+        XCTAssertTrue(delivered, "the reminder shows")
 
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
@@ -5140,6 +5152,9 @@ final class PilotLightStoreKitTests: XCTestCase {
         }
         let left = await reminded()
         XCTAssertFalse(left, "neither reminder for a trial that won't renew")
+        for _ in 0..<50 where await shown() { try await Task.sleep(for: .milliseconds(100)) }
+        let stillShown = await shown()
+        XCTAssertFalse(stillShown, "nor the one already shown")
 
         try session.expireSubscription(productIdentifier: product)
         try await refreshed("the expiry", handingOff: true) { !store.isActive }
