@@ -1359,8 +1359,9 @@ final class FitTests: XCTestCase {
 
     /// This iPhone's subscription in billing retry, with no computer covering: the line that
     /// Pilot Light is off and how to fix the payment, beside Manage Subscription, in place of
-    /// the plans. With another purchase covering, the line that this one can be canceled, which
-    /// fits with Manage Subscription on an iPhone SE's 375 x 667 too.
+    /// the plans. In Apple's grace period, the line that the payment failed. With another purchase
+    /// covering in billing retry, the line that this one can be canceled, which fits with Manage
+    /// Subscription on an iPhone SE's 375 x 667 too.
     func testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1377,7 +1378,10 @@ final class FitTests: XCTestCase {
         _ = try await frames(PilotLightCopy.manage, in: held)
         let words = elements(in: held).map(\.label)
         XCTAssertFalse(words.contains { $0.contains("Try It Free") || $0.contains(PilotLightCopy.isOn) }, "\(words)")
+        store.pretend(purchase: "apple:test", lapsing: true)
+        _ = try await frames(PilotLightCopy.paymentFailed, in: held)
         held.isHidden = true
+        store.pretend(purchase: nil, lapsing: true)
 
         let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
         for size in [CGSize(width: 390, height: 844), CGSize(width: 375, height: 667)] {
