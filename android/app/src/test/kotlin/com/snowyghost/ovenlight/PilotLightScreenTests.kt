@@ -274,7 +274,7 @@ class PilotLightScreenTests {
                 PilotLightScreen(PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(monthly, yearly), computers = computers), onBack = {})
             }
         }
-        val lines = listOf("Opened 3 times with no saved copy.", "Opened once with an old copy.")
+        val lines = listOf("Opened 3 times with no saved copy.", "Opened once with a copy over a day old.")
         for (on in listOf(false, true)) {
             active.value = on
             apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club"))
@@ -322,7 +322,7 @@ class PilotLightScreenTests {
         val pc = "riley-pc.tail1.ts.net"
         val gone = "old-app.tail1.ts.net"
         val counts = mapOf(
-            mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", old = 2))),
+            mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", missing = 2))),
             pc to PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("chores", missing = 1))),
             // As the store keeps one no listing names: for coverage only.
             gone to PilotLightStatus(active = true, proof = "apple:other"),

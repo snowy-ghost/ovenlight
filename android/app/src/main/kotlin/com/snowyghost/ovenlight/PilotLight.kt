@@ -111,7 +111,7 @@ data class PilotLightStatus(
         }
 
         /** Whether Pilot Light would have helped: what the card and the screen speak of. */
-        val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0 || old > 0
+        val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0
 
         companion object {
             /** The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't wrap. */
@@ -1508,7 +1508,7 @@ object PilotLightCard {
             return PilotLightCopy.cardWaited(wait.name, wait.seconds, name(counts.slug, host))
         }
         found.firstOrNull { it.second.refused > 0 }?.let { (host, counts) -> return PilotLightCopy.cardRefused(name(counts.slug, host), counts.refused) }
-        return found.firstOrNull()?.let { (host, counts) -> PilotLightCopy.cardMissed(name(counts.slug, host), counts.missing + counts.old) }
+        return found.firstOrNull()?.let { (host, counts) -> PilotLightCopy.cardMissed(name(counts.slug, host), counts.missing) }
     }
 }
 
@@ -1792,7 +1792,7 @@ object PilotLightCopy {
 
     fun cardMissed(app: String, count: Int) =
         "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer couldn’t be reached, " +
-            "and saw an old copy or none. With Pilot Light, they’d have seen the latest."
+            "and found no saved copy. With Pilot Light, they’d have seen the latest."
 
     /** The row on both pages, and the sheet it opens, of each app's [counts]. */
     const val MISSED = "Missed this week"
@@ -1809,10 +1809,11 @@ object PilotLightCopy {
 
     /**
      * The [MISSED] row's line, the one fact of the week, by each app's name: the longest wait, then
-     * the most opens with no saved copy, then with an old one, then the most notifications with no
-     * server. For a [subscriber], then the most past the phone line, opens by people kept no copy,
-     * and copies too large, so it is null only when [counts] has no line for any app. On the plans
-     * page those three stay off the row, since a subscription doesn't fix them.
+     * the most opens with no saved copy, then, for a [subscriber], with a copy over a day old, then
+     * the most notifications with no server. For a [subscriber], then the most past the phone line,
+     * opens by people kept no copy, and copies too large, so it is null only when [counts] has no
+     * line for any app. On the plans page the four for a subscriber stay off the row, since a
+     * subscription doesn't fix them.
      */
     fun missedFact(apps: List<Pair<String, PilotLightStatus.AppCounts>>, subscriber: Boolean): String? {
         fun most(count: (PilotLightStatus.AppCounts) -> Int) = apps.filter { count(it.second) > 0 }.maxByOrNull { count(it.second) }?.let { it.first to count(it.second) }
@@ -1820,7 +1821,7 @@ object PilotLightCopy {
         val wait = apps.flatMap { (name, counts) -> counts.waits.map { name to it } }.maxByOrNull { it.second.seconds }
         return wait?.let { (app, wait) -> "${wait.name} waited ${waited(wait.seconds)} to join $app." }
             ?: opened(most { it.missing }, "with no saved copy")
-            ?: opened(most { it.old }, "with an old copy")
+            ?: opened(most { it.old }, "with a copy over a day old").takeIf { subscriber }
             ?: most { it.refused }?.let { (name, n) -> if (n == 1) "$name had 1 notification with no server to deliver it." else "$name had $n notifications with no server to deliver them." }
             ?: if (!subscriber) null else {
                 most { it.phoneLimit }?.let { (name, n) -> if (n == 1) "$name had 1 notification that wasn’t delivered." else "$name had $n notifications that weren’t delivered." }
@@ -1835,7 +1836,7 @@ object PilotLightCopy {
         fun notifications(n: Int, what: String) = if (n == 1) "1 notification wasn’t $what." else "$n notifications weren’t $what."
         return buildList {
             if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
-            if (counts.old > 0) add(opened(counts.old, "with an old copy"))
+            if (counts.old > 0) add(opened(counts.old, "with a copy over a day old"))
             if (counts.refused > 0) add(if (counts.refused == 1) "1 notification had no server to deliver it." else "${counts.refused} notifications had no server to deliver them.")
             if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
             for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")

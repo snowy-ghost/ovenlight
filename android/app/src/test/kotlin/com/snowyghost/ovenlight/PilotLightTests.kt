@@ -2747,10 +2747,37 @@ class PilotLightTests {
         )
         assertEquals("Sam waited 2 hours to join Chores. With Pilot Light, they’d have seen a copy right away.", PilotLightCopy.cardWaited("Sam", 7200, "Chores"))
         assertEquals(
-            PilotLightCopy.cardMissed("Chores", 3),
+            PilotLightCopy.cardMissed("Chores", 2),
             PilotLightCard.line(mapOf("a" to PilotLightComputer.TooOld(updatesItself = false), "b" to status("""[{"slug":"chores","missing":2,"old":1}]""")), name),
         )
         assertEquals(listOf("Sam waited 10 minutes to join."), PilotLightCopy.counts(status("[$waited]").status.apps[0]))
+        assertEquals(
+            "Someone opened Chores once this week while your computer couldn’t be reached, and found no saved copy. With Pilot Light, they’d have seen the latest.",
+            PilotLightCopy.cardMissed("Chores", 1),
+        )
+        assertEquals(
+            "People opened Chores 3 times this week while your computer couldn’t be reached, and found no saved copy. With Pilot Light, they’d have seen the latest.",
+            PilotLightCopy.cardMissed("Chores", 3),
+        )
+    }
+
+    /** A subscriber's week with an open of an old copy and a refused notification shows the old copy, as on the iPhone; the plans show the refusal. */
+    @Test
+    fun testASubscribersOldCopyComesBeforeARefusal() {
+        val week = listOf("Budget" to PilotLightStatus.AppCounts("budget", old = 2), "Notes" to PilotLightStatus.AppCounts("notes", refused = 5))
+        assertEquals("Budget opened 2 times with a copy over a day old.", PilotLightCopy.missedFact(week, subscriber = true))
+        assertEquals("Notes had 5 notifications with no server to deliver them.", PilotLightCopy.missedFact(week, subscriber = false))
+    }
+
+    /** An old copy may already have been the latest, so a week whose only misses are old copies shows no card, and the card's app is one with an open that found no copy. */
+    @Test
+    fun testAWeekOfOnlyOldCopiesShowsNoCard() {
+        val name: (String, String) -> String = { slug, _ -> if (slug == "chores") "Chores" else "Recipe Box" }
+        assertNull(PilotLightCard.line(mapOf("a" to status("""[{"slug":"chores","old":4}]""")), name))
+        assertEquals(
+            PilotLightCopy.cardMissed("Recipe Box", 1),
+            PilotLightCard.line(mapOf("a" to status("""[{"slug":"chores","old":4}]"""), "b" to status("""[{"slug":"recipes","missing":1}]""")), name),
+        )
     }
 
     /** A wait under a minute reads as such, not as "0 minutes". */
@@ -2787,7 +2814,7 @@ class PilotLightTests {
         assertEquals(
             listOf(
                 "Opened once with no saved copy.",
-                "Opened once with an old copy.",
+                "Opened once with a copy over a day old.",
                 "1 notification had no server to deliver it.",
                 "Sam waited 2 hours to join.",
                 "Opened once by someone it keeps no copy for.",
@@ -2796,7 +2823,7 @@ class PilotLightTests {
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 1, waits = waits, missing = 1, old = 1, copiesOff = 1, tooLarge = true)),
         )
         assertEquals(
-            listOf("Opened 3 times with no saved copy.", "Opened 3 times with an old copy.", "4 notifications had no server to deliver them.", "Opened 2 times by people it keeps no copy for."),
+            listOf("Opened 3 times with no saved copy.", "Opened 3 times with a copy over a day old.", "4 notifications had no server to deliver them.", "Opened 2 times by people it keeps no copy for."),
             PilotLightCopy.counts(PilotLightStatus.AppCounts("chores", refused = 4, missing = 3, old = 3, copiesOff = 2)),
         )
         assertEquals(emptyList<String>(), PilotLightCopy.counts(PilotLightStatus.AppCounts("chores")))
@@ -2804,9 +2831,10 @@ class PilotLightTests {
 
     /**
      * The Missed this week row's one fact, by the app's name: the longest wait, then the most opens
-     * with no saved copy, then with an old one, then notifications with no server, and for a
-     * subscriber then those past the phone line, opens kept no copy, and copies too large. A
-     * subscriber's row has a fact for every kind the Missed sheet lists, and none when it lists nothing.
+     * with no saved copy, then for a subscriber with a copy over a day old, then notifications with
+     * no server, and for a subscriber then those past the phone line, opens kept no copy, and copies
+     * too large. A subscriber's row has a fact for every kind the Missed sheet lists, and none when
+     * it lists nothing.
      */
     @Test
     fun testTheMissedRowsFactTakesTheFirstKindAndTheLargestCount() {
@@ -2818,8 +2846,8 @@ class PilotLightTests {
             assertEquals("Sam waited 12 minutes to join Chores.", fact(subscriber, *everything))
             assertEquals("Budget opened once with no saved copy.", fact(subscriber, "Budget" to counts("budget", missing = 1, old = 4)))
             assertEquals("Recipes opened 3 times with no saved copy.", fact(subscriber, "Budget" to counts("budget", missing = 2), "Recipes" to counts("recipes", missing = 3)))
-            assertEquals("Budget opened 4 times with an old copy.", fact(subscriber, "Budget" to counts("budget", old = 4, refused = 9, phoneLimit = 9)))
-            assertEquals("Budget opened once with an old copy.", fact(subscriber, "Budget" to counts("budget", old = 1)))
+            assertEquals(if (subscriber) "Budget opened 4 times with a copy over a day old." else null, fact(subscriber, "Budget" to counts("budget", old = 4, phoneLimit = 9)))
+            assertEquals(if (subscriber) "Budget opened once with a copy over a day old." else null, fact(subscriber, "Budget" to counts("budget", old = 1)))
         }
         val held = arrayOf("Recipes" to counts("recipes", refused = 3, phoneLimit = 2), "Budget" to counts("budget", copiesOff = 2, tooLarge = true))
         assertEquals("Recipes had 3 notifications with no server to deliver them.", fact(false, *held))
