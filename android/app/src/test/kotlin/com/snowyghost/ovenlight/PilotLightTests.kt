@@ -224,10 +224,11 @@ class PilotLightTests {
     /** What the relay answers a refund request, and each request's purchase and order. */
     private var refundAnswer: String? = "refunded"
     private val refundRequests = mutableListOf<Pair<String, String>>()
-    /** The free month's reminders armed, by slot, until both are taken back, how many times they were, and each shown, its title and body. */
+    /** The free month's reminders armed, by slot, until both are taken back, how many times they were, each shown, its title and body, and how many times one shown was taken back. */
     private val reminders = mutableMapOf<Int, Instant>()
     private var remindersTakenBack = 0
     private val reminded = mutableListOf<Pair<String, String>>()
+    private var shownTakenBack = 0
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -248,6 +249,7 @@ class PilotLightTests {
         requestRefund = { proof, order -> refundAnswer.also { refundRequests += proof to order } },
         signedIn = { signedIn },
         remindAt = { slot, at -> reminders[slot] = at }, remindNone = { reminders.clear(); remindersTakenBack++ }, postReminder = { title, body -> reminded += title to body },
+        takeBackReminder = { shownTakenBack++ },
         zone = { java.time.ZoneOffset.UTC },
     )
 
@@ -2094,9 +2096,10 @@ class PilotLightTests {
 
     /**
      * Android only: a reminder that comes shows nothing once Play says the purchase is canceled
-     * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back both,
-     * keeping their record. Where Play can't say, it shows nothing and goes again, until the day
-     * to cancel by is over; without the notifications permission it shows nothing.
+     * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back only
+     * one already shown, keeping both jobs and their record. Where Play can't say, it shows
+     * nothing and goes again, until the day to cancel by is over; without the notifications
+     * permission it shows nothing.
      */
     @Test
     fun testAReminderShowsNothingOnceCanceledOrUnknown() = runTest {
@@ -2118,27 +2121,29 @@ class PilotLightTests {
         for (canceled in listOf(true, false)) {
             wall = Instant.parse("2027-01-20T08:00:00Z")
             val again = boughtWithFreeMonth(store)
-            wall = reminders.getValue(0)
+            val armed = reminders.toMap()
+            wall = armed.getValue(0)
             val takenBack = remindersTakenBack
+            val shown = shownTakenBack
             owned = listOf(if (canceled) again.copy(autoRenewing = false) else purchase("other").copy(time = again.time!! + 1))
             assertTrue(store.remind())
             assertNotNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
-            assertEquals(takenBack + 1, remindersTakenBack)
-            assertEquals(emptyMap<Int, Instant>(), reminders)
+            assertEquals(takenBack, remindersTakenBack)
+            assertEquals(armed, reminders)
+            assertEquals("one shown goes", shown + 1, shownTakenBack)
         }
         assertEquals(emptyList<Pair<String, String>>(), reminded)
     }
 
     /**
-     * Android only: each way the free month ends here takes back both reminders: a cancel, a
-     * refund, a different purchase, and the free month over. Only the last takes their record,
-     * so a resubscribe in the free month arms them again. An answer with no purchase and a
-     * sign-out leave them (testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder,
-     * testASignOutKeepsTheFreeMonthsReminders). A purchase this phone didn't make with the free
-     * month gets no reminder.
+     * Android only: whichever way the free month ends here, no reminder shows: a cancel, a refund,
+     * a different purchase, and the free month over. Play's answer takes back only one already
+     * shown, and the jobs stay till they come, each asking Play then and showing nothing. Only
+     * the free month over takes the jobs and their record. A purchase this phone didn't make
+     * with the free month gets no reminder.
      */
     @Test
-    fun testEachWayAFreeMonthEndsTakesBackBothReminders() = runTest {
+    fun testEachWayAFreeMonthEndsShowsNoReminder() = runTest {
         wall = Instant.parse("2027-01-15T08:00:00Z")
         val store = store(FakeComputers("a.ts.net" to off))
         store.opened(emptyList())
@@ -2146,8 +2151,10 @@ class PilotLightTests {
         for ((index, way) in ways.withIndex()) {
             wall = Instant.parse("2027-01-15T08:00:00Z")
             val made = boughtWithFreeMonth(store, token = "free$index")
-            assertEquals(way, 2, reminders.size)
+            val armed = reminders.toMap()
+            assertEquals(way, 2, armed.size)
             val takenBack = remindersTakenBack
+            val shown = shownTakenBack
             when (way) {
                 "a cancel" -> owned = listOf(made.copy(autoRenewing = false))
                 "a refund" -> assertNotNull(store.refund())
@@ -2156,9 +2163,20 @@ class PilotLightTests {
             }
             if (way != "a refund") store.restore(asking = false)
             runCurrent()
-            assertEquals(way, emptyMap<Int, Instant>(), reminders)
-            assertEquals(way, takenBack + 1, remindersTakenBack)
+            assertEquals(way, shown + 1, shownTakenBack)
             assertEquals(way, way == "the free month over", preferences.getString(PilotLightStore.FREE_MONTH_KEY) == null)
+            if (way == "the free month over") {
+                assertEquals(way, emptyMap<Int, Instant>(), reminders)
+                assertEquals(way, takenBack + 1, remindersTakenBack)
+            } else {
+                assertEquals(way, armed, reminders)
+                assertEquals(way, takenBack, remindersTakenBack)
+            }
+            for (at in armed.values) {
+                wall = at
+                assertTrue(way, store.remind())
+            }
+            assertEquals(way, emptyList<Pair<String, String>>(), reminded)
         }
         // Found by a restore, or bought without the free month: no record, so nothing is armed.
         wall = Instant.parse("2027-01-15T08:00:00Z")
@@ -2172,24 +2190,27 @@ class PilotLightTests {
     }
 
     /**
-     * Android only: renewal turned off in Google Play takes back both reminders and keeps their
-     * record, so a resubscribe before the free month ends arms again the one still ahead, and it
-     * shows when it comes.
+     * Android only: renewal turned off in Google Play leaves both reminders armed, and the first
+     * shows nothing when it comes. A resubscribe in Google Play after it, with no answer from
+     * Play to Ovenlight, still gets the second at its time.
      */
     @Test
-    fun testAResubscribeInTheFreeMonthArmsItsReminderAgain() = runTest {
+    fun testACancelThenAResubscribeInGooglePlayStillGetsTheReminder() = runTest {
         wall = Instant.parse("2027-01-15T08:00:00Z")
         val store = store(FakeComputers("a.ts.net" to off))
         store.opened(emptyList())
         val made = boughtWithFreeMonth(store)
+        val armed = reminders.toMap()
         owned = listOf(made.copy(autoRenewing = false))
         store.restore(asking = false)
-        assertEquals(emptyMap<Int, Instant>(), reminders)
-        wall = Instant.parse("2027-02-01T08:00:00Z")
+        assertEquals(armed, reminders)
+        wall = armed.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+        assertEquals(armed, reminders)
+        // Resubscribed in Google Play: the next Ovenlight hears of it is the second reminder's own question.
         owned = listOf(made)
-        store.restore(asking = false)
-        assertEquals(mapOf(1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
-        wall = reminders.getValue(1)
+        wall = armed.getValue(1)
         assertTrue(store.remind())
         assertEquals(listOf("Your Pilot Light free month ends Feb 15"), reminded.map { it.first })
     }

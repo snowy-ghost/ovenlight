@@ -212,11 +212,9 @@ class AppModel(context: Context) {
         // Where guests are left out: owner mode on and an account signed in, which a guest's phone never has.
         signedIn = { nodes.ownerEnabled.value && !nodes.ownerHasNoAccount },
         remindAt = { slot, at -> BackgroundJobs.remindAt(context, slot, at) },
-        remindNone = {
-            BackgroundJobs.remindNone(context)
-            notices.takeBackReminder()
-        },
+        remindNone = { BackgroundJobs.remindNone(context) },
         postReminder = notices::postReminder,
+        takeBackReminder = notices::takeBackReminder,
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 

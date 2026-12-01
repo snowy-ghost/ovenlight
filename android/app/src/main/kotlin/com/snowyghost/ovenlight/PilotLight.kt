@@ -480,10 +480,12 @@ class PilotLightStore(
     private val signedIn: () -> Boolean = { false },
     /** Has the free month's reminder [slot] ([PilotLightReminder.DAYS_BEFORE]) come at [at], with Ovenlight closed too: nothing changes for one already waiting for that time. */
     private val remindAt: (slot: Int, at: Instant) -> Unit = { _, _ -> },
-    /** Takes back both of the free month's reminders, and one still shown. */
+    /** Takes back both of the free month's reminders. */
     private val remindNone: () -> Unit = {},
     /** Shows the free month's reminder where Pilot Light's notifications show, if they do. */
     private val postReminder: (title: String, body: String) -> Unit = { _, _ -> },
+    /** Takes back the free month's reminder from the shade, if it's still there. */
+    private val takeBackReminder: () -> Unit = {},
     /** The phone's time zone, which the free month's days are counted in. */
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
@@ -994,26 +996,31 @@ class PilotLightStore(
     /**
      * The free month's reminders, as Play's answer [purchases] leaves them. While the purchase this
      * phone made with the free month is there and set to renew, they're armed at whichever of
-     * their times is still ahead, with fresh dates. An answer that shows it not renewing
-     * (canceled, refunded or replaced) takes them back, but keeps their record, so a resubscribe
-     * in the free month arms them again. An answer with no purchase changes nothing, since each
-     * reminder asks Play when it comes ([remind]). The record goes once the free month is over.
+     * their times is still ahead, with fresh dates: first when it's bought. Nothing Play answers
+     * takes them back before the free month is over, since each asks Play when it comes and shows
+     * nothing unless the purchase still renews ([remind]): a resubscribe in Google Play after a
+     * cancel still gets its reminder with Ovenlight never opened. An answer that shows it not
+     * renewing (canceled, refunded or replaced) takes back only a reminder already shown.
      */
     private fun keepReminders(purchases: List<PlayPurchase>) {
         val record = freeMonth ?: return
-        if (!clock().isBefore(record.ends(zone()).toInstant())) return forgetFreeMonth()
+        if (freeMonthOver(record)) return forgetFreeMonth()
         val ours = purchases.filter { PRODUCT in it.products }
         if (ours.any { it.token !in over && it.state == PlayPurchase.State.Purchased && it.autoRenewing && it.time == record.bought }) {
             // In the phone's time zone now: a later change of zone moves them only when Play's next answer arms them again.
             record.due(zone()).forEachIndexed { slot, at -> if (at.isAfter(clock())) remindAt(slot, at) }
         } else if (ours.isNotEmpty()) {
-            remindNone()
+            takeBackReminder()
         }
     }
 
+    private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
+
+    /** The free month is over: its record, its reminders and one still shown go. */
     private fun forgetFreeMonth() {
         freeMonth = null
         remindNone()
+        takeBackReminder()
     }
 
     /**
