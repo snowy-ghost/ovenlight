@@ -48,6 +48,10 @@ directions. So:
   (`Ovenlight-Connector-Version`), so the phone can tell whether a connector has it.
   Guests never get that header, so a guest-facing change needs another signal, such as
   a new field.
+- A Pilot Light mailbox manifest's `version` stays 1. Phones from 1.1.0 drop a manifest
+  with any other version, so they'd stop taking that connector's copies, and its
+  `removed` and `off` would never wipe what they name. New data goes in new fields under
+  version 1.
 
 Connector releases keep working with each other's files the same way. After an update, a
 coding agent's `ovenlight mcp` runs the old binary until the agent restarts it, and a
