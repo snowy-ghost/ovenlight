@@ -4,6 +4,7 @@ import android.app.UiModeManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import androidx.annotation.PluralsRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -236,6 +238,25 @@ private fun rememberHighContrast(): Boolean {
     return contrast >= 0.5f
 }
 
+/**
+ * Android's High contrast text setting, kept current as the person changes it. It draws text in
+ * black or white with an outline, taking that ink from the text's plain color and ignoring a brush.
+ * Below API 36 there is no public way to read it, so there it reads as off.
+ */
+@Composable
+fun rememberHighContrastText(): Boolean {
+    if (Build.VERSION.SDK_INT < 36) return false
+    val context = LocalContext.current
+    val accessibility = remember(context) { context.getSystemService(AccessibilityManager::class.java) }
+    var enabled by remember(accessibility) { mutableStateOf(accessibility.isHighContrastTextEnabled) }
+    DisposableEffect(accessibility) {
+        val listener = AccessibilityManager.HighContrastTextStateChangeListener { enabled = it }
+        accessibility.addHighContrastTextStateChangeListener(context.mainExecutor, listener)
+        onDispose { accessibility.removeHighContrastTextStateChangeListener(listener) }
+    }
+    return enabled
+}
+
 val LocalOvenColors = staticCompositionLocalOf { lightOven }
 
 /** Whether the person asks for higher contrast, as OvenlightTheme reads it. */
@@ -278,12 +299,14 @@ val SerifDisplay = serif(36f)
 val SerifText = serif(12f)
 
 /**
- * The wordmark at 34 sp, in its own font (SIL OFL 1.1, modified from Source Serif 4), a static
- * weight 680 that holds only the letters of "Ovenlight". The weight is 680 on the Font and the
- * style both, or Compose thickens it with fake bold. Display titles at 22 sp, in the serif.
+ * The wordmark at 44 sp, in its own font (SIL OFL 1.1, licenses/literata.txt), modified from
+ * Literata: a static weight 560 at optical size 72 that holds only the letters of "Ovenlight".
+ * The weight is 560 on the Font and the style both, or Compose thickens it with fake bold. The
+ * line is the font's own, ascender to descender, as on iPhone, so the lock screen's gradient
+ * lands on the same part of the letters. Display titles at 22 sp, in the serif.
  */
 object OvenType {
-    val wordmark = TextStyle(fontFamily = FontFamily(Font(R.font.ovenlight_wordmark_display, weight = FontWeight(680))), fontWeight = FontWeight(680), fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.01).em)
+    val wordmark = TextStyle(fontFamily = FontFamily(Font(R.font.ovenlight_wordmark_display, weight = FontWeight(560))), fontWeight = FontWeight(560), fontSize = 44.sp, lineHeight = 1.485.em, letterSpacing = (-0.004).em)
     val displayTitle = TextStyle(fontFamily = SerifDisplay, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp)
 }
 
@@ -331,6 +354,9 @@ private object LampWarmUp {
     fun progress(now: Long): Float = litAt?.let { ((now - it).toFloat() / DURATION_MS).coerceIn(0f, 1f) } ?: 0f
 }
 
+/** How the lamp's level moves, and the lock screen's name with it, so the two keep step. */
+val LampSpring = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
+
 /**
  * The oven light: a cone of warm light falls from the camera across the screen, with a soft
  * halo where it leaves. The lock screen and the launcher are the same room lit to different
@@ -353,7 +379,7 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
     val right = cutout?.boundingRectRight.asCutout()
     val dark = isSystemInDarkTheme()
     val oven = LocalOvenColors.current
-    val lit by animateFloatAsState(level / 0.6f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow), label = "lamp")
+    val lit by animateFloatAsState(level / 0.6f, LampSpring, label = "lamp")
     val warm = remember { Animatable(LampWarmUp.progress(SystemClock.uptimeMillis())) }
     LaunchedEffect(Unit) {
         val now = SystemClock.uptimeMillis()

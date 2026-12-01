@@ -1,5 +1,7 @@
 package com.snowyghost.ovenlight
 
+import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -30,6 +32,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
 import java.time.Instant
@@ -217,6 +220,16 @@ class FitTests {
             tap?.let { composeRule.onNodeWithText(it).performScrollTo().performClick() }
             composeRule.waitForIdle()
             for (action in actions) assertInside(composeRule.onNode(action), action.description)
+        }
+    }
+
+    /** Android only: the lock screen's name grows as Compose scales text, to at most 66 dp, so it stays on one line. */
+    @Test
+    fun testTheNameStopsGrowingAtSixtySixDp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        for ((scale, dp) in listOf(1f to 44f, 1.8f to 47.84f, 2f to 50.4f, 2.5f to 66f)) {
+            val density = Density(context.createConfigurationContext(Configuration(context.resources.configuration).apply { fontScale = scale }))
+            assertEquals("at font scale $scale", dp, with(density) { wordmarkSize(density).toDp().value }, 0.05f)
         }
     }
 

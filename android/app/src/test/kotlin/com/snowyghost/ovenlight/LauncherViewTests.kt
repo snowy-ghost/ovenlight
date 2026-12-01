@@ -1471,4 +1471,19 @@ class LauncherViewTests {
         composeRule.waitForIdle()
         assertEquals("the theme kept higher contrast once it was turned down", false, high)
     }
+
+    /** Android only: the contrast setting turns the lock screen's name flat as it changes. High contrast text has no Robolectric shadow. */
+    @Test
+    fun testTheNameTurnsFlatAsContrastChanges() {
+        lateinit var modes: UiModeManager
+        var flat: Boolean? = null
+        composeRule.setContent {
+            modes = LocalContext.current.getSystemService(UiModeManager::class.java)
+            OvenlightTheme { flat = rememberWordmarkContrast() }
+        }
+        assertEquals(false, flat)
+        shadowOf(modes).setContrast(1f)
+        composeRule.waitForIdle()
+        assertEquals("the name kept its shaded look with contrast on", true, flat)
+    }
 }
