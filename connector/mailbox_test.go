@@ -10405,6 +10405,15 @@ func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
 	}
 }
 
+// Status gives an app left out for its size the mailbox's own limits.
+func TestMailboxATooLargeAppSaysTheLimits(t *testing.T) {
+	v := pilotView{Apps: []appCounts{{Slug: "coach", TooLarge: true}}}
+	lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: appInfo{Slug: "coach"}}}})
+	if len(lines) != 1 || !strings.Contains(lines[0], "pass 64 MiB or would fill the mailbox past the 155,000 files") {
+		t.Errorf("status: %q", lines)
+	}
+}
+
 // Every copy and starter carries its app's Keep Warm limit, and a change to the limit sends
 // each slot's again under the new one in the next round. A revocation carries none, and nor
 // does an empty starter holding a name, since a phone keeps nothing of either.
