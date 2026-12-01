@@ -345,10 +345,9 @@ class PushRegistration(
         if (to == null && host in wanted && fcmAddress != null) scope.launch { syncGrants(look = true) }
         // A phone Ovenlight hasn't asked yet counts as taking the app's notifications while its
         // computer has no Pilot Light: Ovenlight asks only once Pilot Light is on, so the phone's
-        // silence is our timing, not the person's no. With Pilot Light the phone is asked at once,
-        // and a registration with the address is made only after notifying gains the host, so
-        // it says off until the person allows them.
-        val unasked = sdk >= 33 && isOn(app) && !notices.enabled && !preferences.getBoolean(ASKED_KEY) && host !in notifying
+        // silence is our timing, not the person's no. Only without the address, so a registration
+        // the computer could deliver to says off until the person allows them.
+        val unasked = sdk >= 33 && isOn(app) && !notices.enabled && !preferences.getBoolean(ASKED_KEY) && host !in notifying && to == null
         val body = body(keys.publicKey(key), to, alerts = alerts(app) || unasked, sleep = !app.isShared && sleep())
         val missed = misses.counts(host)
         return (body to missed).takeIf { sent[host] != body || missed != null }

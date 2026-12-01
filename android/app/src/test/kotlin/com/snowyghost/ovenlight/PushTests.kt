@@ -1035,6 +1035,57 @@ class PushTests {
     }
 
     /**
+     * Android only: a registration that carries the address says off for a phone Ovenlight
+     * hasn't asked, even once its computer answered as one without Pilot Light, which takes the
+     * host out of the computers with it but leaves the address wanted.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnAddressedRegistrationSaysOffForAPhoneNotAskedYet() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val relay = FakeRelay()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
+            relaySession = relay.session, sdk = 33,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
+        val send: Send = { request ->
+            posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
+            answers.receive()
+        }
+        val session = { send }
+        val pushes = FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        val notFound = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
+        notices.enabled = false
+        // Its computer says it has Pilot Light, and the relay comes to hold the app's grant.
+        push.registerIfDue(app, session)
+        posted.receive()
+        answers.send(pushes)
+        runCurrent()
+        var addressed = false
+        repeat(3) {
+            if (addressed) return@repeat
+            push.registerIfDue(app, session)
+            runCurrent()
+            val sent = posted.tryReceive().getOrNull() ?: return@repeat
+            addressed = sent["to"] != null
+            answers.send(if (addressed) notFound else pushes)
+            runCurrent()
+        }
+        assertTrue("a registration carried the address", addressed)
+        assertFalse(push.hasPilotLight(app.host))
+        val body = json(push.due(app)!!.first)
+        assertNotNull("the address still goes", body["to"])
+        assertEquals("not asked, and the computer could deliver to it", JsonPrimitive(false), body["alerts"])
+    }
+
+    /**
      * Android only: an app's notifications show while its menu, Android and the app's channel
      * all allow them, and the sleep alert while Android and its own channel do. The registration
      * tells its connector so.
