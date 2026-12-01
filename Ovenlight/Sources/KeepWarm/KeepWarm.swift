@@ -137,12 +137,13 @@ final class KeepWarmSession {
     /// Starts serving the copy, and returns when the copy was made, or nil when there's none
     /// to show: no copy, one without the app's start page, or one built for someone other than
     /// the person the app's computer takes this iPhone for, as after a move the copy's drop
-    /// hasn't caught up with (`CopyStore.copy(for:)`). The copy's own words name the
-    /// app `appName`, as it's named now. The app's address goes to it with `route`. `refused`
-    /// runs for each change the copy turns down. Its one caller opens one copy at a time (see
-    /// `WebCoordinator.showCopy`).
+    /// hasn't caught up with (`CopyStore.copy(for:)`), or a starter past its expiry. The copy's
+    /// own words name the app `appName`, as it's named now. The app's address goes to it with
+    /// `route`. `refused` runs for each change the copy turns down. Its one caller opens one
+    /// copy at a time (see `WebCoordinator.showCopy`).
     func open(appName: String, refused: @escaping @Sendable () -> Void = {}) async -> Date? {
         guard server == nil, !Self.revocations.contains(app.dataStoreID), Self.going[app.dataStoreID] == nil else { return nil }
+        guard !Self.starterExpired(app) else { return nil }
         // From here no new copy may replace the copy's files under the page, and a fetch
         // under way ends first.
         abandoned = false
@@ -258,6 +259,22 @@ final class KeepWarmSession {
         aged = now
         return true
     }
+
+    /// Whether `app` is a starter past the expiry its connector signed into it, at `clock`'s
+    /// time, by the test `GuestManager.resumePending` removes its copy by. Such a copy doesn't
+    /// open, and a page brought back to it goes (`WebCoordinator.pageAppeared`).
+    static func starterExpired(_ app: WebApp) -> Bool {
+        guard let expires = app.starterExpires else { return false }
+        return expires < clock()
+    }
+
+    #if DEBUG
+    /// The time `starterExpired` reads, which tests move on.
+    static var clock: () -> Date = { .now }
+    #else
+    /// The time `starterExpired` reads.
+    static let clock: () -> Date = { .now }
+    #endif
 
     /// Whether the copy on screen holds `url`'s page, so it can open there.
     func holds(_ url: URL) -> Bool {

@@ -1397,10 +1397,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Again the app switcher cut short, while Try Again still says it's looking. A copy past
     /// its age at `now` goes with its view, on screen or kept off it, which the pool replaces:
     /// the new one finds no copy, and shows what an app without one shows, at the page a
-    /// notification asked for meanwhile (see `KeepWarmSession.goesForAge`).
+    /// notification asked for meanwhile (see `KeepWarmSession.goesForAge`). So does a starter
+    /// past its expiry, whose copy the new one doesn't open, except on the page on screen as
+    /// Ovenlight comes back to the front, which keeps it until it leaves the screen (see
+    /// `KeepWarmSession.starterExpired`).
     func pageAppeared(cameToFront: Bool = false, now: Date = .now) {
         if let words = shareFailureOwed, isOnScreen { sayShareFailed(words) }
-        if copyMade != nil, keepWarm?.goesForAge(now: now) == true {
+        if copyMade != nil, keepWarm?.goesForAge(now: now) == true
+            || ((!cameToFront || !isOnScreen) && KeepWarmSession.starterExpired(app)) {
             WebViewPool.shared.replace(self)
             if let page = firstPage ?? pinnedTap?.page { WebViewPool.shared.open(app, at: page, node: pinnedTap?.node) }
             return

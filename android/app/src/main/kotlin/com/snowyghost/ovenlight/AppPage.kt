@@ -492,11 +492,12 @@ class AppPage(
      * by itself looks only as the app opens and at Try Again, as the error screen it stands in
      * for did: back from another app, one whose pages won't load with the app up would only
      * fail again. A download that leaving Ovenlight ended says so now. A copy past its age goes
-     * ([dropIfAged]).
+     * ([dropIfAged]), and so does a starter past its expiry, but on the page on screen as
+     * Ovenlight comes back to the front, which keeps it until it leaves the screen.
      */
     internal fun appeared(cameToFront: Boolean = false) {
         downloads.returned()
-        if (dropIfAged()) return
+        if (dropIfAged(starters = !cameToFront)) return
         if (copyMade.value != null) {
             if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
@@ -509,10 +510,13 @@ class AppPage(
     /**
      * Drops the page when the copy it shows is past its age (see [KeepWarmSession.goesForAge]),
      * on screen or kept off it: the pool's new page finds no copy, and shows what an app without
-     * one shows, at the page a notification asked for meanwhile.
+     * one shows, at the page a notification asked for meanwhile. With [starters], so does a
+     * starter past its expiry, whose copy the new page doesn't open (see
+     * [KeepWarmSession.starterExpired]).
      */
-    internal fun dropIfAged(): Boolean {
-        if (copyMade.value == null || keepWarm?.goesForAge() != true) return false
+    internal fun dropIfAged(starters: Boolean = true): Boolean {
+        if (copyMade.value == null) return false
+        if (keepWarm?.goesForAge() != true && !(starters && KeepWarmSession.starterExpired(app))) return false
         pool.replace(this)
         pinnedTap?.let { tap -> pool.page(app).open(firstPage ?: tap.page, tap.node) }
         return true
