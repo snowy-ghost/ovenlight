@@ -784,10 +784,10 @@ final class PilotLightStore: ObservableObject {
 /// or isn't a trial, and each goes once its time has passed. A refresh that read no
 /// subscription at all, or no price for the plan, leaves them: their own dates bound them.
 enum TrialReminder {
-    /// Each reminder's ID and how long before the end it comes.
-    static let reminders: [(id: String, before: TimeInterval)] = [
-        ("pilotLight.trialReminder.16", 16 * 24 * 3600),
-        ("pilotLight.trialReminder.3", 3 * 24 * 3600),
+    /// Each reminder's ID and how many days before the end it comes.
+    static let reminders: [(id: String, days: Int)] = [
+        ("pilotLight.trialReminder.16", 16),
+        ("pilotLight.trialReminder.3", 3),
     ]
     static var ids: [String] { reminders.map(\.id) }
     /// In the reminders' userInfo: a tap opens the Pilot Light screen.
@@ -808,10 +808,20 @@ enum TrialReminder {
         transaction.offer?.type == .introductory ? transaction.expirationDate : nil
     }
 
-    /// The reminders still ahead of `now` for a trial that renews and ends at `ends`, and when.
-    static func due(ends: Date?, now: Date) -> [(id: String, at: Date)] {
+    /// The reminders still ahead of `now` for a trial that renews and ends at `ends`, and when:
+    /// 10:00 on the day that many days before the end, with no time zone, so the phone's own
+    /// applies wherever it is by then. The 16-day one then lands 15 days 14 hours to 16 days 14
+    /// hours before the end, an hour more or less across a clock change, inside the 15 to 21 days
+    /// the law asks for.
+    static func due(ends: Date?, now: Date, calendar: Calendar = .current) -> [(id: String, at: DateComponents)] {
         guard let ends else { return [] }
-        return reminders.map { (id: $0.id, at: ends - $0.before) }.filter { $0.at > now }
+        return reminders.compactMap { reminder in
+            guard let day = calendar.date(byAdding: .day, value: -reminder.days, to: ends) else { return nil }
+            var at = calendar.dateComponents([.year, .month, .day], from: day)
+            at.hour = 10
+            guard let date = calendar.date(from: at), date > now else { return nil }
+            return (reminder.id, at)
+        }
     }
 
     /// Decided and requested on the main actor, as part of `refresh`, with `price` the renewal's
@@ -824,15 +834,9 @@ enum TrialReminder {
         center.removePendingNotificationRequests(withIdentifiers: ids.filter { id in !due.contains { $0.id == id } })
         guard let renewing, let price else { return }
         for (id, at) in due {
-            try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: price), trigger: trigger(at: at)))
+            try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: price),
+                                                        trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: false)))
         }
-    }
-
-    /// At the instant, with its calendar and time zone: without them, the reminder would come at
-    /// the same clock time wherever the phone is, hours off the trial's end after a flight.
-    static func trigger(at date: Date) -> UNCalendarNotificationTrigger {
-        let when = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
-        return UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
     }
 }
 

@@ -5029,24 +5029,42 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertNil(used, "no second free month")
     }
 
-    /// The trial reminder comes at its instant, wherever the phone is by then.
-    func testTrialReminderCarriesInstant() throws {
-        let date = Date(timeIntervalSince1970: 1_801_000_000)
-        let when = TrialReminder.trigger(at: date).dateComponents
-        XCTAssertNotNil(when.timeZone, "a clock time, not an instant")
-        XCTAssertEqual(when.date, date)
-    }
-
-    /// Each reminder is due only while its time is ahead: 16 and 3 days before the end of a
-    /// trial that renews, so both with a month left, the 3-day one with ten days left, and
-    /// neither with two days left or for a trial that won't renew.
-    func testTheTrialRemindersComeSixteenAndThreeDaysBefore() {
+    /// Each reminder is due only while its time is ahead: 10:00 on the days 16 and 3 days before
+    /// the end of a trial that renews, so both with a month left, the 3-day one with ten days
+    /// left, and neither with two days left or for a trial that won't renew.
+    func testTheTrialRemindersComeSixteenAndThreeDaysBefore() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        // Jan 26, 2027, at 4:46 p.m. there.
         let ends = Date(timeIntervalSince1970: 1_801_000_000), day: TimeInterval = 24 * 3600
-        func due(_ left: TimeInterval) -> [Date] { TrialReminder.due(ends: ends, now: ends - left).map(\.at) }
-        XCTAssertEqual(due(30 * day), [ends - 16 * day, ends - 3 * day], "a month left")
-        XCTAssertEqual(due(10 * day), [ends - 3 * day], "ten days left")
+        func due(_ left: TimeInterval) -> [DateComponents] { TrialReminder.due(ends: ends, now: ends - left, calendar: calendar).map(\.at) }
+        let sixteen = DateComponents(year: 2027, month: 1, day: 10, hour: 10), three = DateComponents(year: 2027, month: 1, day: 23, hour: 10)
+        XCTAssertEqual(due(30 * day), [sixteen, three], "a month left")
+        XCTAssertEqual(due(10 * day), [three], "ten days left")
         XCTAssertEqual(due(2 * day), [], "two days left")
         XCTAssertEqual(TrialReminder.due(ends: nil, now: ends - 30 * day).map(\.at), [], "a trial that won't renew")
+    }
+
+    /// The 16-day reminder lands 15 to 21 days before the free month ends, the window the law
+    /// asks for, whatever hour the month began, however long the month, and across clock
+    /// changes. It names no time zone, so it comes at 10:00 wherever the phone is.
+    func testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let day: TimeInterval = 24 * 3600
+        for year in [2027, 2028] {
+            for month in 1...12 {
+                for hour in 0..<24 {
+                    let start = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: 1, hour: hour, minute: 30)))
+                    let ends = try XCTUnwrap(calendar.date(byAdding: .month, value: 1, to: start))
+                    let reminder = try XCTUnwrap(TrialReminder.due(ends: ends, now: start, calendar: calendar).first { $0.id == TrialReminder.ids[0] })
+                    XCTAssertNil(reminder.at.timeZone, "the phone's own zone")
+                    XCTAssertEqual(reminder.at.hour, 10)
+                    let before = ends.timeIntervalSince(try XCTUnwrap(calendar.date(from: reminder.at)))
+                    XCTAssertTrue((15 * day...21 * day).contains(before), "\(start): \(before / day) days before")
+                }
+            }
+        }
     }
 
     /// The plan line says when this iPhone's free month ends, and the reminders come 16 and 3 days
@@ -5085,7 +5103,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         func times() async -> [Int] {
             await pending().compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) } }.sorted()
         }
-        let both = [expires - 16 * day, expires - 3 * day].map { Int($0.timeIntervalSince1970) }
+        let both = try TrialReminder.due(ends: expires, now: .distantPast).map { Int(try XCTUnwrap(Calendar.current.date(from: $0.at)).timeIntervalSince1970) }
         let reminder = TrialReminder.content(ends: expires, price: "$4.99 a month")
         var scheduled = await times()
         XCTAssertEqual(scheduled, both, "a month left: both")

@@ -189,7 +189,7 @@ testThePilotLightPageMovesNothingWithReduceMotion  # iPhone only: each SwiftUI v
 testTheFirstReadLandsOnlyOnceRenewalIsRead  # iPhone only: StoreKit reads renewal in a second await after the purchase. Play Billing's Purchase carries isAutoRenewing, so Android's read lands in one step
 testThePlansSayOnlyTheLinesThatLand  # iPhone only: the plans page tells VoiceOver of a line that lands late. Android's late lines (Arriving in PilotLightScreen.kt) post no announcement to twin
 testTheRemindersPriceThePlanTheFreeMonthRenewsInto  # StoreKit only: the plan a free month renews into, from StoreKit's renewal info (autoRenewPreference)
-testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
+testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore  # iPhone only: a UNCalendarNotificationTrigger's date components, with no time zone so the phone's own applies. Android schedules no trial reminder of its own
 testTheTrialRemindersComeSixteenAndThreeDaysBefore  # Android's twin of the same name, in PilotLightTests, arrives with prod-fix-android-purchase-rounds: this line goes when that branch merges
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)
 testThePitchRowsReadTitleFirst  # iPhone only: Android hides the pitch rows' icons (PilotLightScreen), so a row reads its title first already
