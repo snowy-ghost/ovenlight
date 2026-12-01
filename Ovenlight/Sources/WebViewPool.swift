@@ -2404,15 +2404,18 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if ns.domain == "WebKitErrorDomain" && ns.code == Self.frameLoadInterrupted { return }
         }
         // Once the app has rendered, a failed load (offline, a file WebKit can't show)
-        // leaves the page as it is. A link the person tapped, or a form they submitted, says so
-        // when it can't reach the computer; what the page loads by itself, a reload on a timer
-        // say, never does.
+        // leaves the page as it is. A link the person tapped says so when it can't reach the
+        // computer, and a form they submitted that it got no answer; what the page loads by
+        // itself, a reload on a timer say, never does.
         if hasLoadedOnce {
             if tapped, ns.domain == NSURLErrorDomain,
                Self.unreachable.contains(ns.code) || usesNode && Self.retryableThroughNode.contains(ns.code) {
-                // A form keeps its page, and what was typed in it, to submit again.
-                if submitted { keptSubmit = true }
-                if copyMade == nil, keepWarm != nil, !submitted {
+                if submitted {
+                    // A form keeps its page, and what was typed in it, to submit again.
+                    keptSubmit = true
+                    alertConnection(ConnectionCopy.noAnswer(app.name),
+                                    ConnectionCopy.noAnswerDetail(for: app, lockedOut: node?.isLockedOut == true))
+                } else if copyMade == nil, keepWarm != nil {
                     // The copy instead, when there is one, opened where the link was going when
                     // it holds that page.
                     let target = ns.userInfo[NSURLErrorFailingURLErrorKey] as? URL
@@ -2950,13 +2953,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// Can't Reach's words for this app, which on a node Tailnet Lock keeps out say how to let it in.
     var cantReachDetail: String { ConnectionCopy.cantReachDetail(for: app, lockedOut: node?.isLockedOut == true) }
 
-    /// Tells the person that their Reload, a link they tapped, or a form they sent, couldn't
-    /// reach the app's computer; the page already on screen stays. Never over another alert,
-    /// so they can't stack.
+    /// Tells the person that their Reload, or a link they tapped, couldn't reach the app's
+    /// computer; the page already on screen stays.
     private func alertCantReach(_ message: String? = nil) {
+        alertConnection(ConnectionCopy.cantReach(app.name), message ?? cantReachDetail)
+    }
+
+    /// Can't Reach, or No Answer for a form the person sent, over the page. Never over another
+    /// alert, so they can't stack.
+    private func alertConnection(_ title: String, _ message: String) {
         guard !(topController is UIAlertController) else { return }
-        let alert = UIAlertController(title: ConnectionCopy.cantReach(app.name), message: message ?? cantReachDetail,
-                                      preferredStyle: .alert)
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default))
         present(alert, orElse: {})
     }

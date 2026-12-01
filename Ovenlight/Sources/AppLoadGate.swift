@@ -237,6 +237,16 @@ enum ConnectionCopy {
         guard let owner = app.sharedBy else { return "Its computer may be asleep or offline. Try again in a moment." }
         return cantReachDetail(sharedBy: owner, lockedOut: lockedOut)
     }
+    /// A form the person sent that got no answer (`WebCoordinator`): the computer may be back
+    /// by now, and may have had it, so the words claim neither. On a node Tailnet Lock keeps
+    /// out, Can't Reach's way in instead.
+    static func noAnswer(_ app: String) -> String { "No Answer from \(app)" }
+    static func noAnswerDetail(for app: WebApp, lockedOut: Bool = false) -> String {
+        let sent = "didn’t answer, so what you sent may not have arrived. What you typed is still here if you need to send it again."
+        guard app.isShared else { return lockedOut ? lockedOutDetail : "Your computer \(sent)" }
+        guard let owner = app.sharedBy else { return "Its computer \(sent)" }
+        return lockedOut ? signThis(owner: owner) : "\(owner)’s computer \(sent)"
+    }
     /// The owner's node is locked out (`TailnetStatus.isLockedOut`): `NodeState.summary` and the
     /// fix for it.
     static let lockedOut = "Locked Out by Tailnet Lock"

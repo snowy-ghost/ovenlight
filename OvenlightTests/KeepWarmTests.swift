@@ -6843,9 +6843,9 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// A form the person submitted that couldn't reach the computer leaves the page, and what
-    /// they typed in it, with Can't Reach, to submit again once it's back: the copy would
-    /// replace both. Back in front and through the lock it stays. A link they tap there opens
-    /// the copy.
+    /// they typed in it, with No Answer, which says it may not have arrived, to submit again:
+    /// the copy would replace both. Back in front and through the lock it stays. A link they
+    /// tap there opens the copy, and with no copy to open says Can't Reach.
     func testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy() async throws {
         try await waitOutTheLaunchSweep()
         var top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
@@ -6854,7 +6854,8 @@ final class KeepWarmSessionTests: XCTestCase {
             top = try XCTUnwrap(OverlayPresenter.pageWindow?.rootViewController)
         }
         let (app, node) = try await guestApp()
-        try saveCopy(withList, in: .shared, id: app.dataStoreID)
+        // No copy until the link below has found none.
+        CopyStore.shared.remove(app.dataStoreID)
         let (coordinator, webView, _) = page(of: app, through: node)
         defer { coordinator.stop() }
         // In Ovenlight's own window, as an open app's page is: only the screen's top page alerts.
@@ -6879,16 +6880,26 @@ final class KeepWarmSessionTests: XCTestCase {
             webView.stopLoading()
             coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
         }
+        func dismissAlert() async {
+            for _ in 0..<100 where alert()?.isBeingPresented == true { try? await Task.sleep(for: .milliseconds(10)) }
+            if let shown = alert() { await withCheckedContinuation { done in shown.dismiss(animated: false) { done.resume() } } }
+        }
+        try await fails("document.getElementById('away').click()")
+        for _ in 0..<500 where alert() == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(alert()?.title, ConnectionCopy.cantReach(app.name), "a link with no copy")
+        await dismissAlert()
+        try saveCopy(withList, in: .shared, id: app.dataStoreID)
         try await fails("document.querySelector('button').click()")
         for _ in 0..<500 where alert() == nil && coordinator.copyOpening == nil && coordinator.copyMade == nil {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNil(coordinator.copyOpening, "the copy opened over the form")
         XCTAssertNil(coordinator.copyMade, "the copy opened over the form")
-        XCTAssertEqual(alert()?.title, ConnectionCopy.cantReach(app.name))
+        XCTAssertEqual(alert()?.title, ConnectionCopy.noAnswer(app.name))
+        XCTAssertEqual(alert()?.message, "Its computer didn’t answer, so what you sent may not have arrived. What you typed is still here if you need to send it again.")
         let kept = try await run("return document.getElementById('item').value + ' ' + String(window.kept)", in: webView)
         XCTAssertEqual(kept, "milk yes", "the page or its text went")
-        if let shown = alert() { await withCheckedContinuation { done in shown.dismiss(animated: false) { done.resume() } } }
+        await dismissAlert()
         // Back in front, then through the lock, with the computer still away: the look for it
         // leaves the kept page alone.
         let satisfied = NetworkPath.shared.isSatisfied

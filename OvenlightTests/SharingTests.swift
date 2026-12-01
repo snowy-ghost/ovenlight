@@ -4011,6 +4011,28 @@ final class GuestCopyTests: XCTestCase {
         XCTAssertEqual(WebCoordinator(app: shared, node: node).cantReachDetail, itsAsleep, "signed, or stopped")
     }
 
+    /// A form sent with no answer says it may not have arrived, whoever's computer it is and
+    /// whether or not that computer is back. Tailnet Lock keeps Can't Reach's way in, and one
+    /// shared with no name stored still names no one.
+    func testAFormWithNoAnswerSaysWhatWasSentMayNotHaveArrived() {
+        let rest = "didn’t answer, so what you sent may not have arrived. What you typed is still here if you need to send it again."
+        let own = WebApp(name: "Notes", startURL: URL(string: "https://notes.tailabc123.ts.net/")!)
+        var unnamed = own
+        unnamed.membershipID = "m1"
+        var shared = unnamed
+        shared.sharedBy = "Sam"
+        XCTAssertEqual(ConnectionCopy.noAnswer("Notes"), "No Answer from Notes")
+        XCTAssertEqual(ConnectionCopy.noAnswerDetail(for: own), "Your computer \(rest)")
+        XCTAssertEqual(ConnectionCopy.noAnswerDetail(for: shared), "Sam’s computer \(rest)")
+        XCTAssertEqual(ConnectionCopy.noAnswerDetail(for: unnamed), "Its computer \(rest)")
+        XCTAssertEqual(ConnectionCopy.noAnswerDetail(for: own, lockedOut: true), ConnectionCopy.lockedOutDetail)
+        XCTAssertEqual(ConnectionCopy.noAnswerDetail(for: shared, lockedOut: true), ConnectionCopy.signThis(owner: "Sam"))
+        XCTAssertEqual(ConnectionCopy.noAnswerDetail(for: unnamed, lockedOut: true), "Its computer \(rest)")
+        for text in [ConnectionCopy.noAnswer("Notes"), ConnectionCopy.noAnswerDetail(for: shared), ConnectionCopy.noAnswerDetail(for: unnamed)] {
+            CopyRules.assertNeutral(text)
+        }
+    }
+
     /// A trial server's join sheet, the holder's and a friend's, within what the mark may
     /// change (`InviteLink.trial`).
     func testTheTrialWordsAreExact() {
