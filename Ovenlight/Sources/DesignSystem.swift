@@ -86,8 +86,8 @@ struct AppIconView: View {
 /// needs no island measurements, and screenshots, which leave the island out, show only
 /// warm light. The light always falls from the top. On a phone on its side it leaves from
 /// above the screen, so the short screen sits further down the cone. A screen whose status bar
-/// runs down one side (the iPhone Duo's, its cover and open) isn't on its side, and its light
-/// leaves from the middle of the rest of the top.
+/// runs down one side (the iPhone Duo's, its cover and open) isn't on its side: its light
+/// leaves from the middle of the rest of the top and stops at the bar.
 struct LampLight: View {
     /// 0 is off, 1 is the lock screen asking for Face ID.
     var level: Double
@@ -104,7 +104,7 @@ struct LampLight: View {
             let side = max(geo.size.width, geo.size.height)
             // The reader ignores the safe area, so no bar down a side reads as no insets.
             LightCone(level: level, visible: geo.size, raised: onItsSide(geo.size, sideBarInsets ?? EdgeInsets()),
-                      shift: sideBarInsets.map { ($0.leading - $0.trailing) / 2 } ?? 0)
+                      sideBar: sideBarInsets)
                 .frame(width: side, height: side)
         }
         .ignoresSafeArea()
@@ -134,15 +134,38 @@ extension EdgeInsets {
 /// Duo, cover or open, which keeps its upright layout.
 func onItsSide(_ size: CGSize, _ insets: EdgeInsets) -> Bool { size.width > size.height && insets.statusBarEdge == nil }
 
+/// Where the light falls across a screen `across` wide. Beside a status bar that runs down
+/// one side (`sideBar`), it falls across the rest of the width and fades over its last 100 pt
+/// to nothing at the bar. With no such bar it falls across the whole width and nothing fades.
+struct LightSpread {
+    /// Where the light leaves.
+    let origin: CGFloat
+    /// The cone's far corners, past both edges of what it falls across.
+    let corners: (left: CGFloat, right: CGFloat)
+    /// Each fade, from where it starts to where the light is gone.
+    let fades: [(from: CGFloat, to: CGFloat)]
+
+    init(across: CGFloat, sideBar: EdgeInsets?) {
+        let lo = sideBar?.leading ?? 0, hi = sideBar.map { max($0.leading, across - $0.trailing) } ?? across
+        let spread = (hi - lo) * 0.22
+        let fade = 100.0
+        origin = (lo + hi) / 2
+        corners = (lo - spread, hi + spread)
+        // Each only on the side whose bar it is.
+        fades = (hi < across ? [(hi - fade, hi)] : []) + (lo > 0 ? [(lo + fade, lo)] : [])
+    }
+}
+
 /// The cone and its halo. Animatable, so a change of level brightens or dims it smoothly.
-private struct LightCone: View, Animatable {
+struct LightCone: View, Animatable {
     var level: Double
     /// The screen's size, at the canvas's top left corner.
     let visible: CGSize
     /// Leaving 150 pt above where it would, above the screen.
     let raised: Bool
-    /// How far right of the top's middle the light leaves.
-    var shift: CGFloat = 0
+    /// The side insets, while a status bar runs down one of them: the light falls across the
+    /// rest of the screen's width and stops at the bar.
+    var sideBar: EdgeInsets? = nil
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -158,19 +181,18 @@ private struct LightCone: View, Animatable {
         let lit = level / 0.6
         // Raised, the canvas grows this far up past the screen, so the blur isn't cut at its top.
         let above: CGFloat = raised ? 200 : 0
-        Canvas { context, _ in
-            let across = visible.width
+        Canvas { context, size in
+            let spread = LightSpread(across: visible.width, sideBar: sideBar)
             let along = above + visible.height
             // The island's middle, which the light leaves from.
-            let origin = CGPoint(x: across / 2 + shift, y: above + (raised ? 30 - 150 : 30))
+            let origin = CGPoint(x: spread.origin, y: above + (raised ? 30 - 150 : 30))
             // The cone: about the island's width where it starts, past both edges at the far end.
             let start = 96.0
-            let spread = across * 0.22
             var cone = Path()
             cone.move(to: CGPoint(x: origin.x - start / 2, y: origin.y))
             cone.addLine(to: CGPoint(x: origin.x + start / 2, y: origin.y))
-            cone.addLine(to: CGPoint(x: across + spread, y: along))
-            cone.addLine(to: CGPoint(x: -spread, y: along))
+            cone.addLine(to: CGPoint(x: spread.corners.right, y: along))
+            cone.addLine(to: CGPoint(x: spread.corners.left, y: along))
             cone.closeSubpath()
             var beam = context
             beam.addFilter(.blur(radius: 26))
@@ -187,6 +209,17 @@ private struct LightCone: View, Animatable {
                                              .init(color: Color.lampGlow.opacity(0.18 * lit), location: 0.4),
                                              .init(color: Color.lampGlow.opacity(0), location: 1)]),
                             center: origin, startRadius: 0, endRadius: halo))
+            // Beside a status bar the light stops at it, eased out over its last 100 pt. A linear
+            // gradient holds its end past its end point, so each rect erases the bar's whole strip.
+            let eased = Gradient(stops: zip([0, 0.156, 0.5, 0.844, 1], [0, 0.25, 0.5, 0.75, 1]).map {
+                .init(color: .black.opacity($0), location: $1)
+            })
+            context.blendMode = .destinationOut
+            for (from, to) in spread.fades {
+                let strip = from < to ? CGRect(x: from, y: 0, width: size.width - from, height: size.height)
+                                      : CGRect(x: 0, y: 0, width: from, height: size.height)
+                context.fill(Path(strip), with: .linearGradient(eased, startPoint: CGPoint(x: from, y: 0), endPoint: CGPoint(x: to, y: 0)))
+            }
         }
         .padding(.top, -above)
     }
