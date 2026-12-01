@@ -3,7 +3,9 @@ import SwiftUI
 /// The launcher's only controls, small and in the top corners so the icons stay the
 /// point: Lock and a menu (Add App, Edit Apps, Settings) normally; Add App and Done
 /// while editing, where the Home Screen puts its own. Ovenlight's connection state sits
-/// between them while it matters.
+/// between them while it matters. Beside a status bar down one side (the iPhone Duo's), the
+/// controls go in that bar instead (`sideBar`), and the status at the foot of the apps
+/// (`statusAtFoot`).
 struct HomeTopBar<Status: View, MenuItems: View>: View {
     @Binding var isEditing: Bool
     /// Not while the welcome shows, with nothing set up to lock away.
@@ -12,6 +14,9 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
     let showsAddApp: Bool
     /// Edit Apps while there are apps to edit.
     let showsEditApps: Bool
+    /// Where the controls start in a status bar down one side (`EdgeInsets.sideBarControls`).
+    /// Nil on every other iPhone and the iPad, which keep the row across the top.
+    var sideBar: CGPoint?
     let lock: () -> Void
     let addApp: () -> Void
     let settings: () -> Void
@@ -19,63 +24,125 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
     /// More menu entries, above Settings.
     @ViewBuilder let menuItems: MenuItems
 
-    /// `AppChrome.belowStatusBarTaps`, read from the screen's safe area.
-    @State private var belowStatusBarTaps: CGFloat = 0
-
     var body: some View {
-        HStack(spacing: 8) {
-            if isEditing {
-                if showsAddApp { GlassIconButton(systemName: "plus", label: "Add App", action: addApp) }
-            } else if showsLock {
-                GlassIconButton(systemName: "lock", label: "Lock Ovenlight", action: lock)
-            }
-            Spacer(minLength: 0)
-            if !isEditing { status }
-            Spacer(minLength: 0)
-            if isEditing {
-                Button { withAnimation { isEditing = false } } label: {
-                    Text("Done")
-                        .font(.body.weight(.semibold))
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .ovenlightGlass(in: Capsule(), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityShowsLargeContentViewer()
-            } else {
-                Menu {
-                    if showsAddApp {
-                        Button(action: addApp) { Label("Add App", systemImage: "plus") }
-                    }
-                    if showsEditApps {
-                        Button { withAnimation { isEditing = true } } label: {
-                            Label("Edit Apps", systemImage: "apps.iphone")
+        if let sideBar {
+            // No row across the top: only the top iOS keeps for the status bar's taps, with the
+            // controls hung from it into the bar, under the system's clock and signal, one above
+            // the other, the first on top, as alone. Placed from the safe area's top leading
+            // corner, out into the bar.
+            Color.clear
+                .frame(height: AppChrome.statusBarTaps)
+                .overlay(alignment: .topLeading) {
+                    VStack(spacing: 8) {
+                        first
+                        if isEditing {
+                            // The word doesn't fit the bar at the larger text sizes.
+                            GlassIconButton(systemName: "checkmark", label: "Done") { withAnimation { isEditing = false } }
+                        } else {
+                            more
                         }
                     }
-                    menuItems
-                    Divider()
-                    Button(action: settings) { Label("Settings", systemImage: "gearshape") }
-                } label: {
-                    GlassIconLabel(systemName: "ellipsis", glass: false)
+                    .offset(x: sideBar.x, y: sideBar.y)
                 }
-                // A menu tints its label with the accent; match the Lock button beside it.
-                .tint(.primary)
-                // On the menu, not its label: iOS lifts the label into the menu as it opens and
-                // puts it back clipped to its square frame, cutting the glass's round edge.
-                .glassIcon()
-                .accessibilityLabel("More")
-                .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
+                .animation(.smooth(duration: 0.25), value: isEditing)
+                // Over what follows, whose scroll view reaches into the bar and would take
+                // the controls' taps.
+                .zIndex(1)
+        } else {
+            HStack(spacing: 8) {
+                first
+                Spacer(minLength: 0)
+                if !isEditing { status }
+                Spacer(minLength: 0)
+                if isEditing {
+                    Button { withAnimation { isEditing = false } } label: {
+                        Text("Done")
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .ovenlightGlass(in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityShowsLargeContentViewer()
+                } else {
+                    more
+                }
             }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 52)
+            .animation(.smooth(duration: 0.25), value: isEditing)
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 52)
-        // Beside a status bar down one side, as far from the top as from the side.
-        .padding(.top, belowStatusBarTaps)
-        .background {
-            Color.clear.ignoresSafeArea()
-                .onGeometryChange(for: CGFloat.self) { AppChrome.belowStatusBarTaps($0.safeAreaInsets) } action: { belowStatusBarTaps = $0 }
+    }
+
+    /// Lock, or Add App while editing.
+    @ViewBuilder private var first: some View {
+        if isEditing {
+            if showsAddApp { GlassIconButton(systemName: "plus", label: "Add App", action: addApp) }
+        } else if showsLock {
+            GlassIconButton(systemName: "lock", label: "Lock Ovenlight", action: lock)
         }
-        .animation(.smooth(duration: 0.25), value: isEditing)
+    }
+
+    private var more: some View {
+        Menu {
+            if showsAddApp {
+                Button(action: addApp) { Label("Add App", systemImage: "plus") }
+            }
+            if showsEditApps {
+                Button { withAnimation { isEditing = true } } label: {
+                    Label("Edit Apps", systemImage: "apps.iphone")
+                }
+            }
+            menuItems
+            Divider()
+            Button(action: settings) { Label("Settings", systemImage: "gearshape") }
+        } label: {
+            GlassIconLabel(systemName: "ellipsis", glass: false)
+        }
+        // A menu tints its label with the accent; match the Lock button beside it.
+        .tint(.primary)
+        // On the menu, not its label: iOS lifts the label into the menu as it opens and
+        // puts it back clipped to its square frame, cutting the glass's round edge.
+        .glassIcon()
+        .accessibilityLabel("More")
+        .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
+    }
+}
+
+extension EdgeInsets {
+    /// Where the launcher's controls start while a status bar runs down one side
+    /// (`statusBarEdge`), from the top leading corner of a safe area `size` big: centred on the
+    /// system's glyphs, 36 pt in from the bar's inner edge, and 21 pt under them. Nil on every
+    /// other screen.
+    func sideBarControls(within size: CGSize) -> CGPoint? {
+        guard let edge = statusBarEdge else { return nil }
+        // Measured on the iPhone Duo simulator's captures at 3 px a point and on a photo of a
+        // Duo's cover: the glyphs end at 151 pt on the cover, taller than wide, under its
+        // camera, and at 98 pt open.
+        let top: CGFloat = size.height + self.top + bottom > size.width + leading + trailing ? 172 : 119
+        let middle = edge == .trailing ? size.width + 36 : -36
+        return CGPoint(x: middle - 22, y: top)
+    }
+}
+
+extension View {
+    /// Keeps `sideBar` at `EdgeInsets.sideBarControls` for this view, which fills the safe area.
+    func readingSideBar(_ sideBar: Binding<CGPoint?>) -> some View {
+        onGeometryChange(for: CGPoint?.self) { $0.safeAreaInsets.sideBarControls(within: $0.size) } action: { sideBar.wrappedValue = $0 }
+    }
+
+    /// Beside a status bar down one side, where no row crosses the top, the connection status
+    /// (`TailnetStatusPill`, with its `footing`) shows centred at the foot of the screen, over
+    /// the apps. The pill pads itself, so nothing is inset while it shows nothing, and the
+    /// apps move only once scrolled to their end.
+    func statusAtFoot<Status: View>(@ViewBuilder _ status: () -> Status) -> some View {
+        let status = status()
+        return safeAreaInset(edge: .bottom, spacing: 0) {
+            status
+                .padding(.horizontal, 16)
+                // As in the row: stops growing where the system's bars do.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
     }
 }
 
@@ -124,6 +191,9 @@ struct TailnetStatusPill: View {
     var offline = false
     /// False while something covers the launcher (`announcing`).
     var shown = true
+    /// At the foot of the screen (`statusAtFoot`): how far the pill sits above the bottom safe
+    /// area, padded only while it shows.
+    var footing: CGFloat = 0
     let retry: () -> Void
 
     /// Busy for a beat: a quick reconnect, coming back after a minute away, shows nothing.
@@ -131,7 +201,7 @@ struct TailnetStatusPill: View {
 
     var body: some View {
         // A container that's always there, for the task.
-        ZStack { pill }
+        ZStack { pill.padding(.bottom, footing) }
             .task(id: state.isBusy) {
                 busyAWhile = false
                 guard state.isBusy else { return }

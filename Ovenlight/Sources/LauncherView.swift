@@ -16,6 +16,10 @@ struct LauncherView: View {
     @State private var finished = 0
     @State private var failed = 0
     @State private var isEditing = false
+    /// Where the controls go while a status bar runs down one side (`EdgeInsets.sideBarControls`),
+    /// and the status with them. Nil on every other iPhone and the iPad, which keep the row
+    /// across the top.
+    @State private var sideBar: CGPoint?
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
     /// The Connect card's way back asks first, with apps found on the computers to remove.
@@ -39,15 +43,16 @@ struct LauncherView: View {
                                       signedIn: !node.ownerHasNoAccount || node.owner.loginLanded, looked: node.owner.hasLooked,
                                       lockedOut: node.owner.isLockedOut, apps: registry.apps)
             ?? OwnerEmptyState.banner(ownerEnabled: node.ownerEnabled, state: node.state)
+        // The owner's own connection only once they set Ovenlight up for their machines.
+        let status = TailnetStatusPill(state: !welcome && (node.ownerEnabled || node.state.isStuck) ? OwnerEmptyState.pill(node.state, beside: card) : .idle,
+                                       lockedOut: node.owner.isLockedOut,
+                                       offline: !network.isSatisfied, shown: shown, footing: sideBar == nil ? 0 : 8) {
+            Task { await node.owner.restart() }
+        }
         VStack(spacing: 0) {
             HomeTopBar(isEditing: $isEditing, showsLock: !welcome, showsAddApp: node.ownerEnabled, showsEditApps: !registry.apps.isEmpty,
-                       lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
-                // The owner's own connection only once they set Ovenlight up for their machines.
-                TailnetStatusPill(state: !welcome && (node.ownerEnabled || node.state.isStuck) ? OwnerEmptyState.pill(node.state, beside: card) : .idle,
-                                  lockedOut: node.owner.isLockedOut,
-                                  offline: !network.isSatisfied, shown: shown) {
-                    Task { await node.owner.restart() }
-                }
+                       sideBar: sideBar, lock: { lock.lock() }, addApp: { router.present(.addApp) }, settings: { router.present(.settings) }) {
+                status
             } menuItems: {
                 LauncherShareMenuItems()
             }
@@ -55,6 +60,16 @@ struct LauncherView: View {
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             if welcome {
                 LauncherWelcome(join: { router.present(.join(JoinRequest())) }, setUp: { router.present(.setUpComputer) })
+                    // Beside a status bar down one side, the status (Offline, here) is laid over
+                    // the welcome's foot: the welcome places itself from the height it's given,
+                    // and an inset would move it as the pill comes and goes. Where it scrolls,
+                    // it scrolls clear of the pill and the 8 under it.
+                    .contentMargins(.bottom, sideBar != nil && !network.isSatisfied ? 42 : 0, for: .scrollContent)
+                    .overlay(alignment: .bottom) {
+                        if sideBar != nil {
+                            status.padding(.horizontal, 16).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                        }
+                    }
             } else {
             HomeScreenGrid(apps: registry.apps, ownerEnabled: node.ownerEnabled, isEditing: $isEditing,
                            isOffline: { node.isOffline($0) },
@@ -87,6 +102,9 @@ struct LauncherView: View {
                 }
                 // The reader's own size: the grid's limit is for its names.
                 .dynamicTypeSize(typeSize)
+            } footer: {
+                // Not while editing, as in the row.
+                if sideBar != nil && !isEditing { status }
             }
             // Any larger and names break inside words.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
@@ -94,6 +112,7 @@ struct LauncherView: View {
             .animation(.smooth, value: card)
             }
         }
+        .readingSideBar($sideBar)
         .background(HomeWallpaper())
         .animation(.smooth, value: node.state)
         .onChange(of: scenePhase) { _, phase in
