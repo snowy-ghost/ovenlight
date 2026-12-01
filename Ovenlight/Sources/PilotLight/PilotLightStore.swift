@@ -1203,11 +1203,11 @@ struct PilotLightView: View {
     /// changes simply shows.
     static func motion(_ animation: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : animation }
 
-    /// What VoiceOver hears as the plans' lines change: the lines new since `before`, by id, or
-    /// nothing. A line already showing isn't said again when its words change, and nothing is
-    /// said while the page isn't `shown`.
+    /// What VoiceOver hears as the plans' lines change: the lines new since `before`, by `key`,
+    /// or nothing. A line already showing isn't said again when its words change, one that
+    /// becomes another kind of line is, and nothing is said while the page isn't `shown`.
     static func landed(_ lines: [PilotLightComputers.Line], before: [String], shown: Bool) -> String? {
-        let new = lines.filter { !before.contains($0.id) }
+        let new = lines.filter { !before.contains($0.key) }
         return shown && !new.isEmpty ? new.map(\.text).joined(separator: " ") : nil
     }
 
@@ -1499,7 +1499,7 @@ struct PilotLightView: View {
             // they push down moves with them. VoiceOver hears each as it lands, unless the lock
             // or a page pushed from this one covers it.
             .animation(Self.motion(.default, reduceMotion: reduceMotion), value: lines)
-            .onChange(of: lines.map(\.id)) { before, _ in
+            .onChange(of: lines.map(\.key)) { before, _ in
                 if let said = Self.landed(lines, before: before, shown: !lock.isLocked && page == nil) { Announcer.post(AttributedString(said)) }
             }
             // Every line at its full height: the store offers its content less than the words
@@ -1751,6 +1751,9 @@ struct PilotLightComputers: View {
         let plain: Bool
         /// The computers' update line, which the plans show under their rows.
         var isUpdate: Bool { id == "update" }
+        /// The line and its kind: a computer's line keeps its host as its id whatever it says, so
+        /// its warning becoming the stopped line is a line of its own.
+        var key: String { "\(id)/\(plain)" }
     }
 
     /// The plans page's lines, the plain ones first: the computers that turned the owner's

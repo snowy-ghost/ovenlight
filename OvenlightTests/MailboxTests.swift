@@ -3994,6 +3994,7 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// VoiceOver hears a plans line once, as it lands: not again when the free month's sentence
     /// joins the update line already showing, and not while the lock or a pushed page covers it.
+    /// A computer's warning that becomes the stopped line, on the same host, is said.
     @MainActor
     func testThePlansSayOnlyTheLinesThatLand() {
         let update = PilotLightComputers.Line(id: "update", text: "Update Ovenlight on your computer.", plain: true)
@@ -4001,10 +4002,13 @@ final class PilotLightActivationTests: XCTestCase {
         var starts = update
         starts.text += " " + PilotLightCopy.freeMonthStarts
         XCTAssertEqual(PilotLightView.landed([update], before: [], shown: true), update.text)
-        XCTAssertNil(PilotLightView.landed([starts], before: ["update"], shown: true), "the same line, its words changed")
-        XCTAssertEqual(PilotLightView.landed([stopped, starts], before: ["update"], shown: true), stopped.text, "only the new line")
-        XCTAssertNil(PilotLightView.landed([stopped, starts], before: ["update"], shown: false), "covered")
-        XCTAssertNil(PilotLightView.landed([], before: ["update"], shown: true), "a line leaving says nothing")
+        XCTAssertNil(PilotLightView.landed([starts], before: [update.key], shown: true), "the same line, its words changed")
+        XCTAssertEqual(PilotLightView.landed([stopped, starts], before: [update.key], shown: true), stopped.text, "only the new line")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], shown: false), "covered")
+        XCTAssertNil(PilotLightView.landed([], before: [update.key], shown: true), "a line leaving says nothing")
+        let full = PilotLightComputers.Line(id: "mac.tail1.ts.net", text: "Riley’s MacBook’s phone line is full.", plain: false)
+        let refused = PilotLightComputers.Line(id: "mac.tail1.ts.net", text: "Riley’s MacBook stopped Pilot Light.", plain: true)
+        XCTAssertEqual(PilotLightView.landed([refused], before: [full.key], shown: true), refused.text, "a warning become the stopped line")
     }
 
     /// The plans' terms state the renewal in bold, with a free month and without, then the refund
