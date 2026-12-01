@@ -215,6 +215,7 @@ testAccessEndingForSeveralAppsClearsEachBeforeRetryingAny  # iPhone only, as abo
 testACookieWrittenAsItsAppGoesLeavesNoStore  # iPhone only: a WebKit session can make a removed store's folder again (AppRegistry.removeDataStores). Android deletes a profile this process loaded at the next start, before any profile loads (AppStores.kt:20-25)
 testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # iPhone only in 1.1.0: WebView's own error page takes a failed form's page before Ovenlight acts (AppPage.failed). On the 1.2.0 list
 testAFormsAnswerThatBreaksOffOpensTheCopy  # iPhone only in 1.1.0: it pins that a form's answer which breaks off clears the iPhone's kept form, which Android doesn't have (see the line above).
+testAFormWithNoAnswerSaysWhatWasSentMayNotHaveArrived  # iPhone only in 1.1.0: the words of the iPhone's kept form's alert, which Android doesn't have (see the lines above)
 EOF
 }
 
