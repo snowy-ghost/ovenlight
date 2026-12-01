@@ -10407,9 +10407,12 @@ func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
 
 // Status gives an app left out for its size the mailbox's own limits.
 func TestMailboxATooLargeAppSaysTheLimits(t *testing.T) {
+	was := maxBoxObjects
+	t.Cleanup(func() { maxBoxObjects = was })
+	maxBoxObjects = 1_234
 	v := pilotView{Apps: []appCounts{{Slug: "coach", TooLarge: true}}}
 	lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: appInfo{Slug: "coach"}}}})
-	if len(lines) != 1 || !strings.Contains(lines[0], "pass 64 MiB or would fill the mailbox past the 155,000 files") {
+	if len(lines) != 1 || !strings.Contains(lines[0], "pass 64 MiB or would fill the mailbox past the 1,234 files") {
 		t.Errorf("status: %q", lines)
 	}
 }
