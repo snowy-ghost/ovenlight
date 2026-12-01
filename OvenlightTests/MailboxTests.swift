@@ -3986,9 +3986,9 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.freeUntil(ends, plan: PilotLightStore.monthly, price: nil), "Free until Dec 26")
     }
 
-    /// Past the free month, a plan that won't renew says the day it ends, with the year when
-    /// that isn't this year, and no price. One that renews keeps its price, and the free month
-    /// keeps its own lines, with no year.
+    /// Past the free month, a plan that won't renew says the day it ends, with the year once
+    /// that is six calendar months or more away, and no price. One that renews keeps its price,
+    /// and the free month keeps its own lines, with no year.
     func testAPlanThatWontRenewSaysTheDayItEnds() throws {
         func day(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
             try XCTUnwrap(Calendar.current.date(from: DateComponents(year: year, month: month, day: day, hour: 15)))
@@ -3998,9 +3998,11 @@ final class PilotLightActivationTests: XCTestCase {
             PilotLightCopy.planLine(plan, price: plan == yearly ? "$39.99" : "$4.99", freeUntil: free, paidUntil: paid, renews: renews, now: now)
         }
         XCTAssertEqual(line(monthly, paid: try day(2026, 12, 28), renews: false), "Monthly plan until Dec 28")
-        XCTAssertEqual(line(monthly, paid: try day(2027, 1, 28), renews: false), "Monthly plan until Jan 28, 2027")
+        XCTAssertEqual(line(monthly, paid: try day(2027, 1, 28), renews: false), "Monthly plan until Jan 28")
         XCTAssertEqual(line(yearly, paid: try day(2026, 12, 28), renews: false), "Yearly plan until Dec 28")
         XCTAssertEqual(line(yearly, paid: try day(2027, 12, 28), renews: false), "Yearly plan until Dec 28, 2027")
+        XCTAssertEqual(line(yearly, paid: try day(2027, 6, 1), renews: false), "Yearly plan until Jun 1, 2027", "six calendar months on")
+        XCTAssertEqual(line(yearly, paid: try day(2027, 5, 31), renews: false), "Yearly plan until May 31", "a day short of six months")
         XCTAssertEqual(line(monthly, paid: try day(2026, 11, 28), renews: false), "Monthly plan, $4.99 a month", "an end already past, as in billing grace")
         XCTAssertNil(line("com.snowyghost.ovenlight.pilotlight.weekly", paid: try day(2026, 12, 28), renews: false))
         XCTAssertEqual(line(monthly, paid: try day(2026, 12, 28), renews: true), "Monthly plan, $4.99 a month")

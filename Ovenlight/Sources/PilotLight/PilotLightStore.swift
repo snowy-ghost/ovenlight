@@ -2055,9 +2055,11 @@ enum PilotLightCopy {
         }
         return "\(name) plan until \(day(paidUntil, from: now))"
     }
-    /// A day as a paid plan's end gives it: "Dec 28", with the year when it isn't `now`'s.
+    /// A day as a paid plan's end gives it: "Dec 28", with the year once it is six calendar
+    /// months or more after `now`.
     static func day(_ date: Date, from now: Date) -> String {
-        Calendar.current.isDate(date, equalTo: now, toGranularity: .year) ? day(date) : date.formatted(.dateTime.month(.abbreviated).day().year())
+        guard let sixMonths = Calendar.current.date(byAdding: .month, value: 6, to: now), sixMonths <= date else { return day(date) }
+        return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     static let openSettings = "Open Settings"
