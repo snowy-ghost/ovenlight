@@ -460,9 +460,9 @@ final class PilotLightStore: ObservableObject {
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
-        readOnce = true
         refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
-        freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? $0.expires : nil }
+        // Only while the free month is ahead: in billing grace after it, its end has passed.
+        freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory && $0.expires > .now ? $0.expires : nil }
         paidUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.expires }
         if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
@@ -474,6 +474,8 @@ final class PilotLightStore: ObservableObject {
         #else
         isLapsing = await Self.isLapsing()
         #endif
+        // Once renewal and billing retry are read too, so the first read lands whole.
+        readOnce = true
         await TrialReminder.update(for: latest?.transaction, price: plan?.displayPrice, willAutoRenew: willAutoRenew)
     }
 

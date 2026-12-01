@@ -5248,6 +5248,59 @@ final class PilotLightStoreKitTests: XCTestCase {
                        "Monthly plan until \(PilotLightCopy.day(ends, from: .now))")
     }
 
+    /// A renewal whose payment fails after the free month reads as lapsing. In billing grace the
+    /// subscription still covers, with no free month left, so the plan line gives the price. In
+    /// billing retry it no longer covers, and the screen shows it as this iPhone's, to be fixed,
+    /// not the plans.
+    @MainActor
+    func testARenewalThatFailsReadsAsLapsing() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        session.shouldEnterBillingRetryOnRenewal = true
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil && !store.isLapsing }
+            // Only once none is left: a subscription in billing retry renews when retry goes off.
+            session.shouldEnterBillingRetryOnRenewal = false
+            session.billingGracePeriodIsEnabled = false
+        }
+        let product = PilotLightStore.monthly
+        for grace in [true, false] {
+            session.clearTransactions()
+            try await refreshed("no purchase before the next case") { store.transaction == nil && !store.isLapsing }
+            session.billingGracePeriodIsEnabled = grace
+            let trial = try await session.buyProduct(identifier: product)
+            await trial.finish()
+            try await refreshed("the trial") { store.transaction != nil }
+            XCTAssertFalse(store.isLapsing)
+
+            // As in the refund test: forced once more if the first renewal missed StoreKit's reads.
+            // The test session can report the failed renewal's status before the trial's
+            // transaction ends, so both are waited for.
+            func lapsed() -> Bool { store.isLapsing && store.freeUntil == nil }
+            try session.forceRenewalOfSubscription(productIdentifier: product)
+            if try await !refreshed("grace \(grace)", within: .seconds(10), failing: false, until: lapsed) {
+                try session.forceRenewalOfSubscription(productIdentifier: product)
+                try await refreshed("grace \(grace), the renewal forced again", until: lapsed)
+            }
+            XCTAssertTrue(store.isLapsing, "grace \(grace)")
+            if grace {
+                XCTAssertNotNil(store.transaction, "grace still covers")
+                XCTAssertNil(store.freeUntil, "the free month has ended")
+                let plan = try XCTUnwrap(store.plan, "the plan line's plan")
+                XCTAssertEqual(PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
+                                                       renews: store.willAutoRenew, now: .now),
+                               PilotLightCopy.plan(plan.id, price: plan.displayPrice))
+            } else {
+                XCTAssertEqual(store.shownCoverage, .own, "this iPhone's, to be fixed")
+            }
+        }
+    }
+
     /// A trial bought through the test session and set not to renew, once the store reads it
     /// so: the store's own refreshes in the test host then read as a fresh refresh does.
     @MainActor
