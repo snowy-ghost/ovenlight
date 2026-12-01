@@ -474,7 +474,7 @@ final class PilotLightStore: ObservableObject {
         #else
         isLapsing = await Self.isLapsing()
         #endif
-        await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
+        await TrialReminder.update(for: latest?.transaction, price: plan?.displayPrice, willAutoRenew: willAutoRenew)
     }
 
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
@@ -765,40 +765,54 @@ final class PilotLightStore: ObservableObject {
     }
 }
 
-/// The reminder the free trial promises, two days before it ends, as a local notification
-/// with a fixed ID, so each refresh replaces it. It goes once the subscription is set not
-/// to renew, since there's then nothing to be reminded of, or isn't a trial. A refresh that
-/// read no subscription at all leaves it: its own date bounds it.
+/// The reminders the free trial promises, 16 and 3 days before it ends, as local notifications
+/// with fixed IDs, so each refresh replaces them, their days and price as they read then. Both
+/// go once the subscription is set not to renew, since there's then nothing to be reminded of,
+/// or isn't a trial, and each goes once its time has passed. A refresh that read no
+/// subscription at all, or no price for the plan, leaves them: their own dates bound them.
 enum TrialReminder {
-    static let id = "pilotLight.trialReminder"
-    static let before: TimeInterval = 2 * 24 * 3600
-    /// In the reminder's userInfo: its tap opens the Pilot Light screen.
+    /// Each reminder's ID and how long before the end it comes.
+    static let reminders: [(id: String, before: TimeInterval)] = [
+        ("pilotLight.trialReminder.16", 16 * 24 * 3600),
+        ("pilotLight.trialReminder.3", 3 * 24 * 3600),
+    ]
+    static var ids: [String] { reminders.map(\.id) }
+    /// In the reminders' userInfo: a tap opens the Pilot Light screen.
     static let marker = "pilotLightTrial"
 
-    static var content: UNNotificationContent {
+    /// `price` with its period, as `PilotLightCopy.priced` gives it.
+    static func content(ends: Date, price: String) -> UNNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = PilotLightCopy.trialEndsTitle
-        content.body = PilotLightCopy.trialEndsBody
+        content.title = PilotLightCopy.trialEndsTitle(ends)
+        content.body = PilotLightCopy.trialEndsBody(ends, price: price)
         content.threadIdentifier = "pilot-light"
         content.userInfo = [marker: true]
         return content
     }
 
-    /// Nil unless the transaction is a trial's.
-    static func date(for transaction: StoreKit.Transaction) -> Date? {
-        guard transaction.offer?.type == .introductory, let expires = transaction.expirationDate else { return nil }
-        return expires - before
+    /// The trial's end: nil unless the transaction is a trial's.
+    static func ends(_ transaction: StoreKit.Transaction) -> Date? {
+        transaction.offer?.type == .introductory ? transaction.expirationDate : nil
     }
 
-    /// Decided and requested on the main actor, as part of `refresh`.
-    @MainActor static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
+    /// The reminders still ahead of `now` for a trial that renews and ends at `ends`, and when.
+    static func due(ends: Date?, now: Date) -> [(id: String, at: Date)] {
+        guard let ends else { return [] }
+        return reminders.map { (id: $0.id, at: ends - $0.before) }.filter { $0.at > now }
+    }
+
+    /// Decided and requested on the main actor, as part of `refresh`, with `price` the plan's
+    /// as the store formats it, with no period.
+    @MainActor static func update(for transaction: StoreKit.Transaction?, price: String?, willAutoRenew: Bool, now: Date = .now,
                                   center: UNUserNotificationCenter = .current()) async {
         guard let transaction else { return }
-        guard willAutoRenew, let date = date(for: transaction), date > now else {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
+        let renewing = willAutoRenew ? Self.ends(transaction) : nil
+        let due = Self.due(ends: renewing, now: now)
+        center.removePendingNotificationRequests(withIdentifiers: ids.filter { id in !due.contains { $0.id == id } })
+        guard let renewing, let priced = price.flatMap({ PilotLightCopy.priced($0, plan: transaction.productID) }) else { return }
+        for (id, at) in due {
+            try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: priced), trigger: trigger(at: at)))
         }
-        try? await center.add(UNNotificationRequest(identifier: id, content: Self.content, trigger: trigger(at: date)))
     }
 
     /// At the instant, with its calendar and time zone: without them, the reminder would come at
@@ -2053,16 +2067,27 @@ enum PilotLightCopy {
     static let youPay = "You pay. The people you share with never do."
     /// A day as the free month's lines give it: "Dec 26".
     static func day(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
+    /// The start of the last day on which cancelling at any hour still avoids the charge at
+    /// `ends`: Apple needs 24 hours, so it's the day before the day of 24 hours before the end.
+    static func cancelBy(_ ends: Date, in calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: calendar.startOfDay(for: ends - 24 * 3600) - 1)
+    }
     /// On the plans, while the store offers a free month: the day one started now would end.
     static func freeMonth(ends: Date) -> String {
         "Start today and your free month ends \(day(ends)). Cancel at least a day before it ends and you won’t be charged."
     }
+    /// A plan's price with its period, "$4.99 a month": nil for a product that isn't one of the two.
+    static func priced(_ price: String, plan productID: String) -> String? {
+        switch productID {
+        case PilotLightStore.yearly: "\(price) a year"
+        case PilotLightStore.monthly: "\(price) a month"
+        default: nil
+        }
+    }
     /// This iPhone's plan in its free month: when it ends, and the price after while it renews.
     static func freeUntil(_ ends: Date, plan productID: String, price: String?) -> String {
-        guard let price, let unit = productID == PilotLightStore.yearly ? "year" : productID == PilotLightStore.monthly ? "month" : nil else {
-            return "Free until \(day(ends))"
-        }
-        return "Free until \(day(ends)), then \(price) a \(unit)"
+        guard let priced = price.flatMap({ Self.priced($0, plan: productID) }) else { return "Free until \(day(ends))" }
+        return "Free until \(day(ends)), then \(priced)"
     }
     /// This iPhone's plan and its price, in the store's own words for the price: nil for a
     /// product that isn't one of the two.
@@ -2099,8 +2124,11 @@ enum PilotLightCopy {
     /// The test's title when no computer has Pilot Light by the time it goes.
     static let subscribedTestTitle = "You’re subscribed to Pilot Light"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    static let trialEndsTitle = "Your Pilot Light free month ends in 2 days"
-    static let trialEndsBody = "Unless you’ve canceled, your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
+    static func trialEndsTitle(_ ends: Date) -> String { "Your Pilot Light free month ends \(day(ends))" }
+    /// `price` with its period, as `priced` gives it.
+    static func trialEndsBody(_ ends: Date, price: String) -> String {
+        "Then it renews automatically at \(price) until you cancel. To avoid being charged, cancel by \(day(cancelBy(ends))): tap here, then Manage Subscription. Questions: \(AppLinks.supportEmail)"
+    }
 
     /// The row in Pilot Light and the title of its screen.
     static let sleepAlert = "Offline Alert"
@@ -2454,7 +2482,7 @@ struct PilotLightHowItWorks: View {
     static func answers(freeMonth: Bool, cancelInSettings: Bool) -> [Answer] {
         var charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
         // `TrialReminder`: only in a free month that renews after it.
-        if freeMonth { charged += " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends." }
+        if freeMonth { charged += " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel." }
         if cancelInSettings { charged += " You can cancel any time in the Settings app." }
         return [
             Answer(question: "What if I don’t subscribe?",

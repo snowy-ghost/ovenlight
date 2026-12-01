@@ -3992,12 +3992,15 @@ final class PilotLightActivationTests: XCTestCase {
         let ends = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
         XCTAssertEqual(PilotLightCopy.freeMonth(ends: ends),
                        "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.")
+        let reminder = TrialReminder.content(ends: ends, price: "$4.99 a month")
+        XCTAssertEqual(reminder.title, "Your Pilot Light free month ends Dec 26")
+        XCTAssertEqual(reminder.body, "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel by Dec 24: tap here, then Manage Subscription. Questions: team@snowyghost.com")
         func charged(_ freeMonth: Bool, _ settings: Bool) throws -> String {
             try XCTUnwrap(PilotLightHowItWorks.answers(freeMonth: freeMonth, cancelInSettings: settings).first { $0.question == "When am I charged?" }).answer
         }
         let base = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
-        XCTAssertEqual(try charged(true, true), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends. You can cancel any time in the Settings app.")
-        XCTAssertEqual(try charged(true, false), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends.")
+        XCTAssertEqual(try charged(true, true), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel. You can cancel any time in the Settings app.")
+        XCTAssertEqual(try charged(true, false), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel.")
         XCTAssertEqual(try charged(false, true), base + " You can cancel any time in the Settings app.")
         XCTAssertEqual(try charged(false, false), base)
         XCTAssertEqual(PilotLightHowItWorks.answers(freeMonth: false, cancelInSettings: true).map(\.question), [
@@ -4612,16 +4615,18 @@ fileprivate extension XCTestCase {
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
     /// One refresh that reads no subscription, as StoreKit can for a moment, isn't a reason to
-    /// take the reminder away: a trial that is over, or won't renew, says so itself.
+    /// take the reminders away: a trial that is over, or won't renew, says so itself.
     @MainActor
     func testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder() async throws {
         let center = UNUserNotificationCenter.current()
-        addTeardownBlock { center.removePendingNotificationRequests(withIdentifiers: [TrialReminder.id]) }
-        try await center.add(UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content,
-                                                   trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
-        await TrialReminder.update(for: nil, willAutoRenew: true)
-        let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
-        XCTAssertTrue(pending)
+        addTeardownBlock { center.removePendingNotificationRequests(withIdentifiers: TrialReminder.ids) }
+        for id in TrialReminder.ids {
+            try await center.add(UNNotificationRequest(identifier: id, content: TrialReminder.content(ends: .now, price: "$4.99 a month"),
+                                                       trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
+        }
+        await TrialReminder.update(for: nil, price: "$4.99", willAutoRenew: true)
+        let pending = await center.pendingNotificationRequests().map(\.identifier).filter(TrialReminder.ids.contains)
+        XCTAssertEqual(Set(pending), Set(TrialReminder.ids))
     }
 
     /// A purchase that waits for approval, as Ask to Buy holds one, says so over the plans.
@@ -4928,6 +4933,28 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertNotEqual(ends, hijri.date(byAdding: .month, value: 1, to: start), "the dates don't tell the calendars apart")
     }
 
+    /// Cancelling at any hour of the cancel-by day is at least the 24 hours Apple needs before
+    /// the free month ends: for an end at midnight, just after it, and on the night after the
+    /// clocks spring forward, where two days before the end day would leave 23 and a half hours.
+    func testTheCancelByDayLeavesApple24Hours() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        func at(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: month, day: day, hour: hour, minute: minute)))
+        }
+        // New York springs forward at 2:00 on Mar 14, 2027.
+        for (ends, day, why) in try [(at(1, 5, 0, 0), 3, "at midnight"), (at(1, 5, 0, 1), 3, "just after midnight"),
+                                     (at(3, 15, 0, 30), 12, "across the change")] {
+            let start = PilotLightCopy.cancelBy(ends, in: calendar)
+            XCTAssertEqual(calendar.component(.day, from: start), day, why)
+            XCTAssertEqual(start, calendar.startOfDay(for: start), why)
+            let next = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: start))
+            for hour in stride(from: 0, to: next.timeIntervalSince(start), by: 3600).map({ start + $0 }) + [next - 1] {
+                XCTAssertGreaterThanOrEqual(ends.timeIntervalSince(hour), 24 * 3600, "\(why): \(hour)")
+            }
+        }
+    }
+
     /// The plans' free-month line shows only while this Apple Account can still take the free
     /// month: it ends the day the App Store ends the free month it sells, and once a purchase
     /// has used it there's none.
@@ -4969,7 +4996,19 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(when.date, date)
     }
 
-    /// The plan line says when this iPhone's free month ends, and the reminder comes two days
+    /// Each reminder is due only while its time is ahead: 16 and 3 days before the end of a
+    /// trial that renews, so both with a month left, the 3-day one with ten days left, and
+    /// neither with two days left or for a trial that won't renew.
+    func testTheTrialRemindersComeSixteenAndThreeDaysBefore() {
+        let ends = Date(timeIntervalSince1970: 1_801_000_000), day: TimeInterval = 24 * 3600
+        func due(_ left: TimeInterval) -> [Date] { TrialReminder.due(ends: ends, now: ends - left).map(\.at) }
+        XCTAssertEqual(due(30 * day), [ends - 16 * day, ends - 3 * day], "a month left")
+        XCTAssertEqual(due(10 * day), [ends - 3 * day], "ten days left")
+        XCTAssertEqual(due(2 * day), [], "two days left")
+        XCTAssertEqual(TrialReminder.due(ends: nil, now: ends - 30 * day).map(\.at), [], "a trial that won't renew")
+    }
+
+    /// The plan line says when this iPhone's free month ends, and the reminders come 16 and 3 days
     /// before it while the plan renews.
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
@@ -4984,7 +5023,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let transaction = try await session.buyProduct(identifier: product)
         await transaction.finish()
         let expires = try XCTUnwrap(transaction.expirationDate)
-        XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
+        XCTAssertEqual(TrialReminder.ends(transaction), expires, "a trial's")
 
         let store = PilotLightStore.shared
         await store.refresh()
@@ -4998,23 +5037,44 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.plan(plan.id, price: plan.displayPrice), "Monthly plan, $4.99 a month")
         XCTAssertEqual(store.freeUntil, expires, "in the free month")
         let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests().first { $0.identifier == TrialReminder.id }
-        XCTAssertEqual((pending?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) },
-                       Int((expires - 2 * 24 * 3600).timeIntervalSince1970))
+        let day: TimeInterval = 24 * 3600
+        func pending() async -> [UNNotificationRequest] {
+            await center.pendingNotificationRequests().filter { TrialReminder.ids.contains($0.identifier) }
+        }
+        func times() async -> [Int] {
+            await pending().compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) } }.sorted()
+        }
+        let both = [expires - 16 * day, expires - 3 * day].map { Int($0.timeIntervalSince1970) }
+        let reminder = TrialReminder.content(ends: expires, price: "$4.99 a month")
+        var scheduled = await times()
+        XCTAssertEqual(scheduled, both, "a month left: both")
+        for request in await pending() {
+            XCTAssertEqual(request.content.title, reminder.title)
+            XCTAssertEqual(request.content.body, reminder.body, "the plan's price with its period")
+        }
+        await TrialReminder.update(for: transaction, price: "$4.99", willAutoRenew: true, now: expires - 10 * day)
+        scheduled = await times()
+        XCTAssertEqual(scheduled, [both[1]], "ten days left: the 3-day one")
+        await TrialReminder.update(for: transaction, price: "$4.99", willAutoRenew: true, now: expires - 2 * day)
+        scheduled = await times()
+        XCTAssertEqual(scheduled, [], "two days left: neither")
+        await TrialReminder.update(for: transaction, price: "$4.99", willAutoRenew: true)
+        scheduled = await times()
+        XCTAssertEqual(scheduled, both, "a refresh redoes both")
 
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
         XCTAssertFalse(store.willAutoRenew, "the mail link goes to the top")
         // The app's own status listener refreshes on the same change, and can turn the flag off
         // while the test's refresh is still finishing, before the listener's removal goes: wait
-        // for the reminder itself, with no refresh of the test's to take it.
-        func reminded() async -> Bool { await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id } }
+        // for the reminders themselves, with no refresh of the test's to take them.
+        func reminded() async -> Bool { await !pending().isEmpty }
         for _ in 0..<50 {
             guard await reminded() else { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         let left = await reminded()
-        XCTAssertFalse(left, "no reminder for a trial that won't renew")
+        XCTAssertFalse(left, "neither reminder for a trial that won't renew")
 
         try session.expireSubscription(productIdentifier: product)
         try await refreshed("the expiry", handingOff: true) { !store.isActive }
@@ -5107,7 +5167,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
@@ -5154,7 +5214,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let product = PilotLightStore.monthly
@@ -5199,13 +5259,13 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             // The next test finds the store holding no purchase, as it was.
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
         await transaction.finish()
-        XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
+        XCTAssertNotNil(TrialReminder.ends(transaction), "a trial's")
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
     }
@@ -5267,7 +5327,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(olderRenews, "the older refresh's own read when its wait returned")
         XCTAssertFalse(newerRenews, "the newer refresh's own read when its wait returned")
         XCTAssertFalse(store.willAutoRenew, "the older refresh's stale read came last")
-        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { TrialReminder.ids.contains($0.identifier) }
         XCTAssertFalse(pending, "no reminder for a trial that won't renew")
     }
 

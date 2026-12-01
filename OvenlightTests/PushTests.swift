@@ -605,8 +605,8 @@ final class PushRegistrationTests: XCTestCase {
     /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
     /// which manages the subscription. A remote push with its marker opens nothing.
     func testTheTrialRemindersTapOpensPilotLight() {
-        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: false, keys: []), .pilotLight)
-        XCTAssertNil(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: true, keys: []), "a remote push chose the tap")
+        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content(ends: .now, price: "$4.99 a month").userInfo, remote: false, keys: []), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: TrialReminder.content(ends: .now, price: "$4.99 a month").userInfo, remote: true, keys: []), "a remote push chose the tap")
         XCTAssertNil(PushRegistration.tap(of: [:], remote: false, keys: []))
     }
 
@@ -652,7 +652,7 @@ final class PushRegistrationTests: XCTestCase {
     func testATapIsAnsweredOnTheMainThread() async throws {
         let response = try XCTUnwrap(UNNotificationResponse(coder: Fields(["notification": try trialReminder(),
                                                                            "actionIdentifier": UNNotificationDefaultActionIdentifier])))
-        XCTAssertEqual(response.notification.request.identifier, TrialReminder.id)
+        XCTAssertEqual(response.notification.request.identifier, TrialReminder.ids[0])
         XCTAssertEqual(response.actionIdentifier, UNNotificationDefaultActionIdentifier)
         let registration = PushRegistration(defaults: .throwaway(for: self), directory: .throwaway(for: self))
         let router = Router()
@@ -694,9 +694,9 @@ final class PushRegistrationTests: XCTestCase {
 
     /// The trial's reminder as iOS hands it over.
     private func trialReminder() throws -> UNNotification {
-        let request = UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil)
+        let request = UNNotificationRequest(identifier: TrialReminder.ids[0], content: TrialReminder.content(ends: .now, price: "$4.99 a month"), trigger: nil)
         let notification = try XCTUnwrap(UNNotification(coder: Fields(["date": Date(), "request": request])))
-        XCTAssertEqual(notification.request.identifier, TrialReminder.id)
+        XCTAssertEqual(notification.request.identifier, TrialReminder.ids[0])
         return notification
     }
 
