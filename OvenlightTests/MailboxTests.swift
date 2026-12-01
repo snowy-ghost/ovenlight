@@ -343,6 +343,20 @@ final class MailboxFetchTests: XCTestCase {
         XCTAssertEqual(afterWipe, .refused)
     }
 
+    /// A manifest that names another app's host is refused and changes nothing here, though
+    /// it opens with this app's key.
+    func testAManifestForAnotherHostIsRefused() async throws {
+        let elsewhere = Mailbox.Target(host: "notes.tailabc123.ts.net", storeID: storeID, start: "/", key: try vectors.key())
+        let copy = await mailbox.refresh(elsewhere, unlocked: true, now: now)
+        XCTAssertEqual(copy, .failed)
+        XCTAssertNil(store.copy(for: storeID, now: now))
+        let fetched = await mailbox.refresh(target, unlocked: true, now: now)
+        XCTAssertEqual(fetched, .updated, "the refused copy was written to the ledger")
+        let removed = await mailbox.revoke(try vectors.sealed("removed"), for: elsewhere, now: now)
+        XCTAssertEqual(removed, .failed)
+        XCTAssertNotNil(store.copy(for: storeID, now: now))
+    }
+
     /// A wake's record is taken as a fetched one, with no network: a copy in its place and
     /// one no newer than the highest taken are refused.
     func testAWakesRecordRevokesWithoutTheNetwork() async throws {
