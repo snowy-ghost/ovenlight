@@ -5321,7 +5321,9 @@ final class PilotLightStoreKitTests: XCTestCase {
 
             // As in the refund test: forced once more if the first renewal missed StoreKit's reads.
             // The test session can report the failed renewal's status before the trial's
-            // transaction ends, so both are waited for.
+            // transaction ends, so both are waited for. The waits are bounded by time, as in
+            // testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff: a renewal
+            // StoreKit missed brings no status update to wait on instead.
             func lapsed() -> Bool { store.isLapsing && store.freeUntil == nil }
             try session.forceRenewalOfSubscription(productIdentifier: product)
             if try await !refreshed("grace \(grace)", within: .seconds(10), failing: false, until: lapsed) {
