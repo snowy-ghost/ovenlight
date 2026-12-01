@@ -1987,6 +1987,8 @@ final class GuestCleanupTests: XCTestCase {
         wall += 600
         await guests.retry(invite)
         await guests.openStarter(invite.invite, in: membershipID, status: nil)
+        // Long enough after that an out-of-reach moment noted offline would read as a wait.
+        wall += 600
         XCTAssertNil(guests.claimWaited(invite.invite, in: membershipID))
         let body = try XCTUnwrap(Claim.request(for: invite, at: echo, waited: guests.claimWaited(invite.invite, in: membershipID)).httpBody)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: AnyHashable], ["key": "tskey-1"])

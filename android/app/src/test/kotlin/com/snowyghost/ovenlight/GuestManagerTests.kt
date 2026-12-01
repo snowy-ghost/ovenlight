@@ -336,6 +336,23 @@ class GuestManagerTests {
         assertEquals("""{"key":"${echoInvite.key}"}""", s.lastClaim())
     }
 
+    /** Nor does a claim that finds its computer out of reach after the phone lost its network partway through. */
+    @Test
+    fun testAClaimThatLosesThePhonesNetworkSendsNoWait() = runTest {
+        var wall = Instant.parse("2026-10-25T09:00:00Z")
+        var online = true
+        val s = setup(online = { online }, wallClock = { wall })
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy").also { online = false } else null }
+        s.guests.accept(echoInvite) // a pass that ends in retry, offline
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
+        wall = wall.plusSeconds(600)
+        online = true
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
+        s.guests.retry(echoInvite)
+        assertEquals("""{"key":"${echoInvite.key}"}""", s.lastClaim())
+    }
+
     /**
      * A claim tried again says how long it has waited since it first found its computer out of
      * reach, by the date: not since the invite was accepted, nor since the try.
