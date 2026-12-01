@@ -9264,6 +9264,36 @@ func TestPilotCounts(t *testing.T) {
 	}
 }
 
+// A claim that retags its device doesn't count its wait: its phone opens a starter only for
+// a host it lists, which, for a guest who already has another of the owner's apps, waits for
+// the retag, so Pilot Light wouldn't have shortened it.
+func TestPilotCountsNoWaitForARetaggedDevice(t *testing.T) {
+	d, _, _, _ := mailboxDaemon(t)
+	lee := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("notes")}, DeviceID: "nLee", DeviceName: "lee-iphone"}
+	claimers := []struct {
+		to  string
+		who Identity
+	}{{"Lee", lee}, {"Kim", kimDev}}
+	proof := d.pilot.st.Proof
+	d.pilot.forgetProof()
+	var keys []string
+	for _, c := range claimers {
+		res, err := d.createInvite(guestRef{To: c.to}, "coach", "terminal", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, _ := parseInviteLink(res.Link)
+		keys = append(keys, link.Key)
+	}
+	d.pilot.setProof(proof)
+	for i, c := range claimers {
+		claimWaited(t, d, c.who, keys[i], int64(2*minWait/time.Second))
+	}
+	if apps := d.pilotView().Apps; len(apps) != 1 || len(apps[0].Waits) != 1 || apps[0].Waits[0].Name != "Kim" {
+		t.Errorf("counts: %+v", apps)
+	}
+}
+
 // A save that fires after shutdown, as the first count's does when it wins the race to
 // the lock, writes nothing and waits for nothing: it must not recreate a state folder
 // that is going or gone, nor leave a midnight save running past the daemon.
