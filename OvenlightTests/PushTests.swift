@@ -2237,6 +2237,35 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(registration.binding?.grants, [own])
     }
 
+    /// Sign Out takes the owner's Offline Alerts, all-clears and Pilot Light's own notifications
+    /// out of Notification Center, which name the computer and its apps, and leaves the apps'.
+    func testSignOutClearsTheOwnersComputerNotifications() async throws {
+        let registration = try registration()
+        registration.removalsWait = .seconds(2)
+        let center = UNUserNotificationCenter.current()
+        _ = try? await center.requestAuthorization(options: [.alert, .provisional])
+        let ids = [PushPresentation.computers: "\(#function).down", PushPresentation.pilotLight: "\(#function).test",
+                   Self.guide.host: "\(#function).guide"]
+        for (thread, id) in ids {
+            let content = UNMutableNotificationContent()
+            content.title = "Den PC is offline"
+            content.threadIdentifier = thread
+            content.interruptionLevel = .passive
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+        }
+        defer { center.removeDeliveredNotifications(withIdentifiers: Array(ids.values)) }
+        func delivered() async -> Set<String> {
+            Set(await center.deliveredNotifications().map(\.request.identifier)).intersection(ids.values)
+        }
+        for _ in 0..<50 where await delivered().count < 3 { try await Task.sleep(for: .milliseconds(100)) }
+        let shown = await delivered()
+        XCTAssertEqual(shown, Set(ids.values))
+        await registration.forgetOwnersApps(in: [])
+        for _ in 0..<50 where await delivered().count > 1 { try await Task.sleep(for: .milliseconds(100)) }
+        let left = await delivered()
+        XCTAssertEqual(left, ["\(#function).guide"], "the owner's computer notifications stayed after Sign Out")
+    }
+
     /// A removal while the keys can't be read is owed at once: its computer drops out of the
     /// set and gets nothing more. Once the keys read, the next look puts the smaller set and
     /// queues its connector's removal by the key the app had, and the key goes.

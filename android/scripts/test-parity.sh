@@ -218,6 +218,7 @@ testACookieWrittenAsItsAppGoesLeavesNoStore  # iPhone only: a WebKit session can
 testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # iPhone only in 1.1.0: WebView's own error page takes a failed form's page before Ovenlight acts (AppPage.failed). On the 1.2.0 list
 testAFormsAnswerThatBreaksOffOpensTheCopy  # iPhone only in 1.1.0: it pins that a form's answer which breaks off clears the iPhone's kept form, which Android doesn't have (see the line above).
 testAFormWithNoAnswerSaysWhatWasSentMayNotHaveArrived  # iPhone only in 1.1.0: the words of the iPhone's kept form's alert, which Android doesn't have (see the lines above)
+testSignOutClearsTheOwnersComputerNotifications  # iPhone only: Android deletes the Offline Alert's and Pilot Light's channels, and their notifications with them, once no owner app is left (testChannelsComeAndGoWithTheApps)
 EOF
 }
 
