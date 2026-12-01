@@ -3992,6 +3992,26 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightView.motion(.default, reduceMotion: false), .default)
     }
 
+    /// Every animation in PilotLightStore.swift goes through `PilotLightView.motion`, so none
+    /// moves with Reduce Motion: each `.animation(` takes `Self.motion(`, past the one allowed
+    /// below, with why. This reads the app's source.
+    private static let otherAnimations: [String: String] = [
+        ".opacity.animation($0)": "PilotLightLines' arrival, where $0 is what PilotLightView.motion gives",
+    ]
+
+    func testThePilotLightPagesAnimationsAllGoThroughMotion() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Ovenlight/Sources/PilotLight/PilotLightStore.swift")
+        let animation = try NSRegularExpression(pattern: #"[\w.]*\.animation\((?!Self\.motion\()[^)]*\)?"#)
+        var found: [String] = []
+        for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+            let code = line.trimmingCharacters(in: .whitespaces)
+            guard !code.hasPrefix("//") else { continue }
+            found += animation.matches(in: code, range: NSRange(code.startIndex..., in: code)).compactMap { Range($0.range, in: code).map { String(code[$0]) } }
+        }
+        XCTAssertEqual(found, Array(Self.otherAnimations.keys), "an animation past PilotLightView.motion: \(Self.otherAnimations)")
+    }
+
     /// VoiceOver hears a plans line once, as it lands: not again when the free month's sentence
     /// joins the update line already showing, and not while the lock, a pushed page or the Safari
     /// sheet covers it.

@@ -186,6 +186,7 @@ testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Bu
 testTheCancelByDayLeavesApple24Hours  # iPhone only: Apple needs 24 hours, and Play takes a cancel until the end, so Android's day is the one before the end day
 testThePlansTermsStateTheRenewalInBold  # iPhone only: the bold comes from Markdown in the terms' Text, which Android doesn't use
 testThePilotLightPageMovesNothingWithReduceMotion  # iPhone only: each SwiftUI view reads Reduce Motion itself. Android's Compose animations follow the system's animation scale, which Remove animations sets to none
+testThePilotLightPagesAnimationsAllGoThroughMotion  # iPhone only, as above: a source guard that each SwiftUI animation on the page reads Reduce Motion
 testTheFirstReadLandsOnlyOnceRenewalIsRead  # iPhone only: StoreKit reads renewal in a second await after the purchase. Play Billing's Purchase carries isAutoRenewing, so Android's read lands in one step
 testThePlansSayOnlyTheLinesThatLand  # iPhone only: the plans page tells VoiceOver of a line that lands late. Android's late lines (Arriving in PilotLightScreen.kt) post no announcement to twin
 testTheRemindersPriceThePlanTheFreeMonthRenewsInto  # StoreKit only: the plan a free month renews into, from StoreKit's renewal info (autoRenewPreference). Android's reminder prices the base plan the free month was bought on, at Play's price when it comes, since a switch on Play replaces the purchase and takes the reminders back
