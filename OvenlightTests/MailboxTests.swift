@@ -3993,7 +3993,8 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// VoiceOver hears a plans line once, as it lands: not again when the free month's sentence
-    /// joins the update line already showing, and not while the lock or a pushed page covers it.
+    /// joins the update line already showing, and not while the lock, a pushed page or the Safari
+    /// sheet covers it.
     /// A computer's warning that becomes the stopped line, on the same host, is said.
     @MainActor
     func testThePlansSayOnlyTheLinesThatLand() {
@@ -4001,14 +4002,17 @@ final class PilotLightActivationTests: XCTestCase {
         let stopped = PilotLightComputers.Line(id: "stopped", text: "Riley’s MacBook stopped Pilot Light.", plain: true)
         var starts = update
         starts.text += " " + PilotLightCopy.freeMonthStarts
-        XCTAssertEqual(PilotLightView.landed([update], before: [], shown: true), update.text)
-        XCTAssertNil(PilotLightView.landed([starts], before: [update.key], shown: true), "the same line, its words changed")
-        XCTAssertEqual(PilotLightView.landed([stopped, starts], before: [update.key], shown: true), stopped.text, "only the new line")
-        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], shown: false), "covered")
-        XCTAssertNil(PilotLightView.landed([], before: [update.key], shown: true), "a line leaving says nothing")
+        XCTAssertEqual(PilotLightView.landed([update], before: [], locked: false, page: nil, policy: nil), update.text)
+        XCTAssertNil(PilotLightView.landed([starts], before: [update.key], locked: false, page: nil, policy: nil), "the same line, its words changed")
+        XCTAssertEqual(PilotLightView.landed([stopped, starts], before: [update.key], locked: false, page: nil, policy: nil), stopped.text, "only the new line")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], locked: true, page: nil, policy: nil), "under the lock")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], locked: false, page: .missed, policy: nil), "under a pushed page")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], locked: false, page: nil, policy: PilotLightView.terms),
+                     "under the Safari sheet")
+        XCTAssertNil(PilotLightView.landed([], before: [update.key], locked: false, page: nil, policy: nil), "a line leaving says nothing")
         let full = PilotLightComputers.Line(id: "mac.tail1.ts.net", text: "Riley’s MacBook’s phone line is full.", plain: false)
         let refused = PilotLightComputers.Line(id: "mac.tail1.ts.net", text: "Riley’s MacBook stopped Pilot Light.", plain: true)
-        XCTAssertEqual(PilotLightView.landed([refused], before: [full.key], shown: true), refused.text, "a warning become the stopped line")
+        XCTAssertEqual(PilotLightView.landed([refused], before: [full.key], locked: false, page: nil, policy: nil), refused.text, "a warning become the stopped line")
     }
 
     /// The plans' terms state the renewal in bold, with a free month and without, then the refund

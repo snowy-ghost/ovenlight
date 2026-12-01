@@ -1205,10 +1205,11 @@ struct PilotLightView: View {
 
     /// What VoiceOver hears as the plans' lines change: the lines new since `before`, by `key`,
     /// or nothing. A line already showing isn't said again when its words change, one that
-    /// becomes another kind of line is, and nothing is said while the page isn't `shown`.
-    static func landed(_ lines: [PilotLightComputers.Line], before: [String], shown: Bool) -> String? {
+    /// becomes another kind of line is, and nothing is said while the lock, a pushed `page` or
+    /// the Safari sheet (`policy`) covers the plans: each says its own.
+    static func landed(_ lines: [PilotLightComputers.Line], before: [String], locked: Bool, page: PilotLightPage?, policy: URL?) -> String? {
         let new = lines.filter { !before.contains($0.key) }
-        return shown && !new.isEmpty ? new.map(\.text).joined(separator: " ") : nil
+        return !locked && page == nil && policy == nil && !new.isEmpty ? new.map(\.text).joined(separator: " ") : nil
     }
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
@@ -1496,11 +1497,11 @@ struct PilotLightView: View {
                 smallPrint
             }
             // A computer's answer lands after the page opens: its lines ease in, and what
-            // they push down moves with them. VoiceOver hears each as it lands, unless the lock
-            // or a page pushed from this one covers it.
+            // they push down moves with them. VoiceOver hears each as it lands, unless the lock,
+            // a page pushed from this one or the Safari sheet covers it.
             .animation(Self.motion(.default, reduceMotion: reduceMotion), value: lines)
             .onChange(of: lines.map(\.key)) { before, _ in
-                if let said = Self.landed(lines, before: before, shown: !lock.isLocked && page == nil) { Announcer.post(AttributedString(said)) }
+                if let said = Self.landed(lines, before: before, locked: lock.isLocked, page: page, policy: policy) { Announcer.post(AttributedString(said)) }
             }
             // Every line at its full height: the store offers its content less than the words
             // need once they span its margins, and the lines it cuts move with the words.
