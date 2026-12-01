@@ -167,8 +167,8 @@ final class PilotLightStore: ObservableObject {
     var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
-    /// Settings' "Payment Problem": a renewal failing with nothing covering, once the
-    /// computers have been read.
+    /// A renewal failing with nothing covering, once the computers have been read: Pilot Light
+    /// off until the payment is fixed, as the alerts that use it say.
     var paymentFailing: Bool { Self.paymentFailing(active: isActive, lapsing: isLapsing && !looking) }
     nonisolated static func paymentFailing(active: Bool, lapsing: Bool) -> Bool { !active && lapsing }
 
@@ -1299,7 +1299,7 @@ struct PilotLightView: View {
         return Form {
             // A failing payment's line waits for the computers' read, with nothing above it meanwhile.
             if !failing || !store.looking {
-                Section { header(offer, failing: failing) }
+                Section { header(offer) }
                     .listRowBackground(Color.clear)
             }
             if !failing, updatesFirst {
@@ -1379,8 +1379,8 @@ struct PilotLightView: View {
 
     /// The flame and Pilot Light on, with the plan, or who manages it. Until a computer has
     /// Pilot Light, the title says only that the owner subscribed, under a flame not yet lit.
-    /// A failing payment, with no computer covering, says so once the computers have been read.
-    private func header(_ offer: PilotLightStore.Offer, failing: Bool) -> some View {
+    /// A failed payment says so in place of the plan (`underTitle`).
+    private func header(_ offer: PilotLightStore.Offer) -> some View {
         VStack(spacing: 0) {
             if store.coverage != .none {
                 Image(systemName: "flame.fill")
@@ -1394,9 +1394,7 @@ struct PilotLightView: View {
             Group {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
-                } else if failing {
-                    Text(PilotLightCopy.lapsing)
-                } else if let line = planLine {
+                } else if let line = Self.underTitle(lapsing: store.isLapsing, covered: store.coverage != .none, plan: planLine) {
                     Text(line)
                 }
             }
@@ -1408,6 +1406,14 @@ struct PilotLightView: View {
         .frame(maxWidth: .infinity)
         // The title and the flame's colour crossfade as a computer takes the purchase.
         .animation(Self.motion(.easeInOut(duration: 0.3), reduceMotion: reduceMotion), value: store.computerHasIt)
+    }
+
+    /// The header's line for this iPhone's purchase: a payment that failed, whether something
+    /// still covers (Apple's grace period, or another purchase in billing retry) or not, else the
+    /// plan line.
+    static func underTitle(lapsing: Bool, covered: Bool, plan: String?) -> String? {
+        guard lapsing else { return plan }
+        return covered ? PilotLightCopy.paymentFailed : PilotLightCopy.lapsing
     }
 
     /// This iPhone's plan and price, or in the free month when it ends, or once a paid plan
@@ -1452,7 +1458,7 @@ struct PilotLightView: View {
                 // Closer together, so who pays shows above the plans.
                 VStack(spacing: 14) {
                     if covered {
-                        header(store.offer(purchasing: purchasing), failing: false)
+                        header(store.offer(purchasing: purchasing))
                         PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else if store.purchaseAwaitingApproval {
@@ -2080,11 +2086,15 @@ enum PilotLightCopy {
     static let manage = "Manage Subscription"
     static let refund = "Request a Refund"
     static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it."
-    /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
-    /// reason to fix. Subscribed in place of On until a computer has it, as the page's title.
+    /// In place of the plan line while a payment failed and something still covers.
+    static let paymentFailed = "Your last payment didn’t go through.\nTap Manage Subscription to fix it."
+    /// Settings' Pilot Light row: what's wrong ahead of On, a failed payment first whether or not
+    /// something still covers, or nothing while it's off for no reason to fix. Subscribed in
+    /// place of On until a computer has it, as the page's title.
     static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool) -> String? {
+        if lapsing { return "Payment Problem" }
         if active { return notificationsOff ? "Notifications Off" : computerHasIt ? alertOn : "Subscribed" }
-        return PilotLightStore.paymentFailing(active: active, lapsing: lapsing) ? "Payment Problem" : nil
+        return nil
     }
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"

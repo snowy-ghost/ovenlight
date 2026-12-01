@@ -539,15 +539,15 @@ final class TapAndVoiceOverTests: XCTestCase {
     }
 
     /// Settings' Pilot Light row says what's wrong before it says On: a payment that didn't go
-    /// through, which turned it off once the computers have been read, or the phone's
-    /// notifications turned off while it's on. Nothing without it, as before.
+    /// through, once the computers have been read, whether or not something still covers, or the
+    /// phone's notifications turned off while it's on. Nothing without it, as before.
     func testSettingsPilotLightRowSaysWhatIsWrong() throws {
         typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, value: String?)
         let rows: [Row] = [
             (false, false, false, nil), (false, false, true, nil),
             (false, true, false, "Payment Problem"), (false, true, true, "Payment Problem"),
-            (true, false, false, "On"), (true, true, false, "On"),
-            (true, false, true, "Notifications Off"), (true, true, true, "Notifications Off"),
+            (true, false, false, "On"), (true, true, false, "Payment Problem"),
+            (true, false, true, "Notifications Off"), (true, true, true, "Payment Problem"),
         ]
         for row in rows {
             XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
@@ -587,6 +587,8 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(try row("payment-problem-looking"), "Pilot Light", "a computer being read may cover")
         store.pretend(awaitingApproval: false, looking: false)
         XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
+        store.pretend(purchase: "apple:test", lapsing: true)
+        XCTAssertEqual(try row("payment-problem-covered"), "Pilot Light, Payment Problem", "in Apple's grace period")
         store.pretend(purchase: "apple:test", lapsing: false)
         push.authorizationRead(.denied)
         XCTAssertEqual(try row("notifications-off"), "Pilot Light, Notifications Off")

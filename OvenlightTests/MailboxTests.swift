@@ -5307,10 +5307,11 @@ final class PilotLightStoreKitTests: XCTestCase {
                        "Monthly plan until \(PilotLightCopy.day(ends, from: .now))")
     }
 
-    /// A renewal whose payment fails after the free month reads as lapsing. In billing grace the
-    /// subscription still covers, with no free month left, so the plan line gives the price. In
-    /// billing retry it no longer covers, and the screen shows it as this iPhone's, to be fixed,
-    /// not the plans.
+    /// A renewal whose payment fails after the free month reads as lapsing, and Settings' row says
+    /// Payment Problem. In billing grace the subscription still covers, so the header says the
+    /// payment failed in place of the plan line, with Pilot Light still on. In billing retry it no
+    /// longer covers, the header says Pilot Light is off, and the screen shows it as this
+    /// iPhone's, to be fixed, not the plans.
     @MainActor
     func testARenewalThatFailsReadsAsLapsing() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
@@ -5349,15 +5350,23 @@ final class PilotLightStoreKitTests: XCTestCase {
                 try await refreshed("grace \(grace), the renewal forced again", until: lapsed)
             }
             XCTAssertTrue(store.isLapsing, "grace \(grace)")
+            // None in billing retry, where no purchase covers.
+            let planLine = store.plan.flatMap {
+                PilotLightCopy.planLine($0.id, price: $0.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil, renews: store.willAutoRenew, now: .now)
+            }
+            let header = PilotLightView.underTitle(lapsing: store.isLapsing, covered: store.coverage != .none, plan: planLine)
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: store.isActive, lapsing: store.isLapsing, notificationsOff: false, computerHasIt: true),
+                           "Payment Problem", "grace \(grace)")
             if grace {
                 XCTAssertNotNil(store.transaction, "grace still covers")
                 XCTAssertNil(store.freeUntil, "the free month has ended")
-                let plan = try XCTUnwrap(store.plan, "the plan line's plan")
-                XCTAssertEqual(PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
-                                                       renews: store.willAutoRenew, now: .now),
-                               PilotLightCopy.plan(plan.id, price: plan.displayPrice))
+                XCTAssertNotEqual(store.coverage, .none)
+                XCTAssertEqual(header, "Your last payment didn’t go through.\nTap Manage Subscription to fix it.")
             } else {
+                XCTAssertEqual(store.coverage, .none, "nothing covers in billing retry")
                 XCTAssertEqual(store.shownCoverage, .own, "this iPhone's, to be fixed")
+                XCTAssertEqual(header, "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it.",
+                               "the words for retry with nothing covering, unchanged")
             }
         }
     }
