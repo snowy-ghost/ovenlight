@@ -266,7 +266,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 Cover.Placeholder -> LaunchPlaceholder(app, icon, coverSurface(cover, openingColor, plain))
                 // A refused app has no way in that Try again could find.
                 is Cover.CantReach -> LoadErrorView(
-                    R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
+                    R.drawable.ic_computer, cover.title ?: ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
                 )
                 Cover.CouldNotConnect -> LoadErrorView(
                     R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
@@ -414,7 +414,8 @@ internal fun View.takeKeys(take: Boolean) {
 internal sealed interface Cover {
     data object None : Cover
     data object Placeholder : Cover
-    data class CantReach(val detail: String) : Cover
+    /** Can't reach, under its own [title] when it has one. */
+    data class CantReach(val detail: String, val title: String? = null) : Cover
     /** Can't reach, when the phone's own connection never came up, so no computer was asked. */
     data object CouldNotConnect : Cover
     data object Offline : Cover
@@ -438,7 +439,9 @@ internal sealed interface Cover {
          * What covers an app's page. A load error says its own. The node's screen covers a page
          * that loaded, live or its copy, for sign-in, approval and a stuck node, which no looking
          * for the computer gets past ([NodeActionOverlay.action]). Before the page loads, it comes
-         * after You're offline and shows any action.
+         * after You're offline and shows any action. A starter past its expiry, whose copy doesn't
+         * open, says what joining says of an invite that ran out, since trying again can't help
+         * ([KeepWarmSession.starterExpired]).
          */
         fun of(
             error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
@@ -452,7 +455,10 @@ internal sealed interface Cover {
                 loaded -> Cover.None
                 gate == AppLoadGate.Offline -> Cover.Offline
                 action != null -> Cover.Node(action)
-                gate == AppLoadGate.Unreachable -> if (neverConnected) Cover.CouldNotConnect else Cover.CantReach(cantReachDetail())
+                gate == AppLoadGate.Unreachable && neverConnected -> Cover.CouldNotConnect
+                gate == AppLoadGate.Unreachable -> app.sharedBy?.takeIf { KeepWarmSession.starterExpired(app) }
+                    ?.let { owner -> Cover.CantReach(JoinError.Expired.message(owner, app.name), JoinError.Expired.title(owner, app.name)) }
+                    ?: Cover.CantReach(cantReachDetail())
                 else -> Cover.Placeholder
             }
         }

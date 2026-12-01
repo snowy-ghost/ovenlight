@@ -361,7 +361,7 @@ private struct AppPage: View {
     }
 
     private var gateFailure: (title: String, message: String, symbol: String)? {
-        LoadErrorView.failure(for: coordinator.gate, app: app.name, refused: isRefused, cantReachDetail: coordinator.cantReachDetail)
+        LoadErrorView.failure(for: coordinator.gate, app: app, refused: isRefused, cantReachDetail: coordinator.cantReachDetail)
     }
 
     /// One of the owner's apps on a tailnet the phone doesn't know: Try Again can't help.
@@ -648,11 +648,18 @@ struct LoadErrorView: View {
 
     /// Can't Reach, Couldn't Connect or You're Offline, from the gate, before the page has
     /// loaded, with its picture: Wi-Fi when it's the phone's own connection, else the computer.
-    static func failure(for gate: AppLoadGate, app: String, refused: Bool,
+    /// A starter past its expiry, whose copy doesn't open, says what joining says of an invite
+    /// that ran out, since trying again can't help (`KeepWarmSession.starterExpired`).
+    static func failure(for gate: AppLoadGate, app: WebApp, refused: Bool,
                         cantReachDetail: String) -> (title: String, message: String, symbol: String)? {
-        switch gate {
+        if gate == .unreachable, let owner = app.sharedBy, KeepWarmSession.starterExpired(app) {
+            return (JoinError.expired.title(owner: owner, app: app.name), JoinError.expired.message(owner: owner, app: app.name),
+                    LoadErrorView.cantReachSymbol)
+        }
+        return switch gate {
         case .unreachable:
-            (ConnectionCopy.cantReach(app), refused ? ConnectionCopy.notOnThisAccount(app) : cantReachDetail, LoadErrorView.cantReachSymbol)
+            (ConnectionCopy.cantReach(app.name), refused ? ConnectionCopy.notOnThisAccount(app.name) : cantReachDetail,
+             LoadErrorView.cantReachSymbol)
         case .notConnected: (ConnectionCopy.couldntConnect, ConnectionCopy.couldntConnectDetail, LoadErrorView.offlineSymbol)
         case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail, LoadErrorView.offlineSymbol)
         default: nil
