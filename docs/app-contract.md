@@ -458,7 +458,8 @@ of it ([security.md](security.md#pilot-light)).
   for another reason, while the owner's purchase is already in use on its 10 computers,
   or while the computer's apps are still starting. A 503 with `Retry-After` means the
   phones' push service failed every send just now, at least one for a reason that may
-  pass.
+  pass. A 503 because the relay didn't answer can come after the relay delivered the
+  message, so an app that sends again may notify someone twice.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most
   60 messages an hour to one person and 600 an hour in all, counting each person a
