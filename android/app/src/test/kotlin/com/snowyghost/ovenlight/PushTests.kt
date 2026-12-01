@@ -4182,6 +4182,11 @@ class NotificationTapTests {
         val summary = summaries().single().notification
         assertEquals("one, for the app and not the sleep alert", "chores.t.ts.net", summary.group)
         assertEquals("it sounds nothing itself", android.app.Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        // Where the group doesn't expand, a tap on the summary opens Ovenlight and no message.
+        assertNotNull("a tap on the summary does something", summary.contentIntent)
+        val opens = shadowOf(summary.contentIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, opens.component?.className)
+        assertNull("it opens no message", opens.action)
         notices.removeShown("chores.t.ts.net")
         assertEquals("the app's go, the sleep alert stays", listOf("down 1"), manager.activeNotifications.map { it.tag })
     }
