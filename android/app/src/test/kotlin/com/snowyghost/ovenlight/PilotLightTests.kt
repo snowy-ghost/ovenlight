@@ -224,6 +224,10 @@ class PilotLightTests {
     /** What the relay answers a refund request, and each request's purchase and order. */
     private var refundAnswer: String? = "refunded"
     private val refundRequests = mutableListOf<Pair<String, String>>()
+    /** The free month's reminders armed, by slot, until both are taken back, how many times they were, and each shown, its title and body. */
+    private val reminders = mutableMapOf<Int, Instant>()
+    private var remindersTakenBack = 0
+    private val reminded = mutableListOf<Pair<String, String>>()
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -243,6 +247,8 @@ class PilotLightTests {
         }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
         requestRefund = { proof, order -> refundAnswer.also { refundRequests += proof to order } },
         signedIn = { signedIn },
+        remindAt = { slot, at -> reminders[slot] = at }, remindNone = { reminders.clear(); remindersTakenBack++ }, postReminder = { title, body -> reminded += title to body },
+        zone = { java.time.ZoneOffset.UTC },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -1992,6 +1998,170 @@ class PilotLightTests {
         assertNull("a query's answer too", PlayBilling.answered { CompletableDeferred<PlayPurchases>().await() })
     }
 
+    private val monthlyTrial = PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial")
+    private val yearlyTrial = PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial")
+
+    /** The free month's purchase, made with this phone's sheet for [plan] and bought at [wall], as Play's listener brings it. */
+    private fun TestScope.boughtWithFreeMonth(store: PilotLightStore, plan: PilotLightPlan = monthlyTrial, token: String = "free"): PlayPurchase {
+        billing!!.plans = listOf(monthlyTrial, yearlyTrial)
+        store.buy(plan, activity = null)
+        val made = purchase(token).copy(order = "GPA.$token", time = wall.toEpochMilli())
+        owned = listOf(made)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(made)))
+        runCurrent()
+        return made
+    }
+
+    /**
+     * Android only: the free month's reminders come at 10:00 on the days 16 and 3 days before it ends, each with the day it ends,
+     * the price it renews at with its term, and the day to cancel by, read when it comes. The
+     * phone keeps only when the purchase was made and its plan.
+     */
+    @Test
+    fun testTheTrialRemindersComeSixteenAndThreeDaysBefore() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        assertEquals("${wall.toEpochMilli()} monthly", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(listOf(16L, 3L), PilotLightReminder.DAYS_BEFORE)
+        assertEquals(mapOf(0 to Instant.parse("2027-01-30T10:00:00Z"), 1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
+        val words = "Your Pilot Light free month ends Feb 15" to
+            "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel in Google Play by Feb 14: tap here, then Manage subscription. Questions: ovenlight.app/support"
+        for (slot in listOf(0, 1)) {
+            wall = reminders.getValue(slot)
+            assertTrue(store.remind())
+        }
+        assertEquals(listOf(words, words), reminded)
+        assertFalse("an email address in the reminder", reminded.any { '@' in it.second })
+        // The yearly plan's says its own price.
+        val yearly = store(FakeComputers("a.ts.net" to off), preferences = MemoryStore())
+        yearly.opened(emptyList())
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        boughtWithFreeMonth(yearly, yearlyTrial, token = "year")
+        wall = reminders.getValue(0)
+        assertTrue(yearly.remind())
+        assertTrue(reminded.last().second.startsWith("Then it renews automatically at $39.99 a year until you cancel."))
+    }
+
+    /**
+     * Android only: whatever hour the free month starts, on every day of a year and a leap year,
+     * both reminders come at 10:00 local, and the first lands 15 to 21 days before the free month ends.
+     */
+    @Test
+    fun testTheFirstReminderLandsFifteenToTwentyOneDaysBeforeTheEnd() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        var day = java.time.LocalDate.of(2027, 1, 1)
+        while (day.year < 2029) {
+            for (hour in 0..23) {
+                val start = day.atTime(hour, 30).atZone(zone)
+                val record = PilotLightReminder.Record(start.toInstant().toEpochMilli(), "monthly")
+                val due = record.due(zone)
+                val ahead = Duration.between(due.first(), record.ends(zone).toInstant())
+                assertTrue("bought $start: $ahead ahead", ahead >= Duration.ofDays(15) && ahead <= Duration.ofDays(21))
+                for (at in due) assertEquals("bought $start", PilotLightReminder.AT, at.atZone(zone).toLocalTime())
+            }
+            day = day.plusDays(1)
+        }
+    }
+
+    /** Android only: armed again at a later answer from Play, with ten days left only the 3-day reminder is ahead, and with two neither is. */
+    @Test
+    fun testOnlyTheRemindersStillAheadAreArmed() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        val ends = Instant.parse("2027-02-15T08:00:00Z")
+        reminders.clear()
+        wall = ends - Duration.ofDays(10)
+        store.restore(asking = false)
+        assertEquals(mapOf(1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
+        reminders.clear()
+        wall = ends - Duration.ofDays(2)
+        store.restore(asking = false)
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+        assertNotNull("the free month isn't over", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+    }
+
+    /**
+     * Android only: a reminder that comes shows nothing once Play says the purchase is canceled
+     * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back both
+     * with the record. Where Play can't say, it shows nothing and goes again, until the day to
+     * cancel by is over; without the notifications permission it shows nothing.
+     */
+    @Test
+    fun testAReminderShowsNothingOnceCanceledOrUnknown() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        wall = reminders.getValue(0)
+        owned = null
+        assertFalse("Play can't say: it goes again", store.remind())
+        allowed = false
+        owned = listOf(made)
+        assertTrue(store.remind())
+        allowed = true
+        owned = null
+        wall = Instant.parse("2027-02-15T00:00:00Z")
+        assertTrue("the day to cancel by is over", store.remind())
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+        for (canceled in listOf(true, false)) {
+            wall = Instant.parse("2027-01-20T08:00:00Z")
+            val again = boughtWithFreeMonth(store)
+            wall = reminders.getValue(0)
+            val takenBack = remindersTakenBack
+            owned = listOf(if (canceled) again.copy(autoRenewing = false) else purchase("other").copy(time = again.time!! + 1))
+            assertTrue(store.remind())
+            assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+            assertEquals(takenBack + 1, remindersTakenBack)
+            assertEquals(emptyMap<Int, Instant>(), reminders)
+        }
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+    }
+
+    /**
+     * Android only: each way the free month ends here takes back both reminders and the record:
+     * a cancel, a refund, the purchase ending, a different purchase, the free month over, and
+     * sign-out. A purchase this phone didn't make with the free month gets no reminder.
+     */
+    @Test
+    fun testEachWayAFreeMonthEndsTakesBackBothReminders() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val ways = listOf("a cancel", "a refund", "the end of the purchase", "a different purchase", "the free month over", "sign-out")
+        for ((index, way) in ways.withIndex()) {
+            wall = Instant.parse("2027-01-15T08:00:00Z")
+            val made = boughtWithFreeMonth(store, token = "free$index")
+            assertEquals(way, 2, reminders.size)
+            val takenBack = remindersTakenBack
+            when (way) {
+                "a cancel" -> owned = listOf(made.copy(autoRenewing = false))
+                "a refund" -> assertNotNull(store.refund())
+                "the end of the purchase" -> owned = emptyList()
+                "a different purchase" -> owned = listOf(purchase("other").copy(time = made.time!! - 1))
+                "the free month over" -> wall = Instant.parse("2027-02-15T08:00:00Z")
+                "sign-out" -> store.ownerForgotten()
+            }
+            if (way != "a refund" && way != "sign-out") store.restore(asking = false)
+            runCurrent()
+            assertEquals(way, emptyMap<Int, Instant>(), reminders)
+            assertEquals(way, takenBack + 1, remindersTakenBack)
+            assertNull(way, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        }
+        // Found by a restore, or bought without the free month: no record, so nothing is armed.
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        owned = listOf(purchase("found").copy(time = wall.toEpochMilli()))
+        store.restore(asking = false)
+        store.buy(monthlyTrial.copy(trial = null, offerToken = "month"), activity = null)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("paid").copy(time = wall.toEpochMilli()))))
+        runCurrent()
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+    }
+
     /**
      * Opening Pilot Light shows the plans at once, looking for the computer while this opening's
      * reads are out, and a covering answer replaces them. A look the launcher started before the
@@ -3082,7 +3252,7 @@ class PilotLightTests {
             PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy),
         )
         val charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
-        val avoid = " To avoid a charge, cancel at least a day before the free month ends."
+        val avoid = " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel."
         val cancel = " You can cancel any time in Google Play."
         fun answer(freeMonth: Boolean, cancelInPlay: Boolean) = PilotLightCopy.howItWorks(freeMonth, cancelInPlay).toMap()["When am I charged?"]
         assertEquals(charged, answer(freeMonth = false, cancelInPlay = false))

@@ -84,9 +84,8 @@ testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom # iPhone only: the ha
 testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone Duo cover only: its status bar runs down a side, yet iOS takes the taps in the top 20 points; Android's status bar is always across the top, and the launcher's controls sit below it
 testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
-testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Android has no trial reminder, since Google emails its own before a trial ends, and Play gives a restored purchase no expiry or offer to time one by
-testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
-testTheTrialRemindersTapWaitsForAHold          # StoreKit only, as above
+testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry, so Android times its reminders from the free month this phone bought (testTheTrialRemindersComeSixteenAndThreeDaysBefore)
+testTheTrialRemindersTapWaitsForAHold          # iPhone only: Android's reminder tap opens Pilot Light through the hold an Offline Alert's tap waits for (AppModel.openReminder)
 testATapIsAnsweredOnTheMainThread              # iPhone only: the completion handler is UIKit's, which stops the app when it comes off the main thread for a tap that launched or resumed it
 testAShownNotificationIsAnsweredOnTheMainThread # iPhone only, as above: the handler for a notification shown in front is answered the same way
 testWhoPaysAndTheFreeMonthShowAboveThePlans    # iPhone only: Android's pinned plans are taller, so at 360 dp only the reasons fit above them (FitTests)

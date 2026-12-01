@@ -243,7 +243,7 @@ object PushCopy {
     /** The offline alerts' channel, in Android's settings: its ID stays [PushChannels.COMPUTERS], so people's settings for it carry over. */
     const val COMPUTERS_CHANNEL = "Offline alerts"
     const val COMPUTERS_CHANNEL_LINE = "When a computer you leave on can’t be reached, and when it’s back"
-    const val PILOT_LIGHT_CHANNEL_LINE = "Pilot Light’s test notification"
+    const val PILOT_LIGHT_CHANNEL_LINE = "The test notification, and reminders before your free month ends"
     fun appChannelLine(app: String) = "Notifications from $app"
 
     /** The two groups the channels sit in, in Android's settings. */
@@ -276,18 +276,22 @@ object PushChannels {
 
     /**
      * The channels [apps] want, by ID, with their names: a shared app's names whose it is, as its
-     * tile does. The Offline Alert's and Pilot Light's own only on an owner's phone.
+     * tile does. The Offline Alert's and Pilot Light's own only on an owner's phone, and Pilot
+     * Light's also while this phone keeps a free month it bought ([freeMonth]), whose reminders post on it.
      */
-    fun of(apps: List<WebApp>): Map<String, PushChannel> {
+    fun of(apps: List<WebApp>, freeMonth: Boolean = false): Map<String, PushChannel> {
         val connected = apps.filter { it.hasConnector }
         val channels = connected.associate {
             val name = if (it.isShared && it.sharedBy != null) "${it.sharedBy}’s ${it.name}" else it.name
             app(it.host) to PushChannel(name, PushCopy.appChannelLine(name), APPS_GROUP)
         }
-        if (connected.none { !it.isShared }) return channels
+        if (connected.none { !it.isShared }) return if (freeMonth) channels + (PILOT_LIGHT to pilotLight) else channels
         return channels + (COMPUTERS to PushChannel(PushCopy.COMPUTERS_CHANNEL, PushCopy.COMPUTERS_CHANNEL_LINE, OVENLIGHT_GROUP)) +
-            (PILOT_LIGHT to PushChannel(PilotLightCopy.CHANNEL, PushCopy.PILOT_LIGHT_CHANNEL_LINE, OVENLIGHT_GROUP))
+            (PILOT_LIGHT to pilotLight)
     }
+
+    /** Pilot Light's own channel, for its test notification and the free month's reminders. */
+    val pilotLight get() = PushChannel(PilotLightCopy.CHANNEL, PushCopy.PILOT_LIGHT_CHANNEL_LINE, OVENLIGHT_GROUP)
 }
 
 /** What Android shows, behind a seam the JVM tests fake (AndroidNotices is the phone's). */

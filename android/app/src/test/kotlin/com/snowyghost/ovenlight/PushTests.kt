@@ -1591,6 +1591,36 @@ class PushTests {
     }
 
     /**
+     * Android only: while this phone keeps the free month it bought, Pilot Light's channel stays
+     * with no app of the owner's own, so no sweep takes a reminder off the screen.
+     */
+    @Test
+    fun testPilotLightsChannelStaysWhileAFreeMonthIsKept() = runTest {
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val preferences = MemoryStore().apply { putString(PilotLightStore.FREE_MONTH_KEY, "1800000000000 monthly") }
+        var apps = listOf(chores, guide)
+        val push = registration(preferences, apps = { apps })
+        push.registerAll()
+        apps = listOf(guide)
+        push.registerAll()
+        assertEquals(setOf(PushChannels.app(guide.host), PushChannels.PILOT_LIGHT), notices.made.keys)
+    }
+
+    /** Android only: once the free month's record goes, with no app of the owner's own left, the next sweep takes Pilot Light's channel. */
+    @Test
+    fun testPilotLightsChannelGoesOnceTheFreeMonthIsCleared() = runTest {
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val preferences = MemoryStore().apply { putString(PilotLightStore.FREE_MONTH_KEY, "1800000000000 monthly") }
+        val push = registration(preferences, apps = { listOf(guide) })
+        push.registerAll()
+        assertEquals(setOf(PushChannels.app(guide.host), PushChannels.PILOT_LIGHT), notices.made.keys)
+        preferences.remove(PilotLightStore.FREE_MONTH_KEY)
+        push.registerAll()
+        assertEquals(setOf(PushChannels.app(guide.host)), notices.made.keys)
+    }
+
+    /**
      * Android only: a settings change that starts a fresh process, before any computer has
      * answered, registers every app again without deleting their channels.
      */
@@ -1686,7 +1716,7 @@ class PushTests {
                 PushChannels.app(own.host) to PushChannel("Recipes", "Notifications from Recipes", PushChannels.APPS_GROUP),
                 PushChannels.app(riley.host) to PushChannel("Riley’s Recipes", "Notifications from Riley’s Recipes", PushChannels.APPS_GROUP),
                 PushChannels.COMPUTERS to PushChannel("Offline alerts", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP),
-                PushChannels.PILOT_LIGHT to PushChannel("Pilot Light", "Pilot Light’s test notification", PushChannels.OVENLIGHT_GROUP),
+                PushChannels.PILOT_LIGHT to PushChannel("Pilot Light", "The test notification, and reminders before your free month ends", PushChannels.OVENLIGHT_GROUP),
             ),
             PushChannels.of(listOf(own, riley)),
         )
@@ -4147,6 +4177,44 @@ class NotificationTapTests {
         assertNotEquals(shown.getValue(tags[0]), shown.getValue(tags[1]))
         for (tag in tags) assertEquals("sealed $tag", shadowOf(shown.getValue(tag)).savedIntent.getStringExtra(AndroidNotices.SEALED))
         for (tag in tags) assertEquals("and its node", "node $tag", AndroidNotices.node(shadowOf(shown.getValue(tag)).savedIntent))
+    }
+
+    /**
+     * The free month's reminder shows alone on Pilot Light's channel, one at a time, and its tap
+     * carries no message and no node: MainActivity reads it as the reminder's and opens
+     * Pilot Light ([AppModel.openReminder]), never an app.
+     */
+    @Test
+    fun testTheTrialRemindersTapOpensPilotLight() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notices = AndroidNotices(context)
+        notices.postReminder("Ends", "Renews")
+        notices.postReminder("Your Pilot Light free month ends Feb 15", "Then it renews")
+        val shown = manager.activeNotifications.single()
+        assertEquals(PilotLightReminder.ID, shown.tag)
+        assertEquals(PushChannels.PILOT_LIGHT, shown.notification.channelId)
+        assertEquals("Your Pilot Light free month ends Feb 15", shown.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        val tap = shadowOf(shown.notification.contentIntent).savedIntent
+        assertEquals(AndroidNotices.OPEN_NOTIFICATION, tap.action)
+        assertTrue(AndroidNotices.reminder(tap))
+        assertNull(AndroidNotices.sealed(tap))
+        assertNull(AndroidNotices.node(tap))
+        assertFalse("an Offline Alert's tap isn't the reminder's", AndroidNotices.reminder(Intent(AndroidNotices.OPEN_NOTIFICATION).putExtra(AndroidNotices.SEALED, "sealed")))
+    }
+
+    /** Android only: the free month's reminder makes Pilot Light's channel where the phone has none, as on a buyer's phone with none of the owner's own apps. */
+    @Test
+    fun testTheReminderMakesItsChannelWhereThereIsNone() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        assertNull(manager.getNotificationChannel(PushChannels.PILOT_LIGHT))
+        AndroidNotices(context).postReminder("Your Pilot Light free month ends Feb 15", "Then it renews")
+        val channel = manager.getNotificationChannel(PushChannels.PILOT_LIGHT)
+        assertEquals(PushChannels.pilotLight, PushChannel(channel.name.toString(), channel.description, channel.group))
+        assertEquals(PilotLightReminder.ID, manager.activeNotifications.single().tag)
     }
 
     /** Android only: a channel made again takes its new name, line and group, and a notification shows in the ember. */

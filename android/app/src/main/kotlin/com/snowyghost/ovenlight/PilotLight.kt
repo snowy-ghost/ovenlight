@@ -7,7 +7,11 @@ import androidx.core.net.toUri
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.Period
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Base64
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
@@ -474,6 +478,14 @@ class PilotLightStore(
      * [cameToFront]). A guest's phone never is: guests never pay.
      */
     private val signedIn: () -> Boolean = { false },
+    /** Has the free month's reminder [slot] ([PilotLightReminder.DAYS_BEFORE]) come at [at], with Ovenlight closed too: nothing changes for one already waiting for that time. */
+    private val remindAt: (slot: Int, at: Instant) -> Unit = { _, _ -> },
+    /** Takes back both of the free month's reminders. */
+    private val remindNone: () -> Unit = {},
+    /** Shows the free month's reminder where Pilot Light's notifications show, if they do. */
+    private val postReminder: (title: String, body: String) -> Unit = { _, _ -> },
+    /** The phone's time zone, which the free month's days are counted in. */
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private var billing: Billing? = null
 
@@ -660,6 +672,11 @@ class PilotLightStore(
 
     /** The plan whose sheet is up ([sheetUp]), in memory only: a purchase it makes is this phone's own. */
     private var launched: PilotLightPlan? = null
+
+    /** The free month this phone bought, which its reminders are for ([PilotLightReminder.Record]). */
+    private var freeMonth: PilotLightReminder.Record?
+        get() = preferences.getString(FREE_MONTH_KEY)?.let(PilotLightReminder.Record::decode)
+        set(value) = if (value == null) preferences.remove(FREE_MONTH_KEY) else preferences.putString(FREE_MONTH_KEY, value.encoded)
 
     /**
      * The background job's turn (see [settleLater]): Play is asked again, for a purchase the
@@ -924,12 +941,14 @@ class PilotLightStore(
     }
 
     private suspend fun updated(update: PurchaseUpdate) {
+        val plan = launched
         launched = null
         sheetUp = false
         buying = false
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
+                plan?.let { boughtFreeMonth(it, update.purchases) }
                 take(update.purchases)
                 forward()
                 testPurchase(asking = true)
@@ -944,6 +963,61 @@ class PilotLightStore(
             }
             PurchaseUpdate.Canceled -> {}
         }
+    }
+
+    /**
+     * The sheet for [plan] bought one of [purchases]: with Play's free month, its reminders' record,
+     * which [take] then arms. A purchase another phone made, or one from before a reinstall, has no
+     * record here, so it gets no reminder.
+     */
+    private fun boughtFreeMonth(plan: PilotLightPlan, purchases: List<PlayPurchase>) {
+        if (plan.trial?.let { runCatching { Period.parse(it) }.getOrNull() } != PilotLightReminder.FREE_MONTH) return
+        val bought = purchases.firstOrNull { PRODUCT in it.products && it.state == PlayPurchase.State.Purchased } ?: return
+        bought.time?.let { freeMonth = PilotLightReminder.Record(it, plan.basePlan) }
+    }
+
+    /**
+     * The free month's reminders, as Play's answer leaves them: armed at whichever of their times
+     * is still ahead, with fresh dates, while the purchase this phone made with the free month is
+     * still here and set to renew; taken back with their record once it isn't (canceled,
+     * refunded, ended, or a different purchase) or the free month is over.
+     */
+    private fun keepReminders(bought: PlayPurchase?) {
+        val record = freeMonth ?: return
+        val ends = record.ends(zone()).toInstant()
+        if (bought?.autoRenewing != true || bought.time != record.bought || !clock().isBefore(ends)) return forgetFreeMonth()
+        // In the phone's time zone now: a later change of zone moves them only when Play's next answer arms them again.
+        record.due(zone()).forEachIndexed { slot, at -> if (at.isAfter(clock())) remindAt(slot, at) }
+    }
+
+    private fun forgetFreeMonth() {
+        freeMonth = null
+        remindNone()
+    }
+
+    /**
+     * A free month reminder is due (see [BackgroundJobs]): Play is asked first, and the reminder
+     * shows only while the purchase this phone made with the free month is still here, still set
+     * to renew and still in its free month, with its dates and the price Play gives now, and only
+     * where notifications are allowed. True once it's done with, shown or not. False while Play
+     * can't say, so the job goes again, until the day to cancel by is over.
+     */
+    suspend fun remind(): Boolean {
+        val record = freeMonth ?: return true
+        val ends = record.ends(zone()).toLocalDate()
+        // Once the day to cancel by is over, the reminder has nothing left to say.
+        val late = { !clock().isBefore(ends.atStartOfDay(zone()).toInstant()) }
+        if (late()) return true
+        if (restore(asking = false) != null) return late()
+        // Play's answer took the record back: the purchase is gone, doesn't renew, or is another.
+        if (freeMonth != record) return true
+        if (!notificationsAllowed()) return true
+        val plan = when (val plans = billing().plans()) {
+            is PlayPlans.Failed -> return plans.problem == BillingProblem.NotSold || late()
+            is PlayPlans.Found -> plans.plans.firstOrNull { it.basePlan == record.plan } ?: return true
+        }
+        postReminder(PilotLightCopy.reminderTitle(ends), PilotLightCopy.reminderBody(PilotLightCopy.price(plan), ends.minusDays(1)))
+        return true
     }
 
     /**
@@ -1005,6 +1079,7 @@ class PilotLightStore(
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
         mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
+        keepReminders(bought)
         // Gone, it's untried: one back from a hold or a pause under the same token waits for its hand-off ([looked]).
         if (bought == null) tried = null
         lookedChanged()
@@ -1327,6 +1402,8 @@ class PilotLightStore(
         mutableAway.value = emptySet()
         mutableAlertsWanted.value = emptyMap()
         mutableAlertProblems.value = emptyMap()
+        // Its reminders go with the owner who bought it.
+        forgetFreeMonth()
     }
 
     /**
@@ -1362,6 +1439,8 @@ class PilotLightStore(
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
         const val BUYING_KEY = "pilotLight.playBuyingSince"
+        /** [PilotLightReminder.Record]: only when the free month this phone bought began, and its base plan. */
+        const val FREE_MONTH_KEY = "pilotLight.playFreeMonth"
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
@@ -1512,6 +1591,51 @@ object PilotLightTest {
     private fun newID(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
 }
 
+/**
+ * The free month's reminders, the iPhone's TrialReminder's twin: two local notifications before a
+ * free month this phone bought ends, each shown only if Play says then that the purchase is still
+ * here, in its free month and set to renew ([PilotLightStore.remind]).
+ */
+object PilotLightReminder {
+    /** How many days before the free month ends each comes, the earlier first: a job each ([BackgroundJobs]). */
+    val DAYS_BEFORE = listOf(16L, 3L)
+
+    /** Play's free month, which the record doesn't keep: only a plan offering this long a one saves a record. */
+    val FREE_MONTH: Period = Period.ofMonths(1)
+
+    /** The time of day each comes, whatever hour the free month started. */
+    val AT: LocalTime = LocalTime.of(10, 0)
+
+    /** The notification's tag, so the second replaces the first. */
+    const val ID = "pilotLight.freeMonthReminder"
+
+    /**
+     * What the phone keeps of a free month it bought ([PilotLightStore.FREE_MONTH_KEY]): when Play
+     * says it was [bought], in milliseconds, and its base [plan] ("monthly", "yearly"). Nothing
+     * else, and never logged or sent.
+     */
+    data class Record(val bought: Long, val plan: String) {
+        val encoded: String get() = "$bought $plan"
+
+        /** When the free month ends, in [zone], by the plans line's own arithmetic ([PilotLightCopy.freeMonthDates]). */
+        fun ends(zone: ZoneId): ZonedDateTime = PilotLightCopy.freeMonthDates(Instant.ofEpochMilli(bought).atZone(zone), FREE_MONTH).first
+
+        /** When each reminder is due, in [DAYS_BEFORE]'s order: [AT] in [zone] on the day that many days before the free month ends. */
+        fun due(zone: ZoneId): List<Instant> =
+            ends(zone).toLocalDate().let { ends -> DAYS_BEFORE.map { ends.minusDays(it).atTime(AT).atZone(zone).toInstant() } }
+
+        companion object {
+            private val PLAN = Regex("[a-z0-9-]{1,63}")
+
+            fun decode(saved: String): Record? {
+                val (bought, plan) = saved.split(" ").takeIf { it.size == 2 } ?: return null
+                val time = bought.toLongOrNull()?.takeIf { it / 1000 in AdminAPI.EPOCH_SECONDS } ?: return null
+                return Record(time, plan.takeIf(PLAN::matches) ?: return null)
+            }
+        }
+    }
+}
+
 /** Request a refund: the relay asks Google Play to refund the latest payment (in full within 14 days of it, the unused part after), under one rule with no person in the loop. */
 object PilotLightRefund {
     /**
@@ -1621,6 +1745,12 @@ object PilotLightCopy {
 
     private fun monthDay(day: java.time.LocalDate) = day.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))
 
+    /** The free month's reminder ([PilotLightReminder]), the same at both times: the day it [ends]. It names no app and no person. */
+    fun reminderTitle(ends: LocalDate) = "Your Pilot Light free month ends ${monthDay(ends)}"
+
+    /** Under [reminderTitle]: what it renews at, with its term ([price]), and the day to [cancelBy], as [freeMonthDates] gives it. */
+    fun reminderBody(price: String, cancelBy: LocalDate) =
+        "Then it renews automatically at $price until you cancel. To avoid being charged, cancel in Google Play by ${monthDay(cancelBy)}: tap here, then Manage subscription. Questions: ${AppLinks.supportPage}"
 
     /** The row on both pages, and the sheet it opens. */
     const val HOW_IT_WORKS = "How it works"
@@ -1636,7 +1766,7 @@ object PilotLightCopy {
             "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
         "Can people change things while my computer sleeps?" to "Usually not, even with Pilot\u00A0Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
-            (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
+            (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
         HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
             "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",

@@ -211,6 +211,9 @@ class AppModel(context: Context) {
         requestRefund = { proof, order -> PilotLightRefund.post(relay, relaySession, proof, order) },
         // Where guests are left out: owner mode on and an account signed in, which a guest's phone never has.
         signedIn = { nodes.ownerEnabled.value && !nodes.ownerHasNoAccount },
+        remindAt = { slot, at -> BackgroundJobs.remindAt(context, slot, at) },
+        remindNone = { BackgroundJobs.remindNone(context) },
+        postReminder = notices::postReminder,
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
@@ -388,6 +391,11 @@ class AppModel(context: Context) {
                 afterFeedback(router.notification(host, path, pinned))
             }
         }
+    }
+
+    /** A tapped free month reminder: Pilot Light's screen, as an Offline Alert opens it, and only if no later tap came. */
+    fun openReminder() {
+        scope.launch { push.openTap({ PushRendering.TapTarget.PilotLight }, null, pilotLight = { afterFeedback(router::openPilotLight) }) { _, _, _ -> } }
     }
 
     /** Holds each app's host to the app node it was pinned to, at a read of [node] ([NodePins]). */
