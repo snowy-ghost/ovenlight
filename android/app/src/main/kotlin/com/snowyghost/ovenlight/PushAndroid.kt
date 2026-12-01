@@ -89,7 +89,8 @@ class AndroidNotices(private val context: Context) : Notices {
 
     /**
      * What stacks an app's notifications, as the iPhone stacks a thread: Android bundles a group
-     * only once it has a summary, which sounds nothing itself and goes with its last one.
+     * only once it has a summary, which sounds nothing itself and goes with its last one. A tap
+     * where the system doesn't expand the group opens Ovenlight.
      */
     private fun summary(channel: String, shown: PushPresentation) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_notification)
@@ -100,6 +101,7 @@ class AndroidNotices(private val context: Context) : Notices {
         .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
         .setSilent(true)
         .setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
         .build()
 
     override fun removeShown(thread: String) {
