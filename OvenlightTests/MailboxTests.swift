@@ -4665,7 +4665,7 @@ final class PilotLightStoreKitTests: XCTestCase {
             try await center.add(UNNotificationRequest(identifier: id, content: TrialReminder.content(ends: .now, price: "$4.99 a month"),
                                                        trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
         }
-        await TrialReminder.update(for: nil, price: "$4.99", willAutoRenew: true)
+        await TrialReminder.update(for: nil, price: "$4.99 a month", willAutoRenew: true)
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter(TrialReminder.ids.contains)
         XCTAssertEqual(Set(pending), Set(TrialReminder.ids))
     }
@@ -5093,13 +5093,13 @@ final class PilotLightStoreKitTests: XCTestCase {
             XCTAssertEqual(request.content.title, reminder.title)
             XCTAssertEqual(request.content.body, reminder.body, "the plan's price with its period")
         }
-        await TrialReminder.update(for: transaction, price: "$4.99", willAutoRenew: true, now: expires - 10 * day)
+        await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true, now: expires - 10 * day)
         scheduled = await times()
         XCTAssertEqual(scheduled, [both[1]], "ten days left: the 3-day one")
-        await TrialReminder.update(for: transaction, price: "$4.99", willAutoRenew: true, now: expires - 2 * day)
+        await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true, now: expires - 2 * day)
         scheduled = await times()
         XCTAssertEqual(scheduled, [], "two days left: neither")
-        await TrialReminder.update(for: transaction, price: "$4.99", willAutoRenew: true)
+        await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true)
         scheduled = await times()
         XCTAssertEqual(scheduled, both, "a refresh redoes both")
 
@@ -5342,6 +5342,36 @@ final class PilotLightStoreKitTests: XCTestCase {
                 XCTAssertEqual(store.shownCoverage, .own, "this iPhone's, to be fixed")
             }
         }
+    }
+
+    /// A Yearly free month switched to Monthly renews as Monthly: its reminders give Monthly's
+    /// price in place of Yearly's, as soon as a read finds the switch.
+    @MainActor
+    func testTheRemindersPriceThePlanTheFreeMonthRenewsInto() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared, center = UNUserNotificationCenter.current()
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            center.removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        func bodies() async -> Set<String> {
+            Set(await center.pendingNotificationRequests().filter { TrialReminder.ids.contains($0.identifier) }.map(\.content.body))
+        }
+        let trial = try await session.buyProduct(identifier: PilotLightStore.yearly)
+        await trial.finish()
+        let ends = try XCTUnwrap(TrialReminder.ends(trial))
+        let yearly = TrialReminder.content(ends: ends, price: "$39.99 a year").body
+        try await refreshed("the Yearly reminders") { await bodies() == [yearly] }
+
+        let switched = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        await switched.finish()
+        let monthly = TrialReminder.content(ends: ends, price: "$4.99 a month").body
+        try await refreshed("the switch to Monthly") { await bodies() == [monthly] }
+        XCTAssertEqual(store.freeUntil, ends, "the same free month")
     }
 
     /// A trial bought through the test session and set not to renew, once the store reads it

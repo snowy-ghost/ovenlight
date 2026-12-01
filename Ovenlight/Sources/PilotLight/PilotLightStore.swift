@@ -476,7 +476,12 @@ final class PilotLightStore: ObservableObject {
         #endif
         // Once renewal and billing retry are read too, so the first read lands whole.
         readOnce = true
-        await TrialReminder.update(for: latest?.transaction, price: plan?.displayPrice, willAutoRenew: willAutoRenew)
+        // The reminders give the price of the plan the free month renews into, which a switch of
+        // plan in the free month changes. A later read that finds another replaces them.
+        let renewsInto = if let latest { await Self.renewsInto(latest.transaction) } else { String?.none }
+        let renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
+        await TrialReminder.update(for: latest?.transaction, price: renewal.flatMap { PilotLightCopy.priced($0.displayPrice, plan: $0.id) },
+                                   willAutoRenew: willAutoRenew)
     }
 
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
@@ -505,6 +510,12 @@ final class PilotLightStore: ObservableObject {
     nonisolated static func renews(_ transaction: StoreKit.Transaction) async -> Bool {
         guard case .verified(let info)? = await transaction.subscriptionStatus?.renewalInfo else { return true }
         return info.willAutoRenew
+    }
+
+    /// The plan the subscription renews into: its own, unless the person switched plans.
+    nonisolated static func renewsInto(_ transaction: StoreKit.Transaction) async -> String? {
+        guard case .verified(let info)? = await transaction.subscriptionStatus?.renewalInfo else { return nil }
+        return info.autoRenewPreference
     }
 
     /// The subscription's original transaction, which the test is sent once for.
@@ -803,17 +814,17 @@ enum TrialReminder {
         return reminders.map { (id: $0.id, at: ends - $0.before) }.filter { $0.at > now }
     }
 
-    /// Decided and requested on the main actor, as part of `refresh`, with `price` the plan's
-    /// as the store formats it, with no period.
+    /// Decided and requested on the main actor, as part of `refresh`, with `price` the renewal's
+    /// with its period, as `PilotLightCopy.priced` gives it.
     @MainActor static func update(for transaction: StoreKit.Transaction?, price: String?, willAutoRenew: Bool, now: Date = .now,
                                   center: UNUserNotificationCenter = .current()) async {
         guard let transaction else { return }
         let renewing = willAutoRenew ? Self.ends(transaction) : nil
         let due = Self.due(ends: renewing, now: now)
         center.removePendingNotificationRequests(withIdentifiers: ids.filter { id in !due.contains { $0.id == id } })
-        guard let renewing, let priced = price.flatMap({ PilotLightCopy.priced($0, plan: transaction.productID) }) else { return }
+        guard let renewing, let price else { return }
         for (id, at) in due {
-            try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: priced), trigger: trigger(at: at)))
+            try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: price), trigger: trigger(at: at)))
         }
     }
 
