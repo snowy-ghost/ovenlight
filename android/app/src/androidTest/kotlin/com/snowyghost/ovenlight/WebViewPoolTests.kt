@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -2641,6 +2643,14 @@ class WebViewPoolTests {
     /** Waits until [aged] has passed, and the second the copy file rounds its time down to. */
     private fun untilAged(aged: Instant) = Thread.sleep(maxOf(0, aged.toEpochMilli() - System.currentTimeMillis()) + 1_000)
 
+    /** The phone's network as Ovenlight reads it, and as the system does. */
+    private fun network(): String {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val capabilities = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
+        return "online ${TailnetCore.online.value}, internet ${capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}, " +
+            "validated ${capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}"
+    }
+
     /**
      * An aged copy on screen goes as its page next comes on screen, back from the launcher, and
      * the page that replaces it, with no copy, says it can't reach the computer.
@@ -2698,9 +2708,8 @@ class WebViewPoolTests {
     /**
      * A starter's page the pool keeps off screen, as the person went back to the launcher, goes
      * once past the starter's expiry as it comes on screen again, and the page that replaces it,
-     * whose copy doesn't open though it's still there, says it can't reach the computer, or that
-     * the phone is offline when it is. On screen as Ovenlight comes
-     * back to the front past its expiry, the page keeps it.
+     * whose copy doesn't open though it's still there, says it can't reach the computer. On
+     * screen as Ovenlight comes back to the front past its expiry, the page keeps it.
      */
     @Test
     fun testAPooledStarterPastItsExpiryGoesWhenBroughtBack() {
@@ -2721,18 +2730,29 @@ class WebViewPoolTests {
                 pool.onScreen = app.id
             }
             assertFalse("the pooled starter's page stayed past its expiry", onMain { pool.hasPage(app.id) })
-            // As the app's screen takes the replacement.
-            val new = onMain {
-                pool.onScreen = null
-                pool.page(app).also { new ->
-                    new.testAnswers = { answers(new, it) }
-                    pool.onScreen = app.id
+            // The network as each check found it, so a failure says whether it dropped.
+            var seen = ""
+            try {
+                // With no network the new page says You're Offline first, so it opens on one.
+                waitFor("the phone's network", 60_000) { onMain { seen = network(); TailnetCore.online.value } }
+                // As the app's screen takes the replacement.
+                val new = onMain {
+                    pool.onScreen = null
+                    pool.page(app).also { new ->
+                        new.testAnswers = { answers(new, it) }
+                        pool.onScreen = app.id
+                    }
                 }
+                assertNotSame(page, new)
+                waitFor("Can't Reach", 20_000) {
+                    onMain {
+                        seen = "gate ${new.gate.value}, copy ${new.copyMade.value}, ${network()}"
+                        new.gate.value == AppLoadGate.Unreachable && new.copyMade.value == null
+                    }
+                }
+            } catch (e: AssertionError) {
+                throw AssertionError("${e.message}: last seen $seen", e)
             }
-            assertNotSame(page, new)
-            // Each tries the copy first. The emulator's Wi-Fi can drop meanwhile, and You're Offline comes first then.
-            val noCopy = setOf(AppLoadGate.Unreachable, AppLoadGate.Offline)
-            waitFor("Can't Reach", 20_000) { onMain { new.gate.value in noCopy && new.copyMade.value == null } }
             assertTrue("the expired starter's copy went", CopyStore.shared.exists(app.dataStoreID))
         } finally {
             KeepWarmSession.clock = Instant::now
