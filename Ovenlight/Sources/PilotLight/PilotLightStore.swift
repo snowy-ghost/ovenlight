@@ -427,8 +427,8 @@ final class PilotLightStore: ObservableObject {
     private func handOn() async {
         await forward()
         // Owed until the relay says it reached this phone: tried at each refresh, which every
-        // return to the front brings, once the question has been asked (else after it).
-        if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+        // return to the front brings.
+        if transaction != nil { await PilotLightTest.sendIfDue() }
     }
 
     /// The latest refresh's reads and applies, which the next refresh waits for: reads never
@@ -858,28 +858,54 @@ enum PilotLightTest {
         !denied && !sent.contains(original)
     }
 
-    /// Sends the test once per original transaction, counted only once it reached the phone.
+    #if DEBUG
+    /// For tests: the registration the test goes through and the original transaction it's
+    /// for, in place of the app's and StoreKit's.
+    @MainActor static var pretended: (registration: PushRegistration, original: String)?
+    #endif
+
+    /// The registration the test goes through.
+    @MainActor private static var registration: PushRegistration {
+        #if DEBUG
+        if let pretended { return pretended.registration }
+        #endif
+        return .shared
+    }
+
+    /// The original transaction the test is for.
+    @MainActor private static func original() async -> String? {
+        #if DEBUG
+        if let pretended { return pretended.original }
+        #endif
+        return await PilotLightStore.originalID()
+    }
+
+    /// Sends the test once per original transaction, counted only once it reached the phone,
+    /// and only once the alerts question has been asked, so it arrives as the alerts will.
     @MainActor
     static func sendIfDue() async {
+        guard UserDefaults.standard.bool(forKey: PilotLightStore.askedKey) else { return }
+        let registration = Self.registration
         let sent = { sentFile.read().flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [] }
         guard !sending else { return }
         sending = true
         defer { sending = false }
         // Read now rather than trusted from the last look: a return to the front reads it
         // apart from this, and the person may have just allowed them in Settings.
-        await PushRegistration.shared.readAuthorization()
-        guard let proof = PilotLightStore.shared.proof, PushRegistration.shared.token != nil,
-              let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
-              owed(original, sent: sent(), denied: PushRegistration.shared.denied),
+        await registration.readAuthorization()
+        guard let proof = PilotLightStore.shared.proof, registration.token != nil,
+              let original = await Self.original(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
+              owed(original, sent: sent(), denied: registration.denied),
               // The relay sends only to a grant it holds, so the self key's goes to it first.
-              let to = await PushRegistration.shared.confirmed(key),
+              let to = await registration.confirmed(key),
               let sealed = try? seal(message(title: title(computerHasIt: PilotLightStore.shared.computerHasIt)), to: key.publicKey),
-              let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url) else { return }
+              let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url),
+              // The relay's own session, which the test host never has.
+              let session = registration.relaySession() else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body(proof: proof, to: to, sealed: sealed)
-        let session = PilotLightRelay.session()
         defer { session.finishTasksAndInvalidate() }
         guard let (data, response) = try? await session.cappedData(for: request),
               reached(data, status: (response as? HTTPURLResponse)?.statusCode) else { return }

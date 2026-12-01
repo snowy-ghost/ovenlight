@@ -2835,8 +2835,11 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// The relay answers 200 whatever the push service said, so the test counts as sent only
-    /// when its result is `sent`; until then it stays owed, and goes again at the next refresh.
-    func testTheTestIsSentOnlyWhenItReachesThePhone() {
+    /// when its result is `sent`. Until then it stays owed, and goes again at the next refresh.
+    /// Once sent, it doesn't go again for the same purchase. Before the alerts question has been
+    /// asked, as after a reinstall, it waits, so it doesn't arrive quietly.
+    @MainActor
+    func testTheTestIsSentOnlyWhenItReachesThePhone() async throws {
         func reached(_ status: Int, _ body: String) -> Bool { PilotLightTest.reached(Data(body.utf8), status: status) }
         XCTAssertTrue(reached(200, #"{"until":"2026-11-25T00:00:00Z","result":{"status":"sent"}}"#))
         XCTAssertFalse(reached(200, #"{"result":{"status":"failed","reason":"Unregistered"}}"#), "the push service failed")
@@ -2844,6 +2847,61 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertFalse(reached(200, "{}"))
         XCTAssertFalse(reached(429, #"{"result":{"status":"sent"}}"#))
         XCTAssertFalse(PilotLightTest.reached(Data(), status: nil))
+
+        // The test itself, through a relay that holds the self key's grant.
+        let saved = PilotLightTest.sentFile.read(), asked = UserDefaults.standard.bool(forKey: PilotLightStore.askedKey)
+        PushKeys.deleteAll()
+        PushKeys.setBinding(nil)
+        let relay = StubRelay()
+        relay.start()
+        addTeardownBlock { @MainActor in
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+            PilotLightTest.pretended = nil
+            PilotLightTest.sentFile.write(nil)
+            if let saved { PilotLightTest.sentFile.write(saved) }
+            StubProtocol.onRequest = nil
+            StubProtocol.answers = [:]
+            PushKeys.deleteAll()
+            PushKeys.setBinding(nil)
+        }
+        PilotLightTest.sentFile.write(nil)
+        try await holding(signedTransaction("2000000123456789"))
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        let registration = PushRegistration(defaults: .throwaway(for: self), directory: .throwaway(for: self))
+        registration.relaySession = { StubProtocol.session() }
+        registration.didRegister(Data([0xab, 0x12]))
+        func settle() async {
+            while let work = registration.relayWork {
+                await work.value
+                if registration.relayWork == work { return }
+            }
+        }
+        await settle()
+        await registration.answer("c").value
+        await settle()
+        XCTAssertNotNil(registration.binding?.secret, "bound")
+        await registration.readAuthorization()
+        try XCTSkipIf(registration.denied, "this simulator denies Ovenlight's notifications")
+        PilotLightTest.pretended = (registration, "2000000123456789")
+        StubProtocol.seen = []
+        func tests() -> Int { StubProtocol.seen.filter { $0.url?.path == "/v1/test" }.count }
+        func answering(_ status: String) {
+            StubProtocol.answers["/v1/test"] = (200, ["Content-Type": "application/json"], Data(#"{"result":{"status":"\#(status)"}}"#.utf8))
+        }
+        answering("failed")
+        UserDefaults.standard.set(false, forKey: PilotLightStore.askedKey)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(tests(), 0, "the alerts question not yet asked")
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(tests(), 1)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(tests(), 2, "still owed")
+        answering("sent")
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(tests(), 3)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(tests(), 3, "sent: not again")
     }
 
     /// With notifications denied the test would only be dropped, so the one a purchase owes
