@@ -5037,18 +5037,40 @@ final class PilotLightStoreKitTests: XCTestCase {
 
     /// Each reminder is due only while its time is ahead: 10:00 on the days 16 and 3 days before
     /// the end of a trial that renews, so both with a month left, the 3-day one with ten days
-    /// left, and neither with two days left or for a trial that won't renew.
+    /// left, and neither with two days left or for a trial that won't renew. The same whatever
+    /// calendar the phone reads dates in, as its trigger fires them, in a Chinese leap month too.
     func testTheTrialRemindersComeSixteenAndThreeDaysBefore() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
-        // Jan 26, 2027, at 4:46 p.m. there.
-        let ends = Date(timeIntervalSince1970: 1_801_000_000), day: TimeInterval = 24 * 3600
-        func due(_ left: TimeInterval) -> [DateComponents] { TrialReminder.due(ends: ends, now: ends - left, calendar: calendar).map(\.at) }
-        let sixteen = DateComponents(year: 2027, month: 1, day: 10, hour: 10), three = DateComponents(year: 2027, month: 1, day: 23, hour: 10)
-        XCTAssertEqual(due(30 * day), [sixteen, three], "a month left")
-        XCTAssertEqual(due(10 * day), [three], "ten days left")
-        XCTAssertEqual(due(2 * day), [], "two days left")
-        XCTAssertEqual(TrialReminder.due(ends: nil, now: ends - 30 * day).map(\.at), [], "a trial that won't renew")
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = newYork
+        func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) throws -> Date {
+            try XCTUnwrap(gregorian.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)))
+        }
+        let day: TimeInterval = 24 * 3600
+        // Ending Jan 26, 2027, and Jul 12, 2028, at 4:46 p.m. there: the second's reminders fall in
+        // the Chinese calendar's leap fifth month.
+        let trials = [(ends: try at(2027, 1, 26, 16, 46), sixteen: try at(2027, 1, 10, 10), three: try at(2027, 1, 23, 10)),
+                      (ends: try at(2028, 7, 12, 16, 46), sixteen: try at(2028, 6, 26, 10), three: try at(2028, 7, 9, 10))]
+        for identifier in [Calendar.Identifier.gregorian, .chinese, .japanese, .buddhist] {
+            var calendar = Calendar(identifier: identifier)
+            calendar.timeZone = newYork
+            for trial in trials {
+                // When the trigger fires: the next time the components match, by their own calendar
+                // or else the phone's, in the phone's zone.
+                func due(_ left: TimeInterval) -> [Date?] {
+                    TrialReminder.due(ends: trial.ends, now: trial.ends - left, calendar: calendar).map { reminder in
+                        XCTAssertNil(reminder.at.timeZone, "the phone's own zone")
+                        var fires = reminder.at.calendar ?? calendar
+                        fires.timeZone = newYork
+                        return fires.nextDate(after: trial.ends - left, matching: reminder.at, matchingPolicy: .nextTime)
+                    }
+                }
+                XCTAssertEqual(due(30 * day), [trial.sixteen, trial.three], "a month left, \(identifier), \(trial.ends)")
+                XCTAssertEqual(due(10 * day), [trial.three], "ten days left, \(identifier), \(trial.ends)")
+                XCTAssertEqual(due(2 * day), [], "two days left, \(identifier), \(trial.ends)")
+            }
+            XCTAssertEqual(TrialReminder.due(ends: nil, now: .now, calendar: calendar).map(\.at), [], "a trial that won't renew")
+        }
     }
 
     /// The 16-day reminder lands 15 to 21 days before the free month ends, the window the law
