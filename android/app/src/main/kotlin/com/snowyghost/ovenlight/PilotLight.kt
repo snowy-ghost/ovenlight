@@ -1600,10 +1600,27 @@ object PilotLightCopy {
     /** Under the pitch, before the free month. */
     const val YOU_PAY = "You pay. The people you share with never do."
 
-    /** Under [YOU_PAY] while Play offers a free month, which [ends] today plus its period. */
-    fun freeMonth(ends: java.time.LocalDate) =
-        "Start today and your free month ends ${ends.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))}. " +
-            "Cancel at least a day before it ends and you won’t be charged."
+    /**
+     * Under the button in place of [RENEWS] while the chosen plan offers a free month: the day it
+     * [ends], when the first payment is due ([freeMonthRenews]), and the day to [cancelBy]
+     * ([freeMonthDates] gives both).
+     */
+    fun freeMonth(ends: java.time.LocalDate, cancelBy: java.time.LocalDate) =
+        "${freeMonthRenews(ends)} Cancel by ${monthDay(cancelBy)} to pay nothing."
+
+    /** [freeMonth]'s first sentence, the one that states the renewal, which the screen sets in bold as it does [RENEWS]. */
+    fun freeMonthRenews(ends: java.time.LocalDate) = "First payment on ${monthDay(ends)}, then renews until you cancel in Google Play."
+
+    /**
+     * The free month that starts at [start], in the phone's time zone: its end, [period] later,
+     * and the day to cancel by, the calendar day before the end's. Play takes a cancel any time
+     * before the end, so cancelling at any hour of that day avoids the charge.
+     */
+    fun freeMonthDates(start: java.time.ZonedDateTime, period: java.time.Period): Pair<java.time.ZonedDateTime, java.time.LocalDate> =
+        start.plus(period).let { it to it.toLocalDate().minusDays(1) }
+
+    private fun monthDay(day: java.time.LocalDate) = day.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))
+
 
     /** The row on both pages, and the sheet it opens. */
     const val HOW_IT_WORKS = "How it works"
@@ -1645,8 +1662,10 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore subscription"
-    /** Under Try it free, as Play's subscription terms want it by the offer. */
+    /** Under Subscribe, as Play's subscription terms want it by the offer: under Try it free, [freeMonth] says it with the dates. */
     const val RENEWS = "Renews until you cancel in Google Play."
+    /** After [RENEWS] or [freeMonth], wherever the plans are offered: the refunds are this app's own [REFUND]. */
+    const val REFUND_TERMS = "Cancel and keep the time left. Refunds: in full within 14 days of paying, then the unused part."
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
     /** Restore subscription where Google Play can't take payments ([BillingProblem.Unavailable]). */
     const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored."
@@ -1696,11 +1715,14 @@ object PilotLightCopy {
         else -> basePlan.replaceFirstChar { it.uppercase() }
     }
 
-    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] follows under the button.) */
+    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] or [freeMonth] follows under the button.) */
     fun terms(plan: PilotLightPlan): String {
-        val price = "${plan.price} ${every(plan.period)}"
+        val price = price(plan)
         return plan.trial?.let { "Free for ${length(it)}, then $price." } ?: "$price."
     }
+
+    /** What a plan renews at, with its term: "$4.99 a month". */
+    fun price(plan: PilotLightPlan) = "${plan.price} ${every(plan.period)}"
 
     /** "a year", "a month", or "every 3 months", from an ISO 8601 period. */
     fun every(period: String): String {

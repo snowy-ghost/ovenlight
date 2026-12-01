@@ -2699,7 +2699,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[0]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false, boughtHere = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26), java.time.LocalDate.of(2026, 12, 25)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false, boughtHere = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.REFUND_TERMS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -3071,14 +3071,15 @@ class PilotLightTests {
     }
 
     /**
-     * The free month's end, as the plans page says it, and How it works's way to avoid a charge
+     * The free month's end and the day to cancel by, as the plans page says them, and How it works's way to avoid a charge
      * only while one is offered, and where to cancel unless another store's purchase covers.
      */
     @Test
     fun testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() {
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(java.time.ZonedDateTime.of(2026, 11, 26, 15, 0, 0, 0, java.time.ZoneId.of("America/New_York")), java.time.Period.parse("P1M"))
         assertEquals(
-            "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.",
-            PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 11, 26).plus(java.time.Period.parse("P1M"))),
+            "First payment on Dec 26, then renews until you cancel in Google Play. Cancel by Dec 25 to pay nothing.",
+            PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy),
         )
         val charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
         val avoid = " To avoid a charge, cancel at least a day before the free month ends."
@@ -3095,6 +3096,40 @@ class PilotLightTests {
             ),
             PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).map { it.first },
         )
+    }
+
+    /**
+     * Android only: the day to cancel by is the calendar day before the free month's end, in the
+     * phone's time zone, and cancelling at any hour of it is before the end, since Play takes a
+     * cancel any time before then: for an end at midnight, one just after, and one across a
+     * change of daylight saving time.
+     */
+    @Test
+    fun testCancellingAtAnyHourOfTheCancelByDayIsBeforeTheFreeMonthEnds() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        fun at(month: Int, day: Int, hour: Int, minute: Int, year: Int = 2026) = java.time.ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone)
+        val hours = listOf(
+            // At midnight, the cancel-by day 25 hours long: daylight saving time ends Nov 1, 2026.
+            at(10, 2, 0, 0) to java.time.LocalDate.of(2026, 11, 2),
+            // Just after midnight.
+            at(11, 26, 0, 1) to java.time.LocalDate.of(2026, 12, 26),
+            // Across the start of daylight saving time, Mar 14, 2027, the cancel-by day 23 hours long.
+            at(2, 15, 0, 30, year = 2027) to java.time.LocalDate.of(2027, 3, 15),
+        ).map { (start, endDay) ->
+            val (end, cancelBy) = PilotLightCopy.freeMonthDates(start, java.time.Period.ofMonths(1))
+            assertEquals(endDay, end.toLocalDate())
+            assertEquals(endDay.minusDays(1), cancelBy)
+            var hour = cancelBy.atStartOfDay(zone)
+            var count = 0
+            while (hour.toLocalDate() == cancelBy) {
+                assertTrue("$hour is before $end", hour.toInstant() < end.toInstant())
+                hour = hour.plusHours(1)
+                count++
+            }
+            assertTrue("its last moment too", endDay.atStartOfDay(zone).minusNanos(1).toInstant() < end.toInstant())
+            count
+        }
+        assertEquals(listOf(25, 24, 23), hours)
     }
 
     /** How it works's answers that aren't stated elsewhere, as the iPhone's. */
