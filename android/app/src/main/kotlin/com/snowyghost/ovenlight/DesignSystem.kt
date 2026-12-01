@@ -325,14 +325,14 @@ data class LightSource(val x: Float, val y: Float) {
         /**
          * The camera is the lamp: the light leaves a cutout centered on the top edge. A corner
          * hole would light one side of the launcher and leave the other dim, so then, and with no
-         * cutout on the top, it leaves the top center, half the status bar down. In a window
-         * shorter than [compactHeight], a phone on its side and never a tablet or a foldable's
-         * inner screen, it leaves [raise] higher, above the screen, so the short screen sits
-         * further down the cone. The rect is physical, so right to left can't move the light.
+         * cutout on the top, it leaves the top center, half the status bar down, and [raise]
+         * higher, above the screen, in a window wider than tall and shorter than [compactHeight],
+         * whatever the device: a phone on its side, so the short screen sits further down the
+         * cone. The rect is physical, so right to left can't move the light.
          */
         fun of(width: Float, height: Float, top: Cutout?, statusBarHeight: Float, raise: Float, compactHeight: Float): LightSource {
             top?.takeIf { it.centerX > width / 3 && it.centerX < width * 2 / 3 }?.let { return LightSource(it.centerX, it.centerY) }
-            return LightSource(width / 2, statusBarHeight / 2 - if (height < compactHeight) raise else 0f)
+            return LightSource(width / 2, statusBarHeight / 2 - if (width > height && height < compactHeight) raise else 0f)
         }
     }
 }

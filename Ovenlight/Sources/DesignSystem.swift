@@ -156,7 +156,7 @@ private struct LightCone: View, Animatable {
         // The light's core where it leaves the island, amber as it falls. Opacities are set
         // per appearance at the launcher's level of 0.6, and scale with the level.
         let lit = level / 0.6
-        // Raised, the canvas starts this far above the screen, so the blur isn't cut at its top.
+        // Raised, the canvas grows this far up past the screen, so the blur isn't cut at its top.
         let above: CGFloat = raised ? 200 : 0
         Canvas { context, _ in
             let across = visible.width
@@ -188,7 +188,7 @@ private struct LightCone: View, Animatable {
                                              .init(color: Color.lampGlow.opacity(0), location: 1)]),
                             center: origin, startRadius: 0, endRadius: halo))
         }
-        .offset(y: -above)
+        .padding(.top, -above)
     }
 }
 

@@ -25,6 +25,18 @@ class LightSourceTest {
         assertEquals(LightSource(1212f, 63f / 2 - 393.75f), of(2424f, 1080f, top = null, statusBarHeight = 63f))
     }
 
+    /** Short but upright, as the lower half of split screen is: the light stays where it is upright. */
+    @Test
+    fun testAShortUprightWindowKeepsTheLightUnraised() {
+        assertEquals(LightSource(540f, 72f), of(1080f, 1100f, top = null, statusBarHeight = 144f))
+    }
+
+    @Test
+    fun testACenteredTopCutoutInAShortWideWindowKeepsTheLightAtTheCutout() {
+        val hole = Cutout(1172f, 40f, 1252f, 120f)
+        assertEquals(LightSource(1212f, 80f), of(2424f, 1080f, top = hole, statusBarHeight = 63f))
+    }
+
     @Test
     fun testACornerHoleOrNoCutoutFallsBackToTheTopCenter() {
         val corner = Cutout(60f, 40f, 140f, 120f)

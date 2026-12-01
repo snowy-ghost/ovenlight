@@ -175,22 +175,26 @@ private let faceIDBoxHeight: CGFloat = 155.0
 /// at each end and between them. The name is `nameByStyle` at most, smaller where it must be to
 /// fit. Where that would leave it under 30 pt, "Locked" is left out and the name fits alone.
 /// An error message takes the line under the name and wraps downward, the name staying put.
-/// The name's ink runs 0.410 to 1.407 of its size below its line top, and "Locked"'s ends 0.962
-/// of its size below its own.
+/// "Locked" follows the name's line by the stack's 16 pt spacing.
 struct LockBlockOnItsSide {
     var nameSize: CGFloat
     var nameTop: CGFloat
-    /// The top of "Locked"'s line, or the message's.
-    var lineTop: CGFloat
     var showsLocked: Bool
 
+    /// Shares of the name's size below its line's top, in the bundled font: the line's bottom
+    /// (ascender plus descender), and its ink's top and bottom (the tops of l and h, the bottom of
+    /// g). And where "Locked"'s ink ends below its own line's top, as a share of its size.
+    private static let nameLine: CGFloat = 1.485, nameInkTop: CGFloat = 0.410, nameInkBottom: CGFloat = 1.407,
+                       lockedInkBottom: CGFloat = 0.962
+
     init(boxTop: CGFloat, nameByStyle: CGFloat, locked: CGFloat) {
-        let withLocked = min(nameByStyle, (boxTop - 48 - 0.962 * locked) / 1.075)
+        // The name's ink top to its line's bottom, where the 16 pt to "Locked" starts, and its ink alone.
+        let toLine = Self.nameLine - Self.nameInkTop, ink = Self.nameInkBottom - Self.nameInkTop
+        let withLocked = min(nameByStyle, (boxTop - 48 - Self.lockedInkBottom * locked) / toLine)
         showsLocked = withLocked >= 30
-        nameSize = showsLocked ? withLocked : min(nameByStyle, (boxTop - 32) / 0.997)
-        let ink = showsLocked ? 1.075 * nameSize + 16 + 0.962 * locked : 0.997 * nameSize
-        nameTop = (boxTop - ink) / 2 - 0.410 * nameSize
-        lineTop = nameTop + 1.485 * nameSize + 16
+        nameSize = showsLocked ? withLocked : min(nameByStyle, (boxTop - 32) / ink)
+        let block = showsLocked ? toLine * nameSize + 16 + Self.lockedInkBottom * locked : ink * nameSize
+        nameTop = (boxTop - block) / 2 - Self.nameInkTop * nameSize
     }
 }
 

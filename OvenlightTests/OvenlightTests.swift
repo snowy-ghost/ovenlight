@@ -2592,17 +2592,23 @@ final class WordmarkLookTests: XCTestCase {
 
     /// On its side the name and "Locked" sit above the Face ID box, whose top is 123.5 on the
     /// 874 pt phone and 110 on the 812, at the default text size and at accessibility 1, where
-    /// the name is 44 x 44 / 34 by its style and "Locked" 25. On a short screen only the name fits.
+    /// the name is 44 x 44 / 34 by its style and "Locked" 25. On a short screen only the name fits:
+    /// "Locked" stays while the name keeps 30 pt, from a box top of about 94.7 at the default size.
     func testOnItsSideTheNameSitsAboveTheFaceIDBox() {
         let largest = 44.0 * 44 / 34
-        for (boxTop, name, locked, size, nameTop, lineTop) in [(123.5, 44.0, 15.0, 44.0, 4.8, 86.2), (110, 44, 15, 44, -1.9, 79.4),
-                                                               (123.5, largest, 25, 47.9, -3.6, 83.5), (110, largest, 25, 35.3, 1.5, 70.0)] {
+        for (boxTop, name, locked, size, nameTop) in [(123.5, 44.0, 15.0, 44.0, 4.8), (110, 44, 15, 44, -1.9),
+                                                      (123.5, largest, 25, 47.9, -3.6), (110, largest, 25, 35.3, 1.5)] {
             let block = LockBlockOnItsSide(boxTop: boxTop, nameByStyle: name, locked: locked)
             XCTAssertTrue(block.showsLocked)
             XCTAssertEqual(block.nameSize, size, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
             XCTAssertEqual(block.nameTop, nameTop, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
-            XCTAssertEqual(block.lineTop, lineTop, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
         }
+        let justOver = LockBlockOnItsSide(boxTop: 94.8, nameByStyle: 44, locked: 15)
+        XCTAssertTrue(justOver.showsLocked)
+        XCTAssertEqual(justOver.nameSize, 30.1, accuracy: 0.06)
+        let justUnder = LockBlockOnItsSide(boxTop: 94.6, nameByStyle: 44, locked: 15)
+        XCTAssertFalse(justUnder.showsLocked)
+        XCTAssertEqual(justUnder.nameSize, 44, "alone, the name takes its size by style")
         let short = LockBlockOnItsSide(boxTop: 82.5, nameByStyle: 44, locked: 15)
         XCTAssertFalse(short.showsLocked)
         XCTAssertEqual(short.nameSize, 44)
