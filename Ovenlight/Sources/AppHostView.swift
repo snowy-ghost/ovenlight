@@ -168,9 +168,8 @@ private struct AppPage: View {
                         .transition(.opacity)
                         .zIndex(1)
                 } else if let failure = gateFailure {
-                    LoadErrorView(title: failure.title, message: failure.message, symbol: failure.symbol,
-                                  retry: coordinator.gate == .unreachable && isRefused ? nil : { coordinator.reload() },
-                                  close: onClose)
+                    LoadErrorView(failure, refused: coordinator.gate == .unreachable && isRefused,
+                                  retry: { coordinator.reload() }, close: onClose)
                         .coveringBand(bandBelowSafeArea)
                         .transition(.opacity)
                         .zIndex(1)
@@ -360,7 +359,7 @@ private struct AppPage: View {
         return (appNode, action)
     }
 
-    private var gateFailure: (title: String, message: String, symbol: String)? {
+    private var gateFailure: LoadErrorView.Failure? {
         LoadErrorView.failure(for: coordinator.gate, app: app, refused: isRefused, cantReachDetail: coordinator.cantReachDetail)
     }
 
@@ -644,24 +643,28 @@ struct LoadErrorView: View {
     let message: String
     var symbol = LoadErrorView.cantReachSymbol
     let retry: (() -> Void)?
+    /// Back to Apps as the one prominent button, as joining's Done is for an invite that ran out.
+    var backIsPrimary = false
     let close: () -> Void
+
+    /// A gate's failure: its words and picture, and whether it's an invite that ran out.
+    typealias Failure = (title: String, message: String, symbol: String, inviteEnded: Bool)
 
     /// Can't Reach, Couldn't Connect or You're Offline, from the gate, before the page has
     /// loaded, with its picture: Wi-Fi when it's the phone's own connection, else the computer.
     /// A starter past its expiry, whose copy doesn't open, says what joining says of an invite
     /// that ran out, since trying again can't help (`KeepWarmSession.starterExpired`).
-    static func failure(for gate: AppLoadGate, app: WebApp, refused: Bool,
-                        cantReachDetail: String) -> (title: String, message: String, symbol: String)? {
+    static func failure(for gate: AppLoadGate, app: WebApp, refused: Bool, cantReachDetail: String) -> Failure? {
         if gate == .unreachable, let owner = app.sharedBy, KeepWarmSession.starterExpired(app) {
             return (JoinError.expired.title(owner: owner, app: app.name), JoinError.expired.message(owner: owner, app: app.name),
-                    LoadErrorView.cantReachSymbol)
+                    LoadErrorView.cantReachSymbol, true)
         }
         return switch gate {
         case .unreachable:
             (ConnectionCopy.cantReach(app.name), refused ? ConnectionCopy.notOnThisAccount(app.name) : cantReachDetail,
-             LoadErrorView.cantReachSymbol)
-        case .notConnected: (ConnectionCopy.couldntConnect, ConnectionCopy.couldntConnectDetail, LoadErrorView.offlineSymbol)
-        case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail, LoadErrorView.offlineSymbol)
+             LoadErrorView.cantReachSymbol, false)
+        case .notConnected: (ConnectionCopy.couldntConnect, ConnectionCopy.couldntConnectDetail, LoadErrorView.offlineSymbol, false)
+        case .offline: (ConnectionCopy.offline, ConnectionCopy.offlineDetail, LoadErrorView.offlineSymbol, false)
         default: nil
         }
     }
@@ -699,19 +702,34 @@ struct LoadErrorView: View {
             Text(Self.styled(message))
                 .foregroundStyle(Color.secondaryText)
             VStack(spacing: 12) {
-                if let retry {
-                    Button(action: retry) {
-                        Text("Try Again").font(.headline).frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.ovenlightProminent)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
+                if let retry { primary("Try Again", action: retry) }
+                if backIsPrimary {
+                    primary("Back to Apps", action: close)
+                } else {
+                    Button(action: close) { Text("Back to Apps").minimumHitArea() }
                 }
-                Button(action: close) { Text("Back to Apps").minimumHitArea() }
             }
             .padding(.top, 22)
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
+    }
+
+    private func primary(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.headline).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.ovenlightProminent)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
+    }
+}
+
+extension LoadErrorView {
+    /// The screen for a gate's failure: Try Again unless the app is refused, or its invite ran
+    /// out, which Back to Apps alone answers, as joining does.
+    init(_ failure: Failure, refused: Bool, retry: @escaping () -> Void, close: @escaping () -> Void) {
+        self.init(title: failure.title, message: failure.message, symbol: failure.symbol,
+                  retry: refused || failure.inviteEnded ? nil : retry, backIsPrimary: failure.inviteEnded, close: close)
     }
 }

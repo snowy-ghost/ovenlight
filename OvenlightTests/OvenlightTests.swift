@@ -5501,6 +5501,27 @@ final class AppHostViewTests: XCTestCase {
                        "offline, being online comes first")
     }
 
+    /// An expired starter's screen offers no Try Again, which can't help, and Back to Apps is
+    /// its one button, as joining's is for an invite that ran out. Can't Reach within the expiry
+    /// keeps Try Again.
+    func testAnExpiredStartersScreenOffersNoTryAgain() throws {
+        var coach = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.ts.net/")!)
+        coach.membershipID = "m1"
+        coach.sharedBy = "Sam"
+        coach.starterExpires = .now + 3600
+        func screen() throws -> LoadErrorView {
+            LoadErrorView(try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: coach, refused: false, cantReachDetail: "asleep")),
+                          refused: false, retry: {}, close: {})
+        }
+        let waiting = try screen()
+        XCTAssertNotNil(waiting.retry, "Can't Reach keeps Try Again")
+        XCTAssertFalse(waiting.backIsPrimary)
+        coach.starterExpires = .now - 1
+        let ended = try screen()
+        XCTAssertNil(ended.retry, "an invite that ran out offers no Try Again")
+        XCTAssertTrue(ended.backIsPrimary, "Back to Apps is its one button")
+    }
+
     /// The owner's Can't Reach sets the command to run, ovenlight doctor, in a monospaced face.
     func testCantReachSetsTheCommandInAMonospacedFace() {
         let styled = LoadErrorView.styled(ConnectionCopy.cantReachDetail(sharedBy: nil))

@@ -632,7 +632,7 @@ class GuestCleanupTests {
         fun cover(app: WebApp) = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, null, app, ownerEnabled = true) { "asleep" }
         assertEquals(Cover.CantReach("asleep"), cover(starter))
         assertEquals(
-            Cover.CantReach("Invites expire, and each works only once. Ask Sam for a new one.", "This invite no longer works"),
+            Cover.CantReach("Invites expire, and each works only once. Ask Sam for a new one.", "This invite no longer works", inviteEnded = true),
             cover(starter.copy(starterExpires = Instant.now().minusSeconds(1))),
         )
     }

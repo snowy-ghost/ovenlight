@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOn
@@ -1217,6 +1218,31 @@ class SharingViewTests {
         composeRule.runOnIdle { place.pages += SharingPage.Feedback(two.id, "book-club") }
         text("The cover is blurry.").assertIsDisplayed()
         assertEquals("Garden's later one stays new as the mark moves", machine.feedback[0].at, seen)
+    }
+
+    /**
+     * An expired starter's screen offers no Try again, which can't help, and Back to apps is its
+     * one button, as joining's is for an invite that ran out. Can't reach within the expiry keeps
+     * Try again.
+     */
+    @Test
+    fun testAnExpiredStartersScreenOffersNoTryAgain() {
+        val starter = WebApp(
+            name = "Coach", startURL = URI("https://coach.other.ts.net/"), membershipID = "m1", sharedBy = "Sam",
+            starterExpires = Instant.now().plusSeconds(3600),
+        )
+        var app by mutableStateOf(starter)
+        composeRule.setContent {
+            OvenlightTheme {
+                val cover = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, null, app, ownerEnabled = true) { "asleep" }
+                CantReachView(cover as Cover.CantReach, app.name, retry = {}, close = {})
+            }
+        }
+        composeRule.onNodeWithText("Try again").assertExists("Can't reach keeps Try again")
+        app = starter.copy(starterExpires = Instant.now().minusSeconds(1))
+        composeRule.onNodeWithText("This invite no longer works").assertExists()
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+        composeRule.onNodeWithText("Back to apps").assertHasClickAction()
     }
 
     /** The owner's Can't reach names ovenlight doctor in monospace, as it's typed. */
