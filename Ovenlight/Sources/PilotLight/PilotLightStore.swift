@@ -825,7 +825,9 @@ enum TrialReminder {
     /// 10:00 on the day that many days before the end, with no time zone, so the phone's own
     /// applies wherever it is by then. The 16-day one then lands 15 days 14 hours to 16 days 14
     /// hours before the end, an hour more or less across a clock change, inside the 15 to 21 days
-    /// the law asks for.
+    /// the law asks for. The day is worked out in the time zone the phone is in when it's
+    /// scheduled: after a change of time zone, the reminder is rescheduled at the next refresh,
+    /// and until then can fire up to a few hours inside 15 days.
     static func due(ends: Date?, now: Date, calendar: Calendar = .current) -> [(id: String, at: DateComponents)] {
         guard let ends else { return [] }
         return reminders.compactMap { reminder in
