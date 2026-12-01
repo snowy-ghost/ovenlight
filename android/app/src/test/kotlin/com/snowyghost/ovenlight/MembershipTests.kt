@@ -31,7 +31,7 @@ class MembershipTests {
      */
     @Test
     fun testPersistsAndReloads() {
-        val membership = Membership(invite()).copy(pendingClaims = listOf(PendingClaim(invite(), Instant.ofEpochSecond(1_000))))
+        val membership = Membership(invite()).copy(pendingClaims = listOf(PendingClaim(invite())))
         val store = MembershipStore(dir)
         store.upsert(membership)
         store.update(membership.id) { it.copy(joined = true) }
@@ -92,7 +92,7 @@ class MembershipTests {
     fun testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite())
         assertNull(membership.joinKey)
-        membership = membership.copy(pendingClaims = listOf(PendingClaim(invite(), Instant.now())))
+        membership = membership.copy(pendingClaims = listOf(PendingClaim(invite())))
         assertEquals("tskey-inv1", membership.joinKey)
         membership = membership.copy(joined = true)
         assertNull("a joined node restarts from its state, never the spent key", membership.joinKey)

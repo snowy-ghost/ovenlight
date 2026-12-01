@@ -156,12 +156,16 @@ data class Membership(
 @Serializable
 data class PendingClaim(
     val invite: InviteLink,
-    @Serializable(with = SavedDate::class) val accepted: Instant,
     val registeredNode: Boolean? = null,
     /** The name typed for a group invite, which its claim sends. */
     val name: String? = null,
     /** The connector refused [name] as taken: the claim waits for another, after a relaunch too (GuestManager.rename). */
     val nameTaken: Boolean? = null,
+    /**
+     * When this claim first found its computer out of reach, with a network, where a starter copy
+     * would open (GuestManager.openStarter): its wait counts from here.
+     */
+    @Serializable(with = SavedDate::class) val outOfReach: Instant? = null,
 )
 
 /**

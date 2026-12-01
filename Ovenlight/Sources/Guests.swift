@@ -282,10 +282,10 @@ enum Claim {
             && !apps.contains { $0.membershipID == membership.id && !$0.isStarter }
     }
 
-    /// The whole seconds since the invite was accepted, up to 8 days, from a minute up: a
-    /// claim that waited that long waited for its computer.
-    static func waited(since accepted: Date, now: Date = .now) -> Int? {
-        let seconds = Int(min(max(now.timeIntervalSince(accepted), 0), 8 * 24 * 3600))
+    /// The whole seconds since the claim first found its computer out of reach, up to 8 days,
+    /// from a minute up.
+    static func waited(since outOfReach: Date, now: Date = .now) -> Int? {
+        let seconds = Int(min(max(now.timeIntervalSince(outOfReach), 0), 8 * 24 * 3600))
         return seconds >= 60 ? seconds : nil
     }
 
@@ -601,7 +601,7 @@ final class GuestManager: ObservableObject {
         var membership = self.membership(for: invite) ?? Membership(invite: invite)
         membership.trial = membership.trial || invite.isTrial
         if !membership.pendingClaims.contains(where: { $0.invite.invite == invite.invite }) {
-            membership.pendingClaims.append(PendingClaim(invite: invite, accepted: now(), name: name))
+            membership.pendingClaims.append(PendingClaim(invite: invite, name: name))
         }
         store.upsert(membership)
         await start(invite.invite, in: membership.id)
@@ -639,14 +639,16 @@ final class GuestManager: ObservableObject {
         await start(invite.invite, in: id)
     }
 
-    /// The seconds a claim for `inviteID` says it waited: since the person accepted it, by
-    /// the date, however many tries and launches came between.
+    /// The seconds a claim for `inviteID` says it waited: since it first found its computer out
+    /// of reach (`PendingClaim.outOfReach`), by the date, however many tries and launches came
+    /// between. None for a claim held up only by the phone's own network, which a starter copy
+    /// wouldn't have shortened.
     func claimWaited(_ inviteID: String, in membershipID: String) -> Int? {
-        let accepted = store[membershipID]?.pendingClaims.first { $0.invite.invite == inviteID }?.accepted
-        return Claim.waited(since: accepted ?? now(), now: now())
+        guard let since = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID })?.outOfReach else { return nil }
+        return Claim.waited(since: since, now: now())
     }
 
-    /// The wall clock an invite's accept and its claim's wait are read on.
+    /// The wall clock a claim's wait is read on.
     private func now() -> Date {
         #if DEBUG
         if let pretendedNow { return pretendedNow() }
@@ -906,7 +908,19 @@ final class GuestManager: ObservableObject {
     /// starter for it, but a guest's tag reaches only the owner's app nodes, so a listed host is
     /// the real one. A guest who already has another of the owner's apps gets no starter for a
     /// new one until the retag lists its host, so none while the computer is off.
+    /// Called where the claim finds its computer out of reach, it first notes the first such
+    /// moment, with a network, whether or not a starter opens: the claim's wait counts from it
+    /// (`claimWaited`).
     func openStarter(_ inviteID: String, in membershipID: String, status: TailnetStatus?) async {
+        if NetworkPath.shared.isSatisfied,
+           store[membershipID]?.pendingClaims.contains(where: { $0.invite.invite == inviteID && $0.outOfReach == nil }) == true {
+            let at = now()
+            store.update(membershipID) { membership in
+                if let index = membership.pendingClaims.firstIndex(where: { $0.invite.invite == inviteID }) {
+                    membership.pendingClaims[index].outOfReach = at
+                }
+            }
+        }
         guard let claim = store[membershipID]?.pendingClaims.first(where: { $0.invite.invite == inviteID }),
               status?.peers.contains(where: { Discovery.normalizedHost($0.dnsName) == claim.invite.host }) == true,
               claim.invite.sign != nil, NetworkPath.shared.isSatisfied,

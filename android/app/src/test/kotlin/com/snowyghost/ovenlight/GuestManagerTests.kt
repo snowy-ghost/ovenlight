@@ -246,7 +246,7 @@ class GuestManagerTests {
     fun testAJoinWhoseMembershipGoesWhileItWaitsLeavesNoPhase() = runTest {
         val s = setup()
         s.clients.anyStatus = guestRunning
-        val membership = Membership(echoInvite).copy(pendingClaims = listOf(PendingClaim(echoInvite, Instant.now())))
+        val membership = Membership(echoInvite).copy(pendingClaims = listOf(PendingClaim(echoInvite)))
         s.nodes.memberships.upsert(membership)
         var waiting: JoinPhase? = null
         s.clients.onStart = {
@@ -317,20 +317,68 @@ class GuestManagerTests {
         assertTrue(s.guests.phase(echoInvite) is JoinPhase.Joined)
     }
 
-    /** A claim tried again says how long it has waited since the invite was accepted, by the date. */
+    /** The last claim's body, as sent. */
+    private fun Setup.lastClaim(): String = Buffer().also { clients.requests.last { it.url.toString() == claimURL }.body!!.writeTo(it) }.readUtf8()
+
+    /** A join held up only by the phone's own network says it waited for nothing: a starter copy wouldn't have shortened it. */
+    @Test
+    fun testAJoinHeldUpOnlyByThePhonesNetworkSendsNoWait() = runTest {
+        var wall = Instant.parse("2026-10-25T09:00:00Z")
+        var online = false
+        val s = setup(online = { online }, wallClock = { wall })
+        s.clients.anyStatus = guestRunning
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
+        s.guests.accept(echoInvite)
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
+        wall = wall.plusSeconds(600)
+        online = true
+        s.guests.retry(echoInvite)
+        assertEquals("""{"key":"${echoInvite.key}"}""", s.lastClaim())
+    }
+
+    /**
+     * A claim tried again says how long it has waited since it first found its computer out of
+     * reach, by the date: not since the invite was accepted, nor since the try.
+     */
     @Test
     fun testAClaimTriedAgainSaysHowLongItWaited() = runTest {
         var wall = Instant.parse("2026-10-25T09:00:00Z")
-        val s = setup(wallClock = { wall })
+        var online = false
+        val s = setup(online = { online }, wallClock = { wall })
+        s.clients.anyStatus = guestRunning
+        s.guests.accept(echoInvite)
+        wall = wall.plusSeconds(300)
+        online = true
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
+        s.guests.retry(echoInvite) // a pass that ends in retry, at 9:05
+        assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
+        assertEquals("""{"key":"${echoInvite.key}"}""", s.lastClaim())
+        wall = wall.plusSeconds(60)
+        s.guests.retry(echoInvite)
+        wall = wall.plusSeconds(540)
+        s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
+        s.guests.retry(echoInvite)
+        assertEquals("""{"key":"${echoInvite.key}","waited":600}""", s.lastClaim())
+    }
+
+    /** The moment a claim found its computer out of reach goes with its invite: the same link accepted again after Stop Joining waits afresh. */
+    @Test
+    fun testTheOutOfReachMomentGoesWithItsInvite() = runTest {
+        var wall = Instant.parse("2026-10-25T09:00:00Z")
+        var online = true
+        val s = setup(online = { online }, wallClock = { wall })
         s.clients.anyStatus = guestRunning
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(503, "busy") else null }
         s.guests.accept(echoInvite)
         assertEquals(JoinPhase.Failed(JoinError.Network), s.guests.phase(echoInvite))
+        s.guests.cancel(echoInvite)
+        online = false
+        s.guests.accept(echoInvite)
         wall = wall.plusSeconds(600)
+        online = true
         s.clients.respond = { request -> if (request.url.toString() == claimURL) answer(200, """{"appName":"Echo"}""") else null }
         s.guests.retry(echoInvite)
-        val claim = s.clients.requests.last { it.url.toString() == claimURL }
-        assertEquals("""{"key":"${echoInvite.key}","waited":600}""", Buffer().also { claim.body!!.writeTo(it) }.readUtf8())
+        assertEquals("""{"key":"${echoInvite.key}"}""", s.lastClaim())
     }
 
     @Test

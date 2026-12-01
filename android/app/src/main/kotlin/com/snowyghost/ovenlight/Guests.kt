@@ -303,10 +303,7 @@ object Claim {
             apps.none { it.membershipID == membership.id && !it.isStarter }
     }
 
-    /**
-     * The whole seconds since the invite was accepted, up to 8 days, from a minute up: a claim
-     * that waited that long waited for its computer.
-     */
+    /** The whole seconds since the claim first found its computer out of reach, up to 8 days, from a minute up. */
     fun waited(since: Instant, now: Instant = Instant.now()): Long? =
         java.time.Duration.between(since, now).seconds.coerceIn(0, 8 * 24 * 3600).takeIf { it >= 60 }
 
@@ -435,9 +432,9 @@ fun GuestCleanup.stranded(apps: List<WebApp>, membership: (String) -> Membership
  * iOS). [name] is the one typed for a group invite, kept with the claim until it lands. A trial
  * invite marks the membership a trial's, and a plain one never clears the mark.
  */
-fun Membership.awaiting(invite: InviteLink, accepted: Instant = savedNow(), name: String? = null): Membership {
+fun Membership.awaiting(invite: InviteLink, name: String? = null): Membership {
     val marked = if (invite.isTrial && !trial) copy(trial = true) else this
-    return if (pendingClaims.any { it.invite.invite == invite.invite }) marked else marked.copy(pendingClaims = pendingClaims + PendingClaim(invite, accepted, name = name))
+    return if (pendingClaims.any { it.invite.invite == invite.invite }) marked else marked.copy(pendingClaims = pendingClaims + PendingClaim(invite, name = name))
 }
 
 /** The membership with [inviteID]'s claim sending [name] next, after the one typed was taken. */

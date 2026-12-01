@@ -455,7 +455,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         }
         let riley = Membership(invite: invite("Riley", "Book Club", "book-club.tailr1.ts.net"))
         var sam = Membership(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))
-        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"), accepted: .now)]
+        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))]
         let apps = [("Book Club", "book-club.tailr1.ts.net"), ("Budget", "budget.tailr1.ts.net")].map { name, host in
             var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
             (app.membershipID, app.sharedBy) = (riley.id, "Riley")

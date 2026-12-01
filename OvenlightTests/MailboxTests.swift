@@ -2069,7 +2069,7 @@ final class MailboxFetchTests: XCTestCase {
         let guests = GuestManager.shared, membershipID = try XCTUnwrap(app.membershipID)
         let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-2", owner: "Riley",
                                 app: "pantry", invite: UUID().uuidString, host: app.host, name: "Pantry", to: "Sam")
-        NodeManager.shared.memberships.update(membershipID) { $0.pendingClaims.append(PendingClaim(invite: invite, accepted: .now)) }
+        NodeManager.shared.memberships.update(membershipID) { $0.pendingClaims.append(PendingClaim(invite: invite)) }
         let launcher = guests.mailbox
         guests.mailbox = mailbox
         defer { guests.mailbox = launcher }
@@ -2257,7 +2257,7 @@ final class MailboxFetchTests: XCTestCase {
         var invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: starter.authKey, owner: "Riley",
                                 app: "chores", invite: starter.invite, host: host, name: "Chores", to: "Sam", sign: starter.signingKey)
         func claim(registered: Bool? = true) -> PendingClaim {
-            PendingClaim(invite: invite, accepted: now, registeredNode: registered)
+            PendingClaim(invite: invite, registeredNode: registered)
         }
         StubProtocol.answers["/v1/box/s/\(starter.name)"] = (200, [:], try XCTUnwrap(Data(base64Encoded: starter.forged)))
         let forged = await mailbox.openStarter(for: claim(), now: now)
@@ -2297,7 +2297,7 @@ final class MailboxFetchTests: XCTestCase {
             let remade = try JSONSerialization.data(withJSONObject: fields)
             let sealed = try XCTUnwrap(AES.GCM.seal(try signer.signature(for: remade) + remade, using: keys.key).combined)
             StubProtocol.answers["/v1/box/s/\(starter.name)"] = (200, [:], sealed)
-            return await mailbox.openStarter(for: PendingClaim(invite: invite, accepted: now, registeredNode: true), now: now)
+            return await mailbox.openStarter(for: PendingClaim(invite: invite, registeredNode: true), now: now)
         }
         let old = try await open(made: now - 31 * 24 * 3600)
         XCTAssertNil(old, "made 31 days ago")

@@ -119,7 +119,7 @@ class ScreenAccessibilityTests {
 
     @Test
     fun testTheApproveCardAndAPendingInvite() = check {
-        val membership = Membership(invite, id = "m2").copy(pendingClaims = listOf(PendingClaim(invite, Instant.ofEpochSecond(1_000))))
+        val membership = Membership(invite, id = "m2").copy(pendingClaims = listOf(PendingClaim(invite)))
         LauncherView(
             LauncherState(
                 apps = listOf(recipes), ownerEnabled = true, ownerState = NodeState.AwaitingApproval, deviceName = "pixel-9",

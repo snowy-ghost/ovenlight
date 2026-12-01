@@ -4826,8 +4826,7 @@ final class KeepWarmSessionTests: XCTestCase {
         let nodes = NodeManager.shared
         var membership = try XCTUnwrap(nodes.memberships[try XCTUnwrap(app.membershipID)])
         var claim = PendingClaim(invite: InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-2", owner: "Riley",
-                                                    app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam"),
-                                 accepted: .now)
+                                                    app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam"))
         // Its claim, resumed by the look's answer, waits for another name rather than going out.
         claim.nameTaken = true
         membership.pendingClaims = [claim]

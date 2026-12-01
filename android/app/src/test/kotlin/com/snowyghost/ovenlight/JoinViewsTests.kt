@@ -451,7 +451,7 @@ class JoinViewsTests {
         var banner by mutableStateOf(false)
         val launcher = LauncherState(
             apps = listOf(echo),
-            memberships = listOf(Membership(invite, id = "m1").copy(pendingClaims = listOf(PendingClaim(doctored, java.time.Instant.now())))),
+            memberships = listOf(Membership(invite, id = "m1").copy(pendingClaims = listOf(PendingClaim(doctored)))),
             preflight = { state.preflight(it) }, // the screen's question, as the launcher passes it
         )
         state = JoinState(preflight = { Preflight.AlreadyAdded(echo) })

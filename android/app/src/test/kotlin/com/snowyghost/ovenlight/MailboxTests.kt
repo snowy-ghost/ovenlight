@@ -1854,7 +1854,7 @@ class MailboxTests {
             control = URI("https://controlplane.tailscale.com"), key = MailboxVectors.starter("authKey"), owner = "Riley", app = "chores",
             invite = MailboxVectors.starter("invite"), host = host, name = "Chores", to = "Sam", sign = MailboxVectors.starter("signingKey"),
         )
-        fun claim(invite: InviteLink, registered: Boolean? = true) = PendingClaim(invite, now, registered)
+        fun claim(invite: InviteLink, registered: Boolean? = true) = PendingClaim(invite, registered)
         val path = "/v1/box/s/${MailboxVectors.starter("name")}"
         relayStub.answers[path] = FetchResponse(200, Base64.getDecoder().decode(MailboxVectors.starter("forged")))
         assertNull(mailbox.openStarter(claim(invite), now))
@@ -1918,7 +1918,7 @@ class MailboxTests {
             val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
             val sealed = nonce + Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce)) }.doFinal(signed)
             relayStub.answers["/v1/box/s/${sealing.starterName(keyHash, host)}"] = FetchResponse(200, sealed)
-            return mailbox.openStarter(PendingClaim(invite, now, true), now)
+            return mailbox.openStarter(PendingClaim(invite, true), now)
         }
         val copies = File(root, "copies").walk().count()
         assertNull("made 31 days ago", open(now.minus(java.time.Duration.ofDays(31))))
