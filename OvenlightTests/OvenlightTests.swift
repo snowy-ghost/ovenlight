@@ -2530,14 +2530,12 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertNil(iPhoneOnItsSide.statusBarEdge)
     }
 
-    func testTheLightComesFromTheTopBesideABarDownOneSide() {
-        let bar = duo.statusBarEdge != nil
-        XCTAssertEqual(LightSource(.portrait).besideStatusBar(bar), .top, "the Duo's cover")
-        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(bar), .top, "the Duo's cover on its side")
-        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(bar), .top, "the Duo open")
-        XCTAssertEqual(LightSource(.portrait).besideStatusBar(iPhone.statusBarEdge != nil), .top)
-        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(iPhoneOnItsSide.statusBarEdge != nil), .left, "the island's side")
-        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(iPhoneOnItsSide.statusBarEdge != nil), .right)
+    /// The sizes are the safe areas' on the iPhone 17 and the Duo.
+    func testOnlyAnIPhoneOnItsSideIsOnItsSide() {
+        XCTAssertTrue(onItsSide(CGSize(width: 750, height: 382), iPhoneOnItsSide))
+        XCTAssertFalse(onItsSide(CGSize(width: 402, height: 778), iPhone), "upright")
+        XCTAssertFalse(onItsSide(CGSize(width: 382, height: 644), duo), "the Duo's cover")
+        XCTAssertFalse(onItsSide(CGSize(width: 867, height: 635), duo), "the Duo open")
     }
 
     /// The band under the status bar: none under an island, the handle's height where the bar
@@ -2590,6 +2588,31 @@ final class WordmarkLookTests: XCTestCase {
             XCTAssertEqual(WordmarkLook.at(level: level, dark: false, contrast: true),
                            WordmarkLook(top: .zero, bottom: .zero, shadow: .zero, shadowOpacity: 0, blur: 5, drop: 2, flat: true))
         }
+    }
+
+    /// On its side the name and "Locked" sit above the Face ID box, whose top is 123.5 on the
+    /// 874 pt phone and 110 on the 812, at the default text size and at accessibility 1, where
+    /// the name is 44 x 44 / 34 by its style and "Locked" 25. On a short screen only the name fits:
+    /// "Locked" stays while the name keeps 30 pt, from a box top of about 94.7 at the default size.
+    func testOnItsSideTheNameSitsAboveTheFaceIDBox() {
+        let largest = 44.0 * 44 / 34
+        for (boxTop, name, locked, size, nameTop) in [(123.5, 44.0, 15.0, 44.0, 4.8), (110, 44, 15, 44, -1.9),
+                                                      (123.5, largest, 25, 47.9, -3.6), (110, largest, 25, 35.3, 1.5)] {
+            let block = LockBlockOnItsSide(boxTop: boxTop, nameByStyle: name, locked: locked)
+            XCTAssertTrue(block.showsLocked)
+            XCTAssertEqual(block.nameSize, size, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
+            XCTAssertEqual(block.nameTop, nameTop, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
+        }
+        let justOver = LockBlockOnItsSide(boxTop: 94.8, nameByStyle: 44, locked: 15)
+        XCTAssertTrue(justOver.showsLocked)
+        XCTAssertEqual(justOver.nameSize, 30.1, accuracy: 0.06)
+        let justUnder = LockBlockOnItsSide(boxTop: 94.6, nameByStyle: 44, locked: 15)
+        XCTAssertFalse(justUnder.showsLocked)
+        XCTAssertEqual(justUnder.nameSize, 44, "alone, the name takes its size by style")
+        let short = LockBlockOnItsSide(boxTop: 82.5, nameByStyle: 44, locked: 15)
+        XCTAssertFalse(short.showsLocked)
+        XCTAssertEqual(short.nameSize, 44)
+        XCTAssertEqual(short.nameTop, 1.3, accuracy: 0.06)
     }
 }
 

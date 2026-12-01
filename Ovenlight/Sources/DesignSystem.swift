@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 /// Shared look: icon shapes, glass surfaces and small reusable pieces. Everything here is
@@ -79,22 +78,21 @@ struct AppIconView: View {
 
 /// The oven light: the Dynamic Island is the lamp, so nothing is drawn for it. A cone of
 /// warm light starts behind the island and falls across the screen, with a soft halo where
-/// it leaves. A phone on its side pours it sideways from whichever edge the island is on. The
-/// lock screen, the privacy cover and the launcher are the same room lit to different levels,
-/// so moving between them only brightens or dims the light.
+/// it leaves. The lock screen, the privacy cover and the launcher are the same room lit to
+/// different levels, so moving between them only brightens or dims the light.
 ///
 /// iOS doesn't say where the island is, but the island, like the notch before it, sits at
 /// the center of the top edge. The light starts there and is soft at its source, so it
 /// needs no island measurements, and screenshots, which leave the island out, show only
-/// warm light. A screen whose status bar runs down one side instead (the iPhone Duo's, its
-/// cover and open) takes the light from the top. A phone with an island hides its status bar
-/// on its side, so the bar tells the two apart, and there the light keeps to the island's side.
+/// warm light. The light always falls from the top. On a phone on its side it leaves from
+/// above the screen, so the short screen sits further down the cone. A screen whose status bar
+/// runs down one side (the iPhone Duo's, its cover and open) isn't on its side, and its light
+/// leaves from the middle of the rest of the top.
 struct LampLight: View {
     /// 0 is off, 1 is the lock screen asking for Face ID.
     var level: Double
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var source = LightSource.current
     /// The side insets, while a status bar runs down one of them.
     @State private var sideBarInsets: EdgeInsets?
 
@@ -104,8 +102,8 @@ struct LampLight: View {
         // the old shape, a hard edge of light, until the turn ends.
         GeometryReader { geo in
             let side = max(geo.size.width, geo.size.height)
-            // Beside the bar, the light leaves from the middle of the rest of the top.
-            LightCone(level: level, source: source.besideStatusBar(sideBarInsets != nil), visible: geo.size,
+            // The reader ignores the safe area, so no bar down a side reads as no insets.
+            LightCone(level: level, visible: geo.size, raised: onItsSide(geo.size, sideBarInsets ?? EdgeInsets()),
                       shift: sideBarInsets.map { ($0.leading - $0.trailing) / 2 } ?? 0)
                 .frame(width: side, height: side)
         }
@@ -116,48 +114,10 @@ struct LampLight: View {
         // The square hangs off the screen's right or bottom edge; right to left, it would hang
         // off the left instead and take the light with it, and the insets' sides would swap.
         .environment(\.layoutDirection, .leftToRight)
-        // Follows the phone as it turns. A half turn between the two landscapes keeps the
-        // screen's size, so only the scene's orientation shows it.
-        .onReceive(LightSource.changes) { source = $0 }
         .animation(reduceMotion ? nil : .smooth, value: level)
         .lampWarmUp()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// The screen edge the island is on.
-enum LightSource {
-    case top, left, right
-
-    /// In landscape the top of the phone, and its island, is on the side the phone was
-    /// turned toward. Physical sides, so right-to-left languages don't flip the light.
-    init(_ orientation: UIInterfaceOrientation?) {
-        switch orientation {
-        case .landscapeRight: self = .left
-        case .landscapeLeft: self = .right
-        default: self = .top
-        }
-    }
-
-    @MainActor private static var scene: UIWindowScene? {
-        UIApplication.shared.connectedScenes.first { $0 is UIWindowScene } as? UIWindowScene
-    }
-
-    @MainActor static var current: LightSource { LightSource(scene?.effectiveGeometry.interfaceOrientation) }
-
-    /// Beside a status bar down one side, the top, however the screen is turned.
-    func besideStatusBar(_ downASide: Bool) -> LightSource {
-        downASide ? .top : self
-    }
-
-    /// The scene's geometry is observable, and changes as soon as the interface turns.
-    @MainActor static var changes: AnyPublisher<LightSource, Never> {
-        guard let scene else { return Empty().eraseToAnyPublisher() }
-        return scene.publisher(for: \.effectiveGeometry)
-            .map { LightSource($0.interfaceOrientation) }
-            .removeDuplicates()
-            .eraseToAnyPublisher()
     }
 }
 
@@ -170,12 +130,17 @@ extension EdgeInsets {
     }
 }
 
+/// A phone on its side: wider than tall, with no status bar down one side, so not the iPhone
+/// Duo, cover or open, which keeps its upright layout.
+func onItsSide(_ size: CGSize, _ insets: EdgeInsets) -> Bool { size.width > size.height && insets.statusBarEdge == nil }
+
 /// The cone and its halo. Animatable, so a change of level brightens or dims it smoothly.
 private struct LightCone: View, Animatable {
     var level: Double
-    let source: LightSource
     /// The screen's size, at the canvas's top left corner.
     let visible: CGSize
+    /// Leaving 150 pt above where it would, above the screen.
+    let raised: Bool
     /// How far right of the top's middle the light leaves.
     var shift: CGFloat = 0
 
@@ -191,26 +156,16 @@ private struct LightCone: View, Animatable {
         // The light's core where it leaves the island, amber as it falls. Opacities are set
         // per appearance at the launcher's level of 0.6, and scale with the level.
         let lit = level / 0.6
-        let sideways = source != .top
+        // Raised, the canvas grows this far up past the screen, so the blur isn't cut at its top.
+        let above: CGFloat = raised ? 200 : 0
         Canvas { context, _ in
-            // Turn the canvas so the light always runs down the drawing's own y axis.
-            let across = sideways ? visible.height : visible.width
-            let along = sideways ? visible.width : visible.height
-            switch source {
-            case .top: break
-            case .left:
-                context.translateBy(x: 0, y: visible.height)
-                context.rotate(by: .degrees(-90))
-            case .right:
-                context.translateBy(x: visible.width, y: 0)
-                context.rotate(by: .degrees(90))
-            }
+            let across = visible.width
+            let along = above + visible.height
             // The island's middle, which the light leaves from.
-            let origin = CGPoint(x: across / 2 + (sideways ? 0 : shift), y: 30)
-            // The cone: about the island's width where it starts, past both edges at the far
-            // end. Softer sideways, where a defined beam would cut through the labels.
-            let start = sideways ? 132.0 : 96.0
-            let spread = across * (sideways ? 0.30 : 0.22)
+            let origin = CGPoint(x: across / 2 + shift, y: above + (raised ? 30 - 150 : 30))
+            // The cone: about the island's width where it starts, past both edges at the far end.
+            let start = 96.0
+            let spread = across * 0.22
             var cone = Path()
             cone.move(to: CGPoint(x: origin.x - start / 2, y: origin.y))
             cone.addLine(to: CGPoint(x: origin.x + start / 2, y: origin.y))
@@ -218,7 +173,7 @@ private struct LightCone: View, Animatable {
             cone.addLine(to: CGPoint(x: -spread, y: along))
             cone.closeSubpath()
             var beam = context
-            beam.addFilter(.blur(radius: sideways ? 58 : 26))
+            beam.addFilter(.blur(radius: 26))
             beam.fill(cone, with: .linearGradient(
                 Gradient(stops: [.init(color: Color.lampCore.opacity(min((dark ? 0.62 : 0.8) * lit, 1)), location: 0),
                                  .init(color: Color.lampGlow.opacity((dark ? 0.30 : 0.34) * lit), location: 0.48),
@@ -233,6 +188,7 @@ private struct LightCone: View, Animatable {
                                              .init(color: Color.lampGlow.opacity(0), location: 1)]),
                             center: origin, startRadius: 0, endRadius: halo))
         }
+        .padding(.top, -above)
     }
 }
 

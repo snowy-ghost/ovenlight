@@ -75,7 +75,9 @@ testAStopWhileTheFrontProxyIsCheckedStands                  # iPhone only, as ab
 testTheCopyServerServesOnlyItsFrontProxy        # iPhone only: no copy server or port, since the copy is answered inside the app's own web view
 testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above
 testOnlyABarDownOneSideHasAnEdge               # iPhone only: the iPhone Duo's cover runs its status bar down one side; Android's light follows the camera cutout (LightSource.of)
-testTheLightComesFromTheTopBesideABarDownOneSide # iPhone only, as above
+testOnlyAnIPhoneOnItsSideIsOnItsSide           # iPhone only: it moves the lock's name clear of the Face ID box, and Android's unlock prompt has no box in the middle
+testOnItsSideTheNameSitsAboveTheFaceIDBox      # iPhone only, as above
+testOnAShortScreenOnItsSideTheLockStillSaysItIsLocked # iPhone only, as above
 testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom # iPhone only: the handle under an island and the top iOS keeps for the status bar; Android's band holds the handle below the status bar on every phone (ChromeHandleHeight)
 testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone Duo cover only: its status bar runs down a side, yet iOS takes the taps in the top 20 points; Android's status bar is always across the top, and the launcher's controls sit below it
 testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)

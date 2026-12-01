@@ -1236,6 +1236,14 @@ final class FitTests: XCTestCase {
         }
     }
 
+    /// On a screen on its side too short for "Locked" under the name, VoiceOver still hears that
+    /// Ovenlight is locked. With the fit's insets, a 900 by 500 window puts the Face ID box's top
+    /// 63.5 below the layout's, where only the name fits (LockBlockOnItsSide).
+    func testOnAShortScreenOnItsSideTheLockStillSaysItIsLocked() async throws {
+        let lock = try show(LockScreen().environmentObject(LockManager()), size: CGSize(width: 900, height: 500))
+        _ = try await frames("Ovenlight is locked", in: lock)
+    }
+
     /// The paid screen's plans and Try It Free in view, Monthly first, the terms on one line
     /// ending 16 above the plans. A computer's line under them shows whole too: the news is what
     /// the owner must see first.

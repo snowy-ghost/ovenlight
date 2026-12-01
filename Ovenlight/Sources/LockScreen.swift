@@ -9,7 +9,7 @@ struct LockScreen: View {
     @State private var appeared = false
 
     var body: some View {
-        LockLayout(level: lampLevel) {
+        LockLayout(level: lampLevel) { showsLocked in
             Group {
                 if let error = lock.lastError {
                     Label(error, systemImage: "exclamationmark.circle.fill")
@@ -19,6 +19,8 @@ struct LockScreen: View {
                     Text("Locked")
                         .font(.subheadline)
                         .foregroundStyle(.primary)
+                        // Left out where only the name fits; the block still says it is locked.
+                        .opacity(showsLocked ? 1 : 0)
                 }
             }
             .transition(.opacity)
@@ -103,16 +105,16 @@ private let restingLampLevel = 0.35
 /// light, so a cover that turns into the lock screen doesn't move or brighten.
 struct PrivacyCover: View {
     var body: some View {
-        LockLayout(level: restingLampLevel) { EmptyView() } controls: { EmptyView() }
+        LockLayout(level: restingLampLevel) { _ in EmptyView() } controls: { EmptyView() }
     }
 }
 
 /// The wordmark on its rack near the top, clear of the Face ID prompt in the middle of the
 /// screen, with any message under it; controls rest above the home indicator. The light is
-/// the launcher's.
+/// the launcher's. `message` is told whether "Locked" has room.
 private struct LockLayout<Message: View, Controls: View>: View {
     let level: Double
-    @ViewBuilder let message: Message
+    @ViewBuilder let message: (_ showsLocked: Bool) -> Message
     @ViewBuilder let controls: Controls
 
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -120,24 +122,28 @@ private struct LockLayout<Message: View, Controls: View>: View {
 
     var body: some View {
         GeometryReader { geo in
+            let side = blockOnItsSide(geo)
             VStack(spacing: 0) {
                 // Scrolls only when the largest text sizes don't fit above the controls.
                 ScrollView {
                     VStack(spacing: 16) {
                         // The message speaks for the whole block.
                         Text("Ovenlight")
-                            .font(.custom("OvenlightWordmark-Display", size: 44, relativeTo: .largeTitle))
+                            .font(side.map { .custom("OvenlightWordmark-Display", fixedSize: $0.nameSize) }
+                                  ?? .custom("OvenlightWordmark-Display", size: 44, relativeTo: .largeTitle))
                             .tracking(-0.176)
                             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                             .modifier(WordmarkStyle(level: level))
                             // As the light animates, so the two keep step.
                             .animation(reduceMotion ? nil : .smooth, value: level)
                             .accessibilityHidden(true)
-                        message
+                        message(side?.showsLocked ?? true)
                     }
                     .frame(maxWidth: .infinity)
                     // Higher at the largest sizes, so the message stays above Face ID.
-                    .padding(.top, geo.size.height * (typeSize.isAccessibilitySize ? 0.06 : 0.16))
+                    .padding(.top, side == nil ? geo.size.height * (typeSize.isAccessibilitySize ? 0.06 : 0.16) : 0)
+                    // An offset, since the name's line can start above the screen.
+                    .offset(y: side?.nameTop ?? 0)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 controls
@@ -145,6 +151,50 @@ private struct LockLayout<Message: View, Controls: View>: View {
             }
         }
         .background { HomeWallpaper(lampLevel: level) }
+    }
+
+    /// On a phone on its side, the block above the Face ID box. Not on iPad, where an iPhone
+    /// app's Face ID prompt isn't that box.
+    private func blockOnItsSide(_ geo: GeometryProxy) -> LockBlockOnItsSide? {
+        guard onItsSide(geo.size, geo.safeAreaInsets), !UIDevice.current.model.hasPrefix("iPad") else { return nil }
+        let screenHeight = geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+        // The sizes the name and "Locked" take upright, at most accessibility 1 as there.
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(min(typeSize, .accessibility1)))
+        return LockBlockOnItsSide(boxTop: (screenHeight - faceIDBoxHeight) / 2 - geo.safeAreaInsets.top,
+                                  nameByStyle: UIFontMetrics(forTextStyle: .largeTitle).scaledValue(for: 44, compatibleWith: traits),
+                                  locked: UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize)
+    }
+}
+
+/// The Face ID box's height on a phone on its side, centred on the screen. No API gives it:
+/// measured on the iPhone 17 simulator with iOS 26.5.
+private let faceIDBoxHeight: CGFloat = 155.0
+
+/// The name and the line under it on a phone on its side, centred by their ink between the
+/// screen's top and the Face ID box's top, `boxTop` below the layout's top, with at least 16 pt
+/// at each end and between them. The name is `nameByStyle` at most, smaller where it must be to
+/// fit. Where that would leave it under 30 pt, "Locked" is left out and the name fits alone.
+/// An error message takes the line under the name and wraps downward, the name staying put.
+/// "Locked" follows the name's line by the stack's 16 pt spacing.
+struct LockBlockOnItsSide {
+    var nameSize: CGFloat
+    var nameTop: CGFloat
+    var showsLocked: Bool
+
+    /// Shares of the name's size below its line's top, in the bundled font: the line's bottom
+    /// (ascender plus descender), and its ink's top and bottom (the tops of l and h, the bottom of
+    /// g). And where "Locked"'s ink ends below its own line's top, as a share of its size.
+    private static let nameLine: CGFloat = 1.485, nameInkTop: CGFloat = 0.410, nameInkBottom: CGFloat = 1.407,
+                       lockedInkBottom: CGFloat = 0.962
+
+    init(boxTop: CGFloat, nameByStyle: CGFloat, locked: CGFloat) {
+        // The name's ink top to its line's bottom, where the 16 pt to "Locked" starts, and its ink alone.
+        let toLine = Self.nameLine - Self.nameInkTop, ink = Self.nameInkBottom - Self.nameInkTop
+        let withLocked = min(nameByStyle, (boxTop - 48 - Self.lockedInkBottom * locked) / toLine)
+        showsLocked = withLocked >= 30
+        nameSize = showsLocked ? withLocked : min(nameByStyle, (boxTop - 32) / ink)
+        let block = showsLocked ? toLine * nameSize + 16 + Self.lockedInkBottom * locked : ink * nameSize
+        nameTop = (boxTop - block) / 2 - Self.nameInkTop * nameSize
     }
 }
 

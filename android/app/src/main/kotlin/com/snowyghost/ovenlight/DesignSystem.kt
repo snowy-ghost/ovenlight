@@ -2,7 +2,6 @@ package com.snowyghost.ovenlight
 
 import android.app.UiModeManager
 import android.content.res.Configuration
-import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import androidx.annotation.PluralsRes
@@ -28,13 +27,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -319,10 +313,8 @@ fun OvenlightTheme(content: @Composable () -> Unit) {
     }
 }
 
-/** The screen edge the light pours from, and where on it, in the window's physical pixels. */
-data class LightSource(val edge: Edge, val x: Float, val y: Float) {
-    enum class Edge { TOP, LEFT, RIGHT }
-
+/** Where the light leaves, in the window's physical pixels. It always falls from the top. */
+data class LightSource(val x: Float, val y: Float) {
     /** A camera cutout's bounds, in the window's physical pixels. */
     data class Cutout(val left: Float, val top: Float, val right: Float, val bottom: Float) {
         val centerX get() = (left + right) / 2
@@ -331,17 +323,16 @@ data class LightSource(val edge: Edge, val x: Float, val y: Float) {
 
     companion object {
         /**
-         * The camera is the lamp: the light leaves a cutout centered on the top edge, or on a
-         * side edge of a phone on its side. A corner hole would light one side of the launcher
-         * and leave the other dim, so then, and with no cutout, it leaves the top center, half
-         * the status bar down. The rects are physical, so right to left can't move the light.
+         * The camera is the lamp: the light leaves a cutout centered on the top edge. A corner
+         * hole would light one side of the launcher and leave the other dim, so then, and with no
+         * cutout on the top, it leaves the top center, half the status bar down, and [raise]
+         * higher, above the screen, in a window wider than tall and shorter than [compactHeight],
+         * whatever the device: a phone on its side, so the short screen sits further down the
+         * cone. The rect is physical, so right to left can't move the light.
          */
-        fun of(width: Float, height: Float, top: Cutout?, left: Cutout?, right: Cutout?, statusBarHeight: Float): LightSource {
-            fun middleThird(v: Float, length: Float) = v > length / 3 && v < length * 2 / 3
-            top?.takeIf { middleThird(it.centerX, width) }?.let { return LightSource(Edge.TOP, it.centerX, it.centerY) }
-            left?.takeIf { middleThird(it.centerY, height) }?.let { return LightSource(Edge.LEFT, it.centerX, it.centerY) }
-            right?.takeIf { middleThird(it.centerY, height) }?.let { return LightSource(Edge.RIGHT, it.centerX, it.centerY) }
-            return LightSource(Edge.TOP, width / 2, statusBarHeight / 2)
+        fun of(width: Float, height: Float, top: Cutout?, statusBarHeight: Float, raise: Float, compactHeight: Float): LightSource {
+            top?.takeIf { it.centerX > width / 3 && it.centerX < width * 2 / 3 }?.let { return LightSource(it.centerX, it.centerY) }
+            return LightSource(width / 2, statusBarHeight / 2 - if (width > height && height < compactHeight) raise else 0f)
         }
     }
 }
@@ -358,9 +349,10 @@ private object LampWarmUp {
 val LampSpring = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)
 
 /**
- * The oven light: a cone of warm light falls from the camera across the screen, with a soft
- * halo where it leaves. The lock screen and the launcher are the same room lit to different
- * levels: 0.35 at rest on the lock, 1 while unlocking, 0.6 on the launcher.
+ * The oven light: a cone of warm light falls from the top of the screen, from the camera when
+ * it sits there, with a soft halo where it leaves. The lock screen and the launcher are the
+ * same room lit to different levels: 0.35 at rest on the lock, 1 while unlocking, 0.6 on the
+ * launcher.
  * It ignores insets, sits behind everything and takes no touches. Nothing is drawn for the
  * camera itself.
  */
@@ -371,12 +363,9 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
     // Read so a rotation or a fold, which change the cutout, draw the light again.
     WindowInsets.displayCutout.getTop(density)
     val statusBar = WindowInsets.statusBars.getTop(density).toFloat()
-    // Android says which edge each cutout is on; an empty rect means none there.
-    val cutout = view.rootWindowInsets?.displayCutout
-    fun Rect?.asCutout() = this?.takeUnless { it.isEmpty }?.let { LightSource.Cutout(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
-    val top = cutout?.boundingRectTop.asCutout()
-    val left = cutout?.boundingRectLeft.asCutout()
-    val right = cutout?.boundingRectRight.asCutout()
+    // A cutout on the top edge, if any; an empty rect means none there.
+    val top = view.rootWindowInsets?.displayCutout?.boundingRectTop?.takeUnless { it.isEmpty }
+        ?.let { LightSource.Cutout(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
     val dark = isSystemInDarkTheme()
     val oven = LocalOvenColors.current
     val lit by animateFloatAsState(level / 0.6f, LampSpring, label = "lamp")
@@ -388,40 +377,41 @@ fun LampLight(level: Float, modifier: Modifier = Modifier) {
         if (remaining > 0) warm.animateTo(1f, tween(remaining, easing = LinearEasing)) else warm.snapTo(1f)
     }
     BoxWithConstraints(modifier.fillMaxSize().graphicsLayer { alpha = warm.value }.clearAndSetSemantics {}) {
-        val source = LightSource.of(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), top, left, right, statusBar)
-        val sideways = source.edge != LightSource.Edge.TOP
+        val source = with(density) {
+            // 480 dp is Material's compact height.
+            LightSource.of(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat(), top, statusBar, raise = 150.dp.toPx(), compactHeight = 480.dp.toPx())
+        }
         Canvas(Modifier.fillMaxSize()) {
-            turned(source) { originX, originY, across, along ->
-                val start = (if (sideways) 132.dp else 96.dp).toPx()
-                val spread = across * (if (sideways) 0.30f else 0.22f)
-                val beam = Brush.linearGradient(
-                    *falloff(oven, min((if (dark) 0.62f else 0.8f) * lit, 1f), ((if (dark) 0.30f else 0.34f) * lit).coerceIn(0f, 1f), at = 0.48f),
-                    start = Offset(originX, originY), end = Offset(originX, along),
-                )
-                // The cone's sides and top are soft, as a blur of this sigma would leave them,
-                // but drawn as a gradient across each edge, which is dithered: a blur's layer has
-                // 8 bits a channel and no dithering, so the faint light would fall in bands. The
-                // light has faded out by the bottom. Walking each edge, the light is on the left.
-                val soft = (if (sideways) 34.dp else 15.dp).toPx()
-                val edges = listOf(
-                    Offset(across + spread, along), Offset(originX + start / 2, originY),
-                    Offset(originX - start / 2, originY), Offset(-spread, along),
-                ).zipWithNext()
-                val light = edges.fold(beam) { light, (from, to) ->
-                    val inward = (to - from).let { Offset(it.y, -it.x) * (2.5f * soft / it.getDistance()) }
-                    Brush.composite(light, Brush.linearGradient(*SoftEdge, start = from - inward, end = from + inward), BlendMode.DstIn)
-                }
-                drawRect(light, size = Size(across, along))
-                // A soft halo where it leaves.
-                val halo = 150.dp.toPx()
-                drawCircle(
-                    Brush.radialGradient(
-                        *falloff(oven, ((if (dark) 0.55f else 0.42f) * lit).coerceIn(0f, 1f), (0.18f * lit).coerceIn(0f, 1f), at = 0.4f),
-                        center = Offset(originX, originY), radius = halo,
-                    ),
-                    radius = halo, center = Offset(originX, originY),
-                )
+            val origin = Offset(source.x, source.y)
+            val start = 96.dp.toPx()
+            val spread = size.width * 0.22f
+            val beam = Brush.linearGradient(
+                *falloff(oven, min((if (dark) 0.62f else 0.8f) * lit, 1f), ((if (dark) 0.30f else 0.34f) * lit).coerceIn(0f, 1f), at = 0.48f),
+                start = origin, end = Offset(origin.x, size.height),
+            )
+            // The cone's sides and top are soft, as a blur of this sigma would leave them, but
+            // drawn as a gradient across each edge, which is dithered: a blur's layer has 8 bits a
+            // channel and no dithering, so the faint light would fall in bands. The light has
+            // faded out by the bottom. Walking each edge, the light is on the left.
+            val soft = 15.dp.toPx()
+            val edges = listOf(
+                Offset(size.width + spread, size.height), Offset(origin.x + start / 2, origin.y),
+                Offset(origin.x - start / 2, origin.y), Offset(-spread, size.height),
+            ).zipWithNext()
+            val light = edges.fold(beam) { light, (from, to) ->
+                val inward = (to - from).let { Offset(it.y, -it.x) * (2.5f * soft / it.getDistance()) }
+                Brush.composite(light, Brush.linearGradient(*SoftEdge, start = from - inward, end = from + inward), BlendMode.DstIn)
             }
+            drawRect(light)
+            // A soft halo where it leaves.
+            val halo = 150.dp.toPx()
+            drawCircle(
+                Brush.radialGradient(
+                    *falloff(oven, ((if (dark) 0.55f else 0.42f) * lit).coerceIn(0f, 1f), (0.18f * lit).coerceIn(0f, 1f), at = 0.4f),
+                    center = origin, radius = halo,
+                ),
+                radius = halo, center = origin,
+            )
         }
     }
 }
@@ -456,28 +446,6 @@ private const val GRADIENT_STOPS = 17
  * corner shows.
  */
 private val SoftEdge = Array(GRADIENT_STOPS) { i -> (i / (GRADIENT_STOPS - 1f)).let { t -> t to Color.Black.copy(alpha = t * t * t * (t * (6 * t - 15) + 10)) } }
-
-/**
- * Draws with the canvas turned so the light runs down its own y axis, passing where it
- * leaves and the screen's size across and along the light.
- */
-private inline fun DrawScope.turned(source: LightSource, draw: DrawScope.(Float, Float, Float, Float) -> Unit) {
-    val sideways = source.edge != LightSource.Edge.TOP
-    val across = if (sideways) size.height else size.width
-    val along = if (sideways) size.width else size.height
-    val (originX, originY) = when (source.edge) {
-        LightSource.Edge.TOP -> source.x to source.y
-        LightSource.Edge.LEFT -> (size.height - source.y) to source.x
-        LightSource.Edge.RIGHT -> source.y to (size.width - source.x)
-    }
-    withTransform({
-        when (source.edge) {
-            LightSource.Edge.TOP -> Unit
-            LightSource.Edge.LEFT -> { translate(0f, size.height); rotate(-90f, Offset.Zero) }
-            LightSource.Edge.RIGHT -> { translate(size.width, 0f); rotate(90f, Offset.Zero) }
-        }
-    }) { draw(originX, originY, across, along) }
-}
 
 /**
  * A full-screen state centered in the safe area, that scrolls only when the largest text sizes
