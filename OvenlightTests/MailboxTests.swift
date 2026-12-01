@@ -3985,6 +3985,15 @@ final class PilotLightActivationTests: XCTestCase {
         ])
     }
 
+    /// With Reduce Motion the Pilot Light page moves nothing: each of its animations and its
+    /// lines' arrival go through `motion`, which then gives none.
+    @MainActor
+    func testThePilotLightPageMovesNothingWithReduceMotion() {
+        XCTAssertNil(PilotLightView.motion(.default, reduceMotion: true))
+        XCTAssertNil(PilotLightView.motion(.easeInOut(duration: 0.3), reduceMotion: true))
+        XCTAssertEqual(PilotLightView.motion(.default, reduceMotion: false), .default)
+    }
+
     /// The plans' terms state the renewal in bold, with a free month and without, then the refund
     /// policy and the links, which VoiceOver reads as the words alone.
     func testThePlansTermsStateTheRenewalInBold() throws {

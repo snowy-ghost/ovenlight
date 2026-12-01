@@ -1182,6 +1182,10 @@ struct PilotLightView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// The page's motion, or none with Reduce Motion: nothing moves to make room, and what
+    /// changes simply shows.
+    static func motion(_ animation: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : animation }
+
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
     /// each interpolation into a placeholder, and the links would carry that instead.
@@ -1344,7 +1348,7 @@ struct PilotLightView: View {
         }
         // A computer taking the purchase: what comes and goes with "Pilot Light Is On" moves
         // as the page's lines do.
-        .animation(reduceMotion ? nil : .default, value: store.computerHasIt)
+        .animation(Self.motion(.default, reduceMotion: reduceMotion), value: store.computerHasIt)
         .ovenlightGroupedBackground()
         .announcing(restored)
     }
@@ -1379,7 +1383,7 @@ struct PilotLightView: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         // The title and the flame's colour crossfade as a computer takes the purchase.
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: store.computerHasIt)
+        .animation(Self.motion(.easeInOut(duration: 0.3), reduceMotion: reduceMotion), value: store.computerHasIt)
     }
 
     /// This iPhone's plan and price, or in the free month when it ends, or once a paid plan
@@ -1459,7 +1463,7 @@ struct PilotLightView: View {
             }
             // A computer's answer lands after the page opens: its lines ease in, and what
             // they push down moves with them. VoiceOver hears them as they land.
-            .animation(reduceMotion ? nil : .default, value: lines)
+            .animation(Self.motion(.default, reduceMotion: reduceMotion), value: lines)
             .announcing(lines.isEmpty ? nil : lines.map(\.text).joined(separator: " "))
             // Every line at its full height: the store offers its content less than the words
             // need once they span its margins, and the lines it cuts move with the words.
@@ -2373,19 +2377,22 @@ struct PilotLightLines: View {
     /// A line that lands late fades in once what it pushes down has made room, never over it.
     /// One that leaves goes at once, so what moves up never passes under its words. With Reduce
     /// Motion nothing moves to make room, and a line simply shows.
-    private static let arrives = AnyTransition.asymmetric(insertion: .opacity.animation(.default.delay(0.3)), removal: .identity)
+    private var arrives: AnyTransition {
+        PilotLightView.motion(.default.delay(0.3), reduceMotion: reduceMotion)
+            .map { .asymmetric(insertion: .opacity.animation($0), removal: .identity) } ?? .identity
+    }
 
     var body: some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(lines, id: \.id) { line in
                     Group { if line.plain { Text(PilotLightCopy.linkingDocs(line.text)) } else { ProblemLabel(line.text) } }
-                        .transition(reduceMotion ? .identity : Self.arrives)
+                        .transition(arrives)
                 }
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .transition(reduceMotion ? .identity : Self.arrives)
+            .transition(arrives)
         }
     }
 }
