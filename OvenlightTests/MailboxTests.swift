@@ -3994,6 +3994,21 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightView.motion(.default, reduceMotion: false), .default)
     }
 
+    /// VoiceOver hears a plans line once, as it lands: not again when the free month's sentence
+    /// joins the update line already showing, and not while the lock or a pushed page covers it.
+    @MainActor
+    func testThePlansSayOnlyTheLinesThatLand() {
+        let update = PilotLightComputers.Line(id: "update", text: "Update Ovenlight on your computer.", plain: true)
+        let stopped = PilotLightComputers.Line(id: "stopped", text: "Riley’s MacBook stopped Pilot Light.", plain: true)
+        var starts = update
+        starts.text += " " + PilotLightCopy.freeMonthStarts
+        XCTAssertEqual(PilotLightView.landed([update], before: [], shown: true), update.text)
+        XCTAssertNil(PilotLightView.landed([starts], before: ["update"], shown: true), "the same line, its words changed")
+        XCTAssertEqual(PilotLightView.landed([stopped, starts], before: ["update"], shown: true), stopped.text, "only the new line")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: ["update"], shown: false), "covered")
+        XCTAssertNil(PilotLightView.landed([], before: ["update"], shown: true), "a line leaving says nothing")
+    }
+
     /// The plans' terms state the renewal in bold, with a free month and without, then the refund
     /// policy and the links, which VoiceOver reads as the words alone.
     func testThePlansTermsStateTheRenewalInBold() throws {

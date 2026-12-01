@@ -1161,6 +1161,7 @@ struct SleepAlert: Equatable {
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var lock: LockManager
     @ObservedObject private var store = PilotLightStore.shared
     @ObservedObject private var push = PushRegistration.shared
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
@@ -1185,6 +1186,14 @@ struct PilotLightView: View {
     /// The page's motion, or none with Reduce Motion: nothing moves to make room, and what
     /// changes simply shows.
     static func motion(_ animation: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : animation }
+
+    /// What VoiceOver hears as the plans' lines change: the lines new since `before`, by id, or
+    /// nothing. A line already showing isn't said again when its words change, and nothing is
+    /// said while the page isn't `shown`.
+    static func landed(_ lines: [PilotLightComputers.Line], before: [String], shown: Bool) -> String? {
+        let new = lines.filter { !before.contains($0.id) }
+        return shown && !new.isEmpty ? new.map(\.text).joined(separator: " ") : nil
+    }
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -1462,9 +1471,12 @@ struct PilotLightView: View {
                 smallPrint
             }
             // A computer's answer lands after the page opens: its lines ease in, and what
-            // they push down moves with them. VoiceOver hears them as they land.
+            // they push down moves with them. VoiceOver hears each as it lands, unless the lock
+            // or a page pushed from this one covers it.
             .animation(Self.motion(.default, reduceMotion: reduceMotion), value: lines)
-            .announcing(lines.isEmpty ? nil : lines.map(\.text).joined(separator: " "))
+            .onChange(of: lines.map(\.id)) { before, _ in
+                if let said = Self.landed(lines, before: before, shown: !lock.isLocked && page == nil) { Announcer.post(AttributedString(said)) }
+            }
             // Every line at its full height: the store offers its content less than the words
             // need once they span its margins, and the lines it cuts move with the words.
             .fixedSize(horizontal: false, vertical: true)

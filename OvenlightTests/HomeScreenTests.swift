@@ -1280,7 +1280,7 @@ final class FitTests: XCTestCase {
         let offered = await PilotLightStore.freeMonth()
         let period = try XCTUnwrap(offered, "the session offers a free month")
         let free = try XCTUnwrap(PilotLightStore.freeMonthEnds(period))
-        func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared) }
+        func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })) }
         func assertAbove(_ window: UIWindow, _ name: String) async throws {
             let answers = try await frames(PilotLightCopy.youPay, in: window) + frames(PilotLightCopy.freeMonth(ends: free), in: window)
             let edge = (try await (frames("$39.99", in: window) + frames("$4.99", in: window)).map(\.minY).min() ?? 0) - 16
@@ -1344,7 +1344,7 @@ final class FitTests: XCTestCase {
         let store = PilotLightStore.shared
         try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
         addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
-        let held = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let held = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 390, height: 844))
         // Once the screen's own look is over, so the read doesn't put the plans back.
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1372,7 +1372,7 @@ final class FitTests: XCTestCase {
         let offered = await PilotLightStore.freeMonth()
         let dated = PilotLightCopy.freeMonth(ends: try XCTUnwrap(PilotLightStore.freeMonthEnds(XCTUnwrap(offered, "the session offers a free month"))))
         for size in [phone, CGSize(width: 402, height: 874), CGSize(width: 375, height: 667)] {
-            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
             try await assertPlansFit(paid)
             // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
             // edge, 16 above the plans.
@@ -1387,7 +1387,7 @@ final class FitTests: XCTestCase {
         // The same while the computers are read, and with a purchase waiting for approval.
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in store.pretend(awaitingApproval: false, looking: false) }
-        let looking = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        let looking = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: phone)
         _ = try await frames("Try It Free", in: looking)
         // Once the screen's own look is over, so the line stays.
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1397,7 +1397,7 @@ final class FitTests: XCTestCase {
         try await assertPlansFit(looking)
         looking.isHidden = true
         store.pretend(awaitingApproval: true, looking: true)
-        let awaiting = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        let awaiting = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: phone)
         _ = try await frames(PilotLightCopy.awaitingApproval, in: awaiting)
         try await Task.sleep(for: .milliseconds(300))
         try await assertPlansFit(awaiting)
@@ -1528,7 +1528,7 @@ final class FitTests: XCTestCase {
         await store.refresh(handingOff: false)
         XCTAssertEqual(store.everBought, false)
         for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
-            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1595,7 +1595,7 @@ final class FitTests: XCTestCase {
         addTeardownBlock { @MainActor in store.ownerForgotten(); sharing.forget() }
         sharing.useFixture(["riley-mac", "riley-pc", "riley-mini"].map { OwnerSharing.Machine(adminHost: $0 + ".tail1.ts.net", apps: []) })
         for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
-            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1631,7 +1631,7 @@ final class FitTests: XCTestCase {
         ])])
         var refused = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
         refused.refused = true
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1667,7 +1667,7 @@ final class FitTests: XCTestCase {
         addTeardownBlock { @MainActor in store.ownerForgotten(); sharing.forget() }
         await store.refresh(handingOff: false)
         sharing.useFixture(machines)
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         defer { page.isHidden = true }
         try await Task.sleep(for: .milliseconds(500))
@@ -1745,7 +1745,7 @@ final class FitTests: XCTestCase {
             AdminApp(slug: name.lowercased(), name: name, url: "https://\(name.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
         }
         sharing.useFixture([OwnerSharing.Machine(adminHost: mac, apps: [app("Budget"), app("Chores")]), OwnerSharing.Machine(adminHost: pc, apps: [app("Recipes")])])
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1767,7 +1767,7 @@ final class FitTests: XCTestCase {
         store.took([pc: .status(off)], proof: "apple:2000000123456789", asked: store.alertAnswers)
         // A page opened afresh: the list's accessibility keeps a moved line's old frame.
         page.isHidden = true
-        let after = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let after = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                              size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1801,7 +1801,7 @@ final class FitTests: XCTestCase {
                 "active": active, "alerts": true, "apps": [["slug": "recipes", "missing": 2]],
             ] as [String: Any])))
         }
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         // Once the screen's own look is over, so the read doesn't replace the computer.
         try await Task.sleep(for: .milliseconds(500))
