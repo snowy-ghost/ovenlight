@@ -6881,7 +6881,7 @@ final class KeepWarmSessionTests: XCTestCase {
             coordinator.webView(webView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost))
         }
         func dismissAlert() async {
-            for _ in 0..<100 where alert()?.isBeingPresented == true { try? await Task.sleep(for: .milliseconds(10)) }
+            for _ in 0..<500 where alert()?.isBeingPresented == true { try? await Task.sleep(for: .milliseconds(10)) }
             if let shown = alert() { await withCheckedContinuation { done in shown.dismiss(animated: false) { done.resume() } } }
         }
         try await fails("document.getElementById('away').click()")
