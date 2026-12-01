@@ -515,6 +515,23 @@ class GuestManagerTests {
         assertEquals(listOf("clear ${app.dataStoreID}", "delete ${app.dataStoreID}"), wiped)
     }
 
+    /** Android only: shares ending together all leave the list before the first one's data store clears, and the stores clear in turn. */
+    @Test
+    fun testSharesEndingTogetherAllLeaveTheListFirst() = runTest {
+        lateinit var registry: AppRegistry
+        val wiped = mutableListOf<String>()
+        val listed = mutableListOf<String>()
+        val s = setup(wiping = { wiped += it; listed += registry.apps.map { app -> app.name } })
+        registry = s.registry
+        val riley = s.registry.addShared("Echo Board", "echo-board.tailabc123.ts.net", "echo-board", UUID.randomUUID().toString(), "Riley")!!
+        val kim = s.registry.addShared("Notes", "notes.tail0000.ts.net", "notes", UUID.randomUUID().toString(), "Kim")!!
+        s.guests.accessEnded(listOf(riley, kim))
+        runCurrent()
+        assertEquals(emptyList<String>(), listed)
+        val stores = listOf(riley.dataStoreID, kim.dataStoreID)
+        assertEquals(stores.flatMap { listOf("clear $it", "delete $it") }, wiped)
+    }
+
     /** Two shares ending together are each said: the second waits for the first to be answered. */
     @Test
     fun testTwoSharesEndingTogetherAreEachSaid() = runTest {

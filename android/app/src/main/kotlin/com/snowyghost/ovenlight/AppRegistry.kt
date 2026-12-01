@@ -235,10 +235,14 @@ class AppRegistry(
      * waiting to be saved). Unless [dismiss] is off, as for an app its computer no longer
      * publishes, discovery won't add one of the owner's own apps back.
      */
-    suspend fun remove(id: UUID, dismiss: Boolean = true) = withContext(NonCancellable) {
-        val app = apps.firstOrNull { it.id == id } ?: return@withContext
-        if (dismiss && !app.isShared) dismissedHosts = dismissedHosts + Discovery.normalizedHost(app.host)
-        remove(listOf(app))
+    suspend fun remove(id: UUID, dismiss: Boolean = true) = remove(listOf(id), dismiss)
+
+    /** Removes the apps as [remove] does one: all leave the list in one step, then each one's data goes in turn. */
+    suspend fun remove(ids: List<UUID>, dismiss: Boolean = true) = withContext(NonCancellable) {
+        val gone = ids.distinct().mapNotNull { id -> apps.firstOrNull { it.id == id } }
+        val own = gone.filter { !it.isShared }.map { Discovery.normalizedHost(it.host) }
+        if (dismiss && own.isNotEmpty()) dismissedHosts = dismissedHosts + own
+        remove(gone)
     }
 
     /** The apps found on the owner's computers, which a Sign Out removes (see [removeDiscovered]). */
