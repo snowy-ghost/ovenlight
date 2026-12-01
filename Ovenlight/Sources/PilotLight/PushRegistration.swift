@@ -1271,8 +1271,10 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
         request.identifier == ShareHandoff.notification ? [] : presentation(of: request.content)
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions {
+    /// Answered at once, on the main thread iOS calls it on: the async form answers iOS from
+    /// Swift's own threads, which is what stopped the app on a tap, so neither handler uses it.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         #if DEBUG
         // Simulator testing: `-pushLog YES` writes what each notification opens as to
         // Documents/push-log.txt, since a simulated push skips the notification extension:
@@ -1285,7 +1287,7 @@ extension PushRegistration: UNUserNotificationCenterDelegate {
             SavedJSON.appendToDocuments(line, file: "push-log.txt")
         }
         #endif
-        return Self.presentation(of: notification.request)
+        done(Self.presentation(of: notification.request))
     }
 
     /// A tap on an app's notification opens the app at its page, once Ovenlight is unlocked.

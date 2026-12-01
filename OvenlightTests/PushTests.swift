@@ -584,7 +584,8 @@ final class PushMessageTests: XCTestCase {
 }
 
 /// Hands `init(coder:)` its values by key: a notification and its response have no other way
-/// to be made outside iOS.
+/// to be made outside iOS. The keys are iOS's own archive keys, so a test that breaks after an
+/// iOS update points here, not at the app.
 private final class Fields: NSCoder {
     let fields: [String: Any]
     init(_ fields: [String: Any]) { self.fields = fields }
@@ -649,9 +650,7 @@ final class PushRegistrationTests: XCTestCase {
     /// tap launched or resumed it and the answer comes on another thread. The answer comes on
     /// the main thread, once the tap has opened what it opens.
     func testATapIsAnsweredOnTheMainThread() async throws {
-        let request = UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil)
-        let notification = try XCTUnwrap(UNNotification(coder: Fields(["date": Date(), "request": request])))
-        let response = try XCTUnwrap(UNNotificationResponse(coder: Fields(["notification": notification,
+        let response = try XCTUnwrap(UNNotificationResponse(coder: Fields(["notification": try trialReminder(),
                                                                            "actionIdentifier": UNNotificationDefaultActionIdentifier])))
         XCTAssertEqual(response.notification.request.identifier, TrialReminder.id)
         XCTAssertEqual(response.actionIdentifier, UNNotificationDefaultActionIdentifier)
@@ -659,15 +658,46 @@ final class PushRegistrationTests: XCTestCase {
         let router = Router()
         registration.router = router
         let answered = expectation(description: "answered")
-        var onMain: Bool?
+        var answer: (onMain: Bool, opened: Bool)?
         let delegate: UNUserNotificationCenterDelegate = registration
         delegate.userNotificationCenter?(.current(), didReceive: response, withCompletionHandler: {
-            onMain = Thread.isMainThread
+            // The sheet is read only on the main thread, where it lives.
+            let onMain = Thread.isMainThread
+            let opened = onMain && MainActor.assumeIsolated {
+                guard case .pilotLight = router.sheet else { return false }
+                return true
+            }
+            answer = (onMain, opened)
             answered.fulfill()
         })
         await fulfillment(of: [answered], timeout: 10)
-        XCTAssertEqual(onMain, true)
-        guard case .pilotLight = router.sheet else { return XCTFail("\(String(describing: router.sheet))") }
+        XCTAssertEqual(answer?.onMain, true)
+        XCTAssertEqual(answer?.opened, true, "answered before the tap opened the Pilot Light screen")
+    }
+
+    /// A notification shown while Ovenlight is in front is answered on the main thread too,
+    /// with the options `presentation(of:)` gives it.
+    func testAShownNotificationIsAnsweredOnTheMainThread() async throws {
+        let notification = try trialReminder()
+        let registration = PushRegistration(defaults: .throwaway(for: self), directory: .throwaway(for: self))
+        let answered = expectation(description: "answered")
+        var answer: (onMain: Bool, options: UNNotificationPresentationOptions)?
+        let delegate: UNUserNotificationCenterDelegate = registration
+        delegate.userNotificationCenter?(.current(), willPresent: notification, withCompletionHandler: { options in
+            answer = (Thread.isMainThread, options)
+            answered.fulfill()
+        })
+        await fulfillment(of: [answered], timeout: 10)
+        XCTAssertEqual(answer?.onMain, true)
+        XCTAssertEqual(answer?.options, PushRegistration.presentation(of: notification.request))
+    }
+
+    /// The trial's reminder as iOS hands it over.
+    private func trialReminder() throws -> UNNotification {
+        let request = UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil)
+        let notification = try XCTUnwrap(UNNotification(coder: Fields(["date": Date(), "request": request])))
+        XCTAssertEqual(notification.request.identifier, TrialReminder.id)
+        return notification
     }
 
     /// Nothing in Ovenlight sets a badge, so it never asks for one: without it, iOS ignores a
