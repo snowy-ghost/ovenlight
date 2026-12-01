@@ -1902,7 +1902,9 @@ final class TopBarInsetTests: XCTestCase {
 }
 
 /// The launcher card and Missed This Week as a week's opens draw them, light and dark, as PNGs
-/// into `PITCH_CAPTURES` for a person to read. Skipped without it.
+/// into `PITCH_CAPTURES` for a person to read. Skipped without it. A run may spend the card's one
+/// showing (`MaxDisplayCount(1)`) in the simulator's TipKit store: launch Ovenlight once with
+/// `-resetTips YES` to see the card in the app again.
 extension FooterContrastTests {
     func testPitchCountCaptures() throws {
         guard let path = ProcessInfo.processInfo.environment["PITCH_CAPTURES"] else { throw XCTSkip("no PITCH_CAPTURES") }
