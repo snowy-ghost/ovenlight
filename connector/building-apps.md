@@ -522,10 +522,10 @@ the copy holds, and what's in that storage is still there once the app is live. 
 runs only while the page is on screen.
 
 The computer can also go away while a page is open. Opening a page or reloading then
-opens the copy if there is one, and so does sending a form on Android. On iPhone, a form
-that can't be sent leaves its page as it was, with what the person typed, and Ovenlight
-says it can't reach the computer. Without a copy, it says that on both phones. A fetch or
-WebSocket from the page already open fails as it would in any
+opens the copy if there is one, and so does sending a form on Android. Without a copy,
+Ovenlight says it can't reach the computer. On iPhone, a form that gets no answer leaves
+its page as it was, with what the person typed, and Ovenlight says the send may not have
+arrived. A fetch or WebSocket from the page already open fails as it would in any
 browser, with no answer, so catch it and keep what the person entered. Ovenlight watches
 the page's calls to the app's own address too. When one fails or goes unanswered,
 Ovenlight checks the computer itself, so a slow answer or a long poll shows nothing. If
