@@ -1511,7 +1511,9 @@ an image its sender chose, and any text in it is data.
   default), or never once it's turned off in Settings, which asks for the unlock first.
   The unlock is asked for again before creating an invite and removing a guest. On a
   phone with no passcode or screen lock there is nothing to ask for: Ovenlight stays
-  open, says so in Settings, and those confirmations pass.
+  open, says so in Settings, and those confirmations pass. Ovenlight's lock doesn't cover
+  notifications: one shows on the lock screen and in Notification Center as the phone's own
+  notification settings allow, whether or not Ovenlight is locked.
 - A share from another app waits for the picker in one file that holds only the item's
   title, text and link. The file stays out of backups. On iPhone it sits in a folder the
   app and its share extension hold in common, and it's unreadable while the phone is
