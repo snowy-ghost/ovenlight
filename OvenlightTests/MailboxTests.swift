@@ -5309,7 +5309,8 @@ final class PilotLightStoreKitTests: XCTestCase {
     /// Payment Problem. In billing grace the subscription still covers, so the header says the
     /// payment failed in place of the plan line, with Pilot Light still on. In billing retry it no
     /// longer covers, the header says Pilot Light is off, and the screen shows it as this
-    /// iPhone's, to be fixed, not the plans.
+    /// iPhone's, to be fixed, not the plans. In billing retry while another purchase covers, the
+    /// header says this one can be canceled, and the row says On.
     @MainActor
     func testARenewalThatFailsReadsAsLapsing() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
@@ -5347,13 +5348,13 @@ final class PilotLightStoreKitTests: XCTestCase {
                 try session.forceRenewalOfSubscription(productIdentifier: product)
                 try await refreshed("grace \(grace), the renewal forced again", until: lapsed)
             }
-            XCTAssertTrue(store.isLapsing, "grace \(grace)")
+            XCTAssertEqual(store.lapse, grace ? .grace : .retry, "StoreKit's renewal state")
             // None in billing retry, where no purchase covers.
             let planLine = store.plan.flatMap {
                 PilotLightCopy.planLine($0.id, price: $0.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil, renews: store.willAutoRenew, now: .now)
             }
-            let header = PilotLightView.underTitle(lapsing: store.isLapsing, covered: store.coverage != .none, plan: planLine)
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: store.isActive, lapsing: store.isLapsing, notificationsOff: false, computerHasIt: true),
+            let header = PilotLightView.underTitle(lapse: store.lapse, covered: store.coverage != .none, plan: planLine)
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: store.isActive, lapse: store.lapse, notificationsOff: false, computerHasIt: true),
                            "Payment Problem", "grace \(grace)")
             if grace {
                 XCTAssertNotNil(store.transaction, "grace still covers")
@@ -5365,6 +5366,10 @@ final class PilotLightStoreKitTests: XCTestCase {
                 XCTAssertEqual(store.shownCoverage, .own, "this iPhone's, to be fixed")
                 XCTAssertEqual(header, "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it.",
                                "the words for retry with nothing covering, unchanged")
+                // Another purchase covering, as a computer's answer says.
+                XCTAssertEqual(PilotLightView.underTitle(lapse: store.lapse, covered: true, plan: planLine),
+                               "Your last payment didn’t go through.\nAnother purchase already keeps Pilot\u{00A0}Light on for your computers, so you can tap Manage Subscription and cancel this one.")
+                XCTAssertEqual(PilotLightCopy.settingsRow(active: true, lapse: store.lapse, notificationsOff: false, computerHasIt: true), "On")
             }
         }
     }

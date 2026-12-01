@@ -95,7 +95,7 @@ testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit on
 testThePlanLineNamesThePlanAndItsPrice         # Play Billing's Purchase names no base plan, so Android's subscriber screen has no plan line
 testAPlanThatWontRenewSaysTheDayItEnds         # iPhone only, as above: no plan line on Android
 testAPaidPlanThatWontRenewPublishesItsEnd      # StoreKit only, as above: the end the plan line gives
-testARenewalThatFailsReadsAsLapsing            # StoreKit only: SKTestSession's billing grace and retry. Android reads Play's hold from the purchase's state (testAHeldSubscriptionCanBeFixedFromTheApp)
+testARenewalThatFailsReadsAsLapsing            # StoreKit only: SKTestSession's billing grace and retry. Android reads Play's hold from the purchase's state (testAHeldSubscriptionCanBeFixedFromTheApp), and its row and page say On while another purchase covers, as the iPhone's do in retry (testSettingsPilotLightRowSaysWhatIsWrong, testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers). Play gives the phone no grace state, so Android says nothing in grace
 testAGuestNodeGoesOnceNothingHoldsIt           # iPhone only: ARC's retain cycle. The JVM's collector frees a node its own handlers capture (GuestManager.wire)
 testAPurchaseTheScreenNeverHearsEndGoesWithIt  # iPhone only: StoreKit's store view holds its plans up until the purchase it began ends. Play's sheet is its own, and a purchase it took is found at the next return (PilotLight.cameToFront)
 testOnlyARevokedLatestTransactionEndsAPurchase  # Android has no on-device revocation signal: Play Billing drops a refunded purchase as it drops another account's, so only the computer's 402 uncovers (offer design, Refund residual)
@@ -188,7 +188,7 @@ testThePlansTermsStateTheRenewalInBold  # iPhone only: the bold comes from Markd
 testThePilotLightPageMovesNothingWithReduceMotion  # iPhone only: each SwiftUI view reads Reduce Motion itself. Android's Compose animations follow the system's animation scale, which Remove animations sets to none
 testTheFirstReadLandsOnlyOnceRenewalIsRead  # iPhone only: StoreKit reads renewal in a second await after the purchase. Play Billing's Purchase carries isAutoRenewing, so Android's read lands in one step
 testThePlansSayOnlyTheLinesThatLand  # iPhone only: the plans page tells VoiceOver of a line that lands late. Android's late lines (Arriving in PilotLightScreen.kt) post no announcement to twin
-testTheRemindersPriceThePlanTheFreeMonthRenewsInto  # StoreKit only: the plan a free month renews into, from StoreKit's renewal info (autoRenewPreference)
+testTheRemindersPriceThePlanTheFreeMonthRenewsInto  # StoreKit only: the plan a free month renews into, from StoreKit's renewal info (autoRenewPreference). Android's reminder prices the base plan the free month was bought on, at Play's price when it comes, since a switch on Play replaces the purchase and takes the reminders back
 testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore  # iPhone only: a UNCalendarNotificationTrigger's date components, with no time zone so the phone's own applies. Android schedules no trial reminder of its own
 testTheTrialRemindersComeSixteenAndThreeDaysBefore  # Android's twin of the same name, in PilotLightTests, arrives with prod-fix-android-purchase-rounds: this line goes when that branch merges
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)

@@ -539,18 +539,21 @@ final class TapAndVoiceOverTests: XCTestCase {
     }
 
     /// Settings' Pilot Light row says what's wrong before it says On: a payment that didn't go
-    /// through, once the computers have been read, whether or not something still covers, or the
-    /// phone's notifications turned off while it's on. Nothing without it, as before.
+    /// through, once the computers have been read, in Apple's grace period or in billing retry
+    /// with nothing covering, or the phone's notifications turned off while it's on. In billing
+    /// retry while another purchase covers, nothing needs fixing, so On, as Android's row says.
+    /// Nothing without it, as before.
     func testSettingsPilotLightRowSaysWhatIsWrong() throws {
-        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, value: String?)
+        typealias Row = (active: Bool, lapse: PilotLightStore.Lapse?, notificationsOff: Bool, value: String?)
         let rows: [Row] = [
-            (false, false, false, nil), (false, false, true, nil),
-            (false, true, false, "Payment Problem"), (false, true, true, "Payment Problem"),
-            (true, false, false, "On"), (true, true, false, "Payment Problem"),
-            (true, false, true, "Notifications Off"), (true, true, true, "Payment Problem"),
+            (false, nil, false, nil), (false, nil, true, nil),
+            (false, .retry, false, "Payment Problem"), (false, .retry, true, "Payment Problem"),
+            (true, nil, false, "On"), (true, .grace, false, "Payment Problem"),
+            (true, nil, true, "Notifications Off"), (true, .grace, true, "Payment Problem"),
+            (true, .retry, false, "On"), (true, .retry, true, "Notifications Off"),
         ]
         for row in rows {
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapse: row.lapse, notificationsOff: row.notificationsOff,
                                                       computerHasIt: true),
                            row.value, "\(row)")
         }
@@ -563,6 +566,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         addTeardownBlock { @MainActor in
             store.pretend(purchase: nil, lapsing: false)
             store.pretend(awaitingApproval: false, looking: false)
+            store.ownerForgotten()
             push.authorizationRead(denied ? .denied : .authorized)
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -587,6 +591,11 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(try row("payment-problem-looking"), "Pilot Light", "a computer being read may cover")
         store.pretend(awaitingApproval: false, looking: false)
         XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
+        // Another purchase covering, as a computer answers.
+        let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        store.took(["mac.tail1.ts.net": .status(on)], proof: "play:token", asked: store.alertAnswers)
+        XCTAssertEqual(try row("retry-covered"), "Pilot Light, On", "in billing retry, another purchase covering")
+        store.ownerForgotten()
         store.pretend(purchase: "apple:test", lapsing: true)
         XCTAssertEqual(try row("payment-problem-covered"), "Pilot Light, Payment Problem", "in Apple's grace period")
         store.pretend(purchase: "apple:test", lapsing: false)
@@ -598,13 +607,13 @@ final class TapAndVoiceOverTests: XCTestCase {
     /// computer has Pilot Light, as the page's title one tap away does, and On once one has it.
     /// What's wrong still comes first.
     func testTheSettingsRowSaysSubscribedUntilAComputerHasThePurchase() throws {
-        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool, value: String?)
+        typealias Row = (active: Bool, lapse: PilotLightStore.Lapse?, notificationsOff: Bool, computerHasIt: Bool, value: String?)
         let rows: [Row] = [
-            (true, false, false, false, "Subscribed"), (true, false, false, true, "On"),
-            (true, false, true, false, "Notifications Off"), (false, true, false, false, "Payment Problem"),
+            (true, nil, false, false, "Subscribed"), (true, nil, false, true, "On"),
+            (true, nil, true, false, "Notifications Off"), (false, .retry, false, false, "Payment Problem"),
         ]
         for row in rows {
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapse: row.lapse, notificationsOff: row.notificationsOff,
                                                       computerHasIt: row.computerHasIt), row.value, "\(row)")
         }
 
@@ -1350,14 +1359,15 @@ final class FitTests: XCTestCase {
 
     /// This iPhone's subscription in billing retry, with no computer covering: the line that
     /// Pilot Light is off and how to fix the payment, beside Manage Subscription, in place of
-    /// the plans.
+    /// the plans. With another purchase covering, the line that this one can be canceled, which
+    /// fits with Manage Subscription on an iPhone SE's 375 x 667 too.
     func testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let store = PilotLightStore.shared
         try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
-        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false); store.ownerForgotten() }
         let held = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 390, height: 844))
         // Once the screen's own look is over, so the read doesn't put the plans back.
@@ -1367,6 +1377,19 @@ final class FitTests: XCTestCase {
         _ = try await frames(PilotLightCopy.manage, in: held)
         let words = elements(in: held).map(\.label)
         XCTAssertFalse(words.contains { $0.contains("Try It Free") || $0.contains(PilotLightCopy.isOn) }, "\(words)")
+        held.isHidden = true
+
+        let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 375, height: 667)] {
+            let covered = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared)
+                                       .environmentObject(LockManager(hasSavedData: { false })), size: size)
+            for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+            store.took(["mac.tail1.ts.net": .status(on)], proof: "play:token", asked: store.alertAnswers)
+            try await assertInside(PilotLightCopy.paymentFailedCovered, covered)
+            try await assertInside(PilotLightCopy.manage, covered)
+            XCTAssertFalse(elements(in: covered).contains { $0.label.contains(PilotLightCopy.lapsing) }, "another purchase covers, at \(size)")
+            covered.isHidden = true
+        }
     }
 
     func testEachScreensActionFitsASmallPhone() async throws {

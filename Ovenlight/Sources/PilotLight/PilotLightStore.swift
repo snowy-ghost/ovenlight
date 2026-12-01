@@ -45,14 +45,17 @@ final class PilotLightStore: ObservableObject {
     /// When the paid period this iPhone's purchase is in ends: nil in the free month and with
     /// no purchase. Kept in memory only, for the plan line.
     @Published private(set) var paidUntil: Date?
-    /// A renewal that failed and may still go through (billing grace or retry): the screen
-    /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
-    /// purchase in billing retry, so Settings doesn't say On.
-    @Published private(set) var isLapsing = false
+    /// A renewal that failed and may still go through, as StoreKit's renewal state says: in
+    /// Apple's grace period this purchase still covers; in billing retry it doesn't, and the
+    /// relay takes no purchase, so only another purchase can.
+    enum Lapse: Equatable { case grace, retry }
+    @Published private(set) var lapse: Lapse?
+    /// Either lapse: the screen keeps Manage Subscription and offers nothing meanwhile.
+    var isLapsing: Bool { lapse != nil }
     #if DEBUG
-    /// For tests: a billing retry `pretend` set, kept through the store's own reads, which the
-    /// app's launch and each return to the front start whenever they like.
-    private var pretendsLapsing = false
+    /// For tests: a lapse `pretend` set, kept through the store's own reads, which the app's
+    /// launch and each return to the front start whenever they like.
+    private var pretendsLapse: Lapse?
     #endif
     /// A purchase waiting for approval, as Ask to Buy holds one: the plans say so until the App
     /// Store delivers it.
@@ -466,9 +469,9 @@ final class PilotLightStore: ObservableObject {
         let planID = latest?.transaction.productID
         if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
         #if DEBUG
-        isLapsing = await Self.isLapsing() || pretendsLapsing
+        lapse = await Self.lapse() ?? pretendsLapse
         #else
-        isLapsing = await Self.isLapsing()
+        lapse = await Self.lapse()
         #endif
         // Once renewal and billing retry are read too, so the first read lands whole.
         readOnce = true
@@ -524,11 +527,12 @@ final class PilotLightStore: ObservableObject {
 
     #if DEBUG
     /// For tests: this iPhone's purchase, as the App Store would sign it, whether it's lapsing,
-    /// and whether it renews.
+    /// and whether it renews. A lapsing purchase is in Apple's grace period, and with none, in
+    /// billing retry, as StoreKit lists them.
     func pretend(purchase: String?, lapsing: Bool, renewing: Bool = true) {
         transaction = purchase
-        isLapsing = lapsing
-        pretendsLapsing = lapsing
+        lapse = lapsing ? purchase == nil ? .retry : .grace : nil
+        pretendsLapse = lapse
         willAutoRenew = renewing
     }
 
@@ -568,13 +572,14 @@ final class PilotLightStore: ObservableObject {
         return gregorian.date(byAdding: unit, value: value, to: start)
     }
 
-    nonisolated static func isLapsing() async -> Bool {
+    nonisolated static func lapse() async -> Lapse? {
         for id in productIDs {
             guard case .verified(let transaction)? = await Transaction.latest(for: id),
                   let state = await transaction.subscriptionStatus?.state else { continue }
-            if state == .inGracePeriod || state == .inBillingRetryPeriod { return true }
+            if state == .inGracePeriod { return .grace }
+            if state == .inBillingRetryPeriod { return .retry }
         }
-        return false
+        return nil
     }
 
     /// Reads each of the owner's computers' Pilot Light, then hands each what it lacks.
@@ -1390,7 +1395,7 @@ struct PilotLightView: View {
             Group {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
-                } else if let line = Self.underTitle(lapsing: store.isLapsing, covered: store.coverage != .none, plan: planLine) {
+                } else if let line = Self.underTitle(lapse: store.lapse, covered: store.coverage != .none, plan: planLine) {
                     Text(line)
                 }
             }
@@ -1404,12 +1409,15 @@ struct PilotLightView: View {
         .animation(Self.motion(.easeInOut(duration: 0.3), reduceMotion: reduceMotion), value: store.computerHasIt)
     }
 
-    /// The header's line for this iPhone's purchase: a payment that failed, whether something
-    /// still covers (Apple's grace period, or another purchase in billing retry) or not, else the
-    /// plan line.
-    static func underTitle(lapsing: Bool, covered: Bool, plan: String?) -> String? {
-        guard lapsing else { return plan }
-        return covered ? PilotLightCopy.paymentFailed : PilotLightCopy.lapsing
+    /// The header's line for this iPhone's purchase: in Apple's grace period, the payment to fix;
+    /// in billing retry, that another purchase keeps Pilot Light on, so this one can go, or with
+    /// nothing covering that Pilot Light is off; else the plan line.
+    static func underTitle(lapse: PilotLightStore.Lapse?, covered: Bool, plan: String?) -> String? {
+        switch lapse {
+        case nil: plan
+        case .grace: PilotLightCopy.paymentFailed
+        case .retry: covered ? PilotLightCopy.paymentFailedCovered : PilotLightCopy.lapsing
+        }
     }
 
     /// This iPhone's plan and price, or in the free month when it ends, or once a paid plan
@@ -2082,13 +2090,18 @@ enum PilotLightCopy {
     static let manage = "Manage Subscription"
     static let refund = "Request a Refund"
     static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it."
-    /// In place of the plan line while a payment failed and something still covers.
+    /// In place of the plan line in Apple's grace period, while this purchase still covers.
     static let paymentFailed = "Your last payment didn’t go through.\nTap Manage Subscription to fix it."
-    /// Settings' Pilot Light row: what's wrong ahead of On, a failed payment first whether or not
-    /// something still covers, or nothing while it's off for no reason to fix. Subscribed in
-    /// place of On until a computer has it, as the page's title.
-    static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool) -> String? {
-        if lapsing { return "Payment Problem" }
+    /// In place of the plan line in billing retry while another purchase covers: fixing this
+    /// one would pay twice.
+    static let paymentFailedCovered = "Your last payment didn’t go through.\nAnother purchase already keeps Pilot\u{00A0}Light on for your computers, so you can tap Manage Subscription and cancel this one."
+    /// Settings' Pilot Light row: what's wrong ahead of On, a failed payment first while this
+    /// purchase is what covers or nothing does, or nothing while it's off for no reason to fix.
+    /// In billing retry while another purchase covers, nothing needs fixing, so On, as Android's
+    /// row says for a purchase on hold. Subscribed in place of On until a computer has it, as
+    /// the page's title.
+    static func settingsRow(active: Bool, lapse: PilotLightStore.Lapse?, notificationsOff: Bool, computerHasIt: Bool) -> String? {
+        if lapse == .grace || lapse == .retry && !active { return "Payment Problem" }
         if active { return notificationsOff ? "Notifications Off" : computerHasIt ? alertOn : "Subscribed" }
         return nil
     }
