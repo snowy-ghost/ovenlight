@@ -84,7 +84,7 @@ testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom # iPhone only: the ha
 testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone Duo cover only: its status bar runs down a side, yet iOS takes the taps in the top 20 points; Android's status bar is always across the top, and the launcher's controls sit below it
 testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
-testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry, so Android times its reminders from the free month this phone bought (testTheTrialRemindersComeSixteenAndThreeDaysBefore)
+testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry, so Android times its reminders from the free month this phone bought (testTheTrialRemindersComeSeventeenAndThreeDaysBefore)
 testTheTrialRemindersTapWaitsForAHold          # iPhone only: Android's reminder tap opens Pilot Light through the hold an Offline Alert's tap waits for (AppModel.openReminder)
 testATapIsAnsweredOnTheMainThread              # iPhone only: the completion handler is UIKit's, which stops the app when it comes off the main thread for a tap that launched or resumed it
 testAShownNotificationIsAnsweredOnTheMainThread # iPhone only, as above: the handler for a notification shown in front is answered the same way
@@ -180,7 +180,7 @@ testFirstResultEndsAtTheWorkAndCancelsTheWait  # iPhone only: Swift's FirstResul
 testNoSectionTakesABareTitle  # SwiftUI only: a title handed to Section takes the system's color. Android's group headers are SettingsGroup's own, in the theme's primary
 testNoTextTakesTheSystemsSecondaryStyle  # SwiftUI only: a source guard on the system's .secondary style, which fails 4.5:1 on the rows. Android's Compose has no such style: its text takes the theme's colors
 testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Buddhist. Android's free month adds its Period to a LocalDate, which is always ISO (PilotLightScreen)
-testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
+testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android's reminders are jobs that wait for an instant (PilotLightReminder.Record.due)
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)
 testThePitchRowsReadTitleFirst  # iPhone only: Android hides the pitch rows' icons (PilotLightScreen), so a row reads its title first already
 testStatusLineIsWireText  # iPhone only: the copy server writes its own status line. Android's copy answers through WebResourceResponse, which needs a reason, from a fixed table (CopyServer.reason)

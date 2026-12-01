@@ -2021,19 +2021,19 @@ class PilotLightTests {
     }
 
     /**
-     * Android only: the free month's reminders come at 10:00 on the days 16 and 3 days before it ends, each with the day it ends,
+     * Android only: the free month's reminders come at 10:00 on the days 17 and 3 days before it ends, each with the day it ends,
      * the price it renews at with its term, and the day to cancel by, read when it comes. The
      * phone keeps only when the purchase was made and its plan.
      */
     @Test
-    fun testTheTrialRemindersComeSixteenAndThreeDaysBefore() = runTest {
+    fun testTheTrialRemindersComeSeventeenAndThreeDaysBefore() = runTest {
         wall = Instant.parse("2027-01-15T08:00:00Z")
         val store = store(FakeComputers("a.ts.net" to off))
         store.opened(emptyList())
         boughtWithFreeMonth(store)
         assertEquals("${wall.toEpochMilli()} monthly", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
-        assertEquals(listOf(16L, 3L), PilotLightReminder.DAYS_BEFORE)
-        assertEquals(mapOf(0 to Instant.parse("2027-01-30T10:00:00Z"), 1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
+        assertEquals(listOf(17L, 3L), PilotLightReminder.DAYS_BEFORE)
+        assertEquals(mapOf(0 to Instant.parse("2027-01-29T10:00:00Z"), 1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
         val words = "Your Pilot Light free month ends Feb 15" to
             "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel in Google Play by Feb 14: tap here, then Manage subscription. Questions: ovenlight.app/support"
         for (slot in listOf(0, 1)) {
@@ -2054,10 +2054,10 @@ class PilotLightTests {
 
     /**
      * Android only: whatever hour the free month starts, on every day of a year and a leap year,
-     * both reminders come at 10:00 local, and the first lands 15 to 21 days before the free month ends.
+     * both reminders come at 10:00 local, and the first lands at least 16 days and under 21 before the free month ends.
      */
     @Test
-    fun testTheFirstReminderLandsFifteenToTwentyOneDaysBeforeTheEnd() {
+    fun testTheFirstReminderLandsSixteenToTwentyOneDaysBeforeTheEnd() {
         val zone = java.time.ZoneId.of("America/New_York")
         var day = java.time.LocalDate.of(2027, 1, 1)
         while (day.year < 2029) {
@@ -2066,7 +2066,7 @@ class PilotLightTests {
                 val record = PilotLightReminder.Record(start.toInstant().toEpochMilli(), "monthly")
                 val due = record.due(zone)
                 val ahead = Duration.between(due.first(), record.ends(zone).toInstant())
-                assertTrue("bought $start: $ahead ahead", ahead >= Duration.ofDays(15) && ahead <= Duration.ofDays(21))
+                assertTrue("bought $start: $ahead ahead", ahead >= Duration.ofDays(16) && ahead < Duration.ofDays(21))
                 for (at in due) assertEquals("bought $start", PilotLightReminder.AT, at.atZone(zone).toLocalTime())
             }
             day = day.plusDays(1)

@@ -1627,8 +1627,13 @@ object PilotLightTest {
  * here, in its free month and set to renew ([PilotLightStore.remind]).
  */
 object PilotLightReminder {
-    /** How many days before the free month ends each comes, the earlier first: a job each ([BackgroundJobs]). */
-    val DAYS_BEFORE = listOf(16L, 3L)
+    /**
+     * How many days before the free month ends each comes, the earlier first: a job each
+     * ([BackgroundJobs]). The iPhone's first comes 16 days before, at an exact time, while a job
+     * can come late, waiting out Doze or a network: from 17, one a day late still lands over 15
+     * days before the end.
+     */
+    val DAYS_BEFORE = listOf(17L, 3L)
 
     /** Play's free month, which the record doesn't keep: only a plan offering this long a one saves a record. */
     val FREE_MONTH: Period = Period.ofMonths(1)
