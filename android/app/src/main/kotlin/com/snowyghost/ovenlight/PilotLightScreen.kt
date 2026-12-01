@@ -77,6 +77,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -106,6 +107,7 @@ import java.time.Period
 import java.time.ZoneId
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -172,6 +174,8 @@ data class PilotLightScreenState(
     val askPlayAgain: () -> Unit = {},
     /** Requests a refund, confirmed ([PilotLightStore.refund]). */
     val refund: () -> Unit = {},
+    /** Asks for the screen lock again, with the reason as its title ([MainActivity.confirmOwner]): true to go ahead. */
+    val confirm: suspend (reason: String) -> Boolean = { true },
     /** A refund request is out ([PilotLightStore.refunding]). */
     val refunding: Boolean = false,
     /** What the last refund request said, until [refundShown] ([PilotLightStore.refundSaid]). */
@@ -198,6 +202,7 @@ data class PilotLightScreenState(
 @Composable
 fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBack: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current as? MainActivity
     val store = model.pilotLight
     val apps by model.registry.appsFlow.collectAsState()
     val machines by model.sharing.machines.collectAsState()
@@ -245,6 +250,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         restore = model::pilotLightRestore,
         askPlayAgain = model::pilotLightAskAgain,
         refund = model::pilotLightRefund,
+        confirm = { reason -> activity?.confirmOwner(reason) ?: false },
         refunding = refunding,
         refundSaid = refundSaid,
         coveredBesideThisPhone = store.coveredBesideThisPhone,
@@ -275,6 +281,7 @@ sealed interface PilotLightSheet {
 @Composable
 fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: MutableState<PilotLightSheet?> = remember { mutableStateOf(null) }) {
     val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
     val askPlayAgain by rememberUpdatedState(state.askPlayAgain)
@@ -343,17 +350,24 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
             confirmButton = { TextButton(onClick = state.problemShown) { Text(stringResource(R.string.ok)) } },
         )
     }
-    // No system sheet comes first, and a refund ends the subscription at once. Keep Pilot Light leaves everything as it was.
+    // No system sheet comes first, and a refund ends the subscription at once. Keep subscription leaves everything as it was.
     if (confirmingRefund) {
         AlertDialog(
             onDismissRequest = { confirmingRefund = false },
             title = { Text(PilotLightCopy.REFUND_TITLE) },
-            text = { DialogText(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_CONFIRM_BESIDE else "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
+            text = {
+                DialogText(
+                    if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_CONFIRM_BESIDE
+                    else "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_NOTHING} ${PilotLightCopy.REFUND_AGAIN}",
+                )
+            },
             confirmButton = {
+                // The screen lock again first, as for the other owner actions: a refund ends what the
+                // owner paid for. A canceled prompt changes nothing.
                 TextButton(onClick = {
                     confirmingRefund = false
-                    state.refund()
-                }) { Text(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_YES_BESIDE else PilotLightCopy.REFUND_YES) }
+                    scope.launch { if (state.confirm(PilotLightCopy.REFUND)) state.refund() }
+                }) { Text(PilotLightCopy.REFUND_YES) }
             },
             dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
         )

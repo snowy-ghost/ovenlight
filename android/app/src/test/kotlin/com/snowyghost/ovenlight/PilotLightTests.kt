@@ -833,9 +833,11 @@ class PilotLightTests {
     }
 
     /**
-     * A refund request goes to the relay's `/v1/refund` with the purchase and its order, and only
-     * a 200 naming one of its five results is an answer: a 403 for an order that isn't the
-     * purchase's, a relay with no such route and no network are failures.
+     * A refund request goes to the relay's `/v1/refund` with the purchase and its order, and a 200
+     * naming one of its five results is its answer. A refusal no retry changes, in the relay's
+     * own words (400 `bad_request`, or 403 `not_yours` for an order that isn't the purchase's), is
+     * `support`; the same statuses without them, from a proxy in front say, a relay with no such
+     * route, its limits, Google unavailable and no network are failures.
      */
     @Test
     fun testARefundRequestReadsOnlyTheRelaysResults() = runTest {
@@ -849,7 +851,13 @@ class PilotLightTests {
         assertEquals("""{"order":"GPA.1","proof":"play:t1"}""", okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
         assertNull(post(200, """{"result":"sent"}"""))
         assertNull(post(200, "{}"))
-        for (status in listOf(400, 403, 404, 429, 503)) assertNull("$status", post(status, """{"result":"refunded"}"""))
+        assertEquals("support", post(400, """{"error":"order is the purchase's order ID.","code":"bad_request"}"""))
+        assertEquals("support", post(403, """{"error":"This isn't the purchase's order.","code":"not_yours"}"""))
+        for (status in listOf(404, 429, 503)) assertNull("$status", post(status, """{"result":"refunded"}"""))
+        assertNull("a 403 page from a proxy", post(403, "<html>Forbidden</html>"))
+        assertNull("a 400 with no code", post(400, "{}"))
+        assertNull("another code", post(403, """{"error":"Forbidden.","code":"forbidden"}"""))
+        assertNull("the codes swapped", post(400, """{"error":"This isn't the purchase's order.","code":"not_yours"}"""))
         assertNull("no network", PilotLightRefund.post("https://relay.example/", { null }, "play:t1", "GPA.1"))
     }
 
@@ -1108,7 +1116,7 @@ class PilotLightTests {
         assertTrue(store.pending.value)
     }
 
-    /** A purchase waiting for its payment shows as pending and hands nothing over, until Play confirms it. */
+    /** A purchase waiting for Google Play to confirm it shows as pending and hands nothing over, until Play does. */
     @Test
     fun testAPendingPurchaseHandsNothingOver() = runTest {
         val computers = FakeComputers("a.ts.net" to off)

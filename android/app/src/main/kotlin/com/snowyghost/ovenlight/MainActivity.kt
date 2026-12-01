@@ -151,7 +151,7 @@ class MainActivity : ComponentActivity() {
         lock.willBecomeActive()
     }
 
-    /** Asks for the screen lock again before anything that changes who can open an app (see [UnlockPrompt.confirm]). */
+    /** Asks for the screen lock again before anything that changes who can open an app, and before a refund (see [UnlockPrompt.confirm]). */
     suspend fun confirmOwner(reason: String): Boolean = unlockPrompt.confirm(reason)
 
     override fun onResume() {

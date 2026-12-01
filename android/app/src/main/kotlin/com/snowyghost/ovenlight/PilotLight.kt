@@ -599,7 +599,7 @@ class PilotLightStore(
             if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
         }
 
-    /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for its payment: only then does a launch ask Play. */
+    /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for Google Play to confirm it: only then does a launch ask Play. */
     private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
         set(value) = preferences.putBoolean(BOUGHT_KEY, value)
@@ -1516,13 +1516,20 @@ object PilotLightTest {
 object PilotLightRefund {
     /**
      * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial`, `grace`,
-     * `ended` or `support`, or null for anything else (403, 429, 503, no network, a relay with no
-     * such route).
+     * `ended` or `support`. A refusal no retry changes is `support` too, read only from the
+     * relay's own JSON error ([AdminAPI.errorBody]): 400 `bad_request` for a request it can't read,
+     * or 403 `not_yours` for an order that isn't the purchase's. Null for anything else: what a
+     * retry may fix (429, 503, no network), a relay with no such route (404), and an answer from
+     * something in front of the relay, with no such body.
      */
     suspend fun post(relay: String, session: Send, proof: String, order: String): String? {
         val body = JsonObject(sortedMapOf("order" to JsonPrimitive(order), "proof" to JsonPrimitive(proof))).toString()
         val request = Request.Builder().url("${relay}v1/refund").post(body.toRequestBody("application/json".toMediaType())).build()
-        val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return null
+        val response = fetchOrNull { session(request) } ?: return null
+        if (response.status != 200) {
+            val code = AdminAPI.errorBody(response.body)?.code
+            return "support".takeIf { response.status == 400 && code == "bad_request" || response.status == 403 && code == "not_yours" }
+        }
         val result = runCatching { parseJSON(response.body).jsonObject["result"] as? JsonPrimitive }.getOrNull()?.content
         return result?.takeIf { it in setOf("refunded", "trial", "grace", "ended", "support") }
     }
@@ -1552,24 +1559,27 @@ object PilotLightCopy {
     const val TELL_US = "Leaving Pilot Light? Tell us why"
     const val MANAGE = "Manage subscription"
     /** [MANAGE]'s second line on the subscriber's page, where Play shows what the phone can't. */
-    const val MANAGE_DETAIL = "Your plan and renewal date, in Google Play"
+    const val MANAGE_DETAIL = "Your plan and its dates, in Google Play"
     const val REFUND = "Request a refund"
     const val REFUND_TITLE = "Request a refund?"
-    const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds your last payment: all of it within 14 days of paying, or the unused part after that."
+    /** The confirm's body is [REFUND_CONFIRM], [REFUND_NOTHING], then [REFUND_AGAIN]: true in the free month and in Play's grace too, where the relay refunds nothing. */
+    const val REFUND_CONFIRM = "If Google Play can refund your last payment, your subscription ends now and Google Play refunds it: all of it within 14 days of paying, or the unused part after that."
+    /** The answer dialog that follows a refusal says why. */
+    const val REFUND_NOTHING = "If Google Play can’t, nothing changes, and you’ll see why."
     /** ", but without a free month" is true only while Play's free month is for new customers only. */
     const val REFUND_AGAIN = "You can subscribe again any time, but without a free month."
-    const val REFUND_YES = "Turn off and refund"
-    const val REFUND_KEEP = "Keep Pilot Light"
+    /** The confirm's button, beside [REFUND_CONFIRM] and [REFUND_CONFIRM_BESIDE] alike. */
+    const val REFUND_YES = "Refund"
+    const val REFUND_KEEP = "Keep subscription"
     const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
-    /** [REFUND_CONFIRM], [REFUND_YES] and [REFUND_DONE] while another purchase covers the owner ([PilotLightStore.coveredBesideThisPhone]). */
-    const val REFUND_CONFIRM_BESIDE = "This subscription ends now, and Google Play refunds its last payment: all of it within 14 days of paying, or the unused part after that. Pilot Light stays on through your other subscription."
-    const val REFUND_YES_BESIDE = "Refund"
+    /** [REFUND_CONFIRM]'s body and [REFUND_DONE] while another purchase covers the owner ([PilotLightStore.coveredBesideThisPhone]). */
+    const val REFUND_CONFIRM_BESIDE = "If Google Play can refund this subscription’s last payment, the subscription ends now and Google Play refunds it: all of it within 14 days of paying, or the unused part after that. $REFUND_NOTHING Pilot Light stays on through your other subscription."
     const val REFUND_DONE_BESIDE = "Google Play is sending your refund. Pilot Light stays on through your other subscription."
-    const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
+    const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. If you haven’t canceled and don’t want to be charged, tap Manage subscription and cancel there."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
     const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing left to refund. If you asked for a refund here before, Google Play is sending it."
     /** Shown in a dialog of its own, with Contact us. */
-    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
+    const val REFUND_SUPPORT = "Nothing has changed. Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
@@ -1668,7 +1678,7 @@ object PilotLightCopy {
     /** This phone's purchase and another store's both cover the owner (see [PilotLightStore.twoSubscriptions]). */
     const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
-    const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
+    const val PENDING = "Your purchase is waiting for Google Play to confirm it, and starts once it does."
     /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]): above Manage subscription, in place of the plans. */
     const val ON_HOLD = "Your subscription is paused, or a payment didn’t go through, so Pilot Light is off."
     /** On hold or in a pause while another store's purchase on one of the owner's computers keeps Pilot Light on. */

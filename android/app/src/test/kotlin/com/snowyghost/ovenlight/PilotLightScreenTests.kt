@@ -796,7 +796,7 @@ class PilotLightScreenTests {
 
     /**
      * Android: the subscriber's Manage subscription row says, as its second line, that Google Play
-     * shows the plan and its renewal date, which the phone can't. The plans page's button doesn't.
+     * shows the plan and its dates, which the phone can't. The plans page's button doesn't.
      */
     @Test
     fun testManageSubscriptionSaysPlayShowsThePlanAndDate() {
@@ -885,7 +885,7 @@ class PilotLightScreenTests {
 
     /**
      * Request a refund shows right under Manage subscription, with no scroll before it, for this
-     * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
+     * account's purchase once Play named its order, and asks first: Keep subscription changes
      * nothing, and beside another purchase that covers, it says Pilot Light stays on. What a
      * request said comes back in a dialog, over the plans too once they show, and
      * one the relay hands to us has Contact us. Never for another store's purchase, one Play
@@ -913,17 +913,17 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
         assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
-        val asks = "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}"
+        val asks = "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_NOTHING} ${PilotLightCopy.REFUND_AGAIN}"
         composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
         inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, asks, PilotLightCopy.REFUND_YES, PilotLightCopy.REFUND_KEEP) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
         assertLacks(asks)
         assertEquals(0, refunds)
-        // Beside another purchase that covers the owner, the question and its button say Pilot Light stays on.
+        // Beside another purchase that covers the owner, the question says Pilot Light stays on, with the same buttons.
         state = here.copy(coveredBesideThisPhone = true)
         composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
-        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, PilotLightCopy.REFUND_CONFIRM_BESIDE, PilotLightCopy.REFUND_YES_BESIDE, PilotLightCopy.REFUND_KEEP) }
-        assertLacks(asks, PilotLightCopy.REFUND_YES)
+        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, PilotLightCopy.REFUND_CONFIRM_BESIDE, PilotLightCopy.REFUND_YES, PilotLightCopy.REFUND_KEEP) }
+        assertLacks(asks)
         composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
         state = here
         fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog())).assertIsDisplayed()
@@ -1215,6 +1215,38 @@ class PilotLightScreenTests {
         composeRule.onAllNodesWithText(BillingProblem.Offline.message).assertCountEquals(1)
         composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(BillingProblem.Offline.message)).assertExists()
         assertShows("Try again")
+    }
+
+    /**
+     * Android only, where the refund is Ovenlight's own (the iPhone's is Apple's sheet): Refund
+     * asks for the screen lock again first, as the other owner actions do, titled Request a
+     * refund. A canceled prompt requests nothing and shows nothing new.
+     */
+    @Test
+    fun testARefundAsksForTheScreenLockFirst() {
+        val asked = mutableListOf<String>()
+        var confirmed = false
+        var refunds = 0
+        composeRule.setContent {
+            PilotLightScreen(
+                PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refund = { refunds++ }, confirm = { asked += it; confirmed }),
+                onBack = {},
+            )
+        }
+        fun ask() {
+            composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+            composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+            composeRule.waitForIdle()
+        }
+        ask()
+        assertEquals(listOf(PilotLightCopy.REFUND), asked)
+        assertEquals("canceled: no request", 0, refunds)
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+        confirmed = true
+        ask()
+        assertEquals(2, asked.size)
+        assertEquals(1, refunds)
     }
 
     /** A Restore subscription they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
