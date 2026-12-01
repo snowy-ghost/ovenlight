@@ -694,28 +694,40 @@ final class TapAndVoiceOverTests: XCTestCase {
 
     /// Sign Out asks in an alert, in the middle of the screen with Cancel beside it, not in an
     /// action sheet's bubble. Every way to remove the owner's apps asks through the same modifier.
+    /// In Apple's grace period, still covered, it says the last payment failed.
     func testSigningOutAsksInAnAlert() throws {
         let node = try pretendOwner()
         node.pretend(status: Self.owen)
         node.pretend(.backend(state: "Running", authURL: nil))
-        let host = try show(OpenedComputersPage().environmentObject(NodeManager.shared).environmentObject(Router()))
-        let signOut = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == "Sign Out" }, "no Sign Out")
-        XCTAssertTrue(signOut.accessibilityActivate())
-        func asking() -> UIAlertController? {
-            var top: UIViewController = host
-            while let next = top.presentedViewController { top = next }
-            return top as? UIAlertController
+        func ask() throws -> UIAlertController {
+            let host = try show(OpenedComputersPage().environmentObject(NodeManager.shared).environmentObject(Router()))
+            let signOut = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == "Sign Out" }, "no Sign Out")
+            XCTAssertTrue(signOut.accessibilityActivate())
+            func asking() -> UIAlertController? {
+                var top: UIViewController = host
+                while let next = top.presentedViewController { top = next }
+                return top as? UIAlertController
+            }
+            for _ in 0..<20 where asking() == nil { settle() }
+            let ask = try XCTUnwrap(asking(), "Sign Out asked nothing")
+            addTeardownBlock { @MainActor in ask.presentingViewController?.dismiss(animated: false) }
+            return ask
         }
-        for _ in 0..<20 where asking() == nil { settle() }
-        let ask = try XCTUnwrap(asking(), "Sign Out asked nothing")
-        addTeardownBlock { @MainActor in ask.presentingViewController?.dismiss(animated: false) }
-        let words = OwnerRemoval.words(signedIn: true, transaction: PilotLightStore.shared.transaction,
-                                       willAutoRenew: PilotLightStore.shared.willAutoRenew, paymentFailing: PilotLightStore.shared.paymentFailing)
-        XCTAssertEqual(ask.preferredStyle, .alert)
-        XCTAssertEqual(ask.title, words.title)
-        XCTAssertEqual(ask.message, words.message)
-        XCTAssertEqual(Set(ask.actions.map { "\($0.title ?? ""), \($0.style == .cancel ? "cancel" : $0.style == .destructive ? "destructive" : "default")" }),
+        let store = PilotLightStore.shared
+        let asked = try ask()
+        let words = OwnerRemoval.words(signedIn: true, transaction: store.transaction, willAutoRenew: store.willAutoRenew, lapsing: store.isLapsing)
+        XCTAssertEqual(asked.preferredStyle, .alert)
+        XCTAssertEqual(asked.title, words.title)
+        XCTAssertEqual(asked.message, words.message)
+        XCTAssertEqual(Set(asked.actions.map { "\($0.title ?? ""), \($0.style == .cancel ? "cancel" : $0.style == .destructive ? "destructive" : "default")" }),
                        ["Cancel, cancel", "Sign Out, destructive"])
+        asked.presentingViewController?.dismiss(animated: false)
+
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
+        store.pretend(purchase: "apple:test", lapsing: true)
+        let removes = OwnerRemoval.words(signedIn: true, transaction: nil, willAutoRenew: true, lapsing: false).message
+        XCTAssertEqual(try ask().message, removes + " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there.")
     }
 
     /// An ask writes its binding at once, unless one of these alerts went just now: then it

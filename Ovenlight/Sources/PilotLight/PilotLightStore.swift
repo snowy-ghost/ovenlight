@@ -167,10 +167,6 @@ final class PilotLightStore: ObservableObject {
     var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
-    /// A renewal failing with nothing covering, once the computers have been read: Pilot Light
-    /// off until the payment is fixed, as the alerts that use it say.
-    var paymentFailing: Bool { Self.paymentFailing(active: isActive, lapsing: isLapsing && !looking) }
-    nonisolated static func paymentFailing(active: Bool, lapsing: Bool) -> Bool { !active && lapsing }
 
     /// What the Pilot Light screen shows: this iPhone's own purchase (one in billing retry too),
     /// with the line naming another subscription when a computer holds one; Pilot Light on, when
