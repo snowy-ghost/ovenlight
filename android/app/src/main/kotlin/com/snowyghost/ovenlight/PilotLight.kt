@@ -638,28 +638,24 @@ class PilotLightStore(
      * Ovenlight's process ended, before its listener ran, is found by the background job or the
      * next return. It ends with the listener's answer, a purchase Play shows, or [BUYING_ENDS]
      * after the sheet showed. An answer from Play with none doesn't end it, since the person may
-     * still be paying. Saved as the second the sheet showed, with [buyingFreeMonth] beside it.
+     * still be paying. Saved as the second the sheet showed.
      */
     private var buying: Boolean
         get() = preferences.getString(BUYING_KEY)?.toLongOrNull()?.takeIf { it in AdminAPI.EPOCH_SECONDS }
             ?.let { clock().isBefore(Instant.ofEpochSecond(it).plus(BUYING_ENDS)) } == true
-        set(value) {
-            if (value) {
-                preferences.putString(BUYING_KEY, clock().epochSecond.toString())
-            } else {
-                preferences.remove(BUYING_KEY)
-                preferences.remove(BUYING_FREE_MONTH_KEY)
-            }
-        }
+        set(value) = if (value) preferences.putString(BUYING_KEY, clock().epochSecond.toString()) else preferences.remove(BUYING_KEY)
 
     /**
-     * The base plan whose free month Play's sheet offered, while [buying] holds and gone with it:
-     * a purchase in that time is the one this phone made with the free month, whichever process
-     * Play's answer comes to. Null for a plan without the free month.
+     * The free month Play's sheet offered: the second the sheet showed and the base plan, as a
+     * [PilotLightReminder.Record]. A purchase made since then and before [BUYING_ENDS] is the one
+     * this phone made with the free month, whichever process Play's answer comes to. Kept through
+     * a pending purchase, unlike [buying], and gone with a purchase, a canceled sheet or the end of
+     * that time. Null for a plan without the free month.
      */
-    private var buyingFreeMonth: String?
-        get() = preferences.getString(BUYING_FREE_MONTH_KEY)?.takeIf { buying }
-        set(value) = if (value == null) preferences.remove(BUYING_FREE_MONTH_KEY) else preferences.putString(BUYING_FREE_MONTH_KEY, value)
+    private var buyingFreeMonth: PilotLightReminder.Record?
+        get() = preferences.getString(BUYING_FREE_MONTH_KEY)?.let(PilotLightReminder.Record::decode)
+            ?.takeIf { clock().isBefore(Instant.ofEpochMilli(it.bought).plus(BUYING_ENDS)) }
+        set(value) = if (value == null) preferences.remove(BUYING_FREE_MONTH_KEY) else preferences.putString(BUYING_FREE_MONTH_KEY, value.encoded)
 
     /** The token whose acknowledgment is on its way to Play, so a second answer meanwhile doesn't send it again. */
     private var acknowledging: String? = null
@@ -948,10 +944,16 @@ class PilotLightStore(
     fun buy(plan: PilotLightPlan, activity: Activity?) {
         if (sheetUp) return
         buying = true
-        buyingFreeMonth = plan.basePlan.takeIf { plan.trial?.let { runCatching { Period.parse(it) }.getOrNull() } == PilotLightReminder.FREE_MONTH }
+        buyingFreeMonth = PilotLightReminder.Record(clock().epochSecond * 1000, plan.basePlan)
+            .takeIf { plan.trial?.let { runCatching { Period.parse(it) }.getOrNull() } == PilotLightReminder.FREE_MONTH }
         val problem = billing().buy(plan, activity)
         sheetUp = problem == null
-        if (problem != null) buying = false else settleLater()
+        if (problem != null) {
+            buying = false
+            buyingFreeMonth = null
+        } else {
+            settleLater()
+        }
         mutableProblem.value = problem?.message
     }
 
@@ -960,13 +962,11 @@ class PilotLightStore(
     }
 
     private suspend fun updated(update: PurchaseUpdate) {
-        val plan = buyingFreeMonth
         sheetUp = false
         buying = false
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
-                plan?.let { boughtFreeMonth(it, update.purchases) }
                 take(update.purchases)
                 forward()
                 testPurchase(asking = true)
@@ -979,18 +979,18 @@ class PilotLightStore(
                 null -> if (mutablePurchase.value == null && !mutablePending.value) openManage()
                 else -> mutableProblem.value = problem.message
             }
-            PurchaseUpdate.Canceled -> {}
+            PurchaseUpdate.Canceled -> buyingFreeMonth = null
         }
     }
 
     /**
-     * The sheet for the free month of base plan [plan] bought one of [purchases]: its reminders'
-     * record, which [take] then arms. A purchase another phone made, or one from before a
-     * reinstall, has no record here, so it gets no reminder.
+     * [bought] came while the free month's sheet ([buyingFreeMonth]) [sheet] waited: made since the
+     * sheet showed, it's the free month, and its reminders' record, which [take] then arms. One
+     * from before the sheet, from another Google account say, one another phone made, or one from
+     * before a reinstall has no record here, so it gets no reminder.
      */
-    private fun boughtFreeMonth(plan: String, purchases: List<PlayPurchase>) {
-        val bought = purchases.firstOrNull { PRODUCT in it.products && it.state == PlayPurchase.State.Purchased } ?: return
-        bought.time?.let { freeMonth = PilotLightReminder.Record(it, plan) }
+    private fun boughtFreeMonth(sheet: PilotLightReminder.Record, bought: PlayPurchase) {
+        bought.time?.takeIf { it >= sheet.bought }?.let { freeMonth = PilotLightReminder.Record(it, sheet.plan) }
     }
 
     /**
@@ -1102,12 +1102,14 @@ class PilotLightStore(
         val ours = purchases.filter { PRODUCT in it.products && it.token !in over }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
-        // A purchase while a free month's sheet may have outlived its process is the one it made.
-        if (bought != null) buyingFreeMonth?.let { boughtFreeMonth(it, listOf(bought)) }
+        // A free month's sheet, in this process or one that ended, waits through a pending purchase
+        // for the one it made. Once its time is over, what it saved goes.
+        val sheet = buyingFreeMonth
+        if (bought != null) sheet?.let { boughtFreeMonth(it, bought) }
+        if (bought != null || sheet == null) buyingFreeMonth = null
         // An answer ends the sheet's wait ([buying]) only with a purchase in it: one with none may
-        // have been asked before the sheet showed, or while the person was still paying. Once the
-        // wait is over, what it saved goes.
-        if (bought != null || mutablePending.value || !buying) buying = false
+        // have been asked before the sheet showed, or while the person was still paying.
+        if (bought != null || mutablePending.value) buying = false
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
         mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought

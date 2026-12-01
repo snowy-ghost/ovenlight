@@ -1399,7 +1399,55 @@ class PilotLightTests {
         assertEquals(record.encoded, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
         assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
         assertEquals(2, reminders.size)
-        assertNull("gone with the sheet's wait", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+    }
+
+    /**
+     * Android only: a purchase from before the free month's sheet showed, as when the Play Store
+     * is switched to another Google account that holds Pilot Light while the sheet waits, isn't
+     * the free month: it gets no record and no reminder.
+     */
+    @Test
+    fun testAPurchaseFromBeforeTheSheetGetsNoFreeMonth() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        store.buy(store.plans.value!!.first(), activity = null)
+        // The process ended with the sheet up, and the Play Store is on an account that bought before it showed.
+        owned = listOf(purchase("paid").copy(time = wall.toEpochMilli() - 1))
+        assertTrue(store(computers).settle())
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+        assertNull(preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+    }
+
+    /**
+     * Android only: a free month that starts pending, waiting on a family member's approval say,
+     * keeps what its sheet saved, so the purchase Play shows once it's approved gets its record
+     * and both reminders. A canceled sheet keeps nothing.
+     */
+    @Test
+    fun testAFreeMonthThatStartsPendingGetsItsReminders() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.plans = listOf(monthlyTrial, yearlyTrial)
+        store.buy(monthlyTrial, activity = null)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("free", PlayPurchase.State.Pending))))
+        runCurrent()
+        assertTrue(store.pending.value)
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        wall = Instant.parse("2027-01-16T08:00:00Z")
+        owned = listOf(purchase("free").copy(time = wall.toEpochMilli()))
+        store.restore(asking = false)
+        assertEquals("${wall.toEpochMilli()} monthly", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(2, reminders.size)
+        assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        store.buy(monthlyTrial, activity = null)
+        assertNotNull(preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        billing!!.updated(PurchaseUpdate.Canceled)
+        runCurrent()
+        assertNull(preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
     }
 
     /**
