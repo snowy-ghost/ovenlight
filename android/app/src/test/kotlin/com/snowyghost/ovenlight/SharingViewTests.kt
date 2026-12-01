@@ -49,6 +49,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.size
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.google.zxing.BinaryBitmap
@@ -1238,11 +1239,12 @@ class SharingViewTests {
                 CantReachView(cover as Cover.CantReach, app.name, retry = {}, close = {})
             }
         }
-        composeRule.onNodeWithText("Try again").assertExists("Can't reach keeps Try again")
+        val filled = composeRule.onNodeWithText("Try again").assertExists("Can't reach keeps Try again").getUnclippedBoundsInRoot()
         app = starter.copy(starterExpires = Instant.now().minusSeconds(1))
         composeRule.onNodeWithText("This invite no longer works").assertExists()
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
-        composeRule.onNodeWithText("Back to apps").assertHasClickAction()
+        val back = composeRule.onNodeWithText("Back to apps").assertHasClickAction().getUnclippedBoundsInRoot()
+        assertEquals("Back to apps is the filled button Try again was", filled.size, back.size)
     }
 
     /** The owner's Can't reach names ovenlight doctor in monospace, as it's typed. */

@@ -614,14 +614,6 @@ struct NodeActionOverlay: View {
         .padding(24)
     }
 
-    /// As the approval card's button and every other large one.
-    private func primary(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity) }
-            .buttonStyle(.ovenlightProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-    }
-
     private func symbol(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 36))
@@ -714,15 +706,15 @@ struct LoadErrorView: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
     }
+}
 
-    private func primary(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.headline).frame(maxWidth: .infinity)
-        }
+/// The node card's and the error screen's large button, as the approval card's and every other
+/// large one.
+private func primary(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity) }
         .buttonStyle(.ovenlightProminent)
         .buttonBorderShape(.capsule)
         .controlSize(.large)
-    }
 }
 
 extension LoadErrorView {
