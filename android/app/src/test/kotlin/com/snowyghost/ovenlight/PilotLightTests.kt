@@ -1370,26 +1370,34 @@ class PilotLightTests {
     /**
      * Android only: once Play's sheet shows, the background job is due, so a payment the sheet
      * took is acknowledged though the process ended before its listener answered and Ovenlight
-     * isn't opened again. While the sheet is up in this process, the job leaves Play alone.
+     * isn't opened again. While the sheet is up in this process, the job leaves Play alone. A
+     * free month bought so keeps its record, and both its reminders are armed.
      */
     @Test
     fun testAPurchaseWhoseProcessEndedWithTheSheetUpSettlesInTheBackground() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
         val store = store(computers)
         store.opened(emptyList())
-        store.buy(store.plans.value!!.first(), activity = null)
+        val plan = store.plans.value!!.first()
+        assertEquals("P1M", plan.trial)
+        store.buy(plan, activity = null)
         assertEquals(1, settlesScheduled)
         assertTrue(store.unsettled)
         val restores = billing!!.restores
         assertFalse("the sheet is up: the job goes again later", store.settle())
         assertEquals(restores, billing!!.restores)
         // The process ended with the sheet up, and the purchase went through.
-        owned = listOf(purchase("t1"))
+        owned = listOf(purchase("t1").copy(time = wall.toEpochMilli()))
         val later = store(computers)
         assertTrue(later.unsettled)
         assertTrue(later.settle())
         assertEquals(listOf("t1" to true), billing!!.acknowledged)
         assertFalse(later.unsettled)
+        val record = PilotLightReminder.Record(wall.toEpochMilli(), plan.basePlan)
+        assertEquals(record.encoded, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
+        assertEquals(2, reminders.size)
+        assertNull("gone with the sheet's wait", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
     }
 
     /**
