@@ -981,7 +981,7 @@ and `verify-bundle.sh` (see [Shipping on Google Play](#shipping-on-google-play))
 The device tests need an emulator or phone with WebView 144 or later:
 `android/gradlew -p android :app:connectedDebugAndroidTest`. `android/e2e/e2e.sh` runs
 whole scenarios against a local Headscale and a dev connector, on the emulators that
-`android/scripts/avds.sh` keeps. Its header lists them.
+`android/scripts/avds.sh` keeps. `avds.sh list` prints them.
 
 ### Debug launch extras
 

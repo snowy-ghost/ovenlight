@@ -49,6 +49,7 @@ set_list() {
 	cat <<'EOF'
 Ovenlight_API36|system-images;android-36;google_apis;arm64-v8a|pixel_9|4096
 Ovenlight_API37|system-images;android-37.0;google_apis;arm64-v8a|pixel_9|4096
+Ovenlight_API35|system-images;android-35;google_apis;arm64-v8a|pixel_9|4096
 Ovenlight_API29|system-images;android-29;google_apis_playstore;arm64-v8a|pixel_4a|2048
 Ovenlight_Tablet_API36|system-images;android-36;google_apis;arm64-v8a|pixel_tablet|4096
 Ovenlight_16K_API36|system-images;android-36;google_apis_ps16k;arm64-v8a|pixel_9|4096
