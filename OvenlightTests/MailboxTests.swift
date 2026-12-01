@@ -3985,6 +3985,34 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.freeUntil(ends, plan: PilotLightStore.yearly, price: "$39.99"), "Free until Dec 26, then $39.99 a year")
         XCTAssertEqual(PilotLightCopy.freeUntil(ends, plan: PilotLightStore.monthly, price: nil), "Free until Dec 26")
     }
+
+    /// Past the free month, a plan that won't renew says the day it ends, with the year once
+    /// that is six calendar months or more away, and no price. One that renews keeps its price,
+    /// and the free month keeps its own lines, with no year.
+    func testAPlanThatWontRenewSaysTheDayItEnds() throws {
+        func day(_ year: Int, _ month: Int, _ day: Int) throws -> Date {
+            try XCTUnwrap(Calendar.current.date(from: DateComponents(year: year, month: month, day: day, hour: 15)))
+        }
+        let now = try day(2026, 12, 1), monthly = PilotLightStore.monthly, yearly = PilotLightStore.yearly
+        func line(_ plan: String, free: Date? = nil, paid: Date? = nil, renews: Bool) -> String? {
+            PilotLightCopy.planLine(plan, price: plan == yearly ? "$39.99" : "$4.99", freeUntil: free, paidUntil: paid, renews: renews, now: now)
+        }
+        XCTAssertEqual(line(monthly, paid: try day(2026, 12, 28), renews: false), "Monthly plan until Dec 28")
+        XCTAssertEqual(line(monthly, paid: try day(2027, 1, 28), renews: false), "Monthly plan until Jan 28")
+        XCTAssertEqual(line(yearly, paid: try day(2026, 12, 28), renews: false), "Yearly plan until Dec 28")
+        XCTAssertEqual(line(yearly, paid: try day(2027, 12, 28), renews: false), "Yearly plan until Dec 28, 2027")
+        XCTAssertEqual(line(yearly, paid: try day(2027, 6, 1), renews: false), "Yearly plan until Jun 1, 2027", "six calendar months on")
+        XCTAssertEqual(line(yearly, paid: try day(2027, 5, 31), renews: false), "Yearly plan until May 31", "a day short of six months")
+        XCTAssertEqual(line(monthly, paid: try day(2026, 11, 28), renews: false), "Monthly plan, $4.99 a month", "an end already past, as in billing grace")
+        XCTAssertNil(line("com.snowyghost.ovenlight.pilotlight.weekly", paid: try day(2026, 12, 28), renews: false))
+        XCTAssertEqual(line(monthly, paid: try day(2026, 12, 28), renews: true), "Monthly plan, $4.99 a month")
+        XCTAssertEqual(line(yearly, paid: try day(2027, 12, 28), renews: true), "Yearly plan, $39.99 a year")
+        XCTAssertEqual(line(monthly, free: try day(2026, 12, 26), renews: true), "Free until Dec 26, then $4.99 a month")
+        XCTAssertEqual(line(monthly, free: try day(2026, 12, 26), renews: false), "Free until Dec 26")
+        XCTAssertEqual(line(monthly, free: try day(2027, 1, 5), renews: false), "Free until Jan 5", "the free month's lines keep no year")
+        XCTAssertEqual(PilotLightCopy.freeMonth(ends: try day(2027, 1, 5)),
+                       "Start today and your free month ends Jan 5. Cancel at least a day before it ends and you won’t be charged.")
+    }
 }
 
 /// Each of the owner's computers' sleep alert, as `GET /v1/pilot-light` gives it and the
@@ -5049,6 +5077,51 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertFalse(store.isActive)
         XCTAssertNil(store.refundable)
         XCTAssertTrue(PilotLightView.showsStore(store.offer(), purchasing: false), "the plans, to subscribe again")
+    }
+
+    /// Past the free month, a plan set not to renew publishes the day it ends for the plan
+    /// line. The free month publishes none.
+    @MainActor
+    func testAPaidPlanThatWontRenewPublishesItsEnd() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        let product = PilotLightStore.monthly
+        let trial = try await session.buyProduct(identifier: product)
+        await trial.finish()
+        try await refreshed("the trial") { store.freeUntil != nil }
+        XCTAssertNil(store.paidUntil, "the free month isn't paid for")
+
+        // As in the refund test: forced once more if the latest transaction is still the trial.
+        func renewed() async -> Bool { await Transaction.latest(for: product).map { $0.unsafePayloadValue.id != trial.id } ?? false }
+        try session.forceRenewalOfSubscription(productIdentifier: product)
+        if try await !refreshed("the forced renewal", within: .seconds(10), failing: false, until: renewed) {
+            try session.forceRenewalOfSubscription(productIdentifier: product)
+            try await refreshed("the renewal forced again", until: renewed)
+        }
+        let latest = await Transaction.latest(for: product)
+        let paid = try XCTUnwrap(latest).unsafePayloadValue
+        try session.disableAutoRenewForTransaction(identifier: UInt(paid.id))
+        // Compared with the latest transaction as the store reads it: a second forced renewal
+        // may land after `paid` was read.
+        func latestEnd() async -> Date? { await Transaction.latest(for: product)?.unsafePayloadValue.expirationDate }
+        try await refreshed("auto-renew off past the free month, with its end", handingOff: true) {
+            let end = await latestEnd()
+            return !store.willAutoRenew && store.freeUntil == nil && end != nil && store.paidUntil == end
+        }
+        XCTAssertNil(store.freeUntil, "past the free month")
+        let ends = try XCTUnwrap(store.paidUntil)
+        let plan = try XCTUnwrap(store.plan, "the plan line's plan")
+        XCTAssertEqual(PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
+                                               renews: store.willAutoRenew, now: .now),
+                       "Monthly plan until \(PilotLightCopy.day(ends, from: .now))")
     }
 
     /// A trial bought through the test session and set not to renew, once the store reads it
