@@ -5053,24 +5053,31 @@ final class PilotLightStoreKitTests: XCTestCase {
 
     /// The 16-day reminder lands 15 to 21 days before the free month ends, the window the law
     /// asks for, whatever hour the month began, however long the month, and across clock
-    /// changes. It names no time zone, so it comes at 10:00 wherever the phone is.
+    /// changes: a month begun on the 20th of March or November has one between its reminder and
+    /// its end. It names no time zone, so it comes at 10:00 wherever the phone is.
     func testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
         let day: TimeInterval = 24 * 3600
+        var acrossAChange = 0
         for year in [2027, 2028] {
             for month in 1...12 {
-                for hour in 0..<24 {
-                    let start = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: 1, hour: hour, minute: 30)))
-                    let ends = try XCTUnwrap(calendar.date(byAdding: .month, value: 1, to: start))
-                    let reminder = try XCTUnwrap(TrialReminder.due(ends: ends, now: start, calendar: calendar).first { $0.id == TrialReminder.ids[0] })
-                    XCTAssertNil(reminder.at.timeZone, "the phone's own zone")
-                    XCTAssertEqual(reminder.at.hour, 10)
-                    let before = ends.timeIntervalSince(try XCTUnwrap(calendar.date(from: reminder.at)))
-                    XCTAssertTrue((15 * day...21 * day).contains(before), "\(start): \(before / day) days before")
+                for first in [1, 20] {
+                    for hour in 0..<24 {
+                        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: first, hour: hour, minute: 30)))
+                        let ends = try XCTUnwrap(calendar.date(byAdding: .month, value: 1, to: start))
+                        let reminder = try XCTUnwrap(TrialReminder.due(ends: ends, now: start, calendar: calendar).first { $0.id == TrialReminder.ids[0] })
+                        XCTAssertNil(reminder.at.timeZone, "the phone's own zone")
+                        XCTAssertEqual(reminder.at.hour, 10)
+                        let at = try XCTUnwrap(calendar.date(from: reminder.at))
+                        let before = ends.timeIntervalSince(at)
+                        XCTAssertTrue((15 * day...21 * day).contains(before), "\(start): \(before / day) days before")
+                        if calendar.timeZone.secondsFromGMT(for: at) != calendar.timeZone.secondsFromGMT(for: ends) { acrossAChange += 1 }
+                    }
                 }
             }
         }
+        XCTAssertGreaterThan(acrossAChange, 0, "some months put a clock change between the reminder and the end")
     }
 
     /// The plan line says when this iPhone's free month ends, and the reminders come 16 and 3 days
