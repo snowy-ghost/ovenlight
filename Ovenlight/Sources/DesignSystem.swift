@@ -170,6 +170,10 @@ extension EdgeInsets {
     }
 }
 
+/// A phone on its side: wider than tall, with no status bar down one side, so not the iPhone
+/// Duo, cover or open, which keeps its upright layout.
+func onItsSide(_ size: CGSize, _ insets: EdgeInsets) -> Bool { size.width > size.height && insets.statusBarEdge == nil }
+
 /// The cone and its halo. Animatable, so a change of level brightens or dims it smoothly.
 private struct LightCone: View, Animatable {
     var level: Double

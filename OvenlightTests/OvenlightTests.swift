@@ -2530,6 +2530,14 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertNil(iPhoneOnItsSide.statusBarEdge)
     }
 
+    /// The sizes are the safe areas' on the iPhone 17 and the Duo.
+    func testOnlyAnIPhoneOnItsSideIsOnItsSide() {
+        XCTAssertTrue(onItsSide(CGSize(width: 750, height: 382), iPhoneOnItsSide))
+        XCTAssertFalse(onItsSide(CGSize(width: 402, height: 778), iPhone), "upright")
+        XCTAssertFalse(onItsSide(CGSize(width: 382, height: 644), duo), "the Duo's cover")
+        XCTAssertFalse(onItsSide(CGSize(width: 867, height: 635), duo), "the Duo open")
+    }
+
     func testTheLightComesFromTheTopBesideABarDownOneSide() {
         let bar = duo.statusBarEdge != nil
         XCTAssertEqual(LightSource(.portrait).besideStatusBar(bar), .top, "the Duo's cover")
@@ -2590,6 +2598,25 @@ final class WordmarkLookTests: XCTestCase {
             XCTAssertEqual(WordmarkLook.at(level: level, dark: false, contrast: true),
                            WordmarkLook(top: .zero, bottom: .zero, shadow: .zero, shadowOpacity: 0, blur: 5, drop: 2, flat: true))
         }
+    }
+
+    /// On its side the name and "Locked" sit above the Face ID box, whose top is 123.5 on the
+    /// 874 pt phone and 110 on the 812, at the default text size and at accessibility 1, where
+    /// the name is 44 x 44 / 34 by its style and "Locked" 25. On a short screen only the name fits.
+    func testOnItsSideTheNameSitsAboveTheFaceIDBox() {
+        let largest = 44.0 * 44 / 34
+        for (boxTop, name, locked, size, nameTop, lineTop) in [(123.5, 44.0, 15.0, 44.0, 4.8, 86.2), (110, 44, 15, 44, -1.9, 79.4),
+                                                               (123.5, largest, 25, 47.9, -3.6, 83.5), (110, largest, 25, 35.3, 1.5, 70.0)] {
+            let block = LockBlockOnItsSide(boxTop: boxTop, nameByStyle: name, locked: locked)
+            XCTAssertTrue(block.showsLocked)
+            XCTAssertEqual(block.nameSize, size, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
+            XCTAssertEqual(block.nameTop, nameTop, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
+            XCTAssertEqual(block.lineTop, lineTop, accuracy: 0.06, "box top \(boxTop), \"Locked\" \(locked)")
+        }
+        let short = LockBlockOnItsSide(boxTop: 82.5, nameByStyle: 44, locked: 15)
+        XCTAssertFalse(short.showsLocked)
+        XCTAssertEqual(short.nameSize, 44)
+        XCTAssertEqual(short.nameTop, 1.3, accuracy: 0.06)
     }
 }
 
