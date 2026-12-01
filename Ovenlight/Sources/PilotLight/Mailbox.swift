@@ -208,8 +208,9 @@ final class MailboxLedger: Sendable {
 /// Fetches an app's copy from the mailbox: the manifest, checked for rollback, then its
 /// bodies, each checked against its AEAD tag and SHA-256, then `CopyStore.commit`. While
 /// the iPhone is locked, copies can't be written (they're readable only while unlocked), so
-/// the sealed objects wait in `staging`, readable after the first unlock, and are opened and
-/// committed once the iPhone is unlocked. They hold nothing the relay doesn't.
+/// the sealed objects wait in `staging` and are opened and committed once the iPhone is
+/// unlocked. A staged copy is readable from the first unlock after a restart, since its files
+/// and the app's push key that opens them both are.
 struct Mailbox: Sendable {
     let relay: URL
     let session: URLSession

@@ -108,9 +108,10 @@ struct CopyManifest: Decodable, Equatable {
 /// The copies on this iPhone, one per app's data store: a copy is part of what the app
 /// keeps here, so it lives and dies with the store. Each is a folder in Application
 /// Support named after the store, holding `copy.json` (the manifest as fetched, and when) and
-/// its bodies by hash. Copies stay out of backups and are readable only while the iPhone is
-/// unlocked. Beside them, `people` keeps whom each store's computer takes this iPhone for
-/// (`person(of:)`).
+/// its bodies by hash. Copies kept here stay out of backups and are readable only while the
+/// iPhone is unlocked. One from the mailbox that comes while it's locked waits staged, readable
+/// from the first unlock after a restart, until it's kept here (`Mailbox`). Beside them,
+/// `people` keeps whom each store's computer takes this iPhone for (`person(of:)`).
 struct CopyStore: Sendable {
     let root: URL
     /// What `warm` and `readStamp` read, by store, and what commits and removals since have
