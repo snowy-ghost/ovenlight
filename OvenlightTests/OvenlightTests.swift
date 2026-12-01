@@ -2538,6 +2538,57 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertFalse(onItsSide(CGSize(width: 867, height: 635), duo), "the Duo open")
     }
 
+    /// Beside a bar down one side the light spreads from the rest of the width and fades over
+    /// its last 100 pt to nothing at the bar's inner edge. With no such bar it spreads from the
+    /// whole width, as it always has, and nothing fades.
+    func testTheLightStopsAtABarDownOneSide() {
+        func check(_ across: CGFloat, _ sideBar: EdgeInsets?, origin: CGFloat, corners: [CGFloat], fades: [[CGFloat]],
+                   _ name: String) {
+            let spread = LightSpread(across: across, sideBar: sideBar)
+            XCTAssertEqual(spread.origin, origin, accuracy: 1e-9, name)
+            XCTAssertEqual(spread.corners.left, corners[0], accuracy: 1e-9, name)
+            XCTAssertEqual(spread.corners.right, corners[1], accuracy: 1e-9, name)
+            XCTAssertEqual(spread.fades.map { [$0.from, $0.to] }, fades, name)
+        }
+        check(951, duo, origin: 433.5, corners: [-190.74, 1057.74], fades: [[767, 867]], "the Duo open")
+        check(466, duo, origin: 191, corners: [-84.04, 466.04], fades: [[282, 382]], "the Duo's cover")
+        check(466, EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0), origin: 275, corners: [-0.04, 550.04],
+              fades: [[184, 84]], "a bar on the left")
+        // Today's arithmetic, to the bit.
+        let width: CGFloat = 402
+        let plain = LightSpread(across: width, sideBar: nil)
+        XCTAssertEqual(plain.origin, width / 2)
+        XCTAssertEqual(plain.corners.left, -(width * 0.22))
+        XCTAssertEqual(plain.corners.right, width + width * 0.22)
+        XCTAssertTrue(plain.fades.isEmpty)
+    }
+
+    /// Drawn at full level on the Duo's cover, the light is gone past the bar's inner edge and
+    /// still there across the content, in Dark and in Light.
+    @MainActor
+    func testTheDrawnLightIsGonePastTheBar() throws {
+        let screen = CGSize(width: 466, height: 678)
+        for scheme in [ColorScheme.dark, .light] {
+            let renderer = ImageRenderer(content: LightCone(level: 1, visible: screen, raised: false, sideBar: duo)
+                .frame(width: screen.height, height: screen.height)
+                .environment(\.colorScheme, scheme))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            let width = image.width, height = image.height
+            XCTAssertEqual([width, height], [678, 678])
+            let drawn = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                                space: CGColorSpaceCreateDeviceRGB(),
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            drawn.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            let pixels = try XCTUnwrap(drawn.data).assumingMemoryBound(to: UInt8.self)
+            func alpha(_ x: Int, _ y: Int) -> UInt8 { pixels[y * drawn.bytesPerRow + x * 4 + 3] }
+            let pastTheBar = (382..<width).flatMap { x in (0..<height).map { alpha(x, $0) } }.max()
+            XCTAssertEqual(pastTheBar, 0, "\(scheme)")
+            XCTAssertGreaterThan(alpha(191, 300), 40, "\(scheme): under the light's middle")
+            XCTAssertGreaterThan(alpha(250, 300), 20, "\(scheme): toward the fade")
+        }
+    }
+
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and beside a bar down one side the top the bar keeps as well, with
     /// the handle as far below that as the launcher's controls are from the side, clear of the
