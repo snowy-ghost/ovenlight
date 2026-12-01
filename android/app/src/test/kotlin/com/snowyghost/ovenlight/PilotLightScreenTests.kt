@@ -763,6 +763,9 @@ class PilotLightScreenTests {
         }
         val reasonAt = slides(reason) { state = owning("a" to refused, apps = apps).copy(owned = setOf("a", "b")) }
         assertEquals(headline, top(PilotLightCopy.HEADLINE))
+        // TalkBack says a line that arrives, and not one there at the open.
+        val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
+        composeRule.onNode(shows(stopped)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         val printAt = slides(PilotLightCopy.FOOTNOTE) { state = owning("a" to refused, "b" to tooOld(true), apps = apps) }
         assertEquals(reasonAt, top(reason))
 
@@ -773,10 +776,8 @@ class PilotLightScreenTests {
         assertEquals(reasonAt, top(reason))
         assertEquals(printAt, top(PilotLightCopy.FOOTNOTE))
         composeRule.mainClock.autoAdvance = true
-        assertShows(
-            "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}",
-            "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating",
-        )
+        assertShows(stopped, "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating")
+        composeRule.onNode(shows(stopped)).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
     }
 
     /** The line that the computers are still being read sits under the reasons, above who pays, so nothing above it moves as it comes and goes. */
@@ -1215,6 +1216,18 @@ class PilotLightScreenTests {
         composeRule.onAllNodesWithText(BillingProblem.Offline.message).assertCountEquals(1)
         composeRule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and hasText(BillingProblem.Offline.message)).assertExists()
         assertShows("Try again")
+    }
+
+    /** Android only: the plans' problem is said as it shows, so what Try again found is heard. */
+    @Test
+    fun testThePlansProblemIsSaidAsItShows() {
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        var state by mutableStateOf(PilotLightScreenState())
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        state = PilotLightScreenState(plansProblem = BillingProblem.Failed)
+        composeRule.onNode(shows(PilotLightCopy.PLANS_FAILED)).assert(polite)
+        state = PilotLightScreenState(plansProblem = BillingProblem.Offline)
+        composeRule.onNode(shows(BillingProblem.Offline.message)).assert(polite)
     }
 
     /**

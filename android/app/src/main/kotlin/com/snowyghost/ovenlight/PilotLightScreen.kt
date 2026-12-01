@@ -636,7 +636,8 @@ private fun Arriving(atOpen: Boolean, top: Dp, content: @Composable () -> Unit) 
     val shown = remember { MutableTransitionState(atOpen) }.apply { targetState = true }
     val space by animateDpAsState(top, tween(300), label = "space")
     AnimatedVisibility(shown, enter = expandVertically(tween(300)) + fadeIn(tween(200, delayMillis = 300))) {
-        Box(Modifier.padding(top = space)) { content() }
+        // TalkBack says one that arrives, as it does the other lines that change on this screen.
+        Box(Modifier.padding(top = space).then(if (atOpen) Modifier else Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })) { content() }
     }
 }
 
@@ -688,7 +689,8 @@ private fun Offer(
             state.plansProblem != null -> {
                 val problem = if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED
                 // Said once: a restore that found the same says it below, as TalkBack hears it.
-                if (restored != problem) Small(problem, center, TextAlign.Center)
+                // Said as it shows, so Try again's answer is heard.
+                if (restored != problem) Small(problem, center.semantics { liveRegion = LiveRegionMode.Polite }, TextAlign.Center)
                 TextButton(onClick = state.retry) { Text(stringResource(R.string.try_again)) }
             }
             state.plans == null -> CircularProgressIndicator()
