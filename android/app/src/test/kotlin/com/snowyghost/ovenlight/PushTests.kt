@@ -46,6 +46,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 import org.junit.Assert.assertArrayEquals
@@ -4205,6 +4206,49 @@ class PushMessageTests {
     private val downPlain = """{"v":1,"kind":"down","computer":"Riley's MacBook Pro","apps":["Chores","House Guide"],"id":"d1","at":1760300000}"""
 
     private fun message(json: String) = PushMessage.decode(json.toByteArray())!!
+
+    /**
+     * The connector's push vectors (connector/testdata/push/vectors.json) decode here as
+     * testOpensWhatTheConnectorSealed in PushTests.swift reads them, so a field the connector
+     * renames fails on Android too. Their sealed halves open through the Go core, in
+     * android/core's TestOpensThePushVectors.
+     */
+    @Test
+    fun testReadsTheConnectorsPushVectors() {
+        val vectors = Json.parseToJsonElement(File(System.getProperty("ovenlight.pushVectors")!!).readText()).jsonObject
+        val messages = vectors.getValue("vectors").jsonArray.map { message(it.jsonObject.getValue("plain").jsonPrimitive.content) }
+        val app = messages[0]
+        assertEquals("app", app.kind)
+        assertEquals("chores.tailabc123.ts.net", app.host)
+        assertEquals("Chores", app.app)
+        assertEquals("Bins tonight", app.title)
+        assertEquals("Green bin out by 8. Thanks!", app.body)
+        assertEquals("/today", app.path)
+        assertEquals(1_760_300_000L, app.at)
+        val down = messages[1]
+        assertEquals("Riley's MacBook Pro", down.computer)
+        assertEquals(listOf("Chores", "House Guide"), down.apps)
+        assertNull(down.more)
+        val more = messages[2]
+        assertEquals(listOf("A", "B", "C"), more.apps)
+        assertEquals(2, more.more)
+        assertEquals(
+            "It may be asleep or offline, or its apps may need signing in to Tailscale again. A, B, C, and 2 more aren’t live until it’s back.",
+            PushPresentation.of(more, Instant.ofEpochSecond(more.at), seenBefore = false)!!.body,
+        )
+        val held = messages[3]
+        assertEquals("down", held.kind)
+        assertEquals("MDEyMzQ1Njc4OTo7PD0-Pw", held.key)
+        assertEquals(1_760_328_000L, held.until)
+        val up = messages[4]
+        assertEquals("up", up.kind)
+        assertEquals("Studio Mac", up.computer)
+        assertEquals("the all-clear names the alert it replaces", held.key, up.key)
+        assertEquals("UFFSU1RVVldYWVpbXF1eXw", up.id)
+        assertEquals(1_760_329_200L, up.at)
+        assertNull(up.until)
+        assertEquals("Studio Mac is back", PushPresentation.of(up, Instant.ofEpochSecond(up.at), seenBefore = false)!!.title)
+    }
 
     @Test
     fun testAppMessagesShowUnderTheAppAndComeQuietlyWhenOld() {
