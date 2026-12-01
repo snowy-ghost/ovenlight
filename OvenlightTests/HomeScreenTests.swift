@@ -1494,7 +1494,13 @@ final class FitTests: XCTestCase {
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
     /// whole stopped line, the plans and Try It Free fit at both sizes (`assertPlansFit`), and
     /// the Missed This Week row has its fact, which the plans pick from what Pilot Light fixes.
+    /// The stopped line, landing after the page opened, is said to VoiceOver.
     func testThePlansFitWithAStoppedComputerAndMisses() async throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        let stoppedLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -1523,12 +1529,13 @@ final class FitTests: XCTestCase {
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
             store.took([host: .status(status)], proof: "apple:2000000123456789", asked: store.alertAnswers)
             // Four lines at 358 points, all of them in view.
-            try await assertPlansFit(paid, computerLine: PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false))
+            try await assertPlansFit(paid, computerLine: stoppedLine)
             let missed = try await frames("Sam waited 12 minutes to join Chores.", in: paid)
             let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
             print("FIT \(Int(size.width))x\(Int(size.height)) stopped: Missed row \(missed), bar \(bar)")
             paid.isHidden = true
         }
+        XCTAssertTrue(said.contains(stoppedLine), "\(said)")
     }
 
     /// The plans for computers that need an Ovenlight update: each of the eight lines, and the
