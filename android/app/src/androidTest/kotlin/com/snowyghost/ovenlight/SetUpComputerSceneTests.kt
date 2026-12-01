@@ -78,13 +78,13 @@ class SetUpComputerSceneTests {
         assertWelcomeOrder()
         composeRule.onNodeWithText(LauncherWelcome.connect).performClick()
         waitFor("Tailscale's sign-in page", millis = 45_000) {
-            onMain { OvenlightApp.model.openTab is RootSheet.Login } && composeRule.activityRule.scenario.state == Lifecycle.State.CREATED
+            onMain { OvenlightApp.model.openTab is RootSheet.Login } && composeRule.activityRule.scenario.steadyState() == Lifecycle.State.CREATED
         }
         assertTrue("the tap turned owner mode on", onMain { OvenlightApp.model.nodes.ownerEnabled.value })
         InstrumentationRegistry.getInstrumentation().uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         // Kept alive, the attempt ends after the node's next SIGN_IN_CLOSE_POLLS polls, about a second apart.
         waitFor("the attempt over, with Ovenlight in front and nothing open", millis = 20_000) {
-            composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED &&
+            composeRule.activityRule.scenario.steadyState() == Lifecycle.State.RESUMED &&
                 onMain { OvenlightApp.model.run { openTab == null && router.sheet.value == null && !nodes.signInPending } }
         }
     }
