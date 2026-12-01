@@ -2884,24 +2884,24 @@ final class PilotLightActivationTests: XCTestCase {
         try XCTSkipIf(registration.denied, "this simulator denies Ovenlight's notifications")
         PilotLightTest.pretended = (registration, "2000000123456789")
         StubProtocol.seen = []
-        func tests() -> Int { StubProtocol.seen.filter { $0.url?.path == "/v1/test" }.count }
+        func sentCount() -> Int { StubProtocol.seen.filter { $0.url?.path == "/v1/test" }.count }
         func answering(_ status: String) {
             StubProtocol.answers["/v1/test"] = (200, ["Content-Type": "application/json"], Data(#"{"result":{"status":"\#(status)"}}"#.utf8))
         }
         answering("failed")
         UserDefaults.standard.set(false, forKey: PilotLightStore.askedKey)
         await PilotLightTest.sendIfDue()
-        XCTAssertEqual(tests(), 0, "the alerts question not yet asked")
+        XCTAssertEqual(sentCount(), 0, "the alerts question not yet asked")
         UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
         await PilotLightTest.sendIfDue()
-        XCTAssertEqual(tests(), 1)
+        XCTAssertEqual(sentCount(), 1)
         await PilotLightTest.sendIfDue()
-        XCTAssertEqual(tests(), 2, "still owed")
+        XCTAssertEqual(sentCount(), 2, "still owed")
         answering("sent")
         await PilotLightTest.sendIfDue()
-        XCTAssertEqual(tests(), 3)
+        XCTAssertEqual(sentCount(), 3)
         await PilotLightTest.sendIfDue()
-        XCTAssertEqual(tests(), 3, "sent: not again")
+        XCTAssertEqual(sentCount(), 3, "sent: not again")
     }
 
     /// With notifications denied the test would only be dropped, so the one a purchase owes
