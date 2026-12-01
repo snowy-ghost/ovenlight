@@ -3985,13 +3985,29 @@ final class PilotLightActivationTests: XCTestCase {
         ])
     }
 
-    /// The plans' free-month line gives the day it would end. When am I charged? speaks of the
-    /// free month only while one applies, and of the Settings app only where the App Store
-    /// manages the purchase.
+    /// The plans' terms state the renewal in bold, with a free month and without, then the refund
+    /// policy and the links, which VoiceOver reads as the words alone.
+    func testThePlansTermsStateTheRenewalInBold() throws {
+        let ends = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
+        let refund = " If you cancel, you keep the time left and it won’t renew. Apple handles refund requests. Terms of Use and Privacy Policy"
+        for (free, renewal, rest) in [(ends as Date?, "First payment on Dec 26, then renews until you cancel in the Settings app.", " Cancel by Dec 24 to pay nothing." + refund),
+                                      (nil, "Renews until canceled.", refund)] {
+            let terms = try AttributedString(markdown: PilotLightTerms.markdown(freeMonthEnds: free),
+                                             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            XCTAssertEqual(String(terms.characters), renewal + rest)
+            let bold = terms.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+            XCTAssertEqual(bold.map { String(terms[$0.range].characters) }.joined(), renewal)
+        }
+    }
+
+    /// The plans' terms give the day the free month would end and the day to cancel by, and so
+    /// does the trial reminder, with the plan's price. When am I charged? speaks of the free
+    /// month only while one applies, and of the Settings app only where the App Store manages
+    /// the purchase.
     func testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() throws {
         let ends = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
         XCTAssertEqual(PilotLightCopy.freeMonth(ends: ends),
-                       "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.")
+                       "First payment on Dec 26, then renews until you cancel in the Settings app. Cancel by Dec 24 to pay nothing.")
         let reminder = TrialReminder.content(ends: ends, price: "$4.99 a month")
         XCTAssertEqual(reminder.title, "Your Pilot Light free month ends Dec 26")
         XCTAssertEqual(reminder.body, "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel by Dec 24: tap here, then Manage Subscription. Questions: team@snowyghost.com")
@@ -4072,7 +4088,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(line(monthly, free: try day(2026, 12, 26), renews: false), "Free until Dec 26")
         XCTAssertEqual(line(monthly, free: try day(2027, 1, 5), renews: false), "Free until Jan 5", "the free month's lines keep no year")
         XCTAssertEqual(PilotLightCopy.freeMonth(ends: try day(2027, 1, 5)),
-                       "Start today and your free month ends Jan 5. Cancel at least a day before it ends and you won’t be charged.")
+                       "First payment on Jan 5, then renews until you cancel in the Settings app. Cancel by Jan 3 to pay nothing.")
     }
 }
 

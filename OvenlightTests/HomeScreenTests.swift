@@ -1244,9 +1244,9 @@ final class FitTests: XCTestCase {
         _ = try await frames("Ovenlight is locked", in: lock)
     }
 
-    /// The paid screen's plans and Try It Free in view, Monthly first, the terms on one line
-    /// ending 16 above the plans. A computer's line under them shows whole too: the news is what
-    /// the owner must see first.
+    /// The paid screen's plans and Try It Free in view, Monthly first, the terms in five lines at
+    /// most, with a free month's dates and the refund policy, ending 16 above the plans. A
+    /// computer's line under them shows whole too: the news is what the owner must see first.
     private func assertPlansFit(_ paid: UIWindow, computerLine: String? = nil, file: StaticString = #filePath, line: UInt = #line) async throws {
         if let computerLine { try await assertInside(computerLine, paid, file: file, line: line) }
         try await assertInside("Try It Free", paid, file: file, line: line)
@@ -1255,10 +1255,12 @@ final class FitTests: XCTestCase {
         let yearly = try await frames("$39.99", in: paid), monthly = try await frames("$4.99", in: paid)
         XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
         let picker = (yearly + monthly).map(\.minY).min() ?? 0
-        let terms = try await frames(PilotLightCopy.renews, in: paid)
+        let terms = try await frames("Terms of Use", in: paid)
         XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
-        XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 1.5,
-                          "the terms on one line", file: file, line: line)
+        // The text's lines sit farther apart than the font's line height: five fill a little
+        // more than 5.5 of them, and six 6.8.
+        XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 6,
+                          "the terms in five lines at most", file: file, line: line)
     }
 
     /// Who pays and the free month's end show above the plans' hard edge, as the page opens in
@@ -1359,23 +1361,26 @@ final class FitTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let phone = CGSize(width: 390, height: 844)
 
-        // The paid screen: the plans, Try It Free and the terms above them, on an iPhone SE's
-        // 375 x 667 too, the window an iPad gives Ovenlight.
+        // The paid screen: the plans, Try It Free and the terms with the free month's dates above
+        // them, on an iPhone SE's 375 x 667 too, the window an iPad gives Ovenlight.
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
+        let offered = await PilotLightStore.freeMonth()
+        let dated = PilotLightCopy.freeMonth(ends: try XCTUnwrap(PilotLightStore.freeMonthEnds(XCTUnwrap(offered, "the session offers a free month"))))
         for size in [phone, CGSize(width: 402, height: 874), CGSize(width: 375, height: 667)] {
             let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
             try await assertPlansFit(paid)
             // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
             // edge, 16 above the plans.
             let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
-            let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
+            let terms = try await (frames(dated, in: paid) + frames("Terms of Use", in: paid)).map(\.maxY).max() ?? .infinity
             XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar at \(size)")
-            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), bar \(bar)")
+            let tall = try await frames("Terms of Use", in: paid).map(\.height).max() ?? 0
+            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), \(tall) tall, bar \(bar)")
             paid.isHidden = true
         }
 

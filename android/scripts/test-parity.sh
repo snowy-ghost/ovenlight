@@ -184,6 +184,7 @@ testNoSectionTakesABareTitle  # SwiftUI only: a title handed to Section takes th
 testNoTextTakesTheSystemsSecondaryStyle  # SwiftUI only: a source guard on the system's .secondary style, which fails 4.5:1 on the rows. Android's Compose has no such style: its text takes the theme's colors
 testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Buddhist. Android's free month adds its Period to a LocalDate, which is always ISO (PilotLightScreen)
 testTheCancelByDayLeavesApple24Hours  # iPhone only: Apple needs 24 hours, and Play takes a cancel until the end, so Android's day is the one before the end day
+testThePlansTermsStateTheRenewalInBold  # iPhone only: the bold comes from Markdown in the terms' Text, which Android doesn't use
 testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
 testTheTrialRemindersComeSixteenAndThreeDaysBefore  # Android's twin of the same name, in PilotLightTests, arrives with prod-fix-android-purchase-rounds: this line goes when that branch merges
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)

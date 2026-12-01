@@ -1406,10 +1406,11 @@ struct PilotLightView: View {
 
     // MARK: Off
 
-    /// Above the plans: the headline and its terms, what's wrong on each computer, what Pilot
-    /// Light does, the read under way, who pays and the free month, the rows to Missed This Week
-    /// and How It Works, the computers' update line, then the small print. The plans, Try It
-    /// Free and Restore stay pinned below, until the largest text sizes, where they end the scroll.
+    /// Above the plans: the headline and its terms, dated while a free month is offered, what's
+    /// wrong on each computer, what Pilot Light does, the read under way, who pays, the rows to
+    /// Missed This Week and How It Works, the computers' update line, then the small print. The
+    /// plans, Try It Free and Restore stay pinned below, until the largest text sizes, where they
+    /// end the scroll.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
@@ -1420,7 +1421,7 @@ struct PilotLightView: View {
             // The stopped line stays at the top, against paying twice. An update waits under the rows.
             let top = lines.filter { !$0.isUpdate }, update = lines.filter(\.isUpdate)
             VStack(spacing: 24) {
-                // Closer together, so who pays and the free month show above the plans.
+                // Closer together, so who pays shows above the plans.
                 VStack(spacing: 14) {
                     if covered {
                         header(store.offer(purchasing: purchasing), failing: false)
@@ -1434,7 +1435,7 @@ struct PilotLightView: View {
                         PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else {
-                        PilotLightPitch(lines: top)
+                        PilotLightPitch(lines: top, freeMonthEnds: freeMonthEnds)
                     }
                     if case .plans(looking: true) = store.offer(purchasing: purchasing) {
                         Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
@@ -1442,14 +1443,9 @@ struct PilotLightView: View {
                             .foregroundStyle(Color.secondaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(PilotLightCopy.youPay)
-                        if let ends = freeMonthEnds {
-                            Text(PilotLightCopy.freeMonth(ends: ends))
-                        }
-                    }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(PilotLightCopy.youPay)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 card {
                     if !covered, PilotLightComputers.fact(store.computers, covered: false, apps: registry.apps) != nil {
@@ -2074,10 +2070,16 @@ enum PilotLightCopy {
     static func cancelBy(_ ends: Date, in calendar: Calendar = .current) -> Date {
         calendar.startOfDay(for: calendar.startOfDay(for: ends - 24 * 3600) - 1)
     }
-    /// On the plans, while the store offers a free month: the day one started now would end.
-    static func freeMonth(ends: Date) -> String {
-        "Start today and your free month ends \(day(ends)). Cancel at least a day before it ends and you won’t be charged."
+    /// The plans' terms while the store offers a free month, in the renew line's place: the day
+    /// one started now would end, which is the first payment's, and the day to cancel by.
+    static func freeMonth(ends: Date) -> String { firstPayment(ends: ends) + " " + payNothing(ends: ends) }
+    /// The free month's sentence that states the renewal.
+    static func firstPayment(ends: Date) -> String {
+        "First payment on \(day(ends)), then renews until you cancel in the Settings app."
     }
+    static func payNothing(ends: Date) -> String { "Cancel by \(day(cancelBy(ends))) to pay nothing." }
+    /// The refund policy, with the offer.
+    static let refundPolicy = "If you cancel, you keep the time left and it won’t renew. Apple handles refund requests."
     /// A plan's price with its period, "$4.99 a month": nil for a product that isn't one of the two.
     static func priced(_ price: String, plan productID: String) -> String? {
         switch productID {
@@ -2387,12 +2389,23 @@ struct PilotLightLines: View {
     }
 }
 
-/// Terms and Privacy, as App Review asks of a subscription, where the store would show its
-/// own. Right under the page's top, so they show above the pinned plans on a short screen.
-/// They open in the page's sheet (`PilotLightView.body`).
+/// The renewal, the refund policy, then Terms and Privacy, as App Review asks of a subscription,
+/// where the store would show its own. Right under the page's top, so they show above the pinned
+/// plans on a short screen. They open in the page's sheet (`PilotLightView.body`).
 struct PilotLightTerms: View {
+    /// While a free month is offered, the day it would end: its dates take the renew line's place.
+    var freeMonthEnds: Date? = nil
+
+    /// As Markdown: the sentence that states the renewal in bold, as some states ask of a
+    /// renewing plan's terms, then the free month's day to cancel by, the refund policy and the links.
+    static func markdown(freeMonthEnds ends: Date?) -> String {
+        let renewal = ends.map { PilotLightCopy.firstPayment(ends: $0) } ?? PilotLightCopy.renews
+        let payNothing = ends.map { [PilotLightCopy.payNothing(ends: $0)] } ?? []
+        return (["**\(renewal)**"] + payNothing + [PilotLightCopy.refundPolicy, PilotLightView.policies]).joined(separator: " ")
+    }
+
     var body: some View {
-        Text(LocalizedStringKey(PilotLightCopy.renews + " " + PilotLightView.policies))
+        Text(LocalizedStringKey(Self.markdown(freeMonthEnds: freeMonthEnds)))
             .font(.footnote)
             .foregroundStyle(Color.secondaryText)
             .multilineTextAlignment(.center)
@@ -2404,6 +2417,8 @@ struct PilotLightTerms: View {
 struct PilotLightPitch: View {
     /// What's wrong on the owner's computers, under the headline.
     var lines: [PilotLightComputers.Line] = []
+    /// While a free month is offered, the day it would end, for the terms.
+    var freeMonthEnds: Date? = nil
 
     struct Row {
         let symbol: String
@@ -2437,7 +2452,7 @@ struct PilotLightPitch: View {
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
-            PilotLightTerms()
+            PilotLightTerms(freeMonthEnds: freeMonthEnds)
             PilotLightLines(lines: lines)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.rows, id: \.title) { row in
