@@ -1915,7 +1915,7 @@ extension FooterContrastTests {
         session.disableDialogs = true
         session.clearTransactions()
         addTeardownBlock { @MainActor in session.clearTransactions(); store.ownerForgotten(); OwnerSharing.shared.forget() }
-        Tips.showAllTipsForTesting()
+        Tips.showTipsForTesting([PilotLightTip.self]) // lasts the process: all tips would keep the handle's due in later classes
         OwnerSharing.shared.useFixture([OwnerSharing.Machine(adminHost: mac, apps: ["Budget", "Chores", "Recipes"].map {
             AdminApp(slug: $0.lowercased(), name: $0, url: "https://\($0.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
         })])
