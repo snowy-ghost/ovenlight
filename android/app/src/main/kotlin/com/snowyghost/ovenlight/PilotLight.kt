@@ -986,17 +986,23 @@ class PilotLightStore(
     }
 
     /**
-     * The free month's reminders, as Play's answer leaves them: armed at whichever of their times
-     * is still ahead, with fresh dates, while the purchase this phone made with the free month is
-     * still here and set to renew; taken back with their record once it isn't (canceled,
-     * refunded, ended, or a different purchase) or the free month is over.
+     * The free month's reminders, as Play's answer [purchases] leaves them. While the purchase this
+     * phone made with the free month is there and set to renew, they're armed at whichever of
+     * their times is still ahead, with fresh dates. An answer that shows it not renewing
+     * (canceled, refunded or replaced) takes them back, but keeps their record, so a resubscribe
+     * in the free month arms them again. An answer with no purchase changes nothing, since each
+     * reminder asks Play when it comes ([remind]). The record goes once the free month is over.
      */
-    private fun keepReminders(bought: PlayPurchase?) {
+    private fun keepReminders(purchases: List<PlayPurchase>) {
         val record = freeMonth ?: return
-        val ends = record.ends(zone()).toInstant()
-        if (bought?.autoRenewing != true || bought.time != record.bought || !clock().isBefore(ends)) return forgetFreeMonth()
-        // In the phone's time zone now: a later change of zone moves them only when Play's next answer arms them again.
-        record.due(zone()).forEachIndexed { slot, at -> if (at.isAfter(clock())) remindAt(slot, at) }
+        if (!clock().isBefore(record.ends(zone()).toInstant())) return forgetFreeMonth()
+        val ours = purchases.filter { PRODUCT in it.products }
+        if (ours.any { it.token !in over && it.state == PlayPurchase.State.Purchased && it.autoRenewing && it.time == record.bought }) {
+            // In the phone's time zone now: a later change of zone moves them only when Play's next answer arms them again.
+            record.due(zone()).forEachIndexed { slot, at -> if (at.isAfter(clock())) remindAt(slot, at) }
+        } else if (ours.isNotEmpty()) {
+            remindNone()
+        }
     }
 
     private fun forgetFreeMonth() {
@@ -1018,8 +1024,9 @@ class PilotLightStore(
         val late = { !clock().isBefore(ends.atStartOfDay(zone()).toInstant()) }
         if (late()) return true
         if (restore(asking = false) != null) return late()
-        // Play's answer took the record back: the purchase is gone, doesn't renew, or is another.
-        if (freeMonth != record) return true
+        // Play's answer has no such purchase, or one that doesn't renew: nothing to remind of.
+        val bought = mutablePurchase.value
+        if (freeMonth != record || bought?.autoRenewing != true || bought.time != record.bought) return true
         if (!notificationsAllowed()) return true
         val plan = when (val plans = billing().plans()) {
             is PlayPlans.Failed -> return plans.problem == BillingProblem.NotSold || late()
@@ -1088,7 +1095,7 @@ class PilotLightStore(
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
         mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
-        keepReminders(bought)
+        keepReminders(purchases)
         // Gone, it's untried: one back from a hold or a pause under the same token waits for its hand-off ([looked]).
         if (bought == null) tried = null
         lookedChanged()
@@ -1411,8 +1418,7 @@ class PilotLightStore(
         mutableAway.value = emptySet()
         mutableAlertsWanted.value = emptyMap()
         mutableAlertProblems.value = emptyMap()
-        // Its reminders go with the owner who bought it.
-        forgetFreeMonth()
+        // The free month's reminders stay: Play's subscription and its charge go on after a sign-out.
     }
 
     /**

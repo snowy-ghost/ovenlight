@@ -2086,9 +2086,9 @@ class PilotLightTests {
 
     /**
      * Android only: a reminder that comes shows nothing once Play says the purchase is canceled
-     * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back both
-     * with the record. Where Play can't say, it shows nothing and goes again, until the day to
-     * cancel by is over; without the notifications permission it shows nothing.
+     * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back both,
+     * keeping their record. Where Play can't say, it shows nothing and goes again, until the day
+     * to cancel by is over; without the notifications permission it shows nothing.
      */
     @Test
     fun testAReminderShowsNothingOnceCanceledOrUnknown() = runTest {
@@ -2114,7 +2114,7 @@ class PilotLightTests {
             val takenBack = remindersTakenBack
             owned = listOf(if (canceled) again.copy(autoRenewing = false) else purchase("other").copy(time = again.time!! + 1))
             assertTrue(store.remind())
-            assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+            assertNotNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
             assertEquals(takenBack + 1, remindersTakenBack)
             assertEquals(emptyMap<Int, Instant>(), reminders)
         }
@@ -2122,16 +2122,19 @@ class PilotLightTests {
     }
 
     /**
-     * Android only: each way the free month ends here takes back both reminders and the record:
-     * a cancel, a refund, the purchase ending, a different purchase, the free month over, and
-     * sign-out. A purchase this phone didn't make with the free month gets no reminder.
+     * Android only: each way the free month ends here takes back both reminders: a cancel, a
+     * refund, a different purchase, and the free month over. Only the last takes their record,
+     * so a resubscribe in the free month arms them again. An answer with no purchase and a
+     * sign-out leave them (testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder,
+     * testASignOutKeepsTheFreeMonthsReminders). A purchase this phone didn't make with the free
+     * month gets no reminder.
      */
     @Test
     fun testEachWayAFreeMonthEndsTakesBackBothReminders() = runTest {
         wall = Instant.parse("2027-01-15T08:00:00Z")
         val store = store(FakeComputers("a.ts.net" to off))
         store.opened(emptyList())
-        val ways = listOf("a cancel", "a refund", "the end of the purchase", "a different purchase", "the free month over", "sign-out")
+        val ways = listOf("a cancel", "a refund", "a different purchase", "the free month over")
         for ((index, way) in ways.withIndex()) {
             wall = Instant.parse("2027-01-15T08:00:00Z")
             val made = boughtWithFreeMonth(store, token = "free$index")
@@ -2140,16 +2143,14 @@ class PilotLightTests {
             when (way) {
                 "a cancel" -> owned = listOf(made.copy(autoRenewing = false))
                 "a refund" -> assertNotNull(store.refund())
-                "the end of the purchase" -> owned = emptyList()
                 "a different purchase" -> owned = listOf(purchase("other").copy(time = made.time!! - 1))
                 "the free month over" -> wall = Instant.parse("2027-02-15T08:00:00Z")
-                "sign-out" -> store.ownerForgotten()
             }
-            if (way != "a refund" && way != "sign-out") store.restore(asking = false)
+            if (way != "a refund") store.restore(asking = false)
             runCurrent()
             assertEquals(way, emptyMap<Int, Instant>(), reminders)
             assertEquals(way, takenBack + 1, remindersTakenBack)
-            assertNull(way, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+            assertEquals(way, way == "the free month over", preferences.getString(PilotLightStore.FREE_MONTH_KEY) == null)
         }
         // Found by a restore, or bought without the free month: no record, so nothing is armed.
         wall = Instant.parse("2027-01-15T08:00:00Z")
@@ -2160,6 +2161,88 @@ class PilotLightTests {
         runCurrent()
         assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
         assertEquals(emptyMap<Int, Instant>(), reminders)
+    }
+
+    /**
+     * Android only: renewal turned off in Google Play takes back both reminders and keeps their
+     * record, so a resubscribe before the free month ends arms again the one still ahead, and it
+     * shows when it comes.
+     */
+    @Test
+    fun testAResubscribeInTheFreeMonthArmsItsReminderAgain() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        owned = listOf(made.copy(autoRenewing = false))
+        store.restore(asking = false)
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+        wall = Instant.parse("2027-02-01T08:00:00Z")
+        owned = listOf(made)
+        store.restore(asking = false)
+        assertEquals(mapOf(1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
+        wall = reminders.getValue(1)
+        assertTrue(store.remind())
+        assertEquals(listOf("Your Pilot Light free month ends Feb 15"), reminded.map { it.first })
+    }
+
+    /**
+     * Android only: a sign-out leaves the free month's reminders and their record, since Play's
+     * subscription and its charge go on, so one still comes signed out, and a sign-in after
+     * changes nothing.
+     */
+    @Test
+    fun testASignOutKeepsTheFreeMonthsReminders() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        signedIn = true
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        val armed = reminders.toMap()
+        val record = preferences.getString(PilotLightStore.FREE_MONTH_KEY)
+        val takenBack = remindersTakenBack
+        signedIn = false
+        store.ownerForgotten()
+        assertEquals(armed, reminders)
+        assertEquals(takenBack, remindersTakenBack)
+        assertEquals(record, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        wall = armed.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(1, reminded.size)
+        signedIn = true
+        store.cameToFront()
+        assertEquals(armed, reminders)
+        assertEquals(record, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+    }
+
+    /**
+     * An answer from Play with no purchase in it, the listener's empty update or a query while
+     * the Play Store is on another Google account, leaves both reminders and their record. A
+     * reminder that comes asks Play, and shows only once Play has the purchase again.
+     */
+    @Test
+    fun testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        val armed = reminders.toMap()
+        val record = preferences.getString(PilotLightStore.FREE_MONTH_KEY)
+        val takenBack = remindersTakenBack
+        billing!!.updated(PurchaseUpdate.Purchases(emptyList()))
+        runCurrent()
+        owned = emptyList()
+        store.restore(asking = false)
+        assertEquals(armed, reminders)
+        assertEquals(takenBack, remindersTakenBack)
+        assertEquals(record, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        wall = armed.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+        owned = listOf(made)
+        wall = armed.getValue(1)
+        assertTrue(store.remind())
+        assertEquals(1, reminded.size)
     }
 
     /**
