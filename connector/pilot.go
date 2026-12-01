@@ -1065,26 +1065,28 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	case !everyone && len(to) == 0:
 		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
+	reaches, known := d.pilotReaches(d.config())
+	wants := func(reg push.Registration) bool {
+		return reg.Alerts && (everyone || slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) })) && reaches(reg)
+	}
+	// Without Pilot Light, a notification counts only where it would have reached a phone: one
+	// that takes the app's notifications, of someone it's for. Not by `to`, which a phone sends
+	// only to a computer with Pilot Light.
 	proof, held := p.current()
-	switch {
-	case proof == "":
-		p.counts.refused(slug)
-		return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
-	case held:
-		p.counts.refused(slug)
+	if proof == "" || held {
+		if known && len(p.reg.For(slug, wants)) > 0 {
+			p.counts.refused(slug)
+		}
+		if proof == "" {
+			return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+		}
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}, p.now())
 	}
-	reaches, known := d.pilotReaches(d.config())
 	if !known {
 		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
 	}
 	app := n.App()
-	devices := p.reg.For(slug, func(reg push.Registration) bool {
-		if !reg.Alerts || reg.To == nil || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }) {
-			return false
-		}
-		return reaches(reg)
-	})
+	devices := p.reg.For(slug, func(reg push.Registration) bool { return reg.To != nil && wants(reg) })
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
