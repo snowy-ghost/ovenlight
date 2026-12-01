@@ -2092,7 +2092,7 @@ enum PilotLightCopy {
     }
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     static let openSettings = "Open Settings"
-    static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
+    static let awaitingApproval = "Your purchase was sent for approval, and starts if it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = "Pilot Light is on"
