@@ -569,7 +569,10 @@ class PilotLightStore(
         get() = preferences.getString(TEST_OWED_KEY)
         set(value) = if (value == null) preferences.remove(TEST_OWED_KEY) else preferences.putString(TEST_OWED_KEY, value)
 
-    private val mutableCardDue = MutableStateFlow(!preferences.getBoolean(CARD_KEY))
+    /** The card hadn't shown before this launch, so a showing that spent it ([cardShown]) is this launch's. */
+    private val cardDueAtLaunch = !preferences.getBoolean(CARD_KEY)
+
+    private val mutableCardDue = MutableStateFlow(cardDueAtLaunch)
 
     /**
      * The launcher's card may show: in one launch only, as the iPhone's tip shows once, and
@@ -773,6 +776,12 @@ class PilotLightStore(
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
+        // Play offers no plan here: the card would lead to nothing to buy, so it goes for this
+        // launch, and a showing this launch doesn't spend it.
+        if (plans == PlayPlans.Failed(BillingProblem.NotSold)) {
+            mutableCardDue.value = false
+            if (cardDueAtLaunch) preferences.remove(CARD_KEY)
+        }
         restore(asking = false, since = since)
         reads.join()
     }
@@ -1833,7 +1842,7 @@ object PilotLightCopy {
     /** On hold or in a pause while another store's purchase on one of the owner's computers keeps Pilot Light on. */
     const val ON_HOLD_COVERED = "Your subscription is paused, or a payment didn’t go through. Another purchase already keeps Pilot Light on for your computers, so you can tap Manage subscription and cancel this one."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
-    const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
+    const val NOT_SOLD = "Google Play isn’t offering Pilot Light here right now."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"

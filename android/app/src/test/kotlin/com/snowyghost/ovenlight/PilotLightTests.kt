@@ -2783,6 +2783,30 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: while Play offers no plan here, the card goes for the launch and a showing
+     * this launch doesn't spend it, so it shows in a later launch. One spent before stays spent.
+     */
+    @Test
+    fun testTheCardIsntSpentWhilePlayOffersNoPlan() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val launch = store(computers)
+        launch.cardShown()
+        plansProblem = BillingProblem.NotSold
+        launch.opened(emptyList())
+        assertFalse("gone for this launch", launch.cardDue.value)
+        assertTrue("due at the next", store(computers).cardDue.value)
+        val spent = MemoryStore().apply { putBoolean(PilotLightStore.CARD_KEY, true) }
+        store(computers, spent).opened(emptyList())
+        assertTrue(spent.getBoolean(PilotLightStore.CARD_KEY))
+        plansProblem = BillingProblem.Offline
+        val offline = store(computers)
+        offline.cardShown()
+        offline.opened(emptyList())
+        assertTrue("only no plan keeps it", offline.cardDue.value)
+        assertFalse(store(computers).cardDue.value)
+    }
+
+    /**
      * What the screen offers follows what covers the owner: a purchase on this phone's Play
      * account gets Manage subscription, and one a computer holds from another store shows
      * Pilot Light on, with no offer and no Manage.
