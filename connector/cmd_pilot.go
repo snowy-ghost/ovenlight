@@ -326,7 +326,7 @@ var relayReasons = map[string]string{
 	push.CodeClosed:            "support closed this purchase to all but the computers it named",
 	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
 	push.CodeRateLimited:       "it asked for a pause",
-	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
+	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or " + thousands(maxBoxObjects) + " files)",
 }
 
 // deliversMore is when the relay delivers notifications again after its day's are used, at

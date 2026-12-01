@@ -10430,6 +10430,15 @@ func TestMailboxATooLargeAppSaysTheLimits(t *testing.T) {
 	}
 }
 
+// The status tool's description gives the mailbox's limits in the words it always had, as
+// TestPilotRelayLines does the relay's over-quota reason.
+func TestMailboxTheStatusToolSaysTheLimits(t *testing.T) {
+	status := mcpTools[slices.IndexFunc(mcpTools, func(t mcpTool) bool { return t.Name == "status" })]
+	if want := "and tooLarge, an app whose copies pass 64 MiB or would take the mailbox past the 155,000 files it can hold, which Pilot Light's mailbox leaves out)."; !strings.Contains(status.Description, want) {
+		t.Errorf("the status tool doesn't say %q: %q", want, status.Description)
+	}
+}
+
 // Every copy and starter carries its app's Keep Warm limit, and a change to the limit sends
 // each slot's again under the new one in the next round. A revocation carries none, and nor
 // does an empty starter holding a name, since a phone keeps nothing of either.
