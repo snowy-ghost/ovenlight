@@ -1,7 +1,6 @@
 package com.snowyghost.ovenlight
 
 import com.snowyghost.ovenlight.LightSource.Cutout
-import com.snowyghost.ovenlight.LightSource.Edge
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -10,24 +9,26 @@ class LightSourceTest {
     private val width = 1080f
     private val height = 2424f
 
+    /** The Pixel 9's 2.625 pixels a dp: 150 dp up, under 480 dp tall. */
+    private fun of(width: Float, height: Float, top: Cutout?, statusBarHeight: Float) =
+        LightSource.of(width, height, top, statusBarHeight, raise = 393.75f, compactHeight = 1260f)
+
     @Test
     fun testTheLightLeavesACutoutCenteredOnTheTopEdge() {
         val hole = Cutout(500f, 40f, 580f, 120f)
-        assertEquals(LightSource(Edge.TOP, 540f, 80f), LightSource.of(width, height, top = hole, left = null, right = null, statusBarHeight = 144f))
+        assertEquals(LightSource(540f, 80f), of(width, height, top = hole, statusBarHeight = 144f))
     }
 
+    /** Its cutout is on a side, which Android reports apart from the top's, so no top cutout. */
     @Test
-    fun testOnItsSideThePhonePoursSidewaysFromItsCutout() {
-        val left = Cutout(0f, 500f, 140f, 580f)
-        assertEquals(LightSource(Edge.LEFT, 70f, 540f), LightSource.of(2424f, 1080f, top = null, left = left, right = null, statusBarHeight = 0f))
-        val right = Cutout(2284f, 500f, 2424f, 580f)
-        assertEquals(LightSource(Edge.RIGHT, 2354f, 540f), LightSource.of(2424f, 1080f, top = null, left = null, right = right, statusBarHeight = 0f))
+    fun testOnItsSideThePhoneLightsFromTheTopCenterRaisedAboveTheScreen() {
+        assertEquals(LightSource(1212f, 63f / 2 - 393.75f), of(2424f, 1080f, top = null, statusBarHeight = 63f))
     }
 
     @Test
     fun testACornerHoleOrNoCutoutFallsBackToTheTopCenter() {
         val corner = Cutout(60f, 40f, 140f, 120f)
-        assertEquals(LightSource(Edge.TOP, 540f, 72f), LightSource.of(width, height, top = corner, left = null, right = null, statusBarHeight = 144f))
-        assertEquals(LightSource(Edge.TOP, 540f, 72f), LightSource.of(width, height, top = null, left = null, right = null, statusBarHeight = 144f))
+        assertEquals(LightSource(540f, 72f), of(width, height, top = corner, statusBarHeight = 144f))
+        assertEquals(LightSource(540f, 72f), of(width, height, top = null, statusBarHeight = 144f))
     }
 }

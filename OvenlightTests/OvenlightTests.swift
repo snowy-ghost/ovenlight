@@ -2538,16 +2538,6 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertFalse(onItsSide(CGSize(width: 867, height: 635), duo), "the Duo open")
     }
 
-    func testTheLightComesFromTheTopBesideABarDownOneSide() {
-        let bar = duo.statusBarEdge != nil
-        XCTAssertEqual(LightSource(.portrait).besideStatusBar(bar), .top, "the Duo's cover")
-        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(bar), .top, "the Duo's cover on its side")
-        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(bar), .top, "the Duo open")
-        XCTAssertEqual(LightSource(.portrait).besideStatusBar(iPhone.statusBarEdge != nil), .top)
-        XCTAssertEqual(LightSource(.landscapeRight).besideStatusBar(iPhoneOnItsSide.statusBarEdge != nil), .left, "the island's side")
-        XCTAssertEqual(LightSource(.landscapeLeft).besideStatusBar(iPhoneOnItsSide.statusBarEdge != nil), .right)
-    }
-
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and beside a bar down one side the top the bar keeps as well, with
     /// the handle as far below that as the launcher's controls are from the side, clear of the
