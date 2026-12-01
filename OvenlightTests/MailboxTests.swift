@@ -4010,7 +4010,8 @@ final class PilotLightActivationTests: XCTestCase {
                        "First payment on Dec 26, then renews until you cancel in the Settings app. Cancel by Dec 24 to pay nothing.")
         let reminder = TrialReminder.content(ends: ends, price: "$4.99 a month")
         XCTAssertEqual(reminder.title, "Your Pilot Light free month ends Dec 26")
-        XCTAssertEqual(reminder.body, "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel by Dec 24: tap here, then Manage Subscription. Questions: team@snowyghost.com")
+        XCTAssertEqual(reminder.body, "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel by Dec 24: tap here, then Manage Subscription. Questions: ovenlight.app/support")
+        XCTAssertFalse(reminder.body.contains("@"), "no email address in the notification")
         func charged(_ freeMonth: Bool, _ settings: Bool) throws -> String {
             try XCTUnwrap(PilotLightHowItWorks.answers(freeMonth: freeMonth, cancelInSettings: settings).first { $0.question == "When am I charged?" }).answer
         }

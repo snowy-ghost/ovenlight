@@ -2129,9 +2129,10 @@ enum PilotLightCopy {
     static let subscribedTestTitle = "You’re subscribed to Pilot Light"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     static func trialEndsTitle(_ ends: Date) -> String { "Your Pilot Light free month ends \(day(ends))" }
-    /// `price` with its period, as `priced` gives it.
+    /// `price` with its period, as `priced` gives it. The support page typed out, never an email
+    /// address: a notification's text opens no links.
     static func trialEndsBody(_ ends: Date, price: String) -> String {
-        "Then it renews automatically at \(price) until you cancel. To avoid being charged, cancel by \(day(cancelBy(ends))): tap here, then Manage Subscription. Questions: \(AppLinks.supportEmail)"
+        "Then it renews automatically at \(price) until you cancel. To avoid being charged, cancel by \(day(cancelBy(ends))): tap here, then Manage Subscription. Questions: ovenlight.app/support"
     }
 
     /// The row in Pilot Light and the title of its screen.
