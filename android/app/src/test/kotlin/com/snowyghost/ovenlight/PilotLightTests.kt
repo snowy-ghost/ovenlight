@@ -950,7 +950,8 @@ class PilotLightTests {
     /**
      * On account hold, Play returns the subscription as suspended: Pilot Light reads as off, and
      * the screen asks to fix the payment in Google Play. Buying again finds it owned, and an
-     * owned answer with no purchase that counts opens Play's page, where the payment is fixed.
+     * owned answer with no purchase that counts opens Play's page, where the payment is fixed. One
+     * whose restore Play doesn't answer shows why.
      */
     @Test
     fun testAHeldSubscriptionCanBeFixedFromTheApp() = runTest {
@@ -975,6 +976,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()
         assertEquals("not while Play can't be asked", 1, managesOpened)
+        assertEquals("the restore's problem shows", BillingProblem.Offline.message, store.problem.value)
         owned = listOf(purchase("t1", acknowledged = true))
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()

@@ -936,8 +936,12 @@ class PilotLightStore(
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours that counts: on account
-            // hold, say. Play's page for it is where the payment is fixed.
-            PurchaseUpdate.Owned -> if (restore(asking = true) == null && mutablePurchase.value == null && !mutablePending.value) openManage()
+            // hold, say. Play's page for it is where the payment is fixed. A restore Play didn't
+            // answer shows why, as the sheet's own problems do.
+            PurchaseUpdate.Owned -> when (val problem = restore(asking = true)) {
+                null -> if (mutablePurchase.value == null && !mutablePending.value) openManage()
+                else -> mutableProblem.value = problem.message
+            }
             PurchaseUpdate.Canceled -> {}
         }
     }
