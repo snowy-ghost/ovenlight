@@ -831,7 +831,10 @@ class PilotLightScreenTests {
         assertTrue(top(PilotLightCopy.MISSED) < top(PilotLightCopy.HOW_IT_WORKS))
     }
 
-    /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
+    /**
+     * Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did.
+     * On Android it asks as the app does on its own, never as the person's Restore, which may raise the notification question.
+     */
     @Test
     fun testComingBackToTheScreenAsksPlayAgain() {
         val owner = object : LifecycleOwner {
@@ -839,9 +842,12 @@ class PilotLightScreenTests {
             override val lifecycle get() = registry
         }
         var restored = 0
+        var startedByThePerson = 0
         composeRule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, restore = { restored++ }), onBack = {}) }
+                Looked(look.value) {
+                    PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, restore = { startedByThePerson++ }, askPlayAgain = { restored++ }), onBack = {})
+                }
             }
         }
         composeRule.runOnIdle { assertEquals(0, restored) }
@@ -850,6 +856,7 @@ class PilotLightScreenTests {
             owner.registry.currentState = Lifecycle.State.RESUMED
         }
         composeRule.runOnIdle { assertEquals(1, restored) }
+        composeRule.runOnIdle { assertEquals(0, startedByThePerson) }
     }
 
     /**

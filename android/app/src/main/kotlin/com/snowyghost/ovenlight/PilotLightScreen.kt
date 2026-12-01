@@ -168,6 +168,8 @@ data class PilotLightScreenState(
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
     /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
     val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
+    /** Asks Play again on the screen's return, as a restore the app makes on its own: it never raises Android's notification question. */
+    val askPlayAgain: () -> Unit = {},
     /** Requests a refund, confirmed ([PilotLightStore.refund]). */
     val refund: () -> Unit = {},
     /** A refund request is out ([PilotLightStore.refunding]). */
@@ -241,6 +243,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         problem = problem,
         buy = store::buy,
         restore = model::pilotLightRestore,
+        askPlayAgain = model::pilotLightAskAgain,
         refund = model::pilotLightRefund,
         refunding = refunding,
         refundSaid = refundSaid,
@@ -274,7 +277,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     val activity = LocalActivity.current
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
-    val restore by rememberUpdatedState(state.restore)
+    val askPlayAgain by rememberUpdatedState(state.askPlayAgain)
     // Back from fixing Google Play, say: plans it couldn't give are asked for again.
     val plansProblem by rememberUpdatedState(state.plansProblem)
     val retry by rememberUpdatedState(state.retry)
@@ -284,7 +287,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     var restoring by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         if (shown) {
-            restore {}
+            askPlayAgain()
             if (plansProblem != null) retry()
         } else {
             shown = true

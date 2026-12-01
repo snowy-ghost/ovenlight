@@ -366,6 +366,11 @@ class AppModel(context: Context) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }
 
+    /** The Pilot Light screen came back into view: Play is asked again, with no question for the person ([PilotLightStore.restore]). */
+    fun pilotLightAskAgain() {
+        scope.launch { pilotLight.restore(asking = false) }
+    }
+
     /** Request a refund, confirmed: the store holds what it said for the screen (see [PilotLightStore.refund]). */
     fun pilotLightRefund() {
         scope.launch { pilotLight.refund() }
