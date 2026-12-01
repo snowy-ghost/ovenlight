@@ -816,6 +816,12 @@ func (d *daemon) mailboxPlan(now time.Time, boot time.Duration) *boxRound {
 // revocations to send for it, and the jobs that may build.
 func (r *boxRound) plan() {
 	d := r.d
+	// The last round's flags, but an app that keeps no copies now, or is gone, isn't left
+	// out for its size.
+	maps.DeleteFunc(r.tooLarge, func(slug string, _ bool) bool {
+		app, ok := r.cfg.Find(slug)
+		return !ok || app.KeepWarm == keepWarmOff
+	})
 	nodes := map[string]*appNode{}
 	r.hosts = map[string]string{}
 	for _, n := range d.snapshot() {

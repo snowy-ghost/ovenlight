@@ -10388,6 +10388,23 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 }
 
+// An app left out of the mailbox for its size that then turns Keep Warm off isn't left out
+// from the next round on, with no restart.
+func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	s.round(0)
+	box := s.d.pilot.box
+	box.mu.Lock()
+	box.tooLarge = map[string]bool{"coach": true} // as a round that found it past maxBoxApp leaves it
+	box.mu.Unlock()
+	s.keepWarm("coach", keepWarmOff)
+	s.round(mailboxPace)
+	if box.tooLargeApps()["coach"] {
+		t.Error("coach is still left out for its size with Keep Warm off")
+	}
+}
+
 // Every copy and starter carries its app's Keep Warm limit, and a change to the limit sends
 // each slot's again under the new one in the next round. A revocation carries none, and nor
 // does an empty starter holding a name, since a phone keeps nothing of either.
