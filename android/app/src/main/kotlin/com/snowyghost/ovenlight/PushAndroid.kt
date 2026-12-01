@@ -78,6 +78,9 @@ class AndroidNotices(private val context: Context) : Notices {
         show(PushChannels.PILOT_LIGHT, PilotLightReminder.ID, PushPresentation(title, "", body, PushChannels.PILOT_LIGHT, quiet = false), open)
     }
 
+    /** Takes back the free month's reminder from the shade, once Play shows its purchase no longer renews. */
+    fun takeBackReminder() = manager.cancel(PilotLightReminder.ID, 0)
+
     private fun show(channel: String, id: String, shown: PushPresentation, open: Intent) {
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)

@@ -480,7 +480,7 @@ class PilotLightStore(
     private val signedIn: () -> Boolean = { false },
     /** Has the free month's reminder [slot] ([PilotLightReminder.DAYS_BEFORE]) come at [at], with Ovenlight closed too: nothing changes for one already waiting for that time. */
     private val remindAt: (slot: Int, at: Instant) -> Unit = { _, _ -> },
-    /** Takes back both of the free month's reminders. */
+    /** Takes back both of the free month's reminders, and one still shown. */
     private val remindNone: () -> Unit = {},
     /** Shows the free month's reminder where Pilot Light's notifications show, if they do. */
     private val postReminder: (title: String, body: String) -> Unit = { _, _ -> },

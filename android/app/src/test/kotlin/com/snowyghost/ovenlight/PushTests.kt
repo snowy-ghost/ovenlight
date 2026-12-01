@@ -4204,6 +4204,20 @@ class NotificationTapTests {
         assertFalse("an Offline Alert's tap isn't the reminder's", AndroidNotices.reminder(Intent(AndroidNotices.OPEN_NOTIFICATION).putExtra(AndroidNotices.SEALED, "sealed")))
     }
 
+    /** Android only: once Play shows the free month's purchase no longer renews, a reminder still in the shade goes, and nothing else does. */
+    @Test
+    fun testAShownReminderIsTakenBack() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notices = AndroidNotices(context)
+        notices.post(PushChannels.COMPUTERS, "alert", PushPresentation("Asleep", "", "Mac mini", PushChannels.COMPUTERS, quiet = false), "sealed", null)
+        notices.postReminder("Your Pilot Light free month ends Feb 15", "Then it renews")
+        assertEquals(setOf("alert", PilotLightReminder.ID), manager.activeNotifications.map { it.tag }.toSet())
+        notices.takeBackReminder()
+        assertEquals(listOf("alert"), manager.activeNotifications.map { it.tag })
+    }
+
     /** Android only: the free month's reminder makes Pilot Light's channel where the phone has none, as on a buyer's phone with none of the owner's own apps. */
     @Test
     fun testTheReminderMakesItsChannelWhereThereIsNone() {
