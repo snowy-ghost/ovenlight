@@ -5382,8 +5382,9 @@ final class PilotLightStoreKitTests: XCTestCase {
         }
     }
 
-    /// A Yearly free month switched to Monthly renews as Monthly: its reminders give Monthly's
-    /// price in place of Yearly's, as soon as a read finds the switch.
+    /// A Yearly free month switched to Monthly renews as Monthly: its reminders and the page's
+    /// free month line give Monthly's price in place of Yearly's, as soon as a read finds the
+    /// switch.
     @MainActor
     func testTheRemindersPriceThePlanTheFreeMonthRenewsInto() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
@@ -5404,12 +5405,15 @@ final class PilotLightStoreKitTests: XCTestCase {
         let ends = try XCTUnwrap(TrialReminder.ends(trial))
         let yearly = TrialReminder.content(ends: ends, price: "$39.99 a year").body
         try await refreshed("the Yearly reminders") { await bodies() == [yearly] }
+        XCTAssertEqual(store.planLine, "Free until \(PilotLightCopy.day(ends)), then $39.99 a year")
 
         let switched = try await session.buyProduct(identifier: PilotLightStore.monthly)
         await switched.finish()
         let monthly = TrialReminder.content(ends: ends, price: "$4.99 a month").body
         try await refreshed("the switch to Monthly") { await bodies() == [monthly] }
         XCTAssertEqual(store.freeUntil, ends, "the same free month")
+        XCTAssertEqual(store.plan?.id, PilotLightStore.yearly, "Yearly until the renewal")
+        XCTAssertEqual(store.planLine, "Free until \(PilotLightCopy.day(ends)), then $4.99 a month")
     }
 
     /// A trial bought through the test session and set not to renew, once the store reads it

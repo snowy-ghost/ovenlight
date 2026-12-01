@@ -40,6 +40,9 @@ final class PilotLightStore: ObservableObject {
     /// The plan this iPhone's purchase is on, as the store sells it: nil until the store says,
     /// and with no purchase.
     @Published private(set) var plan: Product?
+    /// The plan it renews into, as the store sells it: `plan`, unless the person switched plans,
+    /// which takes effect at the renewal.
+    @Published private(set) var renewal: Product?
     /// When the free month this iPhone's purchase is in ends: nil outside one.
     @Published private(set) var freeUntil: Date?
     /// When the paid period this iPhone's purchase is in ends: nil in the free month and with
@@ -187,6 +190,15 @@ final class PilotLightStore: ObservableObject {
     /// Coverage as the Pilot Light screen shows it: a subscription in billing retry is still the
     /// iPhone's own, so Manage Subscription stays and no offer shows over it.
     var shownCoverage: Coverage { isLapsing ? .own : coverage }
+
+    /// This iPhone's plan and price, or in the free month when it ends and the price of the plan
+    /// it renews into, or once a paid plan won't renew the day it ends (`PilotLightCopy.planLine`).
+    var planLine: String? {
+        guard let plan else { return nil }
+        let priced = freeUntil == nil ? plan : renewal ?? plan
+        return PilotLightCopy.planLine(priced.id, price: priced.displayPrice, freeUntil: freeUntil, paidUntil: paidUntil,
+                                       renews: willAutoRenew, now: .now)
+    }
 
     /// `purchasing` while a purchase the screen began hasn't completed: the plans stay up through
     /// a covering answer meanwhile, so the purchase's completion still runs.
@@ -478,7 +490,7 @@ final class PilotLightStore: ObservableObject {
         // The reminders give the price of the plan the free month renews into, which a switch of
         // plan in the free month changes. A later read that finds another replaces them.
         let renewsInto = if let latest { await Self.renewsInto(latest.transaction) } else { String?.none }
-        let renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
+        renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
         await TrialReminder.update(for: latest?.transaction, price: renewal.flatMap { PilotLightCopy.priced($0.displayPrice, plan: $0.id) },
                                    willAutoRenew: willAutoRenew)
     }
@@ -1396,7 +1408,7 @@ struct PilotLightView: View {
             Group {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
-                } else if let line = Self.underTitle(lapse: store.lapse, covered: store.coverage != .none, plan: planLine) {
+                } else if let line = Self.underTitle(lapse: store.lapse, covered: store.coverage != .none, plan: store.planLine) {
                     Text(line)
                 }
             }
@@ -1421,13 +1433,6 @@ struct PilotLightView: View {
         }
     }
 
-    /// This iPhone's plan and price, or in the free month when it ends, or once a paid plan
-    /// won't renew the day it ends (`PilotLightCopy.planLine`).
-    private var planLine: String? {
-        guard let plan = store.plan else { return nil }
-        return PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
-                                       renews: store.willAutoRenew, now: .now)
-    }
 
     /// Missed This Week, with the week's one fact (`PilotLightComputers.fact`), once a computer
     /// has said. Covered, it says when nothing was missed, with nothing to open; on the plans,
