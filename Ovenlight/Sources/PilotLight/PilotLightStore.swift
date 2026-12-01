@@ -1351,7 +1351,7 @@ struct PilotLightView: View {
     /// it shows only for something Pilot Light would have helped with.
     @ViewBuilder
     private func missedRow(covered: Bool) -> some View {
-        if PilotLightComputers.missed(store.computers) != nil {
+        if PilotLightComputers.missed(store.computers, covered: covered) != nil {
             if let fact = PilotLightComputers.fact(store.computers, covered: covered, apps: registry.apps) {
                 PilotLightRow(title: PilotLightCopy.missedHeading, detail: fact) { page = .missed }
             } else if covered {
@@ -1604,13 +1604,14 @@ struct PilotLightComputers: View {
     }
 
     /// Missed This Week's rows, by computer: each app that missed something, and none that
-    /// missed nothing. Nil until a computer has said, so the row waits for an answer.
-    static func missed(_ computers: [String: PilotLightStore.Computer]) -> [Missed]? {
+    /// missed nothing, `covered` for a subscriber's (`PilotLightCopy.missedLines`). Nil until a
+    /// computer has said, so the row waits for an answer.
+    static func missed(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [Missed]? {
         let statuses = statuses(computers)
         guard !statuses.isEmpty else { return nil }
         return statuses.flatMap { host, status in
             status.apps.compactMap { counts in
-                let lines = PilotLightCopy.missedLines(counts)
+                let lines = PilotLightCopy.missedLines(counts, subscriber: covered)
                 return lines.isEmpty ? nil : Missed(host: host, counts: counts, lines: lines)
             }
         }
@@ -1854,8 +1855,10 @@ struct PilotLightMissedPage: View {
     @ObservedObject private var store = PilotLightStore.shared
 
     var body: some View {
-        let missed = PilotLightComputers.missed(store.computers) ?? []
-        let sections = Self.sections(store.computers)
+        // Whose page it is, as the row that opens it says (`missedRow`).
+        let covered = store.isActive
+        let missed = PilotLightComputers.missed(store.computers, covered: covered) ?? []
+        let sections = Self.sections(store.computers, covered: covered)
         let closing = Self.closing(store.computers)
         Form {
             if sections.isEmpty {
@@ -1897,8 +1900,8 @@ struct PilotLightMissedPage: View {
 
     /// Each computer that missed something, in the list's order, named over its apps only once
     /// two have.
-    static func sections(_ computers: [String: PilotLightStore.Computer]) -> [(host: String, title: String?)] {
-        let hosts = (PilotLightComputers.missed(computers) ?? []).map(\.host).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+    static func sections(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [(host: String, title: String?)] {
+        let hosts = (PilotLightComputers.missed(computers, covered: covered) ?? []).map(\.host).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
         return hosts.map { host in
             guard hosts.count > 1 else { return (host, nil) }
             let name: String? = if case .status(let status) = computers[host] { status.computer } else { nil }
@@ -2278,12 +2281,14 @@ enum PilotLightCopy {
     }
 
     /// What the app missed over the week, a sentence for each count: none when it missed nothing.
-    static func missedLines(_ counts: PilotLightStatus.AppCounts) -> [String] {
+    /// Old copies only for a `subscriber`: on the plans, a day-old copy that was the latest is
+    /// nothing Pilot Light would have changed.
+    static func missedLines(_ counts: PilotLightStatus.AppCounts, subscriber: Bool) -> [String] {
         func opened(_ n: Int) -> String { n == 1 ? "Opened once" : "Opened \(n) times" }
         func notifications(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 notification \(one)" : "\(n) notifications \(many)" }
         var lines: [String] = []
         if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
-        if counts.old > 0 { lines.append("\(opened(counts.old)) with a copy over a day old.") }
+        if subscriber, counts.old > 0 { lines.append("\(opened(counts.old)) with a copy over a day old.") }
         if counts.refused > 0 {
             lines.append(notifications(counts.refused, "had no server to deliver it.", "had no server to deliver them."))
         }

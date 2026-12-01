@@ -1830,13 +1830,16 @@ object PilotLightCopy {
             }
     }
 
-    /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
-    fun counts(counts: PilotLightStatus.AppCounts): List<String> {
+    /**
+     * What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing.
+     * Old copies only for a [subscriber]: on the plans, a day-old copy that was the latest is nothing Pilot Light would have changed.
+     */
+    fun counts(counts: PilotLightStatus.AppCounts, subscriber: Boolean): List<String> {
         fun opened(n: Int, how: String, howOnce: String = how) = if (n == 1) "Opened once $howOnce." else "Opened $n times $how."
         fun notifications(n: Int, what: String) = if (n == 1) "1 notification wasn’t $what." else "$n notifications weren’t $what."
         return buildList {
             if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
-            if (counts.old > 0) add(opened(counts.old, "with a copy over a day old"))
+            if (subscriber && counts.old > 0) add(opened(counts.old, "with a copy over a day old"))
             if (counts.refused > 0) add(if (counts.refused == 1) "1 notification had no server to deliver it." else "${counts.refused} notifications had no server to deliver them.")
             if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
             for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")

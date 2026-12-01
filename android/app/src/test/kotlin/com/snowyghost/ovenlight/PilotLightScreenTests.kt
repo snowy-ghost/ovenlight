@@ -260,8 +260,9 @@ class PilotLightScreenTests {
     /**
      * The Missed this week row says the week's first fact and opens its sheet, with Pilot Light
      * off or on: the opening line, each app that missed something by its name with each count
-     * on its own line, no app that missed nothing, no button, then who keeps the counts. With
-     * nothing missed, a subscriber's row says so and opens nothing, and the plans page has no row.
+     * on its own line, no app that missed nothing, no button, then who keeps the counts. Old
+     * copies only for a subscriber. With nothing missed, a subscriber's row says so and opens
+     * nothing, and the plans page has no row.
      */
     @Test
     fun testMissedThisWeekLeavesOutAppsThatMissedNothing() {
@@ -274,9 +275,10 @@ class PilotLightScreenTests {
                 PilotLightScreen(PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(monthly, yearly), computers = computers), onBack = {})
             }
         }
-        val lines = listOf("Opened 3 times with no saved copy.", "Opened once with a copy over a day old.")
+        val old = "Opened once with a copy over a day old."
         for (on in listOf(false, true)) {
             active.value = on
+            val lines = listOfNotNull("Opened 3 times with no saved copy.", old.takeIf { on })
             apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club"))
             composeRule.waitForIdle()
             inEveryLook { assertShows(PilotLightCopy.MISSED, "recipes opened 3 times with no saved copy.") }
@@ -290,8 +292,8 @@ class PilotLightScreenTests {
             assertLacks("book-club", PilotLightCopy.NOTHING_MISSED)
             fun sheetTop(text: String) = inSheet(text).getUnclippedBoundsInRoot().top
             assertTrue(sheetTop(PilotLightCopy.MISSED_OPENING) < sheetTop("recipes"))
-            assertTrue("each count on its own line", sheetTop(lines[0]) < sheetTop(lines[1]))
-            assertTrue("who keeps the counts ends it", sheetTop(lines[1]) < sheetTop(PilotLightCopy.missedClosing(many = false)))
+            if (on) assertTrue("each count on its own line", sheetTop(lines[0]) < sheetTop(lines[1])) else assertLacks(old)
+            assertTrue("who keeps the counts ends it", sheetTop(lines.last()) < sheetTop(PilotLightCopy.missedClosing(many = false)))
             for (text in listOf("recipes", *lines.toTypedArray())) inSheet(text).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
             closeSheet()
             apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
