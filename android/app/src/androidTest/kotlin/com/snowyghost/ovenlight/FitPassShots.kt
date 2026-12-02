@@ -506,6 +506,8 @@ class FitPassShots {
         shot("pilot-light-on-hold")
         state = PilotLightScreenState(plansProblem = BillingProblem.Offline)
         shot("pilot-light-plans-problem")
+        state = PilotLightScreenState(plansProblem = BillingProblem.NotSold)
+        shot("pilot-light-not-sold")
         state = PilotLightScreenState(plans = plans, computers = mapOf("old-mac.tail1.ts.net" to PilotLightComputer.TooOld(updatesItself = true)), appsOn = { listOf("Recipe Box") })
         shot("pilot-light-too-old")
     }

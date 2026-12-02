@@ -87,7 +87,8 @@ class FitTests {
 
     /**
      * The paid screen, for an owner whose only computer refused an earlier purchase and whose week
-     * has misses: the plans, Try it free, the line that it renews and the links under them, with
+     * has misses: the plans, Try it free, the line that it renews with the free month's dates, what
+     * a cancel and a refund leave, and the links under them, with
      * the stopped line clear of them, unscrolled, under the headline. The reasons and the Missed
      * row with its fact come up above the pinned plans with a short scroll. With no computer line,
      * the plain page shows all four reasons above the pinned plans unscrolled.
@@ -102,7 +103,8 @@ class FitTests {
         assertTrue("the last reason ends at ${last.getUnclippedBoundsInRoot().bottom}, Monthly starts at ${plain.top}", last.getUnclippedBoundsInRoot().bottom <= plain.top)
         state = refused
         composeRule.waitForIdle()
-        for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
+        for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.REFUND_TERMS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
+        assertInside(composeRule.onNodeWithText("First payment on", substring = true), "the free month's dates")
         val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
         val stopped = composeRule.onNodeWithText("Pilot Light is off for your computer.", substring = true).getUnclippedBoundsInRoot()
         assertTrue("the stopped line ends at ${stopped.bottom}, Monthly starts at ${monthly.top}", stopped.bottom + 16.dp <= monthly.top)

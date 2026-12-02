@@ -63,6 +63,25 @@ class AndroidNotices(private val context: Context) : Notices {
             tap?.let { putExtra(SEALED, it) }
             node?.let { putExtra(NODE, it) }
         }
+        show(channel, id, shown, open)
+    }
+
+    /**
+     * The free month's reminder ([PilotLightReminder]), on Pilot Light's channel, made first, since
+     * a buyer's phone may have none of the owner's own apps that make it: nothing shows where
+     * notifications are off or the channel is blocked. A tap opens Pilot Light, once a key opens Ovenlight.
+     */
+    fun postReminder(title: String, body: String) {
+        makeChannel(PushChannels.PILOT_LIGHT, PushChannels.pilotLight)
+        if (!enabled || !allows(PushChannels.PILOT_LIGHT)) return
+        val open = Intent(context, MainActivity::class.java).setAction(OPEN_NOTIFICATION).setIdentifier(PilotLightReminder.ID).putExtra(REMINDER, true)
+        show(PushChannels.PILOT_LIGHT, PilotLightReminder.ID, PushPresentation(title, "", body, PushChannels.PILOT_LIGHT, quiet = false), open)
+    }
+
+    /** Takes back the free month's reminder from the shade, once Play shows its purchase no longer renews or the free month is over. */
+    fun takeBackReminder() = manager.cancel(PilotLightReminder.ID, 0)
+
+    private fun show(channel: String, id: String, shown: PushPresentation, open: Intent) {
         val notification = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setColor(lightOven.ember.toArgb())
@@ -113,11 +132,16 @@ class AndroidNotices(private val context: Context) : Notices {
         const val OPEN_NOTIFICATION = "com.snowyghost.ovenlight.OPEN_NOTIFICATION"
         const val SEALED = "s"
         const val NODE = "n"
+        /** In the free month reminder's tap, which opens Pilot Light ([reminder]). */
+        const val REMINDER = "r"
         /** The tag of an app's summary, before its thread. */
         private const val SUMMARY = "summary:"
 
         /** A tap's sealed message, null when [intent]'s extras don't unparcel, as another app's can be made not to. */
         fun sealed(intent: Intent): String? = runCatching { intent.getStringExtra(SEALED) }.getOrNull()
+
+        /** Whether [intent] is the free month reminder's tap, false when its extras don't unparcel. */
+        fun reminder(intent: Intent): Boolean = runCatching { intent.getBooleanExtra(REMINDER, false) }.getOrDefault(false)
 
         /** The app node a tap's message was posted for (PushDelivery), as [sealed] reads it. */
         fun node(intent: Intent): String? = runCatching { intent.getStringExtra(NODE) }.getOrNull()

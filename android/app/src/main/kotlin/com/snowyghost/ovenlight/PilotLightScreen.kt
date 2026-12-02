@@ -28,9 +28,11 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,6 +79,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -100,12 +103,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalTime
 import java.time.Period
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** What the Pilot Light screen shows and what its controls do, so tests can drive it without a store. */
 data class PilotLightScreenState(
@@ -168,8 +172,12 @@ data class PilotLightScreenState(
     val buy: (PilotLightPlan, Activity?) -> Unit = { _, _ -> },
     /** Asks Play again, then calls its argument with what it found to say when nothing else on the screen does. */
     val restore: (found: (String?) -> Unit) -> Unit = { it(null) },
+    /** Asks Play again on the screen's return, as a restore the app makes on its own: it never raises Android's notification question. */
+    val askPlayAgain: () -> Unit = {},
     /** Requests a refund, confirmed ([PilotLightStore.refund]). */
     val refund: () -> Unit = {},
+    /** Asks for the screen lock again, with the reason as its title ([MainActivity.confirmOwner]): true to go ahead. */
+    val confirm: suspend (reason: String) -> Boolean = { true },
     /** A refund request is out ([PilotLightStore.refunding]). */
     val refunding: Boolean = false,
     /** What the last refund request said, until [refundShown] ([PilotLightStore.refundSaid]). */
@@ -196,6 +204,7 @@ data class PilotLightScreenState(
 @Composable
 fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBack: () -> Unit) {
     val context = LocalContext.current
+    val activity = LocalActivity.current as? MainActivity
     val store = model.pilotLight
     val apps by model.registry.appsFlow.collectAsState()
     val machines by model.sharing.machines.collectAsState()
@@ -241,7 +250,9 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         problem = problem,
         buy = store::buy,
         restore = model::pilotLightRestore,
+        askPlayAgain = model::pilotLightAskAgain,
         refund = model::pilotLightRefund,
+        confirm = { reason -> activity?.confirmOwner(reason) ?: false },
         refunding = refunding,
         refundSaid = refundSaid,
         coveredBesideThisPhone = store.coveredBesideThisPhone,
@@ -272,9 +283,10 @@ sealed interface PilotLightSheet {
 @Composable
 fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: MutableState<PilotLightSheet?> = remember { mutableStateOf(null) }) {
     val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
     var noEmailApp by remember { mutableStateOf<MailDraft?>(null) }
     // Back from Play's page, where a cancel turns renewal off, it asks Play again; opening the screen already did.
-    val restore by rememberUpdatedState(state.restore)
+    val askPlayAgain by rememberUpdatedState(state.askPlayAgain)
     // Back from fixing Google Play, say: plans it couldn't give are asked for again.
     val plansProblem by rememberUpdatedState(state.plansProblem)
     val retry by rememberUpdatedState(state.retry)
@@ -284,7 +296,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     var restoring by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
         if (shown) {
-            restore {}
+            askPlayAgain()
             if (plansProblem != null) retry()
         } else {
             shown = true
@@ -303,8 +315,8 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     // under the plans, where no subscriber's screen shows.
     val offersRefund = state.boughtHere && state.hasOrder
     var confirmingRefund by remember { mutableStateOf(false) }
-    // Play's free month while the first plan, the one chosen at first, offers one and nothing is bought yet: the pitch says
-    // when it would end, and How it works how to avoid a charge.
+    // Play's free month while the first plan, the one chosen at first, offers one and nothing is bought yet: the update lines
+    // say when it starts, and How it works how to avoid a charge. The line under the button follows the plan chosen.
     val trial = state.plans?.firstOrNull()?.trial?.takeIf { !subscribed && !held && !state.pending && state.plansProblem == null }
     val restoreTapped = {
         restored = null
@@ -340,17 +352,24 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
             confirmButton = { TextButton(onClick = state.problemShown) { Text(stringResource(R.string.ok)) } },
         )
     }
-    // No system sheet comes first, and a refund ends the subscription at once. Keep Pilot Light leaves everything as it was.
+    // No system sheet comes first, and a refund ends the subscription at once. Keep subscription leaves everything as it was.
     if (confirmingRefund) {
         AlertDialog(
             onDismissRequest = { confirmingRefund = false },
             title = { Text(PilotLightCopy.REFUND_TITLE) },
-            text = { DialogText(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_CONFIRM_BESIDE else "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}") },
+            text = {
+                DialogText(
+                    if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_CONFIRM_BESIDE
+                    else "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_NOTHING} ${PilotLightCopy.REFUND_AGAIN}",
+                )
+            },
             confirmButton = {
+                // The screen lock again first, as for the other owner actions: a refund ends what the
+                // owner paid for. A canceled prompt changes nothing.
                 TextButton(onClick = {
                     confirmingRefund = false
-                    state.refund()
-                }) { Text(if (state.coveredBesideThisPhone) PilotLightCopy.REFUND_YES_BESIDE else PilotLightCopy.REFUND_YES) }
+                    scope.launch { if (state.confirm(PilotLightCopy.REFUND)) state.refund() }
+                }) { Text(PilotLightCopy.REFUND_YES) }
             },
             dismissButton = { TextButton(onClick = { confirmingRefund = false }) { Text(PilotLightCopy.REFUND_KEEP) } },
         )
@@ -505,9 +524,9 @@ private fun Subscribed(
 
 /**
  * The offer's scroll, over the pinned [Offer]: the headline, what holds Pilot Light back on a
- * computer and what it does, then whether the computers are still being read, who pays, Play's
- * free month ([trial]), what the computers missed, how it works, the lines for computers that
- * need an update, and the small print.
+ * computer and what it does, then whether the computers are still being read, who pays, what the
+ * computers missed, how it works, the lines for computers that need an update (with when Play's
+ * free month, [trial], starts), and the small print.
  */
 @Composable
 private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLightSheet) -> Unit) {
@@ -548,12 +567,7 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
         AnimatedVisibility(looking, enter = expandVertically(tween(300)) + fadeIn(tween(200, delayMillis = 300)), exit = fadeOut(tween(150)) + shrinkVertically(tween(300, delayMillis = 150))) {
             Small(ConnectionCopy.lookingFor(owner = null), Modifier.padding(top = 20.dp))
         }
-        Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(PilotLightCopy.YOU_PAY, style = MaterialTheme.typography.bodyMedium)
-            trial?.let { period ->
-                Text(PilotLightCopy.freeMonth(LocalDate.now().plus(Period.parse(period))), style = MaterialTheme.typography.bodyMedium)
-            }
-        }
+        Text(PilotLightCopy.YOU_PAY, Modifier.padding(top = 20.dp), style = MaterialTheme.typography.bodyMedium)
     }
     Spacer(Modifier.height(24.dp))
     SettingsGroup { missedAndHow(PilotLightCopy.missedFact(countedApps(state), subscriber = false), nothingMissed = false, open) }
@@ -619,7 +633,8 @@ private fun Arriving(atOpen: Boolean, top: Dp, content: @Composable () -> Unit) 
     val shown = remember { MutableTransitionState(atOpen) }.apply { targetState = true }
     val space by animateDpAsState(top, tween(300), label = "space")
     AnimatedVisibility(shown, enter = expandVertically(tween(300)) + fadeIn(tween(200, delayMillis = 300))) {
-        Box(Modifier.padding(top = space)) { content() }
+        // TalkBack says one that arrives, as it does the other lines that change on this screen.
+        Box(Modifier.padding(top = space).then(if (atOpen) Modifier else Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite })) { content() }
     }
 }
 
@@ -640,7 +655,7 @@ private fun SmallPrint(state: PilotLightScreenState) {
 
 /**
  * The offer, pinned: Play's plans, the first chosen, with Try it free and the line that it
- * renews, or while they can't show, why, with its spinner or Try again; then Restore subscription
+ * renews, with a free month's dates, and what a cancel and a refund leave, or while they can't show, why, with its spinner or Try again; then Restore subscription
  * and the privacy policy, and what a restore they tapped found, with a spinner in its button
  * while Play is asked. [held]: in the scroll instead, the line that the subscription is on hold
  * over Manage subscription, filled, in place of the plans.
@@ -671,15 +686,12 @@ private fun Offer(
             state.plansProblem != null -> {
                 val problem = if (state.plansProblem == BillingProblem.Offline) BillingProblem.Offline.message else PilotLightCopy.PLANS_FAILED
                 // Said once: a restore that found the same says it below, as TalkBack hears it.
-                if (restored != problem) Small(problem, center, TextAlign.Center)
+                // Said as it shows, so Try again's answer is heard.
+                if (restored != problem) Small(problem, center.semantics { liveRegion = LiveRegionMode.Polite }, TextAlign.Center)
                 TextButton(onClick = state.retry) { Text(stringResource(R.string.try_again)) }
             }
             state.plans == null -> CircularProgressIndicator()
-            else -> {
-                Plans(state.plans, buy)
-                // Play's terms want it by the offer, never past the fold.
-                Small(PilotLightCopy.RENEWS, Modifier.padding(top = 4.dp).fillMaxWidth(), TextAlign.Center)
-            }
+            else -> Plans(state.plans, buy)
         }
         FlowRow(Modifier.padding(top = if (held) 8.dp else 4.dp), horizontalArrangement = Arrangement.Center) {
             if (canManage && !held) TextButton(onClick = state.manage) { Text(PilotLightCopy.MANAGE) }
@@ -728,7 +740,7 @@ private val pitchIcons = listOf(R.drawable.ic_history, R.drawable.ic_person_add,
 /** The plans' and their button's width, and Manage subscription's in their place. */
 private val planWidth = Modifier.widthIn(max = 440.dp).fillMaxWidth()
 
-/** Play's plans as two selectable rows, the first chosen, with what each costs, then Try it free (or Subscribe). */
+/** Play's plans as two selectable rows, the first chosen, with what each costs, then Try it free (or Subscribe), the line that it renews, and what a cancel and a refund leave. */
 @Composable
 private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
     var chosen by remember(plans) { mutableStateOf(plans.firstOrNull()) }
@@ -755,6 +767,20 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
             Text(if (plan.trial != null) PilotLightCopy.TRY_FREE else PilotLightCopy.SUBSCRIBE, style = MaterialTheme.typography.titleMedium)
         }
     }
+    // Play's terms want it by the offer, never past the fold, and with a free month its dates too:
+    // pinned with the button, they show wherever the button does, the sentence that states the
+    // renewal in bold, then what a cancel and a refund leave.
+    val (renews, line) = chosen?.trial?.let { period ->
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(ZonedDateTime.now(), Period.parse(period))
+        PilotLightCopy.freeMonthRenews(ends.toLocalDate()) to PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy)
+    } ?: (PilotLightCopy.RENEWS to PilotLightCopy.RENEWS)
+    val bold = buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(renews) }
+        append(line.removePrefix(renews))
+    }
+    val center = Modifier.fillMaxWidth()
+    Text(bold, center.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    Small(PilotLightCopy.REFUND_TERMS, center.padding(top = 4.dp), TextAlign.Center)
 }
 
 /**

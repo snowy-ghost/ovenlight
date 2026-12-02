@@ -219,9 +219,16 @@ class PilotLightTests {
     private var managesOpened = 0
     private var plansProblem: BillingProblem? = null
     private var settlesScheduled = 0
+    /** This phone is signed in to the owner's computers: off, as on a guest's phone, unless a test says. */
+    private var signedIn = false
     /** What the relay answers a refund request, and each request's purchase and order. */
     private var refundAnswer: String? = "refunded"
     private val refundRequests = mutableListOf<Pair<String, String>>()
+    /** The free month's reminders armed, by slot, until both are taken back, how many times they were, each shown, its title and body, and how many times one shown was taken back. */
+    private val reminders = mutableMapOf<Int, Instant>()
+    private var remindersTakenBack = 0
+    private val reminded = mutableListOf<Pair<String, String>>()
+    private var shownTakenBack = 0
 
     private fun TestScope.store(
         computers: FakeComputers,
@@ -240,6 +247,10 @@ class PilotLightTests {
                 run { tests += proof; testsOn += on; testHeld?.await(); testsGo }.also { if (it) preferences.putString(PilotLightTest.SENT_KEY, proof) }
         }, forgetTestKey = { keys?.delete(PushKeys.SELF_HOST) }, notificationsAllowed = { allowed }, turnedOn = turnedOn, openManage = { managesOpened++ }, settleLater = { settlesScheduled++ }, now = { clock }, clock = { wall },
         requestRefund = { proof, order -> refundAnswer.also { refundRequests += proof to order } },
+        signedIn = { signedIn },
+        remindAt = { slot, at -> reminders[slot] = at }, remindNone = { reminders.clear(); remindersTakenBack++ }, postReminder = { title, body -> reminded += title to body },
+        takeBackReminder = { shownTakenBack++ },
+        zone = { java.time.ZoneOffset.UTC },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -830,9 +841,11 @@ class PilotLightTests {
     }
 
     /**
-     * A refund request goes to the relay's `/v1/refund` with the purchase and its order, and only
-     * a 200 naming one of its five results is an answer: a 403 for an order that isn't the
-     * purchase's, a relay with no such route and no network are failures.
+     * A refund request goes to the relay's `/v1/refund` with the purchase and its order, and a 200
+     * naming one of its five results is its answer. A refusal no retry changes, in the relay's
+     * own words (400 `bad_request`, or 403 `not_yours` for an order that isn't the purchase's), is
+     * `support`; the same statuses without them, from a proxy in front say, a relay with no such
+     * route, its limits, Google unavailable and no network are failures.
      */
     @Test
     fun testARefundRequestReadsOnlyTheRelaysResults() = runTest {
@@ -846,7 +859,13 @@ class PilotLightTests {
         assertEquals("""{"order":"GPA.1","proof":"play:t1"}""", okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
         assertNull(post(200, """{"result":"sent"}"""))
         assertNull(post(200, "{}"))
-        for (status in listOf(400, 403, 404, 429, 503)) assertNull("$status", post(status, """{"result":"refunded"}"""))
+        assertEquals("support", post(400, """{"error":"order is the purchase's order ID.","code":"bad_request"}"""))
+        assertEquals("support", post(403, """{"error":"This isn't the purchase's order.","code":"not_yours"}"""))
+        for (status in listOf(404, 429, 503)) assertNull("$status", post(status, """{"result":"refunded"}"""))
+        assertNull("a 403 page from a proxy", post(403, "<html>Forbidden</html>"))
+        assertNull("a 400 with no code", post(400, "{}"))
+        assertNull("another code", post(403, """{"error":"Forbidden.","code":"forbidden"}"""))
+        assertNull("the codes swapped", post(400, """{"error":"This isn't the purchase's order.","code":"not_yours"}"""))
         assertNull("no network", PilotLightRefund.post("https://relay.example/", { null }, "play:t1", "GPA.1"))
     }
 
@@ -871,11 +890,15 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("t1"))))
         runCurrent()
         assertEquals(listOf("play:t1"), tests)
+        owned = listOf(purchase("t1", acknowledged = true))
         store.cameToFront()
+        runCurrent()
         assertEquals("once a return", listOf("play:t1", "play:t1"), tests)
         testsGo = true
         store.cameToFront()
+        runCurrent()
         store.cameToFront()
+        runCurrent()
         assertEquals("sent: not again", 3, tests.size)
         // Owed for a purchase that's no longer this phone's: it isn't sent, once an address comes
         // or at a return, and it's owed no longer.
@@ -885,14 +908,16 @@ class PilotLightTests {
         assertNull(preferences.getString(PilotLightStore.TEST_OWED_KEY))
         preferences.putString(PilotLightStore.TEST_OWED_KEY, "play:t0")
         store.cameToFront()
+        runCurrent()
         assertEquals("at a return", 3, tests.size)
         assertNull(preferences.getString(PilotLightStore.TEST_OWED_KEY))
     }
 
     /**
-     * Play is asked at each return until this phone's purchase is acknowledged, so it isn't
-     * refunded: a payment that cleared while Ovenlight was closed, and a purchase whose sheet
-     * outlived Ovenlight's process. Once Play says there's none, a return asks nothing.
+     * Play is asked at each return while this phone holds a purchase, so a new one is acknowledged
+     * before it's refunded: a payment that cleared while Ovenlight was closed, and a purchase whose
+     * sheet outlived Ovenlight's process. Once Play says there's none, and 3 days have passed
+     * since a sheet showed, a return asks nothing.
      */
     @Test
     fun testAPurchaseIsAcknowledgedThoughOvenlightClosedMeanwhile() = runTest {
@@ -918,7 +943,9 @@ class PilotLightTests {
         store(computers).cameToFront()
         assertEquals(listOf("t2" to true), billing!!.acknowledged)
 
-        // A sheet closed with nothing bought: one return asks Play, and the next asks nothing.
+        // On a phone not signed in, the process ended with the sheet up and nothing bought yet:
+        // each return asks Play, since the person may still be paying, until 3 days after the
+        // sheet showed, when Play would refund a purchase from it anyway.
         preferences.remove(PilotLightStore.TOKEN_KEY)
         preferences.remove(PilotLightStore.BOUGHT_KEY)
         owned = emptyList()
@@ -929,13 +956,18 @@ class PilotLightTests {
         store(computers).cameToFront()
         billingsMade = 0
         store(computers).cameToFront()
+        assertEquals("still asked", 1, billingsMade)
+        wall = wall.plus(Duration.ofDays(3))
+        billingsMade = 0
+        store(computers).cameToFront()
         assertEquals(0, billingsMade)
     }
 
     /**
      * On account hold, Play returns the subscription as suspended: Pilot Light reads as off, and
      * the screen asks to fix the payment in Google Play. Buying again finds it owned, and an
-     * owned answer with no purchase that counts opens Play's page, where the payment is fixed.
+     * owned answer with no purchase that counts opens Play's page, where the payment is fixed. One
+     * whose restore Play doesn't answer shows why.
      */
     @Test
     fun testAHeldSubscriptionCanBeFixedFromTheApp() = runTest {
@@ -960,6 +992,7 @@ class PilotLightTests {
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()
         assertEquals("not while Play can't be asked", 1, managesOpened)
+        assertEquals("the restore's problem shows", BillingProblem.Offline.message, store.problem.value)
         owned = listOf(purchase("t1", acknowledged = true))
         billing!!.updated(PurchaseUpdate.Owned)
         runCurrent()
@@ -1091,7 +1124,7 @@ class PilotLightTests {
         assertTrue(store.pending.value)
     }
 
-    /** A purchase waiting for its payment shows as pending and hands nothing over, until Play confirms it. */
+    /** A purchase waiting for Google Play to confirm it shows as pending and hands nothing over, until Play does. */
     @Test
     fun testAPendingPurchaseHandsNothingOver() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
@@ -1248,7 +1281,7 @@ class PilotLightTests {
     /**
      * An acknowledgment Play didn't take is asked again each time Ovenlight comes to the front,
      * in the same process too, though every computer has the purchase: Play refunds one not
-     * acknowledged in 3 days.
+     * acknowledged in 3 days. Once taken, a return still asks Play, once, and acknowledges nothing again.
      */
     @Test
     fun testAFailedAcknowledgmentIsAskedAgainEachReturn() = runTest {
@@ -1269,13 +1302,251 @@ class PilotLightTests {
         assertEquals("taken: no more", 4, billing!!.acknowledged.size)
         billingsMade = 0
         store(computers).cameToFront()
-        assertEquals("the next launch asks Play nothing", 0, billingsMade)
-        // Nor when Play says it was acknowledged elsewhere.
+        assertEquals("the next launch asks Play once", 1, billingsMade)
+        assertEquals("and acknowledges nothing again", 0, billing!!.acknowledged.size)
+        // One Play says was acknowledged elsewhere is saved as acknowledged.
         preferences.remove(PilotLightStore.ACKNOWLEDGED_KEY)
         owned = listOf(purchase("t1", acknowledged = true))
         store(computers).cameToFront()
-        store(computers).cameToFront()
-        assertEquals(1, billingsMade)
+        assertEquals("t1", preferences.getString(PilotLightStore.ACKNOWLEDGED_KEY))
+        assertEquals(0, billing!!.acknowledged.size)
+    }
+
+    /**
+     * Android only: the phone learns its purchase from Play's billing, which a launch's first
+     * return asks once with no page open: a saved, acknowledged purchase that every computer holds
+     * reads as this phone's own, renewing here, before any page asks.
+     */
+    @Test
+    fun testALaunchsFirstReturnFindsThePurchaseWithNoPageOpen() = runTest {
+        preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
+        preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
+        preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        preferences.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
+        owned = listOf(purchase("t1", acknowledged = true))
+        val store = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1")))
+        store.cameToFront()
+        runCurrent()
+        assertEquals(Coverage.Own, store.coverage())
+        assertTrue(store.renewsHere)
+        assertEquals("one ask", 1, billing!!.restores)
+        assertEquals(0, billing!!.acknowledged.size)
+    }
+
+    /**
+     * Android only: nothing saved decides the return's ask. A reinstalled buyer's phone, signed in
+     * to the owner's computers with nothing saved, finds the purchase Play still holds at its first
+     * return with no page open: it reads as this phone's own, renewing here, and one not yet
+     * acknowledged is acknowledged.
+     */
+    @Test
+    fun testAReinstalledBuyersFirstReturnFindsThePurchase() = runTest {
+        signedIn = true
+        owned = listOf(purchase("t1"))
+        val store = store(FakeComputers("a.ts.net" to PilotLightStatus(active = true, proof = "play:t1")))
+        store.cameToFront()
+        runCurrent()
+        assertEquals(Coverage.Own, store.coverage())
+        assertTrue(store.renewsHere)
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+    }
+
+    /**
+     * Android only: a settled phone's return still asks Play, so a new purchase Play holds
+     * unacknowledged, a resubscribe in the Play Store say, is acknowledged then, though no
+     * computer answers.
+     */
+    @Test
+    fun testANewPurchaseFoundAtASettledReturnIsAcknowledged() = runTest {
+        val store = store(FakeComputers())
+        owned = listOf(purchase("t1"))
+        store.restore(asking = false)
+        assertFalse(store.unsettled)
+        owned = listOf(purchase("t2"))
+        store.cameToFront()
+        assertEquals("play:t2", store.ownProof)
+        assertEquals(listOf("t1" to true, "t2" to true), billing!!.acknowledged)
+        assertFalse(store.unsettled)
+    }
+
+    /**
+     * Android only: once Play's sheet shows, the background job is due, so a payment the sheet
+     * took is acknowledged though the process ended before its listener answered and Ovenlight
+     * isn't opened again. While the sheet is up in this process, the job leaves Play alone. A
+     * free month bought so keeps its record, and both its reminders are armed.
+     */
+    @Test
+    fun testAPurchaseWhoseProcessEndedWithTheSheetUpSettlesInTheBackground() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        val plan = store.plans.value!!.first()
+        assertEquals("P1M", plan.trial)
+        store.buy(plan, activity = null)
+        assertEquals(1, settlesScheduled)
+        assertTrue(store.unsettled)
+        val restores = billing!!.restores
+        assertFalse("the sheet is up: the job goes again later", store.settle())
+        assertEquals(restores, billing!!.restores)
+        // The process ended with the sheet up, and the purchase went through.
+        owned = listOf(purchase("t1").copy(time = wall.toEpochMilli()))
+        val later = store(computers)
+        assertTrue(later.unsettled)
+        assertTrue(later.settle())
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+        assertFalse(later.unsettled)
+        val record = PilotLightReminder.Record(wall.toEpochMilli(), plan.basePlan)
+        assertEquals(record.encoded, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
+        assertEquals(2, reminders.size)
+        assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+    }
+
+    /**
+     * Android only: a purchase from over an hour before the free month's sheet showed, as when
+     * the Play Store is switched to another Google account that holds Pilot Light while the sheet
+     * waits, isn't the free month: it gets no record and no reminder. One within the hour is,
+     * since the phone's clock that timed the sheet may run ahead of Play's.
+     */
+    @Test
+    fun testAPurchaseFromBeforeTheSheetGetsNoFreeMonth() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        for ((minutes, free) in listOf(59L to true, 61L to false)) {
+            val saved = MemoryStore()
+            reminders.clear()
+            val store = store(computers, saved)
+            store.opened(emptyList())
+            store.buy(store.plans.value!!.first(), activity = null)
+            // The process ended with the sheet up, and Play shows a purchase from before it showed.
+            owned = listOf(purchase("paid").copy(time = (wall - Duration.ofMinutes(minutes)).toEpochMilli()))
+            assertTrue(store(computers, saved).settle())
+            assertEquals("$minutes minutes before", free, saved.getString(PilotLightStore.FREE_MONTH_KEY) != null)
+            assertEquals("$minutes minutes before", if (free) 2 else 0, reminders.size)
+            assertNull(saved.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        }
+    }
+
+    /**
+     * Android only: a free month that starts pending, waiting on a family member's approval say,
+     * keeps what its sheet saved, so the purchase Play shows once it's approved gets its record
+     * and both reminders. A canceled sheet keeps nothing.
+     */
+    @Test
+    fun testAFreeMonthThatStartsPendingGetsItsReminders() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        billing!!.plans = listOf(monthlyTrial, yearlyTrial)
+        store.buy(monthlyTrial, activity = null)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("free", PlayPurchase.State.Pending))))
+        runCurrent()
+        assertTrue(store.pending.value)
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        wall = Instant.parse("2027-01-16T08:00:00Z")
+        owned = listOf(purchase("free").copy(time = wall.toEpochMilli()))
+        store.restore(asking = false)
+        assertEquals("${wall.toEpochMilli()} monthly", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(2, reminders.size)
+        assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        store.buy(monthlyTrial, activity = null)
+        assertNotNull(preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        billing!!.updated(PurchaseUpdate.Canceled)
+        runCurrent()
+        assertNull(preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+    }
+
+    /**
+     * Android only: once the process ended with Play's sheet up, an answer from Play with no
+     * purchase keeps the background job asking, since the person may still be paying, and a
+     * purchase Play shows after is acknowledged.
+     */
+    @Test
+    fun testAnEmptyAnswerWhileTheSheetMayBeUpKeepsTheJobAsking() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        store(computers).apply {
+            opened(emptyList())
+            buy(plans.value!!.first(), activity = null)
+        }
+        // The process ended with the sheet up, and Play has no purchase yet.
+        val later = store(computers)
+        assertFalse("the job goes again", later.settle())
+        assertTrue(later.unsettled)
+        assertFalse(store(computers).settle())
+        owned = listOf(purchase("t1"))
+        assertTrue(store(computers).settle())
+        assertEquals(listOf("t1" to true), billing!!.acknowledged)
+        assertFalse(store(computers).unsettled)
+    }
+
+    /**
+     * Android only: the wait for a sheet that outlived its process ends 3 days after the sheet
+     * showed, when Play would refund a purchase from it anyway: the job ends, and Play isn't
+     * asked for it again.
+     */
+    @Test
+    fun testTheSheetsWaitEndsThreeDaysAfterItShowed() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        store(computers).apply {
+            opened(emptyList())
+            buy(plans.value!!.first(), activity = null)
+        }
+        wall = wall.plus(Duration.ofDays(3)).minusSeconds(1)
+        assertFalse("still waiting", store(computers).settle())
+        wall = wall.plusSeconds(1)
+        billingsMade = 0
+        val later = store(computers)
+        assertFalse(later.unsettled)
+        assertTrue("the job ends", later.settle())
+        later.cameToFront()
+        assertEquals("Play isn't asked", 0, billingsMade)
+    }
+
+    /**
+     * Android only: an answer from Play asked before the sheet showed, as the purchase screen's
+     * opening asks, can land after a plan is tapped. With no purchase in it, the sheet's wait
+     * goes on, so a process that ends with the sheet up still has its purchase looked for.
+     */
+    @Test
+    fun testAnOlderEmptyAnswerDoesntEndTheSheetsWait() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        purchasesHeld = CompletableDeferred()
+        val store = store(computers)
+        val opening = async { store.opened(emptyList()) }
+        runCurrent()
+        assertEquals("Play was asked before the tap", 1, billing!!.restores)
+        store.buy(store.plans.value!!.first(), activity = null)
+        purchasesHeld!!.complete(Unit)
+        opening.await()
+        runCurrent()
+        // The process ends with the sheet up.
+        assertTrue(store(computers).unsettled)
+    }
+
+    /**
+     * Android only: a second tap while Play's sheet is up opens no second sheet. Once the sheet
+     * answers, a cancel included, a tap opens it again, and a cancel leaves nothing to settle.
+     * A sheet that didn't open holds nothing back.
+     */
+    @Test
+    fun testASecondTapOpensNoSecondSheet() = runTest {
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val plan = store.plans.value!!.first()
+        store.buy(plan, activity = null)
+        store.buy(plan, activity = null)
+        assertEquals(1, billing!!.bought.size)
+        billing!!.updated(PurchaseUpdate.Canceled)
+        runCurrent()
+        assertFalse("canceled: nothing to settle", store.unsettled)
+        store.buy(plan, activity = null)
+        assertEquals(2, billing!!.bought.size)
+        billing!!.updated(PurchaseUpdate.Canceled)
+        runCurrent()
+        billing!!.problem = BillingProblem.Offline
+        store.buy(plan, activity = null)
+        billing!!.problem = null
+        store.buy(plan, activity = null)
+        assertEquals(3, billing!!.bought.size)
     }
 
     /**
@@ -1495,7 +1766,8 @@ class PilotLightTests {
         assertTrue((store.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
         assertEquals("a phone that never bought on Play asks Play nothing", 0, billingsMade)
 
-        // Another phone's launch during an account hold: Play leaves the purchase out, and the relay refuses it.
+        // Another phone's launch during an account hold: Play shows the purchase suspended, and
+        // the computer the relay refused it to keeps its refusal, so nothing is handed meanwhile.
         val phone = MemoryStore()
         phone.putString(PilotLightStore.TOKEN_KEY, "t1")
         phone.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
@@ -1503,10 +1775,11 @@ class PilotLightTests {
         phone.putBoolean(PilotLightStore.BOUGHT_HERE_KEY, true)
         val held = FakeComputers("a.ts.net" to PilotLightStatus(refused = true, proof = "play:t1"))
         held.refusedProofs += "play:t1"
+        owned = listOf(purchase("t1", PlayPurchase.State.OnHold, acknowledged = true))
         val launch = store(held, phone)
         launch.cameToFront()
         launch.computersAnswered(emptyList())
-        assertEquals(listOf("a.ts.net" to "play:t1"), held.puts)
+        assertEquals(emptyList<Pair<String, String>>(), held.puts)
         assertEquals(Coverage.None, launch.coverage())
         // The payment fixed in the Play Store, a restore finds the same token.
         owned = listOf(purchase("t1", acknowledged = true))
@@ -1514,7 +1787,7 @@ class PilotLightTests {
         clock += 600_000
         launch.restore(asking = true)
         runCurrent()
-        assertEquals("handed again at once", 2, held.puts.size)
+        assertEquals("handed at once", listOf("a.ts.net" to "play:t1"), held.puts)
         assertTrue((launch.computerStates.value.getValue("a.ts.net") as PilotLightComputer.Status).status.active)
     }
 
@@ -1766,6 +2039,320 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: an answer from Play that never comes ends as a failure after
+     * [PlayBilling.ANSWER_WAIT], a connection attempt's too, so nothing that waits on Play (a
+     * restore's lock, say) holds on for ever, and the next caller starts a new attempt.
+     */
+    @Test
+    fun testAnAnswerPlayNeverGivesEndsAsAFailure() = runTest {
+        val attempts = mutableListOf<(Int) -> Unit>()
+        val connection = SharedConnection { attempts += it }
+        val first = async { connection.await() }
+        advanceTimeBy(PlayBilling.ANSWER_WAIT.inWholeMilliseconds - 1)
+        assertFalse("not before the bound", first.isCompleted)
+        advanceTimeBy(2)
+        assertEquals(com.android.billingclient.api.BillingClient.BillingResponseCode.ERROR, first.await())
+        assertEquals(BillingProblem.Failed, PlayBilling.problem(first.await()))
+        val second = async { connection.await() }
+        runCurrent()
+        assertEquals("a new attempt", 2, attempts.size)
+        attempts[1](0)
+        assertEquals(0, second.await())
+        assertNull("a query's answer too", PlayBilling.answered { CompletableDeferred<PlayPurchases>().await() })
+    }
+
+    private val monthlyTrial = PilotLightPlan("monthly", "$4.99", "P1M", "P1M", "month-trial")
+    private val yearlyTrial = PilotLightPlan("yearly", "$39.99", "P1Y", "P1M", "year-trial")
+
+    /** The free month's purchase, made with this phone's sheet for [plan] and bought at [wall], as Play's listener brings it. */
+    private fun TestScope.boughtWithFreeMonth(store: PilotLightStore, plan: PilotLightPlan = monthlyTrial, token: String = "free"): PlayPurchase {
+        billing!!.plans = listOf(monthlyTrial, yearlyTrial)
+        store.buy(plan, activity = null)
+        val made = purchase(token).copy(order = "GPA.$token", time = wall.toEpochMilli())
+        owned = listOf(made)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(made)))
+        runCurrent()
+        return made
+    }
+
+    /**
+     * Android only: the free month's reminders come at 10:00 on the days 17 and 3 days before it ends, each with the day it ends,
+     * the price it renews at with its term, and the day to cancel by, read when it comes. The
+     * phone keeps only when the purchase was made and its plan.
+     */
+    @Test
+    fun testTheTrialRemindersComeSeventeenAndThreeDaysBefore() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        assertEquals("${wall.toEpochMilli()} monthly", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(listOf(17L, 3L), PilotLightReminder.DAYS_BEFORE)
+        assertEquals(mapOf(0 to Instant.parse("2027-01-29T10:00:00Z"), 1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
+        val words = "Your Pilot Light free month ends Feb 15" to
+            "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel in Google Play by Feb 14: tap here, then Manage subscription. Questions: ovenlight.app/support"
+        for (slot in listOf(0, 1)) {
+            wall = reminders.getValue(slot)
+            assertTrue(store.remind())
+        }
+        assertEquals(listOf(words, words), reminded)
+        assertFalse("an email address in the reminder", reminded.any { '@' in it.second })
+        // The yearly plan's says its own price.
+        val yearly = store(FakeComputers("a.ts.net" to off), preferences = MemoryStore())
+        yearly.opened(emptyList())
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        boughtWithFreeMonth(yearly, yearlyTrial, token = "year")
+        wall = reminders.getValue(0)
+        assertTrue(yearly.remind())
+        assertTrue(reminded.last().second.startsWith("Then it renews automatically at $39.99 a year until you cancel."))
+    }
+
+    /**
+     * Android only: whatever hour the free month starts, on every day of a year and a leap year,
+     * both reminders come at 10:00 local, and the first lands at least 16 days and under 21 before the free month ends.
+     */
+    @Test
+    fun testTheFirstReminderLandsSixteenToTwentyOneDaysBeforeTheEnd() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        var day = java.time.LocalDate.of(2027, 1, 1)
+        while (day.year < 2029) {
+            for (hour in 0..23) {
+                val start = day.atTime(hour, 30).atZone(zone)
+                val record = PilotLightReminder.Record(start.toInstant().toEpochMilli(), "monthly")
+                val due = record.due(zone)
+                val ahead = Duration.between(due.first(), record.ends(zone).toInstant())
+                assertTrue("bought $start: $ahead ahead", ahead >= Duration.ofDays(16) && ahead < Duration.ofDays(21))
+                for (at in due) assertEquals("bought $start", PilotLightReminder.AT, at.atZone(zone).toLocalTime())
+            }
+            day = day.plusDays(1)
+        }
+    }
+
+    /** Android only: armed again at a later answer from Play, with ten days left only the 3-day reminder is ahead, and with two neither is. */
+    @Test
+    fun testOnlyTheRemindersStillAheadAreArmed() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        val ends = Instant.parse("2027-02-15T08:00:00Z")
+        reminders.clear()
+        wall = ends - Duration.ofDays(10)
+        store.restore(asking = false)
+        assertEquals(mapOf(1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
+        reminders.clear()
+        wall = ends - Duration.ofDays(2)
+        store.restore(asking = false)
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+        assertNotNull("the free month isn't over", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+    }
+
+    /**
+     * Android only: a free month over by its own dates goes, with its jobs, when Ovenlight next
+     * starts, though Play is never asked.
+     */
+    @Test
+    fun testAFreeMonthOverGoesAtStart() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        val takenBack = remindersTakenBack
+        val made = billingsMade
+        wall = Instant.parse("2027-02-15T07:59:59Z")
+        store(computers)
+        assertNotNull("not over yet", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(2, reminders.size)
+        wall = Instant.parse("2027-02-15T08:00:00Z")
+        store(computers)
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+        assertEquals(takenBack + 1, remindersTakenBack)
+        assertEquals("Play isn't asked", made, billingsMade)
+    }
+
+    /**
+     * Android only: a reminder that comes shows nothing once Play says the purchase is canceled
+     * (in Google Play, with Ovenlight never opened) or is another purchase, and takes back only
+     * one already shown, keeping both jobs and their record. Where Play can't say, it shows
+     * nothing and goes again, until the day to cancel by is over; without the notifications
+     * permission it shows nothing.
+     */
+    @Test
+    fun testAReminderShowsNothingOnceCanceledOrUnknown() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        wall = reminders.getValue(0)
+        owned = null
+        assertFalse("Play can't say: it goes again", store.remind())
+        allowed = false
+        owned = listOf(made)
+        assertTrue(store.remind())
+        allowed = true
+        owned = null
+        wall = Instant.parse("2027-02-15T00:00:00Z")
+        assertTrue("the day to cancel by is over", store.remind())
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+        for (canceled in listOf(true, false)) {
+            wall = Instant.parse("2027-01-20T08:00:00Z")
+            val again = boughtWithFreeMonth(store)
+            val armed = reminders.toMap()
+            wall = armed.getValue(0)
+            val takenBack = remindersTakenBack
+            val shown = shownTakenBack
+            owned = listOf(if (canceled) again.copy(autoRenewing = false) else purchase("other").copy(time = again.time!! + 1))
+            assertTrue(store.remind())
+            assertNotNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+            assertEquals(takenBack, remindersTakenBack)
+            assertEquals(armed, reminders)
+            assertEquals("one shown goes", shown + 1, shownTakenBack)
+        }
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+    }
+
+    /**
+     * Android only: whichever way the free month ends here, no reminder shows: a cancel, a refund,
+     * a different purchase, and the free month over. Play's answer takes back only one already
+     * shown, and the jobs stay till they come, each asking Play then and showing nothing. Only
+     * the free month over takes the jobs and their record. A purchase this phone didn't make
+     * with the free month gets no reminder.
+     */
+    @Test
+    fun testEachWayAFreeMonthEndsShowsNoReminder() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val ways = listOf("a cancel", "a refund", "a different purchase", "the free month over")
+        for ((index, way) in ways.withIndex()) {
+            wall = Instant.parse("2027-01-15T08:00:00Z")
+            val made = boughtWithFreeMonth(store, token = "free$index")
+            val armed = reminders.toMap()
+            assertEquals(way, 2, armed.size)
+            val takenBack = remindersTakenBack
+            val shown = shownTakenBack
+            when (way) {
+                "a cancel" -> owned = listOf(made.copy(autoRenewing = false))
+                "a refund" -> assertNotNull(store.refund())
+                "a different purchase" -> owned = listOf(purchase("other").copy(time = made.time!! - 1))
+                "the free month over" -> wall = Instant.parse("2027-02-15T08:00:00Z")
+            }
+            if (way != "a refund") store.restore(asking = false)
+            runCurrent()
+            assertEquals(way, shown + 1, shownTakenBack)
+            assertEquals(way, way == "the free month over", preferences.getString(PilotLightStore.FREE_MONTH_KEY) == null)
+            if (way == "the free month over") {
+                assertEquals(way, emptyMap<Int, Instant>(), reminders)
+                assertEquals(way, takenBack + 1, remindersTakenBack)
+            } else {
+                assertEquals(way, armed, reminders)
+                assertEquals(way, takenBack, remindersTakenBack)
+            }
+            for (at in armed.values) {
+                wall = at
+                assertTrue(way, store.remind())
+            }
+            assertEquals(way, emptyList<Pair<String, String>>(), reminded)
+        }
+        // Found by a restore, or bought without the free month: no record, so nothing is armed.
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        owned = listOf(purchase("found").copy(time = wall.toEpochMilli()))
+        store.restore(asking = false)
+        store.buy(monthlyTrial.copy(trial = null, offerToken = "month"), activity = null)
+        billing!!.updated(PurchaseUpdate.Purchases(listOf(purchase("paid").copy(time = wall.toEpochMilli()))))
+        runCurrent()
+        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertEquals(emptyMap<Int, Instant>(), reminders)
+    }
+
+    /**
+     * Android only: renewal turned off in Google Play leaves both reminders armed, and the first
+     * shows nothing when it comes. A resubscribe in Google Play after it, with no answer from
+     * Play to Ovenlight, still gets the second at its time.
+     */
+    @Test
+    fun testACancelThenAResubscribeInGooglePlayStillGetsTheReminder() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        val armed = reminders.toMap()
+        owned = listOf(made.copy(autoRenewing = false))
+        store.restore(asking = false)
+        assertEquals(armed, reminders)
+        wall = armed.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+        assertEquals(armed, reminders)
+        // Resubscribed in Google Play: the next Ovenlight hears of it is the second reminder's own question.
+        owned = listOf(made)
+        wall = armed.getValue(1)
+        assertTrue(store.remind())
+        assertEquals(listOf("Your Pilot Light free month ends Feb 15"), reminded.map { it.first })
+    }
+
+    /**
+     * Android only: a sign-out leaves the free month's reminders and their record, since Play's
+     * subscription and its charge go on, so one still comes signed out, and a sign-in after
+     * changes nothing.
+     */
+    @Test
+    fun testASignOutKeepsTheFreeMonthsReminders() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        signedIn = true
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        val armed = reminders.toMap()
+        val record = preferences.getString(PilotLightStore.FREE_MONTH_KEY)
+        val takenBack = remindersTakenBack
+        signedIn = false
+        store.ownerForgotten()
+        assertEquals(armed, reminders)
+        assertEquals(takenBack, remindersTakenBack)
+        assertEquals(record, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        wall = armed.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(1, reminded.size)
+        signedIn = true
+        store.cameToFront()
+        assertEquals(armed, reminders)
+        assertEquals(record, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+    }
+
+    /**
+     * An answer from Play with no purchase in it, the listener's empty update or a query while
+     * the Play Store is on another Google account, leaves both reminders and their record. A
+     * reminder that comes asks Play, and shows only once Play has the purchase again.
+     */
+    @Test
+    fun testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        val armed = reminders.toMap()
+        val record = preferences.getString(PilotLightStore.FREE_MONTH_KEY)
+        val takenBack = remindersTakenBack
+        billing!!.updated(PurchaseUpdate.Purchases(emptyList()))
+        runCurrent()
+        owned = emptyList()
+        store.restore(asking = false)
+        assertEquals(armed, reminders)
+        assertEquals(takenBack, remindersTakenBack)
+        assertEquals(record, preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        wall = armed.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(emptyList<Pair<String, String>>(), reminded)
+        owned = listOf(made)
+        wall = armed.getValue(1)
+        assertTrue(store.remind())
+        assertEquals(1, reminded.size)
+    }
+
+    /**
      * Opening Pilot Light shows the plans at once, looking for the computer while this opening's
      * reads are out, and a covering answer replaces them. A look the launcher started before the
      * opening is joined, not this opening's.
@@ -1953,63 +2540,36 @@ class PilotLightTests {
     /**
      * A subscription that ended and came back outside Ovenlight, with a resubscribe in the Play
      * Store, is found and acknowledged at a return to the app while no computer answers, as Play
-     * refunds one not acknowledged in 3 days. For a month after this phone's purchase went, each
-     * launch asks Play once and a return within it at most every four hours; after that, no return
-     * asks Play (rule 6).
+     * refunds one not acknowledged in 3 days. A phone signed in to the owner's computers asks Play
+     * at each return, with no purchase too; one that isn't, holding none, asks nothing.
      */
     @Test
     fun testAResubscribeInThePlayStoreIsAcknowledgedAtAReturn() = runTest {
+        signedIn = true
         val store = store(FakeComputers())
         owned = listOf(purchase("t1"))
         store.restore(asking = false)
         owned = emptyList()
-        clock += 5 * 3_600_000L
+        store.restore(asking = false)
         store.restore(asking = false)
         assertNull("ended", store.ownProof)
         owned = listOf(purchase("t2"))
-        clock += 5 * 3_600_000L
         store.cameToFront()
         assertEquals("play:t2", store.ownProof)
         assertEquals(listOf("t1", "t2"), billing!!.acknowledged.map { it.first })
 
         owned = emptyList()
-        clock += 5 * 3_600_000L
+        store.restore(asking = false)
         store.restore(asking = false)
         assertNull(store.ownProof)
         val asked = billing!!.restores
-        clock += 10 * 60_000L
         store.cameToFront()
-        assertEquals("asked again within four hours", asked, billing!!.restores)
-        val launches = billingsMade
-        store(FakeComputers()).cameToFront()
-        assertEquals("a new launch in the month asks Play once", launches + 1, billingsMade)
-        wall = wall.plusSeconds(31L * 86_400)
+        store.cameToFront()
+        assertEquals("each return asks", asked + 2, billing!!.restores)
+        signedIn = false
         val made = billingsMade
         store(FakeComputers()).cameToFront()
-        assertEquals("billing started a month after it went", made, billingsMade)
-    }
-
-    /**
-     * The month a lapse is asked about runs on the calendar: a reboot, which starts the uptime
-     * clock again, doesn't reopen it, and a marker saved as an uptime reads as expired.
-     */
-    @Test
-    fun testARebootDoesntExtendTheMonthALapseIsAskedAbout() = runTest {
-        clock = 40L * 86_400_000L
-        val store = store(FakeComputers())
-        owned = listOf(purchase("t1"))
-        store.restore(asking = false)
-        owned = emptyList()
-        store.restore(asking = false)
-        assertNull("ended", store.ownProof)
-        clock = 1_000L
-        wall = wall.plusSeconds(31L * 86_400)
-        val made = billingsMade
-        store(FakeComputers()).cameToFront()
-        assertEquals("billing started after a reboot a month after it went", made, billingsMade)
-        preferences.putString(PilotLightStore.LAPSED_KEY, "500")
-        store(FakeComputers()).cameToFront()
-        assertEquals("billing started for a lapse saved as an uptime", made, billingsMade)
+        assertEquals("not signed in, holding none", made, billingsMade)
     }
 
     /**
@@ -2413,6 +2973,36 @@ class PilotLightTests {
     }
 
     /**
+     * Android only: while Play offers no plan here, the card goes for the launch. One that hasn't
+     * shown isn't spent, so it shows in a later launch, and one that has shown, or was spent
+     * before, stays spent.
+     */
+    @Test
+    fun testTheCardIsntSpentWhilePlayOffersNoPlan() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        plansProblem = BillingProblem.NotSold
+        val launch = store(computers)
+        launch.opened(emptyList())
+        assertFalse("gone for this launch", launch.cardDue.value)
+        val next = store(computers)
+        assertTrue("due at the next", next.cardDue.value)
+        next.cardShown()
+        next.opened(emptyList())
+        assertFalse(next.cardDue.value)
+        assertFalse("shown, it stays spent", store(computers).cardDue.value)
+        val spent = MemoryStore().apply { putBoolean(PilotLightStore.CARD_KEY, true) }
+        store(computers, spent).opened(emptyList())
+        assertTrue(spent.getBoolean(PilotLightStore.CARD_KEY))
+        plansProblem = BillingProblem.Offline
+        val fresh = MemoryStore()
+        val offline = store(computers, fresh)
+        offline.cardShown()
+        offline.opened(emptyList())
+        assertTrue("only no plan takes it from this launch", offline.cardDue.value)
+        assertFalse(store(computers, fresh).cardDue.value)
+    }
+
+    /**
      * What the screen offers follows what covers the owner: a purchase on this phone's Play
      * account gets Manage subscription, and one a computer holds from another store shows
      * Pilot Light on, with no offer and no Manage.
@@ -2499,7 +3089,7 @@ class PilotLightTests {
         assertEquals("Free for 1 month, then $39.99 a year.", PilotLightCopy.terms(PilotLightPlans.from(listOf(yearlyTrial)).first()))
         assertEquals("$4.99 a month.", PilotLightCopy.terms(plans[0]))
         assertEquals("https://play.google.com/store/account/subscriptions?sku=pilotlight&package=com.snowyghost.ovenlight", PilotLightStore.manageURL("com.snowyghost.ovenlight"))
-        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false, boughtHere = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
+        for (text in PilotLightCopy.pitch.flatMap { it.toList() } + PilotLightCopy.HOW_IT_WORKS + PilotLightCopy.howItWorks(freeMonth = true, cancelInPlay = true).flatMap { it.toList() } + PilotLightCopy.AGENT_LINE + PilotLightCopy.OPEN_SOURCE + PilotLightCopy.FOOTNOTE + PilotLightCopy.PHONES + PilotLightCopy.YOU_PAY + PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 12, 26), java.time.LocalDate.of(2026, 12, 25)) + PilotLightCopy.MISSED_OPENING + PilotLightCopy.stoppedRest(many = false, boughtHere = false) + PilotLightCopy.MANAGE_DETAIL + PilotLightCopy.HEADLINE + PilotLightCopy.RENEWS + PilotLightCopy.REFUND_TERMS + PilotLightCopy.PENDING + PilotLightCopy.UNAVAILABLE + BillingProblem.entries.map { it.message }) {
             CopyRules.assertNeutral(text)
         }
     }
@@ -2683,10 +3273,12 @@ class PilotLightTests {
         preferences.putString(PilotLightStore.TOKEN_KEY, "t1")
         preferences.putString(PilotLightStore.ACKNOWLEDGED_KEY, "t1")
         preferences.putBoolean(PilotLightStore.BOUGHT_KEY, true)
+        owned = listOf(purchase("t1", acknowledged = true))
         val store = store(FakeComputers(), keys = keys)
         store.cameToFront()
         assertEquals("while it holds one", listOf("chores.example.ts.net", PushKeys.SELF_HOST), keys.all().map { it.host }.sorted())
         // It lapsed, and a restore found none.
+        owned = emptyList()
         store.restore(asking = true)
         store.cameToFront()
         assertEquals(listOf("chores.example.ts.net"), keys.all().map { it.host })
@@ -2869,17 +3461,18 @@ class PilotLightTests {
     }
 
     /**
-     * The free month's end, as the plans page says it, and How it works's way to avoid a charge
+     * The free month's end and the day to cancel by, as the plans page says them, and How it works's way to avoid a charge
      * only while one is offered, and where to cancel unless another store's purchase covers.
      */
     @Test
     fun testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() {
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(java.time.ZonedDateTime.of(2026, 11, 26, 15, 0, 0, 0, java.time.ZoneId.of("America/New_York")), java.time.Period.parse("P1M"))
         assertEquals(
-            "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.",
-            PilotLightCopy.freeMonth(java.time.LocalDate.of(2026, 11, 26).plus(java.time.Period.parse("P1M"))),
+            "First payment on Dec 26, then renews until you cancel in Google Play. Cancel by Dec 25 to pay nothing.",
+            PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy),
         )
         val charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
-        val avoid = " To avoid a charge, cancel at least a day before the free month ends."
+        val avoid = " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel."
         val cancel = " You can cancel any time in Google Play."
         fun answer(freeMonth: Boolean, cancelInPlay: Boolean) = PilotLightCopy.howItWorks(freeMonth, cancelInPlay).toMap()["When am I charged?"]
         assertEquals(charged, answer(freeMonth = false, cancelInPlay = false))
@@ -2893,6 +3486,40 @@ class PilotLightTests {
             ),
             PilotLightCopy.howItWorks(freeMonth = false, cancelInPlay = true).map { it.first },
         )
+    }
+
+    /**
+     * Android only: the day to cancel by is the calendar day before the free month's end, in the
+     * phone's time zone, and cancelling at any hour of it is before the end, since Play takes a
+     * cancel any time before then: for an end at midnight, one just after, and one across a
+     * change of daylight saving time.
+     */
+    @Test
+    fun testCancellingAtAnyHourOfTheCancelByDayIsBeforeTheFreeMonthEnds() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        fun at(month: Int, day: Int, hour: Int, minute: Int, year: Int = 2026) = java.time.ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone)
+        val hours = listOf(
+            // At midnight, the cancel-by day 25 hours long: daylight saving time ends Nov 1, 2026.
+            at(10, 2, 0, 0) to java.time.LocalDate.of(2026, 11, 2),
+            // Just after midnight.
+            at(11, 26, 0, 1) to java.time.LocalDate.of(2026, 12, 26),
+            // Across the start of daylight saving time, Mar 14, 2027, the cancel-by day 23 hours long.
+            at(2, 15, 0, 30, year = 2027) to java.time.LocalDate.of(2027, 3, 15),
+        ).map { (start, endDay) ->
+            val (end, cancelBy) = PilotLightCopy.freeMonthDates(start, java.time.Period.ofMonths(1))
+            assertEquals(endDay, end.toLocalDate())
+            assertEquals(endDay.minusDays(1), cancelBy)
+            var hour = cancelBy.atStartOfDay(zone)
+            var count = 0
+            while (hour.toLocalDate() == cancelBy) {
+                assertTrue("$hour is before $end", hour.toInstant() < end.toInstant())
+                hour = hour.plusHours(1)
+                count++
+            }
+            assertTrue("its last moment too", endDay.atStartOfDay(zone).minusNanos(1).toInstant() < end.toInstant())
+            count
+        }
+        assertEquals(listOf(25, 24, 23), hours)
     }
 
     /** How it works's answers that aren't stated elsewhere, as the iPhone's. */

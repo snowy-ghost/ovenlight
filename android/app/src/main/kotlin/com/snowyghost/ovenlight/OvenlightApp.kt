@@ -189,7 +189,7 @@ class AppModel(context: Context) {
     }
     val sharing = OwnerSharing(nodes, preferences, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
-    /** The owner's Pilot Light: Google Play's billing starts only when they open it or it restores (see [PilotLightStore]). */
+    /** The owner's Pilot Light: Google Play's billing starts only on an owner's phone or one that bought (see [PilotLightStore.cameToFront]). */
     val pilotLight = PilotLightStore(
         preferences,
         OwnerComputers(nodes, sharing),
@@ -209,6 +209,12 @@ class AppModel(context: Context) {
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
         requestRefund = { proof, order -> PilotLightRefund.post(relay, relaySession, proof, order) },
+        // Where guests are left out: owner mode on and an account signed in, which a guest's phone never has.
+        signedIn = { nodes.ownerEnabled.value && !nodes.ownerHasNoAccount },
+        remindAt = { slot, at -> BackgroundJobs.remindAt(context, slot, at) },
+        remindNone = { BackgroundJobs.remindNone(context) },
+        postReminder = notices::postReminder,
+        takeBackReminder = notices::takeBackReminder,
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
@@ -364,6 +370,11 @@ class AppModel(context: Context) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }
 
+    /** The Pilot Light screen came back into view: Play is asked again, with no question for the person ([PilotLightStore.restore]). */
+    fun pilotLightAskAgain() {
+        scope.launch { pilotLight.restore(asking = false) }
+    }
+
     /** Request a refund, confirmed: the store holds what it said for the screen (see [PilotLightStore.refund]). */
     fun pilotLightRefund() {
         scope.launch { pilotLight.refund() }
@@ -381,6 +392,11 @@ class AppModel(context: Context) {
                 afterFeedback(router.notification(host, path, pinned))
             }
         }
+    }
+
+    /** A tapped free month reminder: Pilot Light's screen, as an Offline Alert opens it, and only if no later tap came. */
+    fun openReminder() {
+        scope.launch { push.openTap({ PushRendering.TapTarget.PilotLight }, null, pilotLight = { afterFeedback(router::openPilotLight) }) { _, _, _ -> } }
     }
 
     /** Holds each app's host to the app node it was pinned to, at a read of [node] ([NodePins]). */
@@ -613,7 +629,7 @@ class AppModel(context: Context) {
         push.cameToFront()
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
-        // Starts Play's billing only while this phone's purchase isn't settled, or for the month after it went (rule 6, see PilotLightStore.cameToFront).
+        // Asks Play once a return while signed in to the owner's computers, or holding a purchase (see PilotLightStore.cameToFront).
         scope.launch { pilotLight.cameToFront() }
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.

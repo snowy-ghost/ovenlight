@@ -13,6 +13,8 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.tryPerformAccessibilityChecks
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.CountDownLatch
@@ -42,6 +44,17 @@ fun waitFor(what: String, millis: Long = 15_000, condition: () -> Boolean) {
         Thread.sleep(100)
     }
     throw AssertionError("timed out waiting for $what")
+}
+
+/**
+ * The scenario's activity's state, or null while it is between two steady states, where
+ * ActivityScenario throws instead of answering: a [waitFor] takes that as not yet.
+ */
+fun ActivityScenario<*>.steadyState(): Lifecycle.State? = try {
+    state
+} catch (between: NullPointerException) {
+    if (between.message?.contains("transition is incomplete") != true) throw between
+    null
 }
 
 /** Waits for WebView's set-up, starting it if nothing has: every page waits for it, and MainActivity shows nothing until then. */

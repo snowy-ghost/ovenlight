@@ -90,7 +90,7 @@
 # refundrow plays Request a refund on the phone that bought: as in refund, the connector holds a
 # Play purchase the relay looked up at the fake Play, and here the debug build's Play Billing holds
 # it too, with its order (PlayBillingStandIn), so Settings > Pilot Light offers Request a refund
-# under Manage subscription. Turn off and refund asks the relay, which reads the order's date at the
+# under Manage subscription. Refund in its dialog asks the relay, which reads the order's date at the
 # fake and revokes there: fullRefund when it was paid REFUNDROW_PAID_DAYS days ago (1 unless told
 # otherwise) and that's under 14, proratedRefund at 14 or more. The refunded line shows in a dialog
 # with no title (refundrow-dialog), and after OK, while Play Billing still holds the purchase, the
@@ -1498,16 +1498,16 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     logged "$since_open" "debugBilling: holds one" OvenlightLab || fail "Pilot Light never asked Play Billing's stand-in"
     shot refundrow-on
 
-    say "refundrow: Request a refund, and Turn off and refund in its dialog"
+    say "refundrow: Request a refund, and Refund in its dialog"
     tap_text "Request a refund"
-    await_text 10 "Request a refund?" "Turn off and refund" "Keep Pilot Light" || { shot refundrow-no-dialog; fail "no refund dialog: $(screen_text | tr '\n' '|')"; }
+    await_text 10 "Request a refund?" "Refund" "Keep subscription" || { shot refundrow-no-dialog; fail "no refund dialog: $(screen_text | tr '\n' '|')"; }
     shot refundrow-confirm
     since_tap=$(phone_now)
-    tap_text "Turn off and refund"
+    tap_text "Refund"
     refunded=$SECONDS
 
     say "refundrow: the relay revokes at the fake Play, and the refunded line shows in a dialog with no title"
-    await_text 60 "$done_line" OK || { shot refundrow-no-line; fail "no dialog saying \"$done_line\" after Turn off and refund: $(screen_text | tr '\n' '|')"; }
+    await_text 60 "$done_line" OK || { shot refundrow-no-line; fail "no dialog saying \"$done_line\" after Refund: $(screen_text | tr '\n' '|')"; }
     shot refundrow-dialog
     note "$((SECONDS - refunded)) s after the tap, the dialog: $(screen_text | tr '\n' '|')"
     until_ok 5 revoked || fail "the screen says refunded, but the fake Play took no revoke: $(tail -5 $D/play.jsonl)"

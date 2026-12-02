@@ -701,9 +701,9 @@ class PushRegistration(
         relaySession(Request.Builder().url("$relay$path").method(method, body.toString().toRequestBody("application/json".toMediaType())).build())
     }
 
-    /** One channel for each app with a connector, named after it, and one for the Offline Alert on an owner's phone; the rest go. */
+    /** The channels [PushChannels.of] wants for [apps] and the free month this phone bought, if any; the rest go. */
     private fun makeChannels(apps: List<WebApp>) {
-        val wantedChannels = PushChannels.of(apps)
+        val wantedChannels = PushChannels.of(apps, freeMonth = preferences.getString(PilotLightStore.FREE_MONTH_KEY) != null)
         if (wantedChannels == channels) return
         for ((id, channel) in wantedChannels) notices.makeChannel(id, channel)
         // A list that didn't load would take every channel, and the notifications on it, with it.
