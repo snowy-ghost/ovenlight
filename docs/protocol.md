@@ -841,27 +841,31 @@ SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
   `{"aps": {"content-available": 1}, "ovenlight-claim": "<c>"}`, and to FCM the data
   `{"ovenlight-claim": "<c>"}` at normal priority, each kept 10 minutes. `c` holds in its
   window and the next. The relay may also claim an address itself, under the same caps and
-  in none of the claim route's other limits, when a computer's send, wake, test or
-  check-in names one no phone has bound or whose phone allows nothing. While that
-  challenge holds, a send, wake or test answers `{"status": "failed", "reason":
-  "Rebinding", "passing": true}`, and a check-in keeps watching the address. The window
-  after, it's `not_allowed` (a check-in's `notAllowed`), so the computer forgets it. A
-  challenge the push service finds gone answers `gone` (`notAllowed`), and a claim stays
-  spent only when its push may have reached the phone: one that failed before it could is
-  given back.
+  in none of the claim route's other limits, when a computer's send, wake or check-in, or
+  a phone's test, names one no phone has bound or whose phone allows nothing. Each such
+  claim then counts as one of its purchase's 2,000 wakes a day before it's made: past
+  them, nothing is claimed or pushed and the address answers `not_allowed` (a check-in's
+  `notAllowed`), and when the purchase can't be checked it answers `{"status": "failed",
+  "reason": "Unchecked", "passing": true}`. While a challenge holds, a send, wake or test
+  answers `{"status": "failed", "reason": "Rebinding", "passing": true}`, and a check-in
+  keeps watching the address. The window after, it's `not_allowed` (`notAllowed`), so
+  the computer forgets it. A challenge the push service finds gone answers `gone`
+  (`notAllowed`). A claim whose push fails at the push service itself, not as a throttle
+  on that address or as `Unreachable` (which may have reached the phone), may be given
+  back, whoever made it, though one the relay made keeps its wake spent.
 - **Binding:** the phone answers with `PUT /v1/phone`, `{"to", "c", "newSecret", "seq",
   "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
   replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
   `c` and `newSecret`, each with a `seq` above the last. `grants` is the whole set, at
   most 64 `gh`. Any other shape, or more grants, is 400 `bad_request`. A PUT answers 200
-  `{"seq", "ticket"}`, where `ticket` is 22 base64url characters the relay derives from the
-  address and the secret it now holds, under a key of its own (none when the relay has no
-  such key). The phone keeps a ticket of that shape only, with its binding, and drops it
+  `{"seq"}`, and may also carry `ticket`: 22 base64url characters the relay derives from
+  the address and the secret it now holds, under a key of its own. The phone keeps a ticket of that shape only, with its binding, and drops it
   with the binding. It sends it as `"ticket"` beside `"secret"` on later PUTs, never beside
-  `c` or on a `DELETE`. A PUT with the right ticket counts on limits kept for bound phones,
-  so a flood of made-up requests can't hold back its grant changes. The relay never refuses
+  `c` or on a `DELETE`. A relay that gives tickets counts a PUT with the right one on limits
+  kept for bound phones, so a flood of made-up requests can't hold back its grant changes,
+  though other phones bound on its network can, past that network's share. The relay never refuses
   a PUT because of its ticket: one with none, an old or wrong one, or one past the ticket's
-  own limits (about one a minute for an address) counts with every other PUT, as before the
+  own limits (one a minute for its address, then its network's and its shard's) counts with every other PUT, as before the
   ticket, and gets the answer it would have got then. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
   phone answers a challenge it holds, or else claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
   relay's `seq`, and the phone sends again above that. A `seq` is a whole number from 0

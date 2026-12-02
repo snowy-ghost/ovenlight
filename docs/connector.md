@@ -671,9 +671,9 @@ uninstall the connector from frees its place a month later. A reinstall that kee
 connector's data keeps its place, and one after `--purge` takes a new one. When the relay
 turns a computer away for this, Pilot Light is off on that computer: `ovenlight
 pilot-light` says why, and your phones show it as off. Its apps' notifications get the
-same answer. The connector keeps asking the relay, at least weekly and at once when the
-phone with your subscription opens Ovenlight, and its first request the relay takes after
-a place frees turns Pilot Light back on. A phone
+same answer. The connector keeps asking the relay, at least weekly, and at most hourly
+when one of your phones opens Ovenlight, and its first request the relay takes after a
+place frees turns Pilot Light back on. A phone
 that stopped taking its notifications, which happens about a day after the first
 refusal, takes them again once Ovenlight next opens on it.
 

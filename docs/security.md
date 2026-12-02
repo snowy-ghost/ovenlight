@@ -724,9 +724,10 @@ repository: the bullets below and
   the relay its grants from its own IP address: it claims its address, answers the
   challenge the relay pushes there (at most one in 10 minutes and 6 a day), and sends its
   set under a secret it made, again whenever the set changes, once when a challenge reaches
-  it while it's registered, and at least every 300 days while in use. Each answer gives back a ticket made from the address and that secret
-  under a relay key, which the phone keeps with its secret and sends with its later sets,
-  so a flood of made-up requests can't hold back a registered phone's changes. It proves
+  it while it's registered, and at least every 300 days while in use. An answer may also give back a ticket made from the address and that
+  secret under a relay key, which the phone keeps with its secret and sends with its later
+  sets, so that relay can keep a flood of made-up requests from holding back a registered
+  phone's changes. It proves
   nothing the secret doesn't and is useless without it, and the relay keeps nothing for
   it. A phone with no Pilot Light computer and no purchase of its own never
   does. One whose computer's purchase was refused is still told for about a day after the
@@ -1837,7 +1838,11 @@ an image its sender chose, and any text in it is data.
   on a phone left open, within an hour plus two gaps between openings on one opened
   often, and within about two days on one opened once a day. Until a phone's check misses
   the node, a notification the stolen computer sends can still open its page there while
-  that computer is online. Set up again on another computer, as for a move
+  that computer is online, and anyone using the app can stop its notifications sooner by
+  removing the app from Ovenlight. Closing your Pilot Light purchase through support
+  doesn't stop them: a close holds back only that purchase, and the computer can send
+  under a purchase of its own to the phones it already reached. Deleting its app nodes is
+  what cuts each phone off. Set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). An app served again at the
   same address is a new node, so at its first check each phone that hasn't already
   deleted the old key and copy closes the app's pages and deletes them, with no hour's
