@@ -5560,6 +5560,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         session.shouldEnterBillingRetryOnRenewal = true
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
+            store.ownerForgotten()
             session.clearTransactions()
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil && !store.isLapsing }
@@ -5576,6 +5577,7 @@ final class PilotLightStoreKitTests: XCTestCase {
             await trial.finish()
             try await refreshed("the trial") { store.transaction != nil }
             XCTAssertFalse(store.isLapsing)
+            let proof = try XCTUnwrap(store.proof)
 
             // As in the refund test: forced once more if the first renewal missed StoreKit's reads.
             // The test session can report the failed renewal's status before the trial's
@@ -5610,6 +5612,18 @@ final class PilotLightStoreKitTests: XCTestCase {
                 XCTAssertEqual(PilotLightView.underTitle(lapse: store.lapse, covered: true, plan: planLine),
                                "Your last payment didn’t go through.\nAnother purchase already keeps Pilot\u{00A0}Light on for your computers, so you can tap Manage Subscription and cancel this one.")
                 XCTAssertEqual(PilotLightCopy.settingsRow(active: true, lapse: store.lapse, notificationsOff: false, computerHasIt: true), "On")
+                // A computer still holding this purchase, as one that slept through the end of
+                // grace last said, covers nothing, as after a refund. Another purchase does.
+                func holding(_ proof: String) throws -> PilotLightStore.Computer {
+                    .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: [
+                        "active": true, "proof": proof, "expires": ISO8601DateFormatter().string(from: .now + 30 * 86_400), "apps": []])))
+                }
+                store.took(["a.ts.net": try holding(proof)], proof: proof, asked: store.alertAnswers)
+                XCTAssertEqual(store.coverage, .none, "a computer holding the purchase in retry")
+                XCTAssertFalse(store.computerHasIt)
+                store.took(["a.ts.net": try holding("play:token")], proof: proof, asked: store.alertAnswers)
+                XCTAssertEqual(store.coverage, .elsewhere, "another purchase")
+                store.ownerForgotten()
             }
         }
     }

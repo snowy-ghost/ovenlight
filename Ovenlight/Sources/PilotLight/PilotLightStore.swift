@@ -53,6 +53,11 @@ final class PilotLightStore: ObservableObject {
     /// relay takes no purchase, so only another purchase can.
     enum Lapse: Equatable { case grace, retry }
     @Published private(set) var lapse: Lapse?
+    /// The original transaction of this Apple Account's purchase in billing retry: like one
+    /// refunded (`ended`), it covers no computer that holds it, awake or remembered asleep.
+    private(set) var retrying: String? {
+        didSet { coverageChanged() }
+    }
     /// Either lapse: the screen keeps Manage Subscription and offers nothing meanwhile.
     var isLapsing: Bool { lapse != nil }
     #if DEBUG
@@ -168,11 +173,13 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: ended, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: notCovering, now: .now) }
     /// Some computer has Pilot Light on, as it answered or as it's remembered: what covers
     /// besides this iPhone's purchase. The page's title and the purchase's test say Pilot Light
     /// is on only then.
-    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
+    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: notCovering, now: .now) != .none }
+    /// This iPhone's own purchases that no computer holding them counts for: refunded, or in billing retry.
+    private var notCovering: Set<String> { retrying.map { ended.union([$0]) } ?? ended }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -483,11 +490,13 @@ final class PilotLightStore: ObservableObject {
         // Asked of the store again only as the plan changes, or until it answers.
         let planID = latest?.transaction.productID
         if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
+        let lapsed = await Self.lapse()
         #if DEBUG
-        lapse = await Self.lapse() ?? pretendsLapse
+        lapse = lapsed?.lapse ?? pretendsLapse
         #else
-        lapse = await Self.lapse()
+        lapse = lapsed?.lapse
         #endif
+        retrying = lapsed?.lapse == .retry ? lapsed?.original : nil
         // Once renewal and billing retry are read too, so the first read lands whole.
         readOnce = true
         // The reminders give the price of the plan the free month renews into, which a switch of
@@ -587,12 +596,13 @@ final class PilotLightStore: ObservableObject {
         return gregorian.date(byAdding: unit, value: value, to: start)
     }
 
-    nonisolated static func lapse() async -> Lapse? {
+    /// StoreKit's renewal state for this Apple Account's subscription, with its original transaction.
+    nonisolated static func lapse() async -> (lapse: Lapse, original: String)? {
         for id in productIDs {
             guard case .verified(let transaction)? = await Transaction.latest(for: id),
                   let state = await transaction.subscriptionStatus?.state else { continue }
-            if state == .inGracePeriod { return .grace }
-            if state == .inBillingRetryPeriod { return .retry }
+            if state == .inGracePeriod { return (.grace, String(transaction.originalID)) }
+            if state == .inBillingRetryPeriod { return (.retry, String(transaction.originalID)) }
         }
         return nil
     }
