@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="design/icon/lockup-dark.svg">
-    <img src="design/icon/lockup-light.svg" width="340" alt="Ovenlight">
+    <img src="design/icon/lockup-light.svg" width="386" alt="Ovenlight">
   </picture>
 </p>
 
