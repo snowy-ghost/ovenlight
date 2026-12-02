@@ -6,4 +6,4 @@ THIRD_PARTY_NOTICES.txt in each release and Acknowledgements in the Ovenlight ap
 
 scripts/libtailscale/netstack/ovenlight_close_full_queue_test.go is copied from Tailscale
 (https://github.com/tailscale/tailscale, commit 3c0508fa28), Copyright (c) Tailscale Inc &
-contributors, under the BSD 3-Clause License.
+contributors, under the BSD 3-Clause License, whose text is in scripts/libtailscale/netstack/LICENSE.
