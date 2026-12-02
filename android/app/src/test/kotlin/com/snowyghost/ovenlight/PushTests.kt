@@ -152,12 +152,16 @@ internal class FakeRelay {
 
     val calls = mutableListOf<Call>()
     var challenge: (String) -> Unit = {}
+    /** Each call waits for it to complete before it's answered. */
+    var hold: CompletableDeferred<Unit>? = null
     var answer: (Call) -> FetchResponse? = ::honest
     private var claims = 0
 
     val session: Send = { request ->
         val body = request.body?.let { json(okio.Buffer().also(it::writeTo).readUtf8()) } ?: JsonObject(emptyMap())
-        answer(Call(request.method, request.url.encodedPath, body).also { calls += it })
+        val call = Call(request.method, request.url.encodedPath, body).also { calls += it }
+        hold?.await()
+        answer(call)
     }
 
     /** The body of each PUT, in order. */
@@ -3459,8 +3463,15 @@ class PushTests {
         val relay = FakeRelay()
         val push = bound(relay)
         val before = relay.puts.size
+        val hold = CompletableDeferred<Unit>()
+        relay.hold = hold
         backgroundScope.launch { push.answerClaim("c5") }
+        runCurrent()
+        assertEquals("the first challenge's PUT", before + 1, relay.puts.size)
         backgroundScope.launch { push.answerClaim("c6") }
+        runCurrent()
+        relay.hold = null
+        hold.complete(Unit)
         runCurrent()
         assertEquals(before + 1, relay.puts.size)
     }

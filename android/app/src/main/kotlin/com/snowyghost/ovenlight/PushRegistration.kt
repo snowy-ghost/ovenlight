@@ -620,6 +620,8 @@ class PushRegistration(
      * claims again.
      */
     suspend fun answerClaim(challenge: String) {
+        // Read before the lock, which that PUT holds until it's answered.
+        if (healing) return
         relayCalls.withLock {
             val address = fcmAddress ?: return
             val binding = withContext(io) { keys.binding() }.getOrElse { return } ?: PushKeys.Binding(address)
