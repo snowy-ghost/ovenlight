@@ -42,8 +42,7 @@ POOL_UNCAPPED='device.WithPreallocatedBuffersPerPool(0),'
 # tailscale.com's wgengine/netstack Close waits for netstack's writers before it closes the link
 # endpoint they wait on, so it can hang for good (tailscale#21631). The build takes upstream's
 # one-line fix from 3c0508fa28, which closes the endpoint first, and runs upstream's test of it
-# (libtailscale/netstack/). The harness and its recorded runs are in
-# ~/Sync/ovenlight/field/close-repro/v1.104.7-upstream.
+# (libtailscale/netstack/).
 NETSTACK_CLOSE='ns.linkEP.Close()'
 
 # No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
