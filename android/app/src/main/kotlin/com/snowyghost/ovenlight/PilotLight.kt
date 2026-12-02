@@ -1033,6 +1033,9 @@ class PilotLightStore(
 
     private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
 
+    /** This phone holds the record of the free month it bought, not yet over: How it works tells its subscriber how to avoid a charge. */
+    val inFreeMonth: Boolean get() = freeMonth?.let { !freeMonthOver(it) } == true
+
     /** The free month is over: its record, its reminders and one still shown go. */
     private fun forgetFreeMonth() {
         freeMonth = null

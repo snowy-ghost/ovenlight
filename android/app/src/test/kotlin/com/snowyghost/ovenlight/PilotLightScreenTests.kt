@@ -233,6 +233,14 @@ class PilotLightScreenTests {
         reach("Yearly").performClick()
         assertShows(freeMonth, PilotLightCopy.REFUND_TERMS)
         assertLacks(PilotLightCopy.RENEWS)
+        // A subscriber hears how to avoid a charge only in the free month this phone bought, not while Play merely shows a trial.
+        for ((inFreeMonth, answer) in listOf(true to avoid, false to charged)) {
+            state = offered.copy(active = true, boughtHere = true, inFreeMonth = inFreeMonth)
+            composeRule.waitForIdle()
+            reach(PilotLightCopy.HOW_IT_WORKS).performClick()
+            assertShows(answer)
+            closeSheet()
+        }
         state = offered.copy(active = true, boughtHere = false)
         composeRule.waitForIdle()
         reach(PilotLightCopy.HOW_IT_WORKS).performClick()

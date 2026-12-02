@@ -1400,6 +1400,9 @@ class PilotLightTests {
         assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
         assertEquals(2, reminders.size)
         assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        assertTrue("in the free month", later.inFreeMonth)
+        wall = record.ends(java.time.ZoneOffset.UTC).toInstant()
+        assertFalse("once it's over", later.inFreeMonth)
     }
 
     /**
