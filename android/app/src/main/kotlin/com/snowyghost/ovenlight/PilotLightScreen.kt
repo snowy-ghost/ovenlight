@@ -151,6 +151,10 @@ data class PilotLightScreenState(
     val sleepAlertShows: Boolean = true,
     /** The Offline Alert's channel in the phone's Settings. */
     val openSleepAlertSettings: () -> Unit = {},
+    /** Android would pause Ovenlight if left unopened ([UnusedAppPause]). */
+    val unusedAppPause: Boolean = false,
+    /** Opens Android's page for the pause ([UnusedAppPause.open]). */
+    val turnOffPausing: () -> Unit = {},
     val computers: Map<String, PilotLightComputer> = emptyMap(),
     /** The owner's computers as their apps list them, by admin host, answered or not. */
     val owned: Set<String> = emptySet(),
@@ -221,6 +225,8 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val alertProblems by store.alertProblems.collectAsState()
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
+    val unusedAppPause by model.unusedAppPause.collectAsState()
+    val turnOffPausing = UnusedAppPause.rememberTurnOff(model)
     val problem by store.problem.collectAsState()
     val refunding by store.refunding.collectAsState()
     val refundSaid by store.refundSaid.collectAsState()
@@ -244,6 +250,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
         alertsWanted = alertsWanted, alertProblems = alertProblems, alertSheetClosed = store::alertSheetClosed,
         notificationsOff = !notificationsEnabled, openNotificationSettings = { RuntimePermissions.openNotificationSettings(context) },
         sleepAlertShows = sleepAlertShows, openSleepAlertSettings = { RuntimePermissions.openNotificationSettings(context, PushChannels.COMPUTERS) },
+        unusedAppPause = unusedAppPause, turnOffPausing = turnOffPausing,
         appsOn = { host -> machines.firstOrNull { host in it.hosts }?.apps?.map { it.name }.orEmpty() },
         name = { slug, host ->
             machines.firstOrNull { host in it.hosts }?.apps?.firstOrNull { it.slug == slug }?.name
@@ -468,10 +475,14 @@ private fun Subscribed(
         }
         // The offline alerts' channel only while some computer's alert is on, or may be: one not heard from this launch, remembered from an earlier one. One turned off, or too old to have one, is the person's choice.
         val alertOn = state.computers.values.any { (it as? PilotLightComputer.Status)?.status?.let { status -> status.sleepAlert?.on ?: (status.answered == null) } == true }
-        blocked(state, alertOn)?.let { (text, openSettings) ->
-            SettingsGroup(footer = { Footer(text) }) {
-                row { shape -> SettingsRow(shape, stringResource(R.string.open_settings), color = primary, onClick = openSettings) }
+        val fix = blocked(state, alertOn)
+        if (fix != null) {
+            SettingsGroup(footer = { Footer(fix.first) }) {
+                row { shape -> SettingsRow(shape, stringResource(R.string.open_settings), color = primary, onClick = fix.second) }
             }
+        } else {
+            // In the same place once nothing blocks them.
+            UnusedAppPause.line(state.unusedAppPause, pilotLightOn = true, notificationsOff = state.notificationsOff, appNotificationsShow = false)?.let { UnusedAppPauseGroup(it.text(), state.turnOffPausing) }
         }
         if (manages) {
             SettingsGroup(footer = if (state.twoSubscriptions) { { Footer(PilotLightCopy.TWO_SUBSCRIPTIONS) } } else null) {
