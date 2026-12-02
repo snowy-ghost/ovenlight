@@ -566,8 +566,10 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 ```
 
 `--to` takes a guest's name or ID, or your login, and again for each other person.
-`--everyone` is you and every guest. An app the connector runs sends its own
-([app-contract.md](app-contract.md#notifications)).
+`--everyone` is you and every guest. Right after the connector starts, a message for a
+guest can take up to half a minute to answer, and stopping the command doesn't stop the
+message, so wait for its answer rather than running it again. An app the connector runs
+sends its own ([app-contract.md](app-contract.md#notifications)).
 
 To hear from a script or an agent's hook on this computer, such as when a long build
 finishes, send it to yourself with your Tailscale login, the one `ovenlight doctor` says
