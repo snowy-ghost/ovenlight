@@ -593,6 +593,13 @@ xcodebuild test -scheme OvenlightUITests -destination "platform=iOS Simulator,na
 comes back with the lock due reaches the page before Face ID. Its header says how to build
 for it and what it needs.
 
+Test notifications on a phone with an App Store or TestFlight build, or a Debug build.
+The app tells the relay whether its address is for APNs' sandbox by its build
+configuration (`PushRegistration.sandbox`, `#if DEBUG`), not by how it was signed, so a
+Release build signed for development (Xcode's Profile action, or an ad hoc build) sends
+its sandbox address as a production one: APNs refuses it, and the relay forgets the
+address.
+
 ### Debug launch arguments
 
 Debug builds take these as launch arguments:
