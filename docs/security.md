@@ -1838,7 +1838,9 @@ an image its sender chose, and any text in it is data.
   on a phone left open, within an hour plus two gaps between openings on one opened
   often, and within about two days on one opened once a day. Until a phone's check misses
   the node, a notification the stolen computer sends can still open its page there while
-  that computer is online. Set up again on another computer, as for a move
+  that computer is online, and anyone using the app can stop its notifications sooner by
+  removing the app from Ovenlight. Closing your Pilot Light purchase through support
+  doesn't stop them, since a close holds back only that purchase. Set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). An app served again at the
   same address is a new node, so at its first check each phone that hasn't already
   deleted the old key and copy closes the app's pages and deletes them, with no hour's
