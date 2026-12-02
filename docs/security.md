@@ -1840,7 +1840,9 @@ an image its sender chose, and any text in it is data.
   the node, a notification the stolen computer sends can still open its page there while
   that computer is online, and anyone using the app can stop its notifications sooner by
   removing the app from Ovenlight. Closing your Pilot Light purchase through support
-  doesn't stop them, since a close holds back only that purchase. Set up again on another computer, as for a move
+  doesn't stop them: a close holds back only that purchase, and the computer can send
+  under a purchase of its own to the phones it already reached. Deleting its app nodes is
+  what cuts each phone off. Set up again on another computer, as for a move
   [without a backup](connector.md#move-to-a-new-computer). An app served again at the
   same address is a new node, so at its first check each phone that hasn't already
   deleted the old key and copy closes the app's pages and deletes them, with no hour's
