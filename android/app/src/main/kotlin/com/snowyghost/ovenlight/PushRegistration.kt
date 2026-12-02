@@ -96,6 +96,9 @@ class PushRegistration(
      */
     private val changedBy = ConcurrentHashMap<String, String>()
 
+    /** The hosts whose last registration said `alerts` only because Ovenlight hasn't asked yet ([due]): see [replied]. */
+    private val unaskedAlerts: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** Registrations and removals on their way, by [slot]: through one node to one host, one at a time. */
     private val sending = mutableMapOf<String, Job>()
 
@@ -351,6 +354,7 @@ class PushRegistration(
         // silence is our timing, not the person's no. Only without the address, so a registration
         // the computer could deliver to says off until the person allows them.
         val unasked = sdk >= 33 && isOn(app) && !notices.enabled && !preferences.getBoolean(ASKED_KEY) && host !in notifying && to == null
+        if (unasked) unaskedAlerts += host else unaskedAlerts -= host
         val body = body(keys.publicKey(key), to, alerts = alerts(app) || unasked, sleep = !app.isShared && sleep())
         val missed = misses.counts(host)
         return (body to missed).takeIf { sent[host] != body || missed != null }
@@ -397,7 +401,12 @@ class PushRegistration(
         val host = Discovery.normalizedHost(host)
         val body = sent[host].orEmpty()
         val changer = changedBy[host]
+        // A first `notifies` to a registration that said `alerts` only because Ovenlight hasn't asked yet ([due]) may say
+        // `push` for that alone, and the next registration, to a computer now known to have Pilot Light, says off. So this
+        // reply's `push` isn't followed: that registration goes at once, and its reply is the one followed.
+        val recount = notifies && host in unaskedAlerts
         val push = when {
+            recount -> host in wanted
             push == (host in wanted) -> push.also { changedBy.remove(host) }
             // Not changed back by a reply to the same registration with or without the address ([changedBy]).
             changer != null && changer != body && unaddressed(changer) == unaddressed(body) -> !push
@@ -405,7 +414,7 @@ class PushRegistration(
         }
         val granted = host in wanted || host in notifying
         // A grant new to the set goes with the address once the relay holds it (see [kept]).
-        if (fcmAddress != null && push != (host in wanted) && (!push || granted)) {
+        if (recount || fcmAddress != null && push != (host in wanted) && (!push || granted)) {
             sent.remove(host)
             outOfDate(host)
         }
