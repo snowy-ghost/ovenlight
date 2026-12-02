@@ -163,8 +163,8 @@ a:hover { text-decoration-thickness: 2px; }
 .brand-by { color: var(--ink-soft); font-size: var(--step--1); text-decoration: none; }
 .brand-by:hover { color: var(--ink); text-decoration: underline; }
 /* Hidden on every iPhone (up to 440 px wide), where it would wrap beside the nav, and up to
-   472 px, where the row is still too narrow to hold it. */
-@media (max-width: 29.5em) { .brand-by { display: none; } }
+   488 px, where the row is still too narrow to hold it. */
+@media (max-width: 30.5em) { .brand-by { display: none; } }
 
 .site-nav { display: flex; gap: 0.25rem; }
 .site-nav a {
@@ -186,6 +186,7 @@ a:hover { text-decoration-thickness: 2px; }
 @media (max-width: 21.24em) {
   .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .brand img { margin: 0; }
+  .brand { padding: 0.5rem; margin: -0.5rem; }
 }
 
 /* A page too short to fill the screen, the not-found page, keeps its footer at the bottom. */
