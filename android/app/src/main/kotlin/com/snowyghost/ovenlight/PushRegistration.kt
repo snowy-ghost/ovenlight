@@ -571,11 +571,12 @@ class PushRegistration(
         if (look && hashes == refused) return@withLock false
         var seq = binding.seq + 1
         repeat(PUT_TRIES) {
-            val answer = relayCall("PUT", put(address, seq, grants, "secret" to JsonPrimitive(secret)))
+            val proof = listOfNotNull("secret" to JsonPrimitive(secret), binding.ticket?.let { "ticket" to JsonPrimitive(it) })
+            val answer = relayCall("PUT", put(address, seq, grants, *proof.toTypedArray()))
             when (answer?.status) {
                 200 -> {
                     refused = null
-                    return@withLock kept(binding.copy(seq = seq(answer) ?: seq, grants = hashes, confirmed = now().toEpochMilli()), grants, binding.grants)
+                    return@withLock kept(binding.copy(seq = seq(answer) ?: seq, grants = hashes, confirmed = now().toEpochMilli(), ticket = ticket(answer)), grants, binding.grants)
                 }
                 409 -> {
                     val held = seq(answer) ?: run {
@@ -629,7 +630,7 @@ class PushRegistration(
         val answer = relayCall("PUT", put(address, 1, grants, "c" to JsonPrimitive(challenge), "newSecret" to JsonPrimitive(secret)))
         when (answer?.status) {
             200 -> {
-                val bound = binding.copy(secret = secret, seq = seq(answer) ?: 1, grants = grants.map { it.second }, confirmed = now().toEpochMilli(), challenge = null)
+                val bound = binding.copy(secret = secret, seq = seq(answer) ?: 1, grants = grants.map { it.second }, confirmed = now().toEpochMilli(), challenge = null, ticket = ticket(answer))
                 if (!kept(bound, grants, before = emptyList())) {
                     // Its secret is lost: the next return claims afresh, and what it retired is still deleted.
                     withContext(io) { keys.bind(binding.copy(challenge = null)) }
@@ -1149,9 +1150,9 @@ class PushRegistration(
     @Serializable
     private class Reply(val push: Boolean = false, val notifies: Boolean = false)
 
-    /** The relay's answer to a PUT: the seq it holds. */
+    /** The relay's answer to a PUT: the seq it holds, and the ticket for the secret it holds, of any kind so that one not a string leaves the seq ([ticket]). */
     @Serializable
-    private class Seq(val seq: Long? = null)
+    private class Seq(val seq: Long? = null, val ticket: JsonElement? = null)
 
     /** The removals owed, by [slot]. */
     private var pending: Map<String, Pending>
@@ -1236,10 +1237,15 @@ class PushRegistration(
         private fun base64URL(data: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(data)
 
         /** The relay's seq in its answer, taken only as the relay takes one ([SEQS]): null for none or any other. */
-        private fun seq(answer: FetchResponse): Long? =
-            runCatching { decodeJSON(Seq.serializer(), answer.body).seq }.getOrNull()?.takeIf { it in SEQS }
+        private fun seq(answer: FetchResponse): Long? = reply(answer)?.seq?.takeIf { it in SEQS }
 
-        /** A PUT's body: the address, how it proves itself ([proof]: a challenge and a new secret, or the secret), the seq and the grant hashes. */
+        /** The relay's ticket in its answer, taken only in its own shape, 16 bytes in base64url ([Mailbox.isName]): null for none or any other. */
+        private fun ticket(answer: FetchResponse): String? =
+            (reply(answer)?.ticket as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { Mailbox.isName(it) }
+
+        private fun reply(answer: FetchResponse): Seq? = runCatching { decodeJSON(Seq.serializer(), answer.body) }.getOrNull()
+
+        /** A PUT's body: the address, how it proves itself ([proof]: a challenge and a new secret, or the secret and the ticket held for it), the seq and the grant hashes. */
         private fun put(address: String, seq: Long, grants: List<Pair<String, String>>, vararg proof: Pair<String, JsonElement>): JsonObject =
             JsonObject(mapOf("to" to to(address), "seq" to JsonPrimitive(seq), "grants" to JsonArray(grants.map { JsonPrimitive(it.second) })) + proof)
 

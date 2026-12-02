@@ -204,6 +204,8 @@ class PushKeys(private val file: File, private val seal: CopySeal, private val s
         val challenged: Long = 0,
         /** The addresses this phone had before, each with its secret, until a DELETE reaches the relay. */
         val retired: List<Retired> = emptyList(),
+        /** The relay's ticket for [secret], from its last 200, sent back beside it: the relay counts a PUT that carries it on limits of its own, and one without it as before. */
+        val ticket: String? = null,
     )
 
     @Serializable
