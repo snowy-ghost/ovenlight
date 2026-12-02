@@ -2205,12 +2205,12 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 			}
 			return
 		case t.job == nil && (code == push.CodeOverQuota || objectRefused(err)):
-			log.Printf("[%s] Pilot Light: the mailbox refused the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
+			log.Printf("[%s] Pilot Light: the mailbox refused the %s record: %v", t.app, t.man.Kind, err)
 			p.box.waits[t.key] = wait{stamp: stamp{p.wake.bootNow(), r.gen}, wait: time.Hour, kind: t.man.Kind}
 		case t.job == nil:
 			// Busy, stale or no answer: it goes again after mailboxRetry, or the relay's Retry-After if
 			// that's longer. Its slot still owes it all the while (see mailboxPlan).
-			log.Printf("[%s] Pilot Light: sending the %s record at %s: %v", t.app, t.man.Kind, t.key, err)
+			log.Printf("[%s] Pilot Light: sending the %s record: %v", t.app, t.man.Kind, err)
 			r.undone = true
 			retry := mailboxRetry
 			if e := (*push.Error)(nil); errors.As(err, &e) {
@@ -2340,7 +2340,7 @@ func (r *boxRound) heldOwn(ctx context.Context, t *boxTarget, err error) bool {
 	if err != nil || held == nil || !slices.Contains(d.sums, sha256.Sum256(held)) {
 		return false
 	}
-	log.Printf("[%s] Pilot Light: the mailbox holds the %s record at %s that this computer sent, its answer lost", t.app, t.man.Kind, t.key)
+	log.Printf("[%s] Pilot Light: the mailbox holds the %s record that this computer sent, its answer lost", t.app, t.man.Kind)
 	t.sent = true
 	r.land(t, t.seq, held)
 	return true
