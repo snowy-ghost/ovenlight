@@ -1515,6 +1515,52 @@ func TestNotifyWithoutPilotLightCountsOnlyWhereAPhoneTakesIt(t *testing.T) {
 	}
 }
 
+// Until this start's first guest sync ends, or syncWait passes, a notify a guest the
+// tailnet hasn't vouched for yet would miss answers that the apps are starting, as the
+// owner's does before the config is read. One for the owner alone goes at once.
+func TestANotifyAtTheStartWaitsForTheGuestSync(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	claimSam(t, d)
+	register(n, samDev, newDevice(t, "b2").body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	start := func() {
+		d.synced, d.started = make(chan struct{}), clock.now()
+		d.sh.mu.Lock()
+		d.sh.vouched = nil // as a start finds it
+		d.sh.mu.Unlock()
+	}
+	notify := func(to ...string) (int, error) {
+		sent, err := d.notify(t.Context(), "coach", to, len(to) == 0, "Bins", "", "")
+		return sent.Devices, err
+	}
+	start()
+	if got, err := notify(); !isNotify(err, http.StatusServiceUnavailable, codeUnavailable) || got != 0 {
+		t.Fatalf("at the start: %d sent, %v", got, err)
+	}
+	if got, err := notify(ownerID.Login); err != nil || got != 1 {
+		t.Fatalf("the owner's alone at the start: %d sent, %v", got, err)
+	}
+	clock.add(syncWait)
+	if got, err := notify(); err != nil || got != 1 {
+		t.Errorf("syncWait on: %d sent, %v", got, err)
+	}
+	start()
+	close(d.synced)
+	if got, err := notify(); err != nil || got != 1 {
+		t.Errorf("once the sync ended: %d sent, %v", got, err)
+	}
+	start()
+	d.sh.vouch(clock.now(), "coach", samDev.DeviceID)
+	if got, err := notify(); err != nil || got != 2 {
+		t.Errorf("Sam vouched for at the start: %d sent, %v", got, err)
+	}
+	if sends := relay.calls("/v1/send"); len(sends) != 4 {
+		t.Errorf("%d sends", len(sends))
+	}
+}
+
 func TestNotify(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]

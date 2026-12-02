@@ -1126,10 +1126,12 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	case !everyone && len(to) == 0:
 		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
-	reaches, known := d.pilotReaches(d.config())
-	wants := func(reg push.Registration) bool {
-		return reg.Alerts && (everyone || slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) })) && reaches(reg)
+	cfg := d.config()
+	reaches, known := d.pilotReaches(cfg)
+	meant := func(reg push.Registration) bool {
+		return reg.Alerts && (everyone || slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }))
 	}
+	wants := func(reg push.Registration) bool { return meant(reg) && reaches(reg) }
 	// Without Pilot Light, a notification counts only where it would have reached a phone: one
 	// that takes the app's notifications, of someone it's for. Not by `to`, which a phone sends
 	// only to a computer with Pilot Light. One the relay left no place under the purchase
@@ -1149,8 +1151,19 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 		}
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}, p.now())
 	}
+	starting := &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
 	if !known {
-		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
+		return notified{}, starting
+	}
+	// A guest it's for whose device the tailnet hasn't vouched for waits, as the owner does,
+	// while this start's first guest sync may yet vouch for it (see daemon.starting). Until
+	// then doubted can only mean "not vouched for since this start": lacked is set only by
+	// a list, and away only by two map reads relistAfter apart, longer than syncWait.
+	inApp := d.reachesApp(cfg)
+	if d.starting() && len(p.reg.For(slug, func(reg push.Registration) bool {
+		return reg.To != nil && !reg.Owner && meant(reg) && inApp(reg) && d.sh.doubted(reg.App, reg.Device)
+	})) > 0 {
+		return notified{}, starting
 	}
 	app := n.App()
 	devices := p.reg.For(slug, func(reg push.Registration) bool { return reg.To != nil && wants(reg) })
@@ -2164,6 +2177,21 @@ func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool,
 	return func(reg push.Registration) bool {
 		return inApp(reg) && (!reg.Owner && !d.sh.doubted(reg.App, reg.Device) || reg.Owner && owner.is(reg.UserID))
 	}, owner.known
+}
+
+// syncWait is how long after the connector starts a notify waits at most for the first
+// guest sync (see starting).
+const syncWait = 30 * time.Second
+
+// starting is whether this start's first guest sync hasn't ended (see syncLoop), up to
+// syncWait from the start, so a tailnet that never answers holds no notification longer.
+func (d *daemon) starting() bool {
+	select {
+	case <-d.synced:
+		return false
+	default:
+	}
+	return !d.started.IsZero() && d.pilot.now().Sub(d.started) < syncWait
 }
 
 // publishedNames is the names of up to max published apps, for the Offline Alert, and how
