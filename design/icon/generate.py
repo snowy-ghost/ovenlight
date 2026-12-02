@@ -4,7 +4,7 @@
 # because actool drops any SVG shape carrying a filter from the flattened renders (TestFlight,
 # App Store, pre-iOS 26), though ictool shows it. Layers carry no painted highlights or
 # shadows; the system supplies them, and Xcode renders every appearance and the pre-iOS 26
-# images from this document. It also writes the website's icon.svg and icon-180.png, and
+# images from this document. It also writes the website's icon.svg, favicon.svg and icon-180.png, and
 # Android's adaptive icon (a gradient background, the flat light, rack and apps in front, and
 # a monochrome layer for themed icons) with the Play Store's 512 px icon, which the Claude
 # Code plugin uses too.
@@ -121,10 +121,6 @@ def mark_paths(m=MARK, at=lambda v: v):
                               m["app_radius"], at) for i in range(3))
     return ring, light
 
-def mark_svg(m=MARK):
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {m["grid"]} {m["grid"]}" fill="currentColor">'
-            + "".join(f'<path fill-rule="evenodd" d="{d}"/>' for d in mark_paths(m)) + "</svg>\n")
-
 def site_svg():
     window = (f'x="{WINDOW[0]}" y="{WINDOW[1]}" width="{WINDOW[2] - WINDOW[0]}" height="{HEIGHT}" '
               f'rx="{WINDOW_RADIUS}"')
@@ -202,11 +198,6 @@ with open(os.path.join(OUT, "icon.json"), "w") as f:
     f.write("\n")
 with open(os.path.join(SITE, "icon.svg"), "w") as f:
     f.write(site_svg())
-with open(os.path.join(SITE, "mark.svg"), "w") as f:
-    f.write(mark_svg())
-for name, m in (("mark-24.svg", MARK_24), ("mark-16.svg", MARK_16)):
-    with open(os.path.join(SITE, name), "w") as f:
-        f.write(mark_svg(m))
 # The favicon: the 16 px drawing in ember, since currentColor draws black in a favicon or an <img>.
 with open(os.path.join(SITE, "favicon.svg"), "w") as f:
     f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#a8400c">'

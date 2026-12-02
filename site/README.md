@@ -23,7 +23,7 @@ The repo's README uses the 480 px JPEGs, and `launcher-480.jpg` and `join-house-
 The launch clip's video goes through a small Worker, `scripts/siteworker`, which answers
 range requests: static assets serve a file whole, and Safari needs ranges to play a video. The link
 preview images, `og.jpg` for the site and `og-invite.jpg` for the join page's invite links,
-are written by `design/og/generate.py`, and the icons, `icon.svg` and `icon-180.png`, by
+are written by `design/og/generate.py`, and the icons, `icon.svg`, `favicon.svg` and `icon-180.png`, by
 `design/icon/generate.py`.
 
 `install.sh` and `install.ps1` are the connector's one-line installers
