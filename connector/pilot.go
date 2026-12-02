@@ -276,9 +276,8 @@ type pilot struct {
 	// answered about yet: askRenewal asks at once, and hold lets requests under it go.
 	heard time.Time
 	ask   bool
-	// reask is whether askRenewal's last ask has had no answer about the stored purchase,
-	// as when it failed or met a 5xx or a 429, until a request under it gets one or
-	// another purchase is stored.
+	// reask is whether askRenewal's last ask has had no answer about the stored purchase
+	// (see paid), until a request under it gets one or another purchase is stored.
 	reask bool
 	// sleepHeld is how many of the owner's phones the Offline Alert can't reach, past the
 	// relay's push.SleepLinePhones, as of the last check-in.
@@ -651,7 +650,12 @@ func (p *pilot) paid(proof string, err error) {
 		p.forgetRefusalLocked()
 	}
 	if answered && proof == p.st.Proof {
-		p.ask, p.reask = false, false
+		p.ask = false
+	}
+	// Only a 2xx, a 402 or a relay's coded 403 says the relay looked at the purchase: not a
+	// 4xx it sent before, or a 403 from in front of it.
+	if proof == p.st.Proof && (err == nil || e != nil && (e.Status == http.StatusPaymentRequired || e.Status == http.StatusForbidden && e.Code != "")) {
+		p.reask = false
 	}
 	switch {
 	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:

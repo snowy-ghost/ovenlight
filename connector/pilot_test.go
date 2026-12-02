@@ -4645,8 +4645,8 @@ func TestAFailedStartAskGoesAgainEachMinute(t *testing.T) {
 	}
 }
 
-// A 5xx or a 429 says nothing of the purchase: the ask goes again a minute on, or once
-// the relay's Retry-After passes.
+// A 5xx, a 429, a 400 or a 403 from in front of the relay says nothing of the purchase:
+// the ask goes again a minute on, or once the relay's Retry-After passes.
 func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -4656,6 +4656,8 @@ func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 		{"503", &push.Error{Status: http.StatusServiceUnavailable}, time.Minute},
 		{"503 with Retry-After", &push.Error{Status: http.StatusServiceUnavailable, RetryAfter: 5 * time.Minute}, 5 * time.Minute},
 		{"429", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}, 30 * time.Minute},
+		{"400", &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}, time.Minute},
+		{"403 with no relay code", &push.Error{Status: http.StatusForbidden}, time.Minute},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d, relay, clock := pilotDaemon(t)
