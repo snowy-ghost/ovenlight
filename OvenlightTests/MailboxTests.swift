@@ -3141,6 +3141,24 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightStore.originalTransaction(of: signedTransaction("2000")), "2000")
     }
 
+    /// Past the ten computers one subscription covers, both subscriptions are in use, so the line
+    /// naming another says nothing: it shows with ten of the owner's computers read, not eleven.
+    @MainActor
+    func testTheTwoSubscriptionsLineHidesPastTenComputers() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func status(_ fields: [String: Any]) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields.merging(["apps": []]) { a, _ in a })))
+        }
+        let on = try status(["active": true, "proof": "play:token", "expires": ISO8601DateFormatter().string(from: now + 86_400)])
+        var computers = try (1...9).reduce(into: ["full.ts.net": status(["active": false, "refused": true, "refusedFor": "too_many_connectors", "proof": "apple:" + signedTransaction("1000")])]) {
+            $0["c\($1).ts.net"] = on
+        }
+        func line() -> Bool { PilotLightStore.anotherSubscription(own: signedTransaction("1000"), willAutoRenew: true, computers: computers, now: now) }
+        XCTAssertTrue(line(), "ten computers, which one subscription covers")
+        computers["c10.ts.net"] = on
+        XCTAssertFalse(line(), "eleven, past one subscription's ten")
+    }
+
     /// However the owner's node, computers, purchase and screen move, in whatever order, the
     /// screen never waits: it shows this iPhone's own purchase, Pilot Light on once a covering
     /// answer has landed, or else the plans. The plans say it's looking exactly while the read
@@ -3814,6 +3832,65 @@ final class PilotLightActivationTests: XCTestCase {
                        ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription isn’t active." + question])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld(.install)], bought: nil).map(\.text),
                        [PilotLightCopy.update(.install, computers: 1, owned: 2)], "purchases not yet read")
+    }
+
+    /// A computer the relay refused for its subscription's limit says so in the stopped line's
+    /// second sentence, with no question about another phone whether this one bought or not, and
+    /// "Their" for several. Support's closing says the first sentence alone, and a code this
+    /// version doesn't know reads as an ended subscription. Refused for different reasons, each
+    /// reason follows the last computer refused for it.
+    @MainActor
+    func testAComputerPastItsSubscriptionsLimitSaysSo() throws {
+        func refused(_ code: String) throws -> PilotLightStore.Computer {
+            .status(try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "refused": true, "refusedFor": code, "apps": []])))
+        }
+        let full = try refused("too_many_connectors"), closed = try refused("closed"), ended = try refused("not_subscribed")
+        let sharing = OwnerSharing.shared
+        defer { sharing.forget() }
+        func machine(_ host: String, _ app: String) -> OwnerSharing.Machine {
+            OwnerSharing.Machine(adminHost: host, apps: [
+                AdminApp(slug: app.lowercased(), name: app, url: "https://\(app.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0),
+            ])
+        }
+        let limit = "subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+        let notActive = "Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
+        sharing.useFixture([machine("a", "Budget")])
+        for bought in [true, false] {
+            XCTAssertEqual(PilotLightComputers.warnings(["a": full], bought: bought).map(\.text), ["Pilot Light is off for your computer. Its " + limit], "bought: \(bought)")
+            XCTAssertEqual(PilotLightComputers.warnings(["a": closed], bought: bought).map(\.text), ["Pilot Light is off for your computer."], "bought: \(bought)")
+        }
+        XCTAssertEqual(PilotLightComputers.warnings(["a": ended], bought: false).map(\.text), ["Pilot Light is off for your computer. " + notActive])
+        XCTAssertEqual(PilotLightComputers.warnings(["a": try refused("a_new_code")], bought: false).map(\.text), ["Pilot Light is off for your computer. " + notActive])
+        sharing.useFixture([machine("a", "Budget"), machine("b", "Chores"), machine("c", "Recipes"), machine("d", "Todos")])
+        XCTAssertEqual(PilotLightComputers.warnings(["a": full, "b": full], bought: false).map(\.text),
+                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their " + limit])
+        XCTAssertEqual(PilotLightComputers.warnings(["a": full, "b": closed, "c": ended, "d": full], bought: false).map(\.text), [
+            "Pilot Light is off for the computer with Recipes. " + notActive,
+            "Pilot Light is off for the computer with Budget.",
+            "Pilot Light is off for the computer with Todos. Their " + limit,
+            "Pilot Light is off for the computer with Chores.",
+        ])
+    }
+
+    /// A computer with no place under its subscription doesn't cover: a phone with no purchase of
+    /// its own shows the plans, Settings' row says nothing and no Offline Alert row shows. On a
+    /// phone whose own purchase covers, its row reads not watching yet, since the relay isn't
+    /// watching it, and the line under the row says why.
+    @MainActor
+    func testAComputerWithNoPlaceDoesntCover() throws {
+        let fields: [String: Any] = ["active": false, "refused": true, "refusedFor": "too_many_connectors", "proof": "apple:" + signedTransaction("1000"), "alerts": true, "apps": []]
+        let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: fields))
+        let computers: [String: PilotLightStore.Computer] = ["a": .status(status)]
+        let coverage = PilotLightStore.coverage(entitled: false, computers: computers, remembered: [:], ended: [], now: .now)
+        XCTAssertEqual(coverage, .none)
+        XCTAssertEqual(PilotLightStore.offer(coverage, looking: false, anotherSubscription: false), .plans(looking: false))
+        XCTAssertNil(PilotLightCopy.settingsRow(active: coverage != .none, lapse: nil, notificationsOff: false, computerHasIt: false))
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(computers, covered: coverage != .none), [])
+
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(computers, covered: true), ["a"])
+        XCTAssertEqual(SleepAlert(status).row(watched: status.watched), PilotLightCopy.alertNotWatched)
+        XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget"]),
+                       "Pilot Light is off for the computer with Budget. Its subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it.")
     }
 
     /// The plans page's line for computers that need an Ovenlight update, for each way they get

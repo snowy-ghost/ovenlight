@@ -1088,6 +1088,44 @@ class PilotLightScreenTests {
         }
     }
 
+    /**
+     * A computer the relay refused for its subscription's limit says so in the stopped line's
+     * second sentence, with no question about another phone whether this one bought or not, and
+     * "Their" for several. Support's closing says the first sentence alone. Refused for different
+     * reasons, each reason follows the last computer refused for it.
+     */
+    @Test
+    fun testAComputerPastItsSubscriptionsLimitSaysSo() {
+        fun refused(reason: PilotLightStatus.RefusedFor?) = PilotLightComputer.Status(PilotLightStatus(refused = true, refusedFor = reason, proof = "play:earlier"))
+        val full = refused(PilotLightStatus.RefusedFor.TooManyConnectors)
+        val closed = refused(PilotLightStatus.RefusedFor.Closed)
+        val ended = refused(null)
+        val apps = mapOf("a.ts.net" to "Budget", "b.ts.net" to "Chores", "c.ts.net" to "Recipes", "d.ts.net" to "Todos")
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        fun page(vararg computers: Pair<String, PilotLightComputer>, bought: Boolean = false) {
+            state = PilotLightScreenState(plans = listOf(monthly, yearly), computers = mapOf(*computers), owned = computers.map { it.first }.toSet(), appsOn = { listOfNotNull(apps[it]) }, boughtOnPlay = bought)
+            composeRule.waitForIdle()
+        }
+        val limit = "subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+        val notActive = "Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
+        for (bought in listOf(false, true)) {
+            page("a.ts.net" to full, bought = bought)
+            inEveryLook { assertShows("Pilot Light is off for your computer. Its $limit") }
+            page("a.ts.net" to closed, bought = bought)
+            assertShows("Pilot Light is off for your computer.")
+        }
+        page("a.ts.net" to ended)
+        assertShows("Pilot Light is off for your computer. $notActive")
+        page("a.ts.net" to full, "b.ts.net" to full)
+        assertShows("Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores. Their $limit")
+        page("a.ts.net" to full, "b.ts.net" to closed, "c.ts.net" to ended, "d.ts.net" to full)
+        assertShows(
+            "Pilot Light is off for the computer with Recipes. $notActive Pilot Light is off for the computer with Budget. " +
+                "Pilot Light is off for the computer with Todos. Their $limit Pilot Light is off for the computer with Chores.",
+        )
+    }
+
     /** A phone that bought on Play here keeps Manage subscription while Play no longer returns the purchase, on account hold, beside the plans. */
     @Test
     fun testManageShowsForAPhoneThatBoughtHere() {
