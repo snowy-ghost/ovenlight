@@ -31,6 +31,14 @@ PATCH_DIR=scripts/libtailscale
 # The licenses of libtailscale and everything it links, in each framework slice, for the
 # app's Acknowledgements screen.
 NOTICES=THIRD_PARTY_NOTICES.txt
+# tailscale.com's wgengine/wgcfg/mem_ios.go caps each of wireguard-go's buffer pools at 64 on
+# the iPhone. Packets an app sends to a peer with no session yet wait in a queue, and once they
+# hold every buffer, the handshake that would send them waits for a buffer forever and the
+# connection stays dead. The build edits that one file in its vendor tree to take the cap off
+# (0, wireguard-go's default on the Mac, Linux and Windows) and leaves its queue sizes as they
+# are. The pool witness in libtailscale/ fails with the cap in.
+POOL_CAP='device.WithPreallocatedBuffersPerPool(64),'
+POOL_UNCAPPED='device.WithPreallocatedBuffersPerPool(0),'
 
 # No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
 # the stamp below wouldn't show, as for the connector's release. Nor does the shell's module
@@ -72,7 +80,7 @@ src="$root/build/libtailscale"
 # A change to this script, android/core's modules, the notices script or the patch rebuilds
 # the framework.
 inputs_sum="$(cat "$0" "$root/android/core/go.mod" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
-want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $NO_LOGS_FILE $NOTICES $inputs_sum"
+want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $NO_LOGS_FILE $NOTICES $POOL_UNCAPPED $inputs_sum"
 
 if [ "${1:-}" != "--force" ] && [ -d "$out" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
   echo "TailscaleKit.xcframework is current ($LIBTAILSCALE_COMMIT)"
@@ -134,11 +142,6 @@ fi
 now="$(linked)"
 [ "$now" = "$(at_core <<<"$now")" ] ||
   { echo "the iPhone still links modules at other versions than android/core's:" >&2; diff <(echo "$now") <(at_core <<<"$now") >&2; exit 1; }
-# On this computer, so without the ios tag. The end-to-end test runs its own control
-# server, and skips the public site when offline.
-(cd "$src" && go test -count=1 -run '^TestOvenlight|^TestConn$' -tags "${BUILD_TAGS#ios,}" .) ||
-  { echo "the guarded loopback proxy's tests failed" >&2; exit 1; }
-
 # The device slice is arm64 and the simulator's arm64 and x86_64; they link the same modules.
 for arch in arm64 amd64; do
   (cd "$src" && GOOS=ios GOARCH="$arch" CGO_ENABLED=1 \
@@ -154,15 +157,55 @@ cmp -s "$src/notices-arm64.txt" "$src/notices-amd64.txt" ||
   cat "$src/notices-arm64.txt"
 } > "$src/$NOTICES"
 
+# The rest builds from a vendor tree, copied from the module cache, whose mem_ios.go takes the
+# pool fix. The next run's git clean removes the tree before any other go command runs there.
+cached_mem_ios="$(cd "$src" && go list -m -f '{{.Dir}}' tailscale.com)/wgengine/wgcfg/mem_ios.go"
+(cd "$src" && go mod vendor)
+mem_ios="$src/vendor/tailscale.com/wgengine/wgcfg/mem_ios.go"
+cmp -s "$cached_mem_ios" "$mem_ios" || { echo "the vendored mem_ios.go isn't the module cache's" >&2; exit 1; }
+[ "$(grep -oF "$POOL_CAP" "$mem_ios" | wc -l)" -eq 1 ] ||
+  { echo "$cached_mem_ios doesn't hold $POOL_CAP exactly once: recheck the pool fix against tailscale.com $TAILSCALE_VERSION" >&2; exit 1; }
+text="$(cat "$mem_ios")"
+printf '%s\n' "${text/"$POOL_CAP"/$POOL_UNCAPPED}" > "$mem_ios"
+[ "$(diff "$cached_mem_ios" "$mem_ios" | sed -n 's/^[<>][[:space:]]*//p')" = "$POOL_CAP"$'\n'"$POOL_UNCAPPED" ] ||
+  { echo "the vendored mem_ios.go differs from $cached_mem_ios other than in its pool cap" >&2; exit 1; }
+# On this computer, so without the ios tag. The end-to-end test runs its own control
+# server, and skips the public site when offline. The pool witness reads the vendored mem_ios.go.
+(cd "$src" && go test -mod=vendor -count=1 -run '^TestOvenlight|^TestConn$' -tags "${BUILD_TAGS#ios,}" .) ||
+  { echo "the guarded loopback proxy's or the pool witness's tests failed" >&2; exit 1; }
+
 echo "building TailscaleKit at $LIBTAILSCALE_COMMIT with $GO_TOOLCHAIN, tags $BUILD_TAGS (several minutes)"
-# Apple's tools first: libtailscale's scripts expect Xcode's clang and rsync.
-(cd "$src/swift" && PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" GOFLAGS="$GO_FLAGS" make ios-fat)
+# Apple's tools first: libtailscale's scripts expect Xcode's clang and rsync. libtailscale's
+# Makefile runs go build with the environment's GOFLAGS.
+(cd "$src/swift" && PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH" GOFLAGS="$GO_FLAGS -mod=vendor" make ios-fat)
 
 built="$src/swift/build/Build/Products/Release-iphonefat/TailscaleKit.xcframework"
 [ -d "$built" ] || { echo "no xcframework at $built" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$(dirname "$out")"
 cp -R "$built" "$out"
+# The framework must carry the uncapped pool. Go's build info doesn't show the edit and the
+# iPhone's code can't run here, so this reads each arm64 slice's machine code: on the line of
+# wireguard-go's WithPreallocatedBuffersPerPool that getMemoryOptions inlines, the option must
+# store a zero, with no 64. The x86_64 slice zero-fills instead and isn't read. A missing
+# function, line or store fails, so a Go or wireguard-go that moves the code fails the build
+# until this is redone.
+pool_line="$(awk '/^func WithPreallocatedBuffersPerPool\(/ { on = 1; next } on { if (/return optionFunc\(/) print NR; exit }' \
+  "$src/vendor/github.com/tailscale/wireguard-go/device/device.go")"
+arm64_slices=0
+for bin in "$out"/*/TailscaleKit.framework/TailscaleKit; do
+  case " $(lipo -archs "$bin") " in *" arm64 "*) ;; *) continue ;; esac
+  lipo "$bin" -thin arm64 -output "$src/pool-check" 2>/dev/null || cp "$bin" "$src/pool-check"
+  code="$(go tool objdump -s 'wgcfg\.getMemoryOptions$' "$src/pool-check" | awk -v at="device.go:$pool_line" '$1 == at')" || code=
+  if [ -z "$pool_line" ] || ! grep -qF 'MOVW ZR, 8(R0)' <<<"$code" || grep -qF '$64' <<<"$code"; then
+    printf '%s may still cap wireguard-go'\''s buffer pools. Its getMemoryOptions at device.go:%s:\n%s\n' "$bin" "$pool_line" "$code" >&2
+    rm -rf "$out"
+    exit 1
+  fi
+  arm64_slices=$((arm64_slices + 1))
+done
+rm -f "$src/pool-check"
+[ "$arm64_slices" = 2 ] || { echo "$out has $arm64_slices arm64 slices, not the device's and the simulator's" >&2; rm -rf "$out"; exit 1; }
 # Apple wants a privacy manifest in each framework that calls a required-reason API; the
 # app's own doesn't cover it. Go's runtime and os package use mach_absolute_time and the
 # stat family.
