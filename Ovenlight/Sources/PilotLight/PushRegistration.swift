@@ -801,6 +801,9 @@ final class PushRegistration: NSObject, ObservableObject {
         var challenged: Date?
         /// Earlier addresses whose DELETE hasn't got through.
         var retired: [Retired] = []
+        /// The relay's ticket for `secret`, from its last 200, sent back beside it: the relay
+        /// counts a PUT that carries it on limits of its own, and one without it as before.
+        var ticket: String?
     }
 
     /// An earlier address and the secret that unbinds it.
@@ -997,7 +1000,7 @@ final class PushRegistration: NSObject, ObservableObject {
             for old in binding?.retired ?? [] {
                 // Done only at the relay's 204: any other answer, as a 403 from the edge in front of
                 // it, could hide one that never reached it.
-                guard let (status, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
+                guard let (status, _, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
                       status == 204, var held = binding else { continue }
                 held.retired.removeAll { $0 == old }
                 binding = held.secret == nil && held.challenge == nil && held.retired.isEmpty && grantKeys?.isEmpty == true ? nil : held
@@ -1048,15 +1051,15 @@ final class PushRegistration: NSObject, ObservableObject {
         let fields: [String: Any] = ["to": Self.address(token: held.token), "c": challenge, "newSecret": secret,
                                      "seq": held.seq + 1, "grants": grants]
         switch await relay("PUT", fields, session: session) {
-        case let (200, seq)?:
-            binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired)
+        case let (200, seq, ticket)?:
+            binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired, ticket: ticket)
             // Each app registers again: a connector may have dropped the address when the relay
             // lost the row, and the registration is the same as before.
             sent = [:]
             outOfDate()
             NodeManager.shared.registerForNotifications()
             onBound()
-        case (401, _)?:
+        case (401, _, _)?:
             // Too old a challenge: the claim goes again.
             claimDue = true
             if var now = binding, now.challenge == challenge {
@@ -1085,19 +1088,21 @@ final class PushRegistration: NSObject, ObservableObject {
             let grants = Self.grants(of: keys, secret: bytes)
             let due = held.confirmed.map { Date.now.timeIntervalSince($0) > Self.putAgainAfter } ?? true
             guard grants != held.grants || due, !look || grants != refused else { return }
-            let fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
+            var fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
+            if let ticket = held.ticket { fields["ticket"] = ticket }
             switch await relay("PUT", fields, session: session) {
-            case let (200, seq)?:
+            case let (200, seq, ticket)?:
                 held.seq = seq ?? held.seq + 1
+                held.ticket = ticket
                 held.grants = grants
                 held.confirmed = .now
                 binding = held
                 refused = nil
                 NodeManager.shared.registerForNotifications()
-            case let (409, seq?)?:
+            case let (409, seq?, _)?:
                 held.seq = seq
                 binding = held
-            case (401, _)?:
+            case (401, _, _)?:
                 binding = Binding(token: held.token, seq: held.seq, retired: held.retired)
                 claimDue = true
                 NodeManager.shared.registerForNotifications()
@@ -1111,9 +1116,10 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    /// A request to the relay's /v1/phone routes: its status and the seq its answer carries,
-    /// taken only as the relay takes one (`seqs`). Nil when the relay couldn't be reached.
-    private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?)? {
+    /// A request to the relay's /v1/phone routes: its status, and the seq and ticket its answer
+    /// carries, each taken only in the relay's own shape (`seqs`, and 16 bytes in base64url for a
+    /// ticket). Nil when the relay couldn't be reached.
+    private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?, String?)? {
         guard let url = URL(string: path, relativeTo: PilotLightRelay.url) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -1121,8 +1127,9 @@ final class PushRegistration: NSObject, ObservableObject {
         request.httpBody = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
         guard let (data, response) = try? await session.cappedData(for: request, within: .seconds(10)),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
-        let seq = ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["seq"] as? Int
-        return (status, seq.flatMap { Self.seqs.contains($0) ? $0 : nil })
+        let answer = (try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any]
+        let seq = answer?["seq"] as? Int, ticket = answer?["ticket"] as? String
+        return (status, seq.flatMap { Self.seqs.contains($0) ? $0 : nil }, ticket.flatMap { MailboxSeal.isName($0) ? $0 : nil })
     }
 
     enum Outcome: Equatable {
