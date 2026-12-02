@@ -53,6 +53,11 @@ final class PilotLightStore: ObservableObject {
     /// relay takes no purchase, so only another purchase can.
     enum Lapse: Equatable { case grace, retry }
     @Published private(set) var lapse: Lapse?
+    /// The original transaction of this Apple Account's purchase in billing retry: like one
+    /// refunded (`ended`), it covers no computer that holds it, awake or remembered asleep.
+    private(set) var retrying: String? {
+        didSet { coverageChanged() }
+    }
     /// Either lapse: the screen keeps Manage Subscription and offers nothing meanwhile.
     var isLapsing: Bool { lapse != nil }
     #if DEBUG
@@ -168,11 +173,13 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: ended, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: notCovering, now: .now) }
     /// Some computer has Pilot Light on, as it answered or as it's remembered: what covers
     /// besides this iPhone's purchase. The page's title and the purchase's test say Pilot Light
     /// is on only then.
-    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
+    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: notCovering, now: .now) != .none }
+    /// This iPhone's own purchases that no computer holding them counts for: refunded, or in billing retry.
+    private var notCovering: Set<String> { retrying.map { ended.union([$0]) } ?? ended }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
 
@@ -450,57 +457,102 @@ final class PilotLightStore: ObservableObject {
     /// overlap, and an older read can't land after a newer one.
     private var refreshing: Task<Void, Never>?
 
-    /// What `refresh` reads from StoreKit, and the state it applies from it.
+    /// What `refresh` reads from StoreKit, and the state it applies from it. A read StoreKit
+    /// doesn't answer in time ends the refresh with nothing applied: the page, the computers and
+    /// the reminders stay as the last read left them, and the next refresh reads again.
     private func readAndApply() async {
         if remembered.isEmpty { remembered = Self.saved() }
-        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
-        var live: Set<String> = [], bought: [Bought] = []
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
-                  transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
-            live.insert(String(transaction.originalID))
-            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
-        }
-        for await result in Transaction.all {
-            let transaction = result.unsafePayloadValue
-            guard Self.productIDs.contains(transaction.productID) else { continue }
-            let verified = if case .verified = result { true } else { false }
-            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
-                                 revoked: transaction.revocationDate != nil, verified: verified))
-        }
+        guard let entitled = await answered(Self.entitled), let bought = await answered(Self.bought) else { return }
+        let (latest, live) = entitled
         let ended = Self.ended(bought, live: live)
+        guard let renews = await answered({ if let latest { await self.readsRenewal(latest.transaction) } else { true } }) else { return }
+        // Asked of the store again only as the plan changes, or until it answers.
+        let planID = latest?.transaction.productID
+        guard let plan = await answered({ () -> Product? in
+            if planID == self.plan?.id { self.plan } else if let planID { try? await Product.products(for: [planID]).first } else { nil }
+        }), let lapsed = await answered(Self.lapse) else { return }
+        // The reminders give the price of the plan the free month renews into, which a switch of
+        // plan in the free month changes. A later read that finds another replaces them.
+        guard let renewsInto = await answered({ () -> String? in if let latest { await Self.renewsInto(latest.transaction) } else { nil } }),
+              let renewal = await answered({ () -> Product? in
+                  if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
+              }) else { return }
+        // Applied together once every read is in, so no state shows half of one read.
         if ended != self.ended { self.ended = ended }
         everBought = bought.contains(where: \.verified)
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
-        refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
+        refundable = latest.flatMap { $0.transaction.isFreeMonth ? nil : $0.transaction.id }
         // Only while the free month is ahead: in billing grace after it, its end has passed.
-        freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory && $0.expires > .now ? $0.expires : nil }
-        paidUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.expires }
+        freeUntil = latest.flatMap { $0.transaction.isFreeMonth && $0.expires > .now ? $0.expires : nil }
+        paidUntil = latest.flatMap { $0.transaction.isFreeMonth ? nil : $0.expires }
         if transaction != nil { purchaseAwaitingApproval = false }
-        willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
-        // Asked of the store again only as the plan changes, or until it answers.
-        let planID = latest?.transaction.productID
-        if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
+        willAutoRenew = renews
+        self.plan = plan
         #if DEBUG
-        lapse = await Self.lapse() ?? pretendsLapse
+        lapse = lapsed?.lapse ?? pretendsLapse
         #else
-        lapse = await Self.lapse()
+        lapse = lapsed?.lapse
         #endif
-        // Once renewal and billing retry are read too, so the first read lands whole.
+        retrying = lapsed?.lapse == .retry ? lapsed?.original : nil
+        self.renewal = renewal
         readOnce = true
-        // The reminders give the price of the plan the free month renews into, which a switch of
-        // plan in the free month changes. A later read that finds another replaces them.
-        let renewsInto = if let latest { await Self.renewsInto(latest.transaction) } else { String?.none }
-        renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
         await TrialReminder.update(for: latest?.transaction, price: renewal.flatMap { PilotLightCopy.priced($0.displayPrice, plan: $0.id) },
-                                   willAutoRenew: willAutoRenew)
+                                   willAutoRenew: renews)
     }
 
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
     /// second refresh starts.
     var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
+
+    /// How long a refresh waits on each of StoreKit's answers: a minute, as Android waits on
+    /// Google Play's. Tests end the wait when they choose.
+    var waitsForAnswer: () async -> Void = { try? await Task.sleep(for: .seconds(60)) }
+
+    /// `read`'s answer, or nil once `waitsForAnswer` ends first. The read is left to finish on
+    /// its own, since a StoreKit query needn't stop when cancelled, so no refresh waits behind it.
+    private func answered<T: Sendable>(_ read: @escaping @MainActor () async -> T) async -> T? {
+        let once = Once()
+        return await withCheckedContinuation { continuation in
+            let timer = Task { @MainActor in
+                await self.waitsForAnswer()
+                guard !Task.isCancelled else { return }
+                once.run { continuation.resume(returning: nil) }
+            }
+            Task { @MainActor in
+                let answer = await read()
+                timer.cancel()
+                once.run { continuation.resume(returning: answer) }
+            }
+        }
+    }
+
+    /// The covering purchase StoreKit lists, the latest to expire, and every live original transaction.
+    nonisolated static func entitled() async -> (latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?, live: Set<String>) {
+        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
+        var live: Set<String> = []
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result, productIDs.contains(transaction.productID),
+                  transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
+            live.insert(String(transaction.originalID))
+            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
+        }
+        return (latest, live)
+    }
+
+    /// Every Pilot Light transaction this Apple Account made, as `ended` reads them.
+    nonisolated static func bought() async -> [Bought] {
+        var bought: [Bought] = []
+        for await result in Transaction.all {
+            let transaction = result.unsafePayloadValue
+            guard productIDs.contains(transaction.productID) else { continue }
+            let verified = if case .verified = result { true } else { false }
+            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
+                                 revoked: transaction.revocationDate != nil, verified: verified))
+        }
+        return bought
+    }
 
     /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
     struct Bought {
@@ -587,12 +639,13 @@ final class PilotLightStore: ObservableObject {
         return gregorian.date(byAdding: unit, value: value, to: start)
     }
 
-    nonisolated static func lapse() async -> Lapse? {
+    /// StoreKit's renewal state for this Apple Account's subscription, with its original transaction.
+    nonisolated static func lapse() async -> (lapse: Lapse, original: String)? {
         for id in productIDs {
             guard case .verified(let transaction)? = await Transaction.latest(for: id),
                   let state = await transaction.subscriptionStatus?.state else { continue }
-            if state == .inGracePeriod { return .grace }
-            if state == .inBillingRetryPeriod { return .retry }
+            if state == .inGracePeriod { return (.grace, String(transaction.originalID)) }
+            if state == .inBillingRetryPeriod { return (.retry, String(transaction.originalID)) }
         }
         return nil
     }
@@ -800,6 +853,16 @@ final class PilotLightStore: ObservableObject {
 /// go once the subscription is set not to renew, since there's then nothing to be reminded of,
 /// or isn't a trial, and each goes once its time has passed. A refresh that read no
 /// subscription at all, or no price for the plan, leaves them: their own dates bound them.
+extension StoreKit.Transaction {
+    /// Bought as the free month: an introductory offer that's free. A paid introductory offer is
+    /// charged, so it offers a refund and sends no free-month reminders, like any other period.
+    var isFreeMonth: Bool { Self.isFreeMonth(offer?.type, offer?.paymentMode) }
+
+    static func isFreeMonth(_ type: OfferType?, _ mode: Offer.PaymentMode?) -> Bool {
+        type == .introductory && mode == .freeTrial
+    }
+}
+
 enum TrialReminder {
     /// Each reminder's ID and how many days before the end it comes.
     static let reminders: [(id: String, days: Int)] = [
@@ -822,7 +885,7 @@ enum TrialReminder {
 
     /// The trial's end: nil unless the transaction is a trial's.
     static func ends(_ transaction: StoreKit.Transaction) -> Date? {
-        transaction.offer?.type == .introductory ? transaction.expirationDate : nil
+        transaction.isFreeMonth ? transaction.expirationDate : nil
     }
 
     /// The reminders still ahead of `now` for a trial that renews and ends at `ends`, and when:
@@ -2237,9 +2300,10 @@ enum PilotLightCopy {
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
     static func trialEndsTitle(_ ends: Date) -> String { "Your Pilot Light free month ends \(day(ends))" }
     /// `price` with its period, as `priced` gives it. The support page typed out, never an email
-    /// address: a notification's text opens no links.
+    /// address: a notification's text opens no links. It allows for a cancel since it was
+    /// scheduled, which only a later refresh would see.
     static func trialEndsBody(_ ends: Date, price: String) -> String {
-        "Then it renews automatically at \(price) until you cancel. To avoid being charged, cancel by \(day(cancelBy(ends))): tap here, then Manage Subscription. Questions: ovenlight.app/support"
+        "If you haven’t canceled, it then renews automatically at \(price) until you do. To avoid being charged, cancel by \(day(cancelBy(ends))): tap here, then Manage Subscription. Questions: ovenlight.app/support"
     }
 
     /// The row in Pilot Light and the title of its screen.

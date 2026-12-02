@@ -1033,6 +1033,9 @@ class PilotLightStore(
 
     private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
 
+    /** This phone holds the record of the free month it bought, not yet over: How it works tells its subscriber how to avoid a charge. */
+    val inFreeMonth: Boolean get() = freeMonth?.let { !freeMonthOver(it) } == true
+
     /** The free month is over: its record, its reminders and one still shown go. */
     private fun forgetFreeMonth() {
         freeMonth = null
@@ -1726,6 +1729,9 @@ object PilotLightRefund {
  * while the owner has no Pilot Light ([PilotLightStore.cardDue]).
  */
 object PilotLightCard {
+    /** Once due, for an owner nothing covers. Never while this account's subscription is on hold or paused, as the iPhone's hides while its payment fails: Pilot Light's page already says how to fix it. */
+    fun shows(ownerEnabled: Boolean, due: Boolean, coverage: Coverage, onHold: Boolean) = ownerEnabled && due && coverage == Coverage.None && !onHold
+
     /** What the owner's computers counted, as one line, or null when nothing was missed. */
     fun line(computers: Map<String, PilotLightComputer>, name: (slug: String, host: String) -> String): String? {
         val found = computers.entries.sortedBy { it.key }.flatMap { (host, computer) ->

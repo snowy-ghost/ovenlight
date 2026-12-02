@@ -1400,6 +1400,9 @@ class PilotLightTests {
         assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
         assertEquals(2, reminders.size)
         assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        assertTrue("in the free month", later.inFreeMonth)
+        wall = record.ends(java.time.ZoneOffset.UTC).toInstant()
+        assertFalse("once it's over", later.inFreeMonth)
     }
 
     /**
@@ -3385,6 +3388,16 @@ class PilotLightTests {
     }
 
     private fun status(apps: String) = PilotLightComputer.Status(PilotLightStatus.decode("""{"active":false,"apps":$apps}""".toByteArray()))
+
+    /** Android only: the launcher's card shows once due to an owner nothing covers, never while this account's subscription is on hold or paused, as the iPhone's hides while its payment fails. */
+    @Test
+    fun testTheCardHidesWhileTheSubscriptionIsOnHold() {
+        assertTrue(PilotLightCard.shows(ownerEnabled = true, due = true, Coverage.None, onHold = false))
+        assertFalse("on hold", PilotLightCard.shows(ownerEnabled = true, due = true, Coverage.None, onHold = true))
+        assertFalse("not due", PilotLightCard.shows(ownerEnabled = true, due = false, Coverage.None, onHold = false))
+        assertFalse("not an owner", PilotLightCard.shows(ownerEnabled = false, due = true, Coverage.None, onHold = false))
+        for (covered in listOf(Coverage.Own, Coverage.Elsewhere)) assertFalse("$covered", PilotLightCard.shows(ownerEnabled = true, due = true, covered, onHold = false))
+    }
 
     /** The card speaks of the first thing Pilot Light would have helped with: a wait, as the Missed row says it, then a refused notification, then missing copies. */
     @Test
