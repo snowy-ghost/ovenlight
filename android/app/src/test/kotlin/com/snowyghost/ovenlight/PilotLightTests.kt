@@ -3507,11 +3507,11 @@ class PilotLightTests {
         assertEquals("Pilot Light is off for the computer with Budget, Chores, and Recipes.", PilotLightCopy.stopped(listOf("Budget", "Chores", "Recipes"), only = false))
         assertEquals("Pilot Light is off for one of your computers.", PilotLightCopy.stopped(emptyList(), only = false))
         assertEquals(
-            "Its subscription ended. Subscribed again on another phone? Open Ovenlight there.",
+            "Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there.",
             PilotLightCopy.stoppedRest(many = false, boughtHere = false),
         )
         assertEquals(
-            "Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
+            "Their subscription isn’t active. Subscribed on another phone? Open Ovenlight there.",
             PilotLightCopy.stoppedRest(many = true, boughtHere = false),
         )
     }
@@ -3519,9 +3519,9 @@ class PilotLightTests {
     /** The stopped line asks about another phone only on one that never bought Pilot Light: one that did is the phone that subscribed. */
     @Test
     fun testTheStoppedLineAsksAboutAnotherPhoneOnlyIfThisOneNeverBought() {
-        assertEquals("Its subscription ended.", PilotLightCopy.stoppedRest(many = false, boughtHere = true))
-        assertEquals("Their subscription ended.", PilotLightCopy.stoppedRest(many = true, boughtHere = true))
-        for (many in listOf(false, true)) assertTrue(PilotLightCopy.stoppedRest(many, boughtHere = false).endsWith(" Subscribed again on another phone? Open Ovenlight there."))
+        assertEquals("Its subscription isn’t active.", PilotLightCopy.stoppedRest(many = false, boughtHere = true))
+        assertEquals("Their subscription isn’t active.", PilotLightCopy.stoppedRest(many = true, boughtHere = true))
+        for (many in listOf(false, true)) assertTrue(PilotLightCopy.stoppedRest(many, boughtHere = false).endsWith(" Subscribed on another phone? Open Ovenlight there."))
     }
 
     /**

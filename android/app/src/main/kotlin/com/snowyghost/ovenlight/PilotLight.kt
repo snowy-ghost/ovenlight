@@ -1103,7 +1103,7 @@ class PilotLightStore(
      * Play's word on the account's subscription. A purchase is saved before anything else, so
      * it can be handed on, then acknowledged once; a pending one hands nothing over. When Play
      * has none twice in a row, or none after the token was acknowledged, the saved token goes: the
-     * subscription ended, or was bought on another account.
+     * subscription isn't active, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
         answer = purchases
@@ -1997,7 +1997,7 @@ object PilotLightCopy {
      * the one that subscribed, so it isn't asked about another.
      */
     fun stoppedRest(many: Boolean, boughtHere: Boolean) =
-        "${if (many) "Their" else "Its"} subscription ended." + if (boughtHere) "" else " Subscribed again on another phone? Open Ovenlight there."
+        "${if (many) "Their" else "Its"} subscription isn’t active." + if (boughtHere) "" else " Subscribed on another phone? Open Ovenlight there."
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused

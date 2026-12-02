@@ -2314,7 +2314,7 @@ enum PilotLightCopy {
     /// The rest of the stopped line, on the plans, said once after the last stopped computer. Only
     /// a phone that never `bought` Pilot Light is asked whether the owner subscribed on another.
     static func stoppedRest(several: Bool, bought: Bool) -> String {
-        "\(several ? "Their" : "Its") subscription ended." + (bought ? "" : " Subscribed again on another phone? Open Ovenlight there.")
+        "\(several ? "Their" : "Its") subscription isn’t active." + (bought ? "" : " Subscribed on another phone? Open Ovenlight there.")
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past

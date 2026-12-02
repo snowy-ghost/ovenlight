@@ -3757,7 +3757,7 @@ final class PilotLightActivationTests: XCTestCase {
         let refused = try missedStatus([], active: false)
         guard case .status(var status) = refused else { return XCTFail() }
         status.refused = true
-        let rest = " Its subscription ended. Subscribed again on another phone? Open Ovenlight there."
+        let rest = " Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget", "Chores", "Recipes"]),
                        "Pilot Light is off for the computer with Budget, Chores, and Recipes.")
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget"], only: true), "Pilot Light is off for your computer.")
@@ -3782,7 +3782,7 @@ final class PilotLightActivationTests: XCTestCase {
         let full = try missedStatus([["slug": "chores", "phoneLimit": 1]], active: true)
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": full, "c": .status(status)], bought: false).map(\.text), [
             "Pilot Light is off for the computer with Budget.",
-            "Pilot Light is off for the computer with Recipes. Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
+            "Pilot Light is off for the computer with Recipes. Their subscription isn’t active. Subscribed on another phone? Open Ovenlight there.",
             PilotLightCopy.phoneLineFull(nil, apps: ["Chores"]),
         ])
     }
@@ -3801,17 +3801,17 @@ final class PilotLightActivationTests: XCTestCase {
                 AdminApp(slug: app.lowercased(), name: app, url: "https://\(app.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0),
             ])
         }
-        let question = " Subscribed again on another phone? Open Ovenlight there."
+        let question = " Subscribed on another phone? Open Ovenlight there."
         sharing.useFixture([machine("a", "Budget")])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)], bought: true).map(\.text),
-                       ["Pilot Light is off for your computer. Its subscription ended."])
+                       ["Pilot Light is off for your computer. Its subscription isn’t active."])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)], bought: false).map(\.text),
-                       ["Pilot Light is off for your computer. Its subscription ended." + question])
+                       ["Pilot Light is off for your computer. Its subscription isn’t active." + question])
         sharing.useFixture([machine("a", "Budget"), machine("b", "Chores")])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .status(status)], bought: true).map(\.text),
-                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription ended."])
+                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription isn’t active."])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .status(status)], bought: false).map(\.text),
-                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription ended." + question])
+                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription isn’t active." + question])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld(.install)], bought: nil).map(\.text),
                        [PilotLightCopy.update(.install, computers: 1, owned: 2)], "purchases not yet read")
     }
@@ -4027,7 +4027,7 @@ final class PilotLightActivationTests: XCTestCase {
         let refusing = try computer(["refused": true, "apps": [["slug": "chores", "missing": 1]]])
         XCTAssertEqual(PilotLightComputers.warnings(["mac": mac, "pc": refusing], bought: false).map(\.text), [
             "Pilot Light is off for the computer with Budget.",
-            "Pilot Light is off for the computer with Chores. Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
+            "Pilot Light is off for the computer with Chores. Their subscription isn’t active. Subscribed on another phone? Open Ovenlight there.",
         ])
     }
 
