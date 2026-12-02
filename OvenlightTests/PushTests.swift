@@ -2126,6 +2126,26 @@ final class PushGrantTests: XCTestCase {
 
     private var puts: [StubRelay.Request] { relay.requests.filter { $0.method == "PUT" } }
 
+    /// A ticket as the relay makes one, 22 base64url characters: one for each seq here.
+    nonisolated private static func ticket(_ seq: Int) -> String { "tk" + String(repeating: "A", count: 18) + String(format: "%02d", seq % 100) }
+
+    /// The relay as it answers once it hands out tickets: a PUT's 200 carries `ticket(seq)`.
+    private func ticketing() {
+        relay.answer = { request in
+            let seq = request.body["seq"] as? Int ?? 0
+            return request.method == "PUT" ? (200, #"{"seq":\#(seq),"ticket":"\#(Self.ticket(seq))"}"#) : StubRelay.honest(request)
+        }
+    }
+
+    /// The binding as if the relay last took no grants, holding `ticket`, and the PUT that follows.
+    private func putAgain(_ registration: PushRegistration, holding ticket: String?) async throws {
+        var held = try XCTUnwrap(registration.binding)
+        held.grants = []
+        held.ticket = ticket
+        registration.binding = held
+        await registration.syncRelay().value
+    }
+
     /// The connector gets the address and the grant only once the relay has confirmed a set
     /// that holds the grant: before, a push it sent would only be refused.
     func testDueWithholdsTheAddressAndGrantUntilTheRelayConfirms() async throws {
@@ -2417,6 +2437,110 @@ final class PushGrantTests: XCTestCase {
         answer("9007199254740991")
         try await hearPilotLight(oven, at: registration)
         XCTAssertEqual(registration.binding?.seq, 9007199254740991, "a 200's seq of 2^53 - 1 wasn't kept")
+    }
+
+    /// Each PUT's 200, the claim's answer's and a later one's, carries the relay's ticket for
+    /// the secret, and the binding keeps the latest.
+    func testTheTicketIsKeptFromEach200() async throws {
+        let registration = try registration()
+        ticketing()
+        try await bind(registration)
+        XCTAssertEqual(registration.binding?.ticket, Self.ticket(1), "not kept from the claim's answer")
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertEqual(registration.binding?.ticket, Self.ticket(2), "not kept from the later PUT")
+    }
+
+    /// A PUT under the secret sends the ticket the binding holds beside it, and none while it
+    /// holds none.
+    func testTheTicketGoesBesideTheSecretOnlyWhenHeld() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        try await putAgain(registration, holding: nil)
+        XCTAssertEqual(puts.count, 2)
+        XCTAssertNil(puts.last?.body["ticket"], "a ticket sent with none held")
+        try await putAgain(registration, holding: Self.ticket(7))
+        XCTAssertEqual(puts.count, 3)
+        XCTAssertEqual(puts.last?.body["ticket"] as? String, Self.ticket(7))
+        XCTAssertEqual(puts.last?.body["secret"] as? String, try XCTUnwrap(registration.binding?.secret))
+    }
+
+    /// Only a PUT under the secret carries the ticket: a claim, a claim's answer and a DELETE
+    /// never do, even from a binding that holds one.
+    func testAClaimItsAnswerAndADeleteNeverCarryTheTicket() async throws {
+        let registration = try registration()
+        registration.binding = PushRegistration.Binding(token: "ab12", retired: [PushRegistration.Retired(token: "cd34", secret: "s")], ticket: Self.ticket(7))
+        relay.answer = { request in request.method == "DELETE" ? (503, "") : StubRelay.honest(request) }
+        registration.didRegister(Data([0xab, 0x12]))
+        try await hearPilotLight(Self.chores, at: registration)
+        await registration.answer("c1").value
+        XCTAssertEqual(Set(relay.requests.map(\.method)), ["DELETE", "POST", "PUT"])
+        XCTAssertEqual(relay.requests.filter { $0.body["ticket"] != nil }.map(\.method), [], "a ticket sent")
+        XCTAssertEqual(puts.last?.body["c"] as? String, "c1")
+    }
+
+    /// A 200 with no ticket leaves none held, as from a relay before tickets, and so does one
+    /// not in the relay's shape, 22 base64url characters: shorter, longer, with another
+    /// character, or not a string.
+    func testATicketNotInTheRelaysShapeIsNone() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        let tail = String(repeating: "A", count: 20)
+        let answers = [("none", ""), ("too short", #","ticket":"\#(tail)a""#), ("too long", #","ticket":"\#(tail)abc""#),
+                       ("a plus", #","ticket":"\#(tail)a+""#), ("padded", #","ticket":"\#(tail)a=""#),
+                       ("a number", #","ticket":1234567890123456789012"#)]
+        var kept: [String] = []
+        for (name, field) in answers {
+            relay.answer = { request in
+                request.method == "PUT" ? (200, #"{"seq":\#(request.body["seq"] as? Int ?? 0)\#(field)}"#) : StubRelay.honest(request)
+            }
+            try await putAgain(registration, holding: Self.ticket(7))
+            if registration.binding?.ticket != nil { kept.append(name) }
+        }
+        XCTAssertEqual(puts.count, 1 + answers.count)
+        XCTAssertEqual(kept, [], "taken as a ticket")
+    }
+
+    /// A 409 keeps the ticket, and each PUT that goes again above the relay's seq carries it.
+    func testAConflictKeepsTheTicket() async throws {
+        let registration = try registration()
+        try await bind(registration)
+        relay.answer = { request in request.method == "PUT" ? (409, #"{"seq":\#(request.body["seq"] as? Int ?? 0)}"#) : StubRelay.honest(request) }
+        try await putAgain(registration, holding: Self.ticket(7))
+        XCTAssertEqual(puts.dropFirst().map { $0.body["ticket"] as? String }, Array(repeating: Self.ticket(7), count: 4))
+        XCTAssertEqual(registration.binding?.ticket, Self.ticket(7), "lost at a 409")
+    }
+
+    /// A 401 says the relay holds no binding for the secret, and the ticket goes with it.
+    func testA401LosesTheTicket() async throws {
+        let registration = try registration()
+        ticketing()
+        try await bind(registration)
+        XCTAssertNotNil(registration.binding?.ticket)
+        relay.answer = { request in request.method == "PUT" ? (401, "{}") : StubRelay.honest(request) }
+        try await hearPilotLight(Self.guide, at: registration)
+        XCTAssertNil(registration.binding?.secret, "the binding wasn't dropped")
+        XCTAssertNil(registration.binding?.ticket, "kept past a 401")
+    }
+
+    /// A new address starts a new binding, and the old address's ticket goes with the old one.
+    func testANewAddressLosesTheTicket() async throws {
+        let registration = try registration()
+        ticketing()
+        try await bind(registration)
+        XCTAssertNotNil(registration.binding?.ticket)
+        registration.didRegister(Data([0xcd, 0x34]))
+        await settle(registration)
+        XCTAssertEqual(registration.binding?.token, "cd34")
+        XCTAssertNil(registration.binding?.ticket, "kept for the new address")
+    }
+
+    /// A binding saved before tickets, with no ticket in it, still reads, holding none.
+    func testABindingSavedWithoutATicketStillReads() throws {
+        let registration = try registration()
+        // Marks the binding this install's, as a build before tickets did.
+        registration.binding = PushRegistration.Binding(token: "ab12")
+        XCTAssertTrue(PushKeys.setBinding(Data(#"{"token":"ab12","secret":"s","seq":3,"grants":["g"],"retired":[]}"#.utf8)))
+        XCTAssertEqual(registration.binding, PushRegistration.Binding(token: "ab12", secret: "s", seq: 3, grants: ["g"]))
     }
 
     /// The grant is HKDF-SHA256 of the app's push key's raw bytes, as the relay and the

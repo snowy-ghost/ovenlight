@@ -2881,6 +2881,22 @@ class PushTests {
 
     private val FakeRelay.Call.seq get() = (body["seq"] as JsonPrimitive).content.toInt()
 
+    /** A ticket as the relay makes one, 22 base64url characters: one for each [seq] here. */
+    private fun ticket(seq: Int) = "tk" + "A".repeat(18) + (seq % 100).toString().padStart(2, '0')
+
+    /** The relay as it answers once it hands out tickets: a PUT's 200 carries [ticket] of its seq. */
+    private fun FakeRelay.ticketing() {
+        answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(it.seq)}"}""".toByteArray()) else honest(it) }
+    }
+
+    /** The binding as if the relay last took no grants, holding [ticket], and the PUT that follows. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.putAgain(push: PushRegistration, ticket: String?) {
+        assertTrue(keys.bind(keys.binding().getOrThrow()!!.copy(grants = emptyList(), ticket = ticket)))
+        push.updateGrants()
+        runCurrent()
+    }
+
     /**
      * A connector gets the address and the grant only once the relay has confirmed a set that
      * holds the grant: before, a push it sent would only be refused.
@@ -3137,6 +3153,155 @@ class PushTests {
         push.replied(guide.host, push = false, notifies = true)
         runCurrent()
         assertEquals("a 200's seq of 2^53 - 1 wasn't kept", 9007199254740991L, keys.binding().getOrThrow()!!.seq)
+    }
+
+    /**
+     * Each PUT's 200, the claim's answer's and a later one's, carries the relay's ticket for the
+     * secret, and the binding keeps the latest.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheTicketIsKeptFromEach200() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.ticketing()
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals("not kept from the claim's answer", ticket(1), keys.binding().getOrThrow()!!.ticket)
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals("not kept from the later PUT", ticket(2), keys.binding().getOrThrow()!!.ticket)
+    }
+
+    /** A PUT under the secret sends the ticket the binding holds beside it, and none while it holds none. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheTicketGoesBesideTheSecretOnlyWhenHeld() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        putAgain(push, null)
+        assertEquals(2, relay.puts.size)
+        assertFalse("a ticket sent with none held", "ticket" in relay.puts.last())
+        putAgain(push, ticket(7))
+        assertEquals(3, relay.puts.size)
+        assertEquals(JsonPrimitive(ticket(7)), relay.puts.last()["ticket"])
+        assertEquals(JsonPrimitive(relay.secret), relay.puts.last()["secret"])
+    }
+
+    /** Only a PUT under the secret carries the ticket: a claim, a claim's answer and a DELETE never do, even from a binding that holds one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAClaimItsAnswerAndADeleteNeverCarryTheTicket() = runTest {
+        val relay = FakeRelay()
+        assertTrue(keys.bind(PushKeys.Binding(FakeAddress.fid(1), retired = listOf(PushKeys.Retired(FakeAddress.fid(2), "s")), ticket = ticket(7))))
+        relay.answer = { if (it.method == "DELETE") FetchResponse(503) else relay.honest(it) }
+        // Firebase's address is the binding's from the start, so the binding stands.
+        val push = granting(relay, MemoryStore().apply { putString(PushRegistration.ADDRESS_KEY, FakeAddress.fid(1)) })
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(setOf("DELETE", "POST", "PUT"), relay.calls.map { it.method }.toSet())
+        assertEquals("a ticket sent", listOf<String>(), relay.calls.filter { "ticket" in it.body }.map { it.method })
+        assertEquals(JsonPrimitive("c1"), relay.puts.last()["c"])
+    }
+
+    /**
+     * A 200 with no ticket leaves none held, as from a relay before tickets, and so does one not in
+     * the relay's shape, 22 base64url characters: shorter, longer, with another character, or not
+     * a string.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testATicketNotInTheRelaysShapeIsNone() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val tail = "A".repeat(20)
+        val answers = listOf(
+            "none" to "", "too short" to ""","ticket":"${tail}a"""", "too long" to ""","ticket":"${tail}abc"""",
+            "a plus" to ""","ticket":"${tail}a+"""", "padded" to ""","ticket":"${tail}a="""",
+            "a number" to ""","ticket":1234567890123456789012""",
+        )
+        val kept = answers.filter { (_, field) ->
+            relay.answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq}$field}""".toByteArray()) else relay.honest(it) }
+            putAgain(push, ticket(7))
+            keys.binding().getOrThrow()!!.ticket != null
+        }.map { it.first }
+        assertEquals(1 + answers.size, relay.puts.size)
+        assertEquals("taken as a ticket", listOf<String>(), kept)
+    }
+
+    /** A 409 keeps the ticket, and each PUT that goes again above the relay's seq carries it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAConflictKeepsTheTicket() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        relay.answer = { if (it.method == "PUT") FetchResponse(409, """{"seq":${it.seq}}""".toByteArray()) else relay.honest(it) }
+        putAgain(push, ticket(7))
+        assertEquals(List(4) { JsonPrimitive(ticket(7)) }, relay.puts.drop(1).map { it["ticket"] })
+        assertEquals("lost at a 409", ticket(7), keys.binding().getOrThrow()!!.ticket)
+    }
+
+    /** A 401 says the relay holds no binding for the secret, and the ticket goes with it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401LosesTheTicket() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.ticketing()
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull(keys.binding().getOrThrow()!!.ticket)
+        relay.answer = { if (it.method == "PUT") FetchResponse(401, "{}".toByteArray()) else relay.honest(it) }
+        relay.challenge = {}
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        val binding = keys.binding().getOrThrow()!!
+        assertNull("the binding wasn't dropped", binding.secret)
+        assertNull("kept past a 401", binding.ticket)
+    }
+
+    /** A new address starts a new binding, and the old address's ticket goes with the old one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testANewAddressLosesTheTicket() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.ticketing()
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull(keys.binding().getOrThrow()!!.ticket)
+        relay.challenge = {}
+        push.addressChanged(FakeAddress.fid(2))
+        runCurrent()
+        val binding = keys.binding().getOrThrow()!!
+        assertEquals(FakeAddress.fid(2), binding.to)
+        assertNull("kept for the new address", binding.ticket)
+    }
+
+    /** A binding saved before tickets, with no ticket in it, still reads, holding none. */
+    @Test
+    fun testABindingSavedWithoutATicketStillReads() {
+        val folder = temp.newFolder()
+        val seal = KeySeal.random()
+        val keys = PushKeys(File(folder, "push-keys.json"), seal, sealing)
+        val saved = """{"to":"${FakeAddress.fid(1)}","secret":"s","seq":3,"grants":["g"],"confirmed":0,"challenged":0,"retired":[]}"""
+        File(folder, "push-binding.json").writeBytes(seal.seal(saved.toByteArray(), "relay binding"))
+        assertEquals(PushKeys.Binding(FakeAddress.fid(1), "s", seq = 3, grants = listOf("g")), keys.binding().getOrThrow())
     }
 
     /**
