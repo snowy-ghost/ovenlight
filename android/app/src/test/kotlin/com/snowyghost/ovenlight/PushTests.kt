@@ -2889,6 +2889,17 @@ class PushTests {
         answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(it.seq)}"}""".toByteArray()) else honest(it) }
     }
 
+    /** Chores' computer has Pilot Light, its claim goes, and the challenge it brought is answered. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.bound(relay: FakeRelay, keys: PushKeys = this@PushTests.keys): PushRegistration {
+        val push = granting(relay, keys = keys)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull("not bound", keys.binding().getOrThrow()!!.secret)
+        return push
+    }
+
     /** The binding as if the relay last took no grants, holding [ticket], and the PUT that follows. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun TestScope.putAgain(push: PushRegistration, ticket: String?) {
@@ -3057,7 +3068,7 @@ class PushTests {
      * The relay's challenge comes as an FCM data message, which Firebase hands over with
      * Ovenlight in front or not, in a process the message may have started: it's answered from
      * what this phone keeps, while there's no binding for its address. Once bound, a challenge
-     * is a stranger's claim, and changes nothing.
+     * puts the set once ([testAChallengeWhileBoundPutsOnce]).
      */
     @Test
     fun testAChallengeIsAnsweredWhileUnboundInTheBackgroundToo() = runTest {
@@ -3081,7 +3092,9 @@ class PushTests {
         assertEquals(JsonPrimitive(PushRegistration.grant(key)), push.registered(chores)["grant"])
 
         delivery.receive(mapOf(PushRegistration.CLAIM_FIELD to "c2"))
-        assertEquals("a challenge answered while bound", 1, relay.calls.size)
+        assertEquals("a challenge while bound doesn't put once", 2, relay.calls.size)
+        assertEquals(JsonPrimitive(keys.binding().getOrThrow()!!.secret), relay.puts.last()["secret"])
+        assertNull("a challenge answered while bound", relay.puts.last()["c"])
     }
 
     /** A PUT the relay finds stale (409) goes again above the seq it answers, with the secret. */
@@ -3304,6 +3317,152 @@ class PushTests {
         val saved = """{"to":"${FakeAddress.fid(1)}","secret":"s","seq":3,"grants":["g"],"confirmed":0,"challenged":0,"retired":[]}"""
         File(folder, "push-binding.json").writeBytes(seal.seal(saved.toByteArray(), "relay binding"))
         assertEquals(PushKeys.Binding(FakeAddress.fid(1), "s", seq = 3, grants = listOf("g")), keys.binding().getOrThrow())
+    }
+
+    /**
+     * A challenge while bound says the relay found the address unbound, as when it lost the row:
+     * one PUT goes at once under the secret, beside its ticket, though the set is as the relay
+     * last took it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengeWhileBoundPutsOnce() = runTest {
+        val relay = FakeRelay()
+        relay.ticketing()
+        val push = bound(relay)
+        val before = relay.calls.size
+        push.answerClaim("c5")
+        assertEquals(listOf("PUT"), relay.calls.drop(before).map { it.method })
+        val put = relay.puts.last()
+        assertEquals(JsonPrimitive(keys.binding().getOrThrow()!!.secret), put["secret"])
+        assertEquals(JsonPrimitive(ticket(1)), put["ticket"])
+        assertNull("the challenge sent with no 401", put["c"])
+    }
+
+    /** A 200 to that PUT says the relay holds the binding: it stays as it was, with its ticket, the challenge kept nowhere, and the next sync puts nothing. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengesPut200KeepsTheBinding() = runTest {
+        val relay = FakeRelay()
+        relay.ticketing()
+        val push = bound(relay)
+        val held = keys.binding().getOrThrow()!!
+        relay.answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(1)}"}""".toByteArray()) else relay.honest(it) }
+        push.answerClaim("c5")
+        val after = keys.binding().getOrThrow()!!
+        assertEquals(held.seq + 1, after.seq)
+        assertEquals("the binding changed", held, after.copy(seq = held.seq, confirmed = held.confirmed))
+        val before = relay.puts.size
+        push.updateGrants()
+        runCurrent()
+        assertEquals("the challenge still held", before, relay.puts.size)
+    }
+
+    /**
+     * A 401 to that PUT says the relay lost the row: the binding resets, and the challenge held
+     * for it binds the address again with a new secret and the ticket that answer brings, with
+     * no claim of this phone's.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401ToAChallengesPutAnswersTheChallenge() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val old = keys.binding().getOrThrow()!!.secret
+        relay.challenge = {}
+        relay.answer = {
+            when {
+                it.method != "PUT" -> relay.honest(it)
+                "secret" in it.body -> FetchResponse(401, "{}".toByteArray())
+                else -> FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(9)}"}""".toByteArray())
+            }
+        }
+        val before = relay.calls.size
+        push.answerClaim("c5")
+        val sent = relay.calls.drop(before)
+        assertEquals("a claim of its own", listOf("/v1/phone", "/v1/phone"), sent.map { it.path })
+        val answer = sent.last().body
+        assertEquals(JsonPrimitive("c5"), answer["c"])
+        val secret = (answer["newSecret"] as JsonPrimitive).content
+        assertNotEquals(old, secret)
+        val binding = keys.binding().getOrThrow()!!
+        assertEquals("not bound again", secret, binding.secret)
+        assertEquals(ticket(9), binding.ticket)
+    }
+
+    /** The 401 tells no computer before the held challenge's answer, which the relay takes: the binding stands until then, and after it each registration is as it was, so none is due. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401ToAChallengesPutTellsNoComputerWhenItsAnswerIsTaken() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val posted = mutableListOf<JsonObject>()
+        val send: Send = { request ->
+            posted += json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        }
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("sent already", 1, posted.size)
+        var bound: Boolean? = null
+        relay.challenge = {}
+        relay.answer = {
+            when {
+                it.method != "PUT" -> relay.honest(it)
+                "secret" in it.body -> FetchResponse(401, "{}".toByteArray())
+                else -> FetchResponse(200, """{"seq":${it.seq}}""".toByteArray()).also { bound = keys.binding().getOrThrow()!!.secret != null }
+            }
+        }
+        push.answerClaim("c5")
+        assertEquals("the binding went before the answer", true, bound)
+        assertNotNull("not bound again", keys.binding().getOrThrow()!!.secret)
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("a registration though the answer was taken", 1, posted.size)
+    }
+
+    /** An answer to the held challenge that fails claims as before, once: the relay no longer took the challenge (401), or the answer didn't get through. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAFailedAnswerToTheHeldChallengeClaims() = runTest {
+        for (status in listOf(401, 503)) {
+            val relay = FakeRelay()
+            val keys = PushKeys(File(temp.newFolder(), "push-keys.json"), KeySeal.random(), sealing)
+            val push = bound(relay, keys)
+            relay.challenge = {}
+            relay.answer = { if (it.method == "PUT") FetchResponse(if ("secret" in it.body) 401 else status, "{}".toByteArray()) else relay.honest(it) }
+            val before = relay.calls.size
+            push.answerClaim("c5")
+            assertEquals("$status", listOf("/v1/phone", "/v1/phone", "/v1/phone/claim"), relay.calls.drop(before).map { it.path })
+            assertNull("$status", keys.binding().getOrThrow()!!.secret)
+        }
+    }
+
+    /** A phone that allows nothing sends nothing for a challenge while bound, as before. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengeToAPhoneThatAllowsNothingDoesNothing() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val held = keys.binding().getOrThrow()
+        assertTrue(keys.delete(chores.host))
+        val before = relay.calls.size
+        push.answerClaim("c5")
+        assertEquals("a relay step with nothing allowed", before, relay.calls.size)
+        assertEquals(held, keys.binding().getOrThrow())
+    }
+
+    /** A second challenge while the first one's PUT is on its way starts no PUT of its own. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASecondChallengeDuringItsPutMakesNoSecondPut() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val before = relay.puts.size
+        backgroundScope.launch { push.answerClaim("c5") }
+        backgroundScope.launch { push.answerClaim("c6") }
+        runCurrent()
+        assertEquals(before + 1, relay.puts.size)
     }
 
     /**
