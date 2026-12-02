@@ -4536,19 +4536,26 @@ func TestAQuietComputerAsksAboutItsPurchaseWeekly(t *testing.T) {
 	}
 }
 
-// A computer with no place under its purchase, with no phone or app sending, still asks
-// the relay weekly however old its run of refusals, so a place that frees is taken.
-func TestAComputerWithNoPlaceAsksWeekly(t *testing.T) {
-	d, relay, clock := pilotDaemon(t)
+// quietPurchase stores a purchase whose until is far off, as a restart finds it, so only
+// askRenewal's ask at the start or its retries go.
+func quietPurchase(t *testing.T, d *daemon, relay *fakeRelay) {
+	t.Helper()
 	until := wireT0.Add(300 * 24 * time.Hour)
 	proof := signedTransaction(monthly, until)
 	relay.mu.Lock()
 	relay.until[proof] = until
 	relay.mu.Unlock()
 	relayUntil := mailbox.RelayDate(until)
-	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &relayUntil }); err != nil { // as a restart finds it
+	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &relayUntil }); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A computer with no place under its purchase, with no phone or app sending, still asks
+// the relay weekly however old its run of refusals, so a place that frees is taken.
+func TestAComputerWithNoPlaceAsksWeekly(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	quietPurchase(t, d, relay)
 	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
 	d.pilot.askRenewal(t.Context())
 	if v := d.pilotView(); emptySends(relay) != 1 || v.RefusedFor != push.CodeTooManyConnectors {
@@ -4564,6 +4571,68 @@ func TestAComputerWithNoPlaceAsksWeekly(t *testing.T) {
 	d.pilot.askRenewal(t.Context())
 	if v := d.pilotView(); emptySends(relay) != 2 || !v.Active {
 		t.Errorf("after a week: %d asks, active %v", emptySends(relay), v.Active)
+	}
+}
+
+// A restart forgets a refusal, and its ask at the start can fail before the network is
+// up: the next minute asks again, so a computer with no place or a refunded purchase
+// reads refused, and an answer stops the asking.
+func TestAFailedStartAskGoesAgainEachMinute(t *testing.T) {
+	for _, refused := range []*push.Error{
+		{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors},
+		{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed},
+	} {
+		t.Run(refused.Code, func(t *testing.T) {
+			d, relay, clock := pilotDaemon(t)
+			quietPurchase(t, d, relay)
+			relay.setRefuse(errCut)
+			d.pilot.askRenewal(t.Context())
+			relay.setRefuse(refused)
+			clock.add(time.Minute)
+			d.pilot.askRenewal(t.Context())
+			if v := d.pilotView(); emptySends(relay) != 2 || v.Active || v.RefusedFor != refused.Code {
+				t.Fatalf("a minute on: %d asks, active %v, refused for %q", emptySends(relay), v.Active, v.RefusedFor)
+			}
+			for range 30 {
+				clock.add(time.Minute)
+				d.pilot.askRenewal(t.Context())
+			}
+			if emptySends(relay) != 2 {
+				t.Errorf("%d asks in the half hour after the answer", emptySends(relay)-2)
+			}
+		})
+	}
+}
+
+// A 5xx or a 429 says nothing of the purchase: the ask goes again a minute on, or once
+// the relay's Retry-After passes.
+func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		e    *push.Error
+		wait time.Duration
+	}{
+		{"503", &push.Error{Status: http.StatusServiceUnavailable}, time.Minute},
+		{"503 with Retry-After", &push.Error{Status: http.StatusServiceUnavailable, RetryAfter: 5 * time.Minute}, 5 * time.Minute},
+		{"429", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}, 30 * time.Minute},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, relay, clock := pilotDaemon(t)
+			quietPurchase(t, d, relay)
+			relay.setRefuse(c.e)
+			d.pilot.askRenewal(t.Context())
+			clock.add(c.wait - time.Second)
+			d.pilot.askRenewal(t.Context())
+			if emptySends(relay) != 1 {
+				t.Fatalf("%d asks before %v", emptySends(relay), c.wait)
+			}
+			relay.setRefuse(nil)
+			clock.add(time.Second)
+			d.pilot.askRenewal(t.Context())
+			if v := d.pilotView(); emptySends(relay) != 2 || !v.Active {
+				t.Errorf("at %v: %d asks, active %v", c.wait, emptySends(relay), v.Active)
+			}
+		})
 	}
 }
 

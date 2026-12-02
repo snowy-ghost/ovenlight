@@ -276,6 +276,10 @@ type pilot struct {
 	// answered about yet: askRenewal asks at once, and hold lets requests under it go.
 	heard time.Time
 	ask   bool
+	// reask is whether askRenewal's last ask has had no answer about the stored purchase,
+	// as when it failed or met a 5xx or a 429, until a request under it gets one or
+	// another purchase is stored.
+	reask bool
 	// sleepHeld is how many of the owner's phones the Offline Alert can't reach, past the
 	// relay's push.SleepLinePhones, as of the last check-in.
 	sleepHeld int
@@ -636,7 +640,7 @@ func (p *pilot) paid(proof string, err error) {
 		p.forgetRefusalLocked()
 	}
 	if answered && proof == p.st.Proof {
-		p.ask = false
+		p.ask, p.reask = false, false
 	}
 	switch {
 	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:
@@ -697,6 +701,7 @@ func (p *pilot) saveLocked(change func(*pilotState)) error {
 	}
 	if st.Proof != p.st.Proof {
 		p.forgetRefusalLocked() // the stored purchase's, which this one replaces
+		p.reask = false
 	}
 	p.st = st
 	return nil
@@ -750,6 +755,8 @@ const recheckEvery = 7 * 24 * time.Hour
 // token, or hourly while its run of refusals is under refusedWhile old and no check-in
 // asks, so a relay fault that's fixed lifts the hold within the hour. That is why it
 // sends with no push.Relay.Hold, which would answer a refused purchase in the relay's place.
+// An ask the relay doesn't answer about the purchase goes again each minute, once any
+// Retry-After it set has passed, so a start ask that fails leaves no refusal unheard.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
@@ -759,9 +766,9 @@ func (p *pilot) askRenewal(ctx context.Context) {
 	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
-	due := proof != "" && (p.ask && since >= time.Minute || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery || p.unpaid != proof && (p.heard.IsZero() || since >= recheckEvery && (p.noPlace == proof || p.recentLocked(proof, now))))
+	due := proof != "" && (p.ask && since >= time.Minute || p.reask && since >= time.Minute && !p.lastUntil.After(now) || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery || p.unpaid != proof && (p.heard.IsZero() || since >= recheckEvery && (p.noPlace == proof || p.recentLocked(proof, now))))
 	if due {
-		p.heard = now
+		p.heard, p.reask = now, true // until paid hears an answer
 	}
 	p.mu.Unlock()
 	if !due {
