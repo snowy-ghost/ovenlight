@@ -4,7 +4,7 @@
 # because actool drops any SVG shape carrying a filter from the flattened renders (TestFlight,
 # App Store, pre-iOS 26), though ictool shows it. Layers carry no painted highlights or
 # shadows; the system supplies them, and Xcode renders every appearance and the pre-iOS 26
-# images from this document. It also writes the website's icon.svg and icon-180.png, and
+# images from this document. It also writes the website's icon.svg, favicon.svg and icon-180.png, and
 # Android's adaptive icon (a gradient background, the flat light, rack and apps in front, and
 # a monochrome layer for themed icons) with the Play Store's 512 px icon, which the Claude
 # Code plugin uses too.
