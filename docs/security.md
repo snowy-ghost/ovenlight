@@ -940,7 +940,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   empties it, and the relay keeps it as Retention says. The connector builds no starter
   for a group link: it belongs to no one, so there's no one to build it as.
 - **Retention.** A phone opens a starter only until the expiry the connector signs into
-  it: the invite's, plus an hour's claim grace. The relay deletes a starter within an
+  it, by the phone's clock: the invite's, plus an hour's claim grace. The relay deletes a starter within an
   hour after its name's hold ends, which is 30 days after the invite expires and at most
   92 days after the link was made. It deletes everything a connector keeps 30 days, and
   up to an hour, after the connector last wrote with a purchase that counts. A starter
