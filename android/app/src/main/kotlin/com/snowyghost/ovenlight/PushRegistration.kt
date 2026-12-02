@@ -620,8 +620,9 @@ class PushRegistration(
      * claims again.
      */
     suspend fun answerClaim(challenge: String) {
-        // Read before the lock, which that PUT holds until it's answered.
-        if (healing) return
+        // Read before the lock, which that PUT holds until it's answered. Only while bound, as on
+        // the iPhone: unbound, as when a refused answer claims again, the challenge is answered.
+        if (healing && withContext(io) { keys.binding() }.getOrNull()?.secret != null) return
         relayCalls.withLock {
             val address = fcmAddress ?: return
             val binding = withContext(io) { keys.binding() }.getOrElse { return } ?: PushKeys.Binding(address)

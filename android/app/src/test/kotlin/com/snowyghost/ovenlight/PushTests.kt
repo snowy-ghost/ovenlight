@@ -3476,6 +3476,35 @@ class PushTests {
         assertEquals(before + 1, relay.puts.size)
     }
 
+    /** A challenge that comes while a heal whose answer was refused claims again is answered, as any while unbound. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengeWhileARefusedHealClaimsIsAnswered() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val claiming = CompletableDeferred<Unit>()
+        relay.challenge = {}
+        relay.answer = {
+            when {
+                it.method != "PUT" -> relay.honest(it)
+                "secret" in it.body -> FetchResponse(401, "{}".toByteArray())
+                it.body["c"] == JsonPrimitive("c5") -> FetchResponse(401, "{}".toByteArray()).also { relay.hold = claiming }
+                else -> FetchResponse(200, """{"seq":${it.seq}}""".toByteArray())
+            }
+        }
+        backgroundScope.launch { push.answerClaim("c5") }
+        runCurrent()
+        assertEquals("not claiming", "/v1/phone/claim", relay.calls.last().path)
+        assertNull(keys.binding().getOrThrow()!!.secret)
+        backgroundScope.launch { push.answerClaim("c7") }
+        runCurrent()
+        relay.hold = null
+        claiming.complete(Unit)
+        runCurrent()
+        assertEquals("not answered", JsonPrimitive("c7"), relay.puts.last()["c"])
+        assertNotNull("not bound", keys.binding().getOrThrow()!!.secret)
+    }
+
     /**
      * The grant is HKDF-SHA256 of the app's push key's raw bytes, and its hash the SHA-256 of
      * the SHA-256 of its 16 bytes and the SHA-256 of the phone's secret's 32 bytes, as the
