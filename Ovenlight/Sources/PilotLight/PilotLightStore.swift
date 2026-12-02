@@ -637,13 +637,14 @@ final class PilotLightStore: ObservableObject {
         }
     }
 
-    /// The Pilot Light screen's looks while Pilot Light is on: each `lookEvery`, so a refund or a
-    /// lapse a computer learns of shows, until it's off or the screen goes. While a row reads
+    /// The Pilot Light screen's looks while it's open: each `lookEvery`, until the screen goes.
+    /// While on, a refund or a lapse a computer learns of shows. While off, a purchase another
+    /// phone handed a computer shows, so the owner isn't offered a second. While a row reads
     /// not watching yet, the first comes sooner (`first`), since a computer checks in within
     /// seconds of taking a purchase.
     func lookWhileCovered(apps: [WebApp], first: Duration = .seconds(15), every: Duration = .seconds(lookEvery)) async {
         var wait = Self.awaitsWatch(computers, covered: isActive, online: NodeManager.shared.ownersOnlineHosts) ? first : every
-        while isActive {
+        while !Task.isCancelled {
             do { try await Task.sleep(for: wait) } catch { return }
             await look(apps: apps)
             wait = every
@@ -1268,8 +1269,8 @@ struct PilotLightView: View {
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
             await store.look(apps: registry.apps)
         }
-        // And on a timer while Pilot Light is on (`lookWhileCovered`).
-        .task(id: [store.isActive, awaitsWatch]) {
+        // And on a timer while open, whether Pilot Light is on or off (`lookWhileCovered`).
+        .task(id: awaitsWatch) {
             await store.lookWhileCovered(apps: registry.apps)
         }
         // Asked again as a purchase comes or goes, which uses up the free month.
@@ -2313,7 +2314,7 @@ enum PilotLightCopy {
     /// The rest of the stopped line, on the plans, said once after the last stopped computer. Only
     /// a phone that never `bought` Pilot Light is asked whether the owner subscribed on another.
     static func stoppedRest(several: Bool, bought: Bool) -> String {
-        "\(several ? "Their" : "Its") subscription ended." + (bought ? "" : " Subscribed again on another phone? Open Ovenlight there.")
+        "\(several ? "Their" : "Its") subscription isn’t active." + (bought ? "" : " Subscribed on another phone? Open Ovenlight there.")
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past

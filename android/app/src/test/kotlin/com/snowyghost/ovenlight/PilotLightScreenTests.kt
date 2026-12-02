@@ -428,10 +428,10 @@ class PilotLightScreenTests {
         composeRule.waitForIdle()
         val both = "Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores."
         inEveryLook { assertShows("$both ${PilotLightCopy.stoppedRest(many = true, boughtHere = false)}") }
-        composeRule.onAllNodesWithText("subscription ended.", substring = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("subscription isn’t active.", substring = true).assertCountEquals(1)
         bought.value = true
         composeRule.waitForIdle()
-        inEveryLook { assertShows("$both Their subscription ended.") }
+        inEveryLook { assertShows("$both Their subscription isn’t active.") }
         composeRule.onAllNodesWithText("another phone", substring = true).assertCountEquals(0)
     }
 
@@ -1126,7 +1126,8 @@ class PilotLightScreenTests {
         state = held.copy(computers = mapOf("recipes.tail1.ts.net" to refused))
         val fact = "recipes had 3 notifications with no server to deliver them."
         inEveryLook { assertShows(fact) }
-        composeRule.onNodeWithText("subscription ended.", substring = true).assertDoesNotExist()
+        // The stopped line's lead, which no line of the held page shares.
+        composeRule.onNodeWithText("Pilot Light is off for", substring = true).assertDoesNotExist()
         listOf(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE, PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS).zipWithNext { above, below ->
             assertTrue("$above above $below", top(above) < top(below))
         }

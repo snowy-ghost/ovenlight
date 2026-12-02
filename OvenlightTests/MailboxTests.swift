@@ -3757,7 +3757,7 @@ final class PilotLightActivationTests: XCTestCase {
         let refused = try missedStatus([], active: false)
         guard case .status(var status) = refused else { return XCTFail() }
         status.refused = true
-        let rest = " Its subscription ended. Subscribed again on another phone? Open Ovenlight there."
+        let rest = " Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget", "Chores", "Recipes"]),
                        "Pilot Light is off for the computer with Budget, Chores, and Recipes.")
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget"], only: true), "Pilot Light is off for your computer.")
@@ -3782,7 +3782,7 @@ final class PilotLightActivationTests: XCTestCase {
         let full = try missedStatus([["slug": "chores", "phoneLimit": 1]], active: true)
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": full, "c": .status(status)], bought: false).map(\.text), [
             "Pilot Light is off for the computer with Budget.",
-            "Pilot Light is off for the computer with Recipes. Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
+            "Pilot Light is off for the computer with Recipes. Their subscription isn’t active. Subscribed on another phone? Open Ovenlight there.",
             PilotLightCopy.phoneLineFull(nil, apps: ["Chores"]),
         ])
     }
@@ -3801,17 +3801,17 @@ final class PilotLightActivationTests: XCTestCase {
                 AdminApp(slug: app.lowercased(), name: app, url: "https://\(app.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0),
             ])
         }
-        let question = " Subscribed again on another phone? Open Ovenlight there."
+        let question = " Subscribed on another phone? Open Ovenlight there."
         sharing.useFixture([machine("a", "Budget")])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)], bought: true).map(\.text),
-                       ["Pilot Light is off for your computer. Its subscription ended."])
+                       ["Pilot Light is off for your computer. Its subscription isn’t active."])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status)], bought: false).map(\.text),
-                       ["Pilot Light is off for your computer. Its subscription ended." + question])
+                       ["Pilot Light is off for your computer. Its subscription isn’t active." + question])
         sharing.useFixture([machine("a", "Budget"), machine("b", "Chores")])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .status(status)], bought: true).map(\.text),
-                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription ended."])
+                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription isn’t active."])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .status(status)], bought: false).map(\.text),
-                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription ended." + question])
+                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their subscription isn’t active." + question])
         XCTAssertEqual(PilotLightComputers.warnings(["a": .status(status), "b": .tooOld(.install)], bought: nil).map(\.text),
                        [PilotLightCopy.update(.install, computers: 1, owned: 2)], "purchases not yet read")
     }
@@ -4027,7 +4027,7 @@ final class PilotLightActivationTests: XCTestCase {
         let refusing = try computer(["refused": true, "apps": [["slug": "chores", "missing": 1]]])
         XCTAssertEqual(PilotLightComputers.warnings(["mac": mac, "pc": refusing], bought: false).map(\.text), [
             "Pilot Light is off for the computer with Budget.",
-            "Pilot Light is off for the computer with Chores. Their subscription ended. Subscribed again on another phone? Open Ovenlight there.",
+            "Pilot Light is off for the computer with Chores. Their subscription isn’t active. Subscribed on another phone? Open Ovenlight there.",
         ])
     }
 
@@ -4649,9 +4649,9 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     /// While the Pilot Light screen is open and Pilot Light is on, it looks each `lookEvery`,
     /// none sooner with every row watched, so a refund or a lapse the computer learns of shows.
-    /// A look that fails leaves it on, and once a look finds it off the looks stop.
+    /// A look that fails leaves it on, and once a look finds it off the plans show and the looks go on.
     @MainActor
-    func testAnOpenScreenLooksEachMinuteWhileCoveredAndStopsOnceOff() async throws {
+    func testAnOpenScreenLooksEachMinuteWhileCoveredAndOnceOff() async throws {
         let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
         try computersOnline([host])
         ComputersProtocol.set(host, .covered(proof: nil))
@@ -4672,8 +4672,44 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ComputersProtocol.progress().events, events + 8, "looks that failed")
         XCTAssertTrue(store.isActive, "a look that fails leaves it on")
         ComputersProtocol.set(host, .notCovered)
+        try await until { !store.isActive }
+        XCTAssertFalse(store.isActive, "off now, so the plans show")
+        _ = ComputersProtocol.take()
+        reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 2
+        }
+        XCTAssertGreaterThanOrEqual(reads, 2, "and still each `lookEvery`")
+        looking.cancel()
         await looking.value
-        XCTAssertFalse(store.isActive, "off now, so the plans show, and the looks end")
+    }
+
+    /// While the Pilot Light screen is open and Pilot Light is off, it looks each `lookEvery` too,
+    /// so a purchase another phone handed a computer shows with no other change, and the owner
+    /// isn't offered a second.
+    @MainActor
+    func testTheOpenPageSeesAPurchaseFromAnotherPhone() async throws {
+        let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        ComputersProtocol.set(host, .notCovered)
+        await store.look(apps: [])
+        XCTAssertFalse(store.isActive)
+        _ = ComputersProtocol.take()
+
+        let looking = Task { await store.lookWhileCovered(apps: [], every: .milliseconds(200)) }
+        var reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 1
+        }
+        XCTAssertGreaterThanOrEqual(reads, 1, "looked at a `lookEvery` on")
+        XCTAssertFalse(store.isActive, "still off")
+        ComputersProtocol.set(host, .covered(proof: nil))
+        try await until { store.isActive }
+        XCTAssertTrue(store.isActive, "the next look sees the other phone's purchase")
+        looking.cancel()
+        await looking.value
     }
 }
 

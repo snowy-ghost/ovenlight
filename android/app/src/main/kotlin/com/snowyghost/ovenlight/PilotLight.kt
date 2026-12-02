@@ -800,15 +800,17 @@ class PilotLightStore(
     /**
      * While the purchase screen is open, after [opened]'s look: another at each change of
      * [changes] (the owner's node coming up, their computers coming online, their apps found), as
-     * the iPhone's screen looks again, and each minute while Pilot Light is on, so a refund or a
-     * lapse a computer learns of shows. While a row reads not watching yet ([awaitsWatch]), the
-     * first comes 15 s on, since a computer checks in within seconds of taking a purchase.
+     * the iPhone's screen looks again, and each minute whether Pilot Light is on or off. While on,
+     * a refund or a lapse a computer learns of shows. While off, a purchase another phone handed a
+     * computer shows, so the owner isn't offered a second. While a row reads not watching yet
+     * ([awaitsWatch]), the first comes 15 s on, since a computer checks in within seconds of
+     * taking a purchase.
      */
     suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) = coroutineScope {
         launch {
-            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() to this@PilotLightStore.isActive }.distinctUntilChanged().collectLatest { (unwatched, _) ->
+            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() }.distinctUntilChanged().collectLatest { unwatched ->
                 var wait = if (unwatched) WATCH_LOOK_FIRST else LOOK_EVERY
-                while (this@PilotLightStore.isActive) {
+                while (true) {
                     delay(wait)
                     look(apps())
                     wait = LOOK_EVERY
@@ -1101,7 +1103,7 @@ class PilotLightStore(
      * Play's word on the account's subscription. A purchase is saved before anything else, so
      * it can be handed on, then acknowledged once; a pending one hands nothing over. When Play
      * has none twice in a row, or none after the token was acknowledged, the saved token goes: the
-     * subscription ended, or was bought on another account.
+     * subscription isn't active, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
         answer = purchases
@@ -1995,7 +1997,7 @@ object PilotLightCopy {
      * the one that subscribed, so it isn't asked about another.
      */
     fun stoppedRest(many: Boolean, boughtHere: Boolean) =
-        "${if (many) "Their" else "Its"} subscription ended." + if (boughtHere) "" else " Subscribed again on another phone? Open Ovenlight there."
+        "${if (many) "Their" else "Its"} subscription isn’t active." + if (boughtHere) "" else " Subscribed on another phone? Open Ovenlight there."
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused
