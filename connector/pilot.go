@@ -465,6 +465,13 @@ type pilotView struct {
 	// the owner's phones takes it (registered for it with an address), so the relay
 	// watches nothing for it.
 	SleepNoPhone bool `json:"sleepNoPhone,omitempty"`
+	// SleepPhones is how many of the owner's phones take the Offline Alert, as the heartbeat
+	// finds them, and SleepPhonesSeen when each last registered for it, by this computer's
+	// clock, oldest first: a phone registers each time Ovenlight comes to the front with this
+	// computer reachable, and one that changed nothing is written again only daily. A phone
+	// with no time recorded counts in SleepPhones alone.
+	SleepPhones     int         `json:"sleepPhones,omitempty"`
+	SleepPhonesSeen []time.Time `json:"sleepPhonesSeen,omitempty"`
 	// CheckedIn is when the relay last took a check-in that watches this computer for the
 	// Offline Alert, while it watches.
 	CheckedIn *time.Time `json:"checkedIn,omitempty"`
@@ -559,7 +566,14 @@ func (d *daemon) pilotView() pilotView {
 	v.Apps, v.TwoOwners = d.pilot.counts.view(slugs), d.oneOwner().two
 	if v.Active && v.Alerts && v.TwoOwners == nil {
 		devices, known := d.ownerDevices()
-		v.SleepNoPhone = known && len(sealable(devices)) == 0 // as the heartbeat finds them
+		phones := sealable(devices) // as the heartbeat finds them
+		v.SleepNoPhone, v.SleepPhones = known && len(phones) == 0, len(phones)
+		for _, k := range phones {
+			if !k.Updated.IsZero() {
+				v.SleepPhonesSeen = append(v.SleepPhonesSeen, k.Updated)
+			}
+		}
+		slices.SortFunc(v.SleepPhonesSeen, time.Time.Compare)
 	}
 	tooLarge := d.pilot.box.tooLargeApps()
 	for i := range v.Apps {

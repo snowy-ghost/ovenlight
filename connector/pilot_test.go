@@ -3986,6 +3986,39 @@ func TestPilotLine(t *testing.T) {
 	}
 }
 
+// pilot-light says which of the owner's phones the offline alert is for and the most days
+// since each said it takes it, rounded up, and asks for Ovenlight to be opened on any quiet
+// for more than 60 days, counting the day an unchanged registration waits to be written. A
+// phone with no time recorded leaves the days and the ask out.
+func TestPilotLineSaysWhenThePhonesLastSaidSo(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
+	ago := func(d ...time.Duration) (out []time.Time) {
+		for _, d := range d {
+			out = append(out, now.Add(-d))
+		}
+		return out
+	}
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		phones int
+		seen   []time.Time
+		line   string
+	}{
+		{1, ago(2 * time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last day, 4 phones registered."},
+		{3, ago(11*day+3*time.Hour, 2*day, time.Hour), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 12 days, 4 phones registered."},
+		{1, ago(60*day + 12*time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 61 days, 4 phones registered."},
+		{1, ago(75 * day), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 75 days, 4 phones registered. It hasn't said so in over 60 days: opening Ovenlight on it checks it still gets the alert."},
+		{2, ago(75*day, 3*day), "Pilot Light: on, the offline alert is on for 2 of your phones, as each said in the last 75 days, 4 phones registered. One hasn't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
+		{3, ago(90*day, 70*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 90 days, 4 phones registered. 2 of them haven't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
+		{3, ago(75*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, 4 phones registered."},
+	} {
+		v := &pilotView{Active: true, Alerts: true, Devices: 4, SleepPhones: c.phones, SleepPhonesSeen: c.seen}
+		if got := pilotLine(v, now); got != c.line {
+			t.Errorf("%d phones seen %v:\n got %q\nwant %q", c.phones, c.seen, got, c.line)
+		}
+	}
+}
+
 // A computer with no place under its purchase says why in pilot-light's first line, and
 // its last refusal, the same reason, doesn't say it again. A refused purchase's own
 // line stays as it is.
@@ -4591,6 +4624,52 @@ func TestTheViewSaysNoPhoneTakesTheSleepAlert(t *testing.T) {
 	noPhone("a phone that takes it", false)
 	setAlerts(d.pilot, false)
 	noPhone("the sleep alert off", false)
+}
+
+// The view, as pilot-light --json and the MCP status tool give it, has when each of the
+// owner's phones that takes the sleep alert last registered for it, oldest first, leaving
+// out one with no time recorded, which still counts.
+func TestTheViewSaysWhenEachPhoneLastRegistered(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	setAlerts(d.pilot, true)
+	relay.mu.Lock()
+	relay.until["play:a"] = wireT0.Add(300 * 24 * time.Hour)
+	relay.mu.Unlock()
+	d.pilot.setProof("play:a")
+	first := clock.now()
+	register(n, ownerID, newDevice(t, "a1").body(true))
+	clock.add(5 * 24 * time.Hour)
+	register(n, Identity{Login: ownerID.Login, Name: ownerID.Name, DeviceID: "nPixel"}, newDevice(t, "b2").body(true))
+	seen := func(why, want string) {
+		t.Helper()
+		v := d.pilotView()
+		out := &statusOut{PilotLight: &v}
+		dropWaiters(out.PilotLight)
+		fenceStatus(out, testFence())
+		for form, view := range map[string]any{"json": d.pilotView(), "mcp": out.PilotLight} {
+			got, err := json.Marshal(view)
+			if err != nil || !strings.Contains(string(got), want) {
+				t.Errorf("%s, %s: %s, want %s in it", why, form, got, want)
+			}
+		}
+	}
+	at := func(t time.Time) string { b, _ := json.Marshal(t); return string(b) }
+	seen("both timed", `"sleepPhones":2,"sleepPhonesSeen":[`+at(first)+`,`+at(clock.now())+`]`)
+	var pixel push.Registration
+	for _, reg := range d.pilot.reg.All() {
+		if reg.Device == "nPixel" {
+			pixel = reg
+		}
+	}
+	pixel.Updated = time.Time{} // as a push.json edited by hand could leave it
+	if err := d.pilot.reg.Set(pixel); err != nil {
+		t.Fatal(err)
+	}
+	seen("one untimed", `"sleepPhones":2,"sleepPhonesSeen":[`+at(first)+`]`)
+	if v := d.pilotView(); !strings.Contains(pilotLine(&v, clock.now()), "the offline alert is on for 2 of your phones, 2 phones registered.") {
+		t.Errorf("one untimed: %q", pilotLine(&v, clock.now()))
+	}
 }
 
 // A computer that sends the relay nothing still asks about its purchase once as it starts
