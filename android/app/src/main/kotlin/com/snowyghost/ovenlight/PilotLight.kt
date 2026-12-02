@@ -1801,7 +1801,7 @@ object PilotLightCopy {
     const val YOU_PAY = "You pay. The people you share with never do."
 
     /**
-     * Under the button in place of [RENEWS] while the chosen plan offers a free month: the day it
+     * Over the plans in place of [RENEWS] while the chosen plan offers a free month: the day it
      * [ends], when the first payment is due ([freeMonthRenews]), and the day to [cancelBy]
      * ([freeMonthDates] gives both).
      */
@@ -1868,7 +1868,7 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore subscription"
-    /** Under Subscribe, as Play's subscription terms want it by the offer: under Try it free, [freeMonth] says it with the dates. */
+    /** Over the plans, as Play's subscription terms want it by the offer: with a free month, [freeMonth] says it with the dates. */
     const val RENEWS = "Renews until you cancel in Google Play."
     /** After [RENEWS] or [freeMonth], wherever the plans are offered: the refunds are this app's own [REFUND]. */
     const val REFUND_TERMS = "Cancel and keep the time left. Refunds: in full within 14 days of paying, then the unused part."
@@ -1921,7 +1921,7 @@ object PilotLightCopy {
         else -> basePlan.replaceFirstChar { it.uppercase() }
     }
 
-    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] or [freeMonth] follows under the button.) */
+    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] or [freeMonth] sits over the plans.) */
     fun terms(plan: PilotLightPlan): String {
         val price = price(plan)
         return plan.trial?.let { "Free for ${length(it)}, then $price." } ?: "$price."

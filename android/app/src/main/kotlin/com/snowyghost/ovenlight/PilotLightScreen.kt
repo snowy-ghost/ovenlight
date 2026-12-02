@@ -325,7 +325,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
     val offersRefund = state.boughtHere && state.hasOrder
     var confirmingRefund by remember { mutableStateOf(false) }
     // Play's free month while the first plan, the one chosen at first, offers one and nothing is bought yet: the update lines
-    // say when it starts, and How it works how to avoid a charge. The line under the button follows the plan chosen.
+    // say when it starts, and How it works how to avoid a charge. The line over the plans follows the plan chosen.
     val trial = state.plans?.firstOrNull()?.trial?.takeIf { !subscribed && !held && !state.pending && state.plansProblem == null }
     val restoreTapped = {
         restored = null
@@ -537,15 +537,15 @@ private fun Subscribed(
 }
 
 /**
- * The offer's scroll, over the pinned [Offer]: the headline, what holds Pilot Light back on a
- * computer and what it does, then whether the computers are still being read, who pays, what the
+ * The offer's scroll, over the pinned [Offer]: the headline, what Pilot Light does and what holds
+ * it back on a computer, then whether the computers are still being read, who pays, what the
  * computers missed, how it works, the lines for computers that need an update (with when Play's
  * free month, [trial], starts), and the small print.
  */
 @Composable
 private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLightSheet) -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
-    // What holds Pilot Light back on a computer, before what it does: the computers that refused the
+    // What holds Pilot Light back on a computer, under what it does: the computers that refused the
     // purchase, each by its first sentence, with why and what to do said once after the last of those
     // refused for the same reason, then any other warning. Those too old for it say so at the end,
     // under How it works.
@@ -568,9 +568,6 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
     val atOpen = remember { (lines.map { it.first } + updates.map { it.first }).toSet() }
     Column(free) {
         Text(PilotLightCopy.HEADLINE, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })
-        lines.forEachIndexed { index, (id, line) ->
-            key(id) { Arriving(id in atOpen, top = if (index == 0) 16.dp else 12.dp, line) }
-        }
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             PilotLightCopy.pitch.zip(pitchIcons) { (title, detail), icon ->
                 Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -581,6 +578,9 @@ private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLigh
                     }
                 }
             }
+        }
+        lines.forEachIndexed { index, (id, line) ->
+            key(id) { Arriving(id in atOpen, top = if (index == 0) 20.dp else 12.dp, line) }
         }
         // Where it moves nothing above it as it comes and goes, as iPhone's looking label.
         val looking = remember { MutableTransitionState(state.looking && !state.pending) }.apply { targetState = state.looking && !state.pending }
@@ -643,7 +643,7 @@ private fun updateLines(state: PilotLightScreenState, freeMonth: Boolean): List<
 }
 
 /**
- * A line on the plans page, under its headline or above its small print. One there when the page
+ * A line on the plans page, under its reasons or above its small print. One there when the page
  * opened shows at once. One that arrives later first makes its room, sliding what follows down,
  * then fades in, so its words never draw over what they push, as on iPhone. [top] is its space
  * above, eased when a line arrives above it.
@@ -674,8 +674,8 @@ private fun SmallPrint(state: PilotLightScreenState) {
 }
 
 /**
- * The offer, pinned: Play's plans, the first chosen, with Try it free and the line that it
- * renews, with a free month's dates, and what a cancel and a refund leave, or while they can't show, why, with its spinner or Try again; then Restore subscription
+ * The offer, pinned: the line that it renews, with a free month's dates, and what a cancel and a
+ * refund leave, over Play's plans, the first chosen, with Try it free, or while they can't show, why, with its spinner or Try again; then Restore subscription
  * and the privacy policy, and what a restore they tapped found, with a spinner in its button
  * while Play is asked. [held]: in the scroll instead, the line that the subscription is on hold
  * over Manage subscription, filled, in place of the plans.
@@ -760,13 +760,27 @@ private val pitchIcons = listOf(R.drawable.ic_history, R.drawable.ic_person_add,
 /** The plans' and their button's width, and Manage subscription's in their place. */
 private val planWidth = Modifier.widthIn(max = 440.dp).fillMaxWidth()
 
-/** Play's plans as two selectable rows, the first chosen, with what each costs, then Try it free (or Subscribe), the line that it renews, and what a cancel and a refund leave. */
+/** The line that it renews and what a cancel and a refund leave, then Play's plans as two selectable rows, the first chosen, with what each costs, then Try it free (or Subscribe). */
 @Composable
 private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
     var chosen by remember(plans) { mutableStateOf(plans.firstOrNull()) }
+    // Play's terms want it by the offer, never past the fold, and with a free month its dates too:
+    // pinned directly over the plans, they show wherever the plans and the button do, the sentence
+    // that states the renewal in bold, then what a cancel and a refund leave.
+    val (renews, line) = chosen?.trial?.let { period ->
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(ZonedDateTime.now(), Period.parse(period))
+        PilotLightCopy.freeMonthRenews(ends.toLocalDate()) to PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy)
+    } ?: (PilotLightCopy.RENEWS to PilotLightCopy.RENEWS)
+    val bold = buildAnnotatedString {
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(renews) }
+        append(line.removePrefix(renews))
+    }
+    val center = Modifier.fillMaxWidth()
+    Text(bold, center, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    Small(PilotLightCopy.REFUND_TERMS, center.padding(top = 4.dp), TextAlign.Center)
     // A step off the pinned bar in both looks: dark's grouped rows are the tinted bar's own tone.
     val row = if (isSystemInDarkTheme()) MaterialTheme.colorScheme.surfaceContainerHighest else LocalOvenColors.current.groupedRow
-    Column(planWidth.selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.padding(top = 12.dp).then(planWidth).selectableGroup(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         plans.forEachIndexed { index, plan ->
             val shape = segmentShape(index, plans.size, MaterialTheme.shapes.large, MaterialTheme.shapes.extraSmall)
             Row(
@@ -787,20 +801,6 @@ private fun Plans(plans: List<PilotLightPlan>, buy: (PilotLightPlan) -> Unit) {
             Text(if (plan.trial != null) PilotLightCopy.TRY_FREE else PilotLightCopy.SUBSCRIBE, style = MaterialTheme.typography.titleMedium)
         }
     }
-    // Play's terms want it by the offer, never past the fold, and with a free month its dates too:
-    // pinned with the button, they show wherever the button does, the sentence that states the
-    // renewal in bold, then what a cancel and a refund leave.
-    val (renews, line) = chosen?.trial?.let { period ->
-        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(ZonedDateTime.now(), Period.parse(period))
-        PilotLightCopy.freeMonthRenews(ends.toLocalDate()) to PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy)
-    } ?: (PilotLightCopy.RENEWS to PilotLightCopy.RENEWS)
-    val bold = buildAnnotatedString {
-        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(renews) }
-        append(line.removePrefix(renews))
-    }
-    val center = Modifier.fillMaxWidth()
-    Text(bold, center.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-    Small(PilotLightCopy.REFUND_TERMS, center.padding(top = 4.dp), TextAlign.Center)
 }
 
 /**
