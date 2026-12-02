@@ -850,9 +850,11 @@ SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
   address and the secret it now holds, under a key of its own (none when the relay has no
   such key). The phone keeps a ticket of that shape only, with its binding, and drops it
   with the binding. It sends it as `"ticket"` beside `"secret"` on later PUTs, never beside
-  `c` or on a `DELETE`. The ticket only picks the limits the PUT counts on, a bound phone's
-  own, so a flood of made-up requests can't hold back its grant changes: the relay never
-  refuses or answers differently for a missing, old or wrong one. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
+  `c` or on a `DELETE`. A PUT with the right ticket counts on limits kept for bound phones,
+  so a flood of made-up requests can't hold back its grant changes. The relay never refuses
+  a PUT because of its ticket: one with none, an old or wrong one, or one past the ticket's
+  own limits (about one a minute for an address) counts with every other PUT, as before the
+  ticket, and gets the answer it would have got then. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
   phone claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
   relay's `seq`, and the phone sends again above that. A `seq` is a whole number from 0
   through 2^53 - 1 both ways: the relay answers 400 to any other, and a phone takes one
