@@ -73,6 +73,8 @@ type daemon struct {
 	syncMu sync.Mutex    // one guest sync at a time (see syncOnce)
 	// started is when the connector started, by the pilot's clock (see starting).
 	started time.Time
+	// after is time.After but for tests, for a notify's wait for the first guest sync.
+	after func(time.Duration) <-chan time.Time
 
 	// exits takes why the connector exits through its normal shutdown for the service to
 	// start the binary in bin, after a swap or a rollback.

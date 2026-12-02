@@ -252,8 +252,10 @@ type stampWorld struct {
 	flight   []*stampMsg
 	flightAt time.Time
 	// lifted is when a hold on the purchase lifted with an all-clear owed that no send has
-	// tried since.
+	// tried since, and tried whether the call sent the all-clear: one the relay takes lifts
+	// a no-place refusal itself, and its own answer sets the all-clear's next try.
 	lifted time.Time
+	tried  bool
 	// stored is the purchase the owner's phone last handed on, watchProof the one whose
 	// check-in armed the relay's watch, lapsed those the store no longer counts, which the
 	// relay refuses 402 and whose watch its alarm sends nothing for, and settled the older
@@ -377,6 +379,7 @@ func (w *stampWorld) serve(rw http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/send" {
 		w.lifted = time.Time{}
+		w.tried = w.tried || len(body.Messages) > 0 // askRenewal's carries none
 		p := w.d.pilot
 		p.mu.Lock()
 		owed, alertedAt := p.st.AllClear, p.st.AlertedAt
@@ -646,14 +649,21 @@ func (w *stampWorld) deliver(ph *alertPhone) {
 	}
 }
 
+// heldOrNoPlace is whether the stored purchase is held or left with no place, under p.mu.
+// The relay refuses the all-clear under either, so only a request it takes, or a re-hand,
+// sends the all-clear at once.
+func heldOrNoPlace(p *pilot) bool {
+	return p.heldLocked(p.st.Proof) || p.st.Proof != "" && p.noPlace == p.st.Proof && !p.ask
+}
+
 // daemon calls into the daemon with mu let go, then checks what the call owed.
 func (w *stampWorld) daemon(event string, call func()) {
 	p := w.d.pilot
 	p.mu.Lock()
-	before, held := p.st.AlertedAt, p.heldLocked(p.st.Proof)
+	before, held := p.st.AlertedAt, heldOrNoPlace(p)
 	p.mu.Unlock()
 	w.calls++
-	w.heard = nil
+	w.heard, w.tried = nil, false
 	w.event("%s", event)
 	w.mu.Unlock()
 	call()
@@ -663,7 +673,7 @@ func (w *stampWorld) daemon(event string, call func()) {
 	}
 	p = w.d.pilot
 	p.mu.Lock()
-	alertedAt, owed, stillHeld := p.st.AlertedAt, p.st.AllClear, p.heldLocked(p.st.Proof)
+	alertedAt, owed, stillHeld := p.st.AlertedAt, p.st.AllClear, heldOrNoPlace(p)
 	_, refused := p.standing()
 	stored := p.st.Proof
 	p.mu.Unlock()
@@ -676,7 +686,7 @@ func (w *stampWorld) daemon(event string, call func()) {
 	switch {
 	case owed == nil || stillHeld:
 		w.lifted = time.Time{}
-	case held:
+	case held && !w.tried:
 		w.lifted = w.now
 	}
 	if w.owed != "" && owed == nil && !w.msgs[w.owed].delivered {
