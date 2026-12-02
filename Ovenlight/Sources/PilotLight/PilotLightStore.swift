@@ -1360,10 +1360,12 @@ struct PilotLightView: View {
 
     private var online: Set<String>? { node.ownerIsConnected ? node.ownersOnlineHosts : nil }
 
+    private var freeMonth: Bool { Self.speaksOfFreeMonth(store, offered: offeredFreeMonth != nil) }
+
     /// Whether How It Works speaks of a free month: one the store offers, or this iPhone's
     /// purchase is in and will renew after.
-    private var freeMonth: Bool {
-        store.isActive ? store.freeUntil != nil && store.willAutoRenew : offeredFreeMonth != nil && !store.purchaseAwaitingApproval
+    static func speaksOfFreeMonth(_ store: PilotLightStore, offered: Bool) -> Bool {
+        store.isActive ? store.freeUntil != nil && store.willAutoRenew : offered && !store.purchaseAwaitingApproval
     }
 
     /// The store, with its plans and purchase controls, shows only while nothing covers the

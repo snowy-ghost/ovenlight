@@ -5694,6 +5694,30 @@ final class PilotLightStoreKitTests: XCTestCase {
         try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
     }
 
+    /// How It Works tells a subscriber how to avoid a charge, and that Ovenlight reminds them,
+    /// only while this iPhone's free month still renews: not once it's canceled.
+    @MainActor
+    func testHowItWorksSaysHowToAvoidAChargeOnlyWhileTheFreeMonthRenews() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        let trial = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        await trial.finish()
+        try await refreshed("the free month") { store.willAutoRenew && store.freeUntil != nil }
+        XCTAssertTrue(PilotLightView.speaksOfFreeMonth(store, offered: false), "set to renew")
+        try session.disableAutoRenewForTransaction(identifier: UInt(trial.id))
+        try await refreshed("auto-renew off") { !store.willAutoRenew }
+        XCTAssertNotNil(store.freeUntil, "still in the free month")
+        XCTAssertFalse(PilotLightView.speaksOfFreeMonth(store, offered: true), "canceled")
+    }
+
     /// Refreshes the store until `done` holds, as a change through the test session shows in
     /// StoreKit's reads a moment after it returns: up to a minute for a loaded run. Once `budget`
     /// runs out it returns false and, unless `failing` is off, fails naming `step`, so a read

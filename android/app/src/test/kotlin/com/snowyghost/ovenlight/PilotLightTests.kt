@@ -1400,9 +1400,9 @@ class PilotLightTests {
         assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
         assertEquals(2, reminders.size)
         assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
-        assertTrue("in the free month", later.inFreeMonth)
+        assertTrue("in the free month", later.freeMonthRenews)
         wall = record.ends(java.time.ZoneOffset.UTC).toInstant()
-        assertFalse("once it's over", later.inFreeMonth)
+        assertFalse("once it's over", later.freeMonthRenews)
     }
 
     /**
@@ -2294,6 +2294,29 @@ class PilotLightTests {
         wall = armed.getValue(1)
         assertTrue(store.remind())
         assertEquals(listOf("Your Pilot Light free month ends Feb 15"), reminded.map { it.first })
+    }
+
+    /**
+     * How it works tells a subscriber how to avoid a charge, and that Ovenlight reminds them, only
+     * while the free month this phone bought still renews: not once it's canceled in Google Play,
+     * nor while the purchase Play shows is another. A resubscribe brings it back.
+     */
+    @Test
+    fun testHowItWorksSaysHowToAvoidAChargeOnlyWhileTheFreeMonthRenews() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        assertTrue("set to renew", store.freeMonthRenews)
+        owned = listOf(made.copy(autoRenewing = false))
+        store.restore(asking = false)
+        assertFalse("canceled in Google Play", store.freeMonthRenews)
+        owned = listOf(purchase("other").copy(time = made.time!! - 1))
+        store.restore(asking = false)
+        assertFalse("another purchase", store.freeMonthRenews)
+        owned = listOf(made)
+        store.restore(asking = false)
+        assertTrue("resubscribed", store.freeMonthRenews)
     }
 
     /**

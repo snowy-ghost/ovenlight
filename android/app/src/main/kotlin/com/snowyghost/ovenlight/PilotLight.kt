@@ -1033,8 +1033,15 @@ class PilotLightStore(
 
     private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
 
-    /** This phone holds the record of the free month it bought, not yet over: How it works tells its subscriber how to avoid a charge. */
-    val inFreeMonth: Boolean get() = freeMonth?.let { !freeMonthOver(it) } == true
+    /**
+     * The free month this phone bought isn't over, and Play last said its purchase is here and
+     * still set to renew, as [remind] asks: only then does How it works tell its subscriber how
+     * to avoid a charge and that Ovenlight reminds them.
+     */
+    val freeMonthRenews: Boolean get() = freeMonth?.let { record ->
+        val bought = mutablePurchase.value
+        !freeMonthOver(record) && bought?.autoRenewing == true && bought.time == record.bought
+    } == true
 
     /** The free month is over: its record, its reminders and one still shown go. */
     private fun forgetFreeMonth() {
