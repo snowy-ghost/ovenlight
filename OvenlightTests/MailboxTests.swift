@@ -5475,6 +5475,8 @@ final class PilotLightStoreKitTests: XCTestCase {
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
+        // StoreKit read once, as a test run before this one leaves it, so a computer's purchase reads as on.
+        await store.refresh(handingOff: false)
         let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
         store.took(["refund.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: store.alertAnswers)
         XCTAssertEqual(store.offer(), .status)
