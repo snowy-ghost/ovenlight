@@ -990,12 +990,13 @@ class PilotLightStore(
 
     /**
      * [bought] came while the free month's sheet ([buyingFreeMonth]) [sheet] waited: made since the
-     * sheet showed, it's the free month, and its reminders' record, which [take] then arms. One
-     * from before the sheet, from another Google account say, one another phone made, or one from
-     * before a reinstall has no record here, so it gets no reminder.
+     * sheet showed, give or take [CLOCK_SLACK], it's the free month, and its reminders' record,
+     * which [take] then arms. One from long before the sheet, from another Google account say,
+     * one another phone made, or one from before a reinstall has no record here, so it gets no
+     * reminder.
      */
     private fun boughtFreeMonth(sheet: PilotLightReminder.Record, bought: PlayPurchase) {
-        bought.time?.takeIf { it >= sheet.bought }?.let { freeMonth = PilotLightReminder.Record(it, sheet.plan) }
+        bought.time?.takeIf { it >= sheet.bought - CLOCK_SLACK.toMillis() }?.let { freeMonth = PilotLightReminder.Record(it, sheet.plan) }
     }
 
     /**
@@ -1500,6 +1501,9 @@ class PilotLightStore(
          * saves nothing.
          */
         private val BUYING_ENDS = Duration.ofDays(3)
+
+        /** How far the phone's clock, which timed the sheet, may run ahead of Play's, which times the purchase. */
+        private val CLOCK_SLACK = Duration.ofHours(1)
 
         /**
          * The computers not heard from this launch whose Pilot Light was on when they last

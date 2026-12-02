@@ -1403,22 +1403,27 @@ class PilotLightTests {
     }
 
     /**
-     * Android only: a purchase from before the free month's sheet showed, as when the Play Store
-     * is switched to another Google account that holds Pilot Light while the sheet waits, isn't
-     * the free month: it gets no record and no reminder.
+     * Android only: a purchase from over an hour before the free month's sheet showed, as when
+     * the Play Store is switched to another Google account that holds Pilot Light while the sheet
+     * waits, isn't the free month: it gets no record and no reminder. One within the hour is,
+     * since the phone's clock that timed the sheet may run ahead of Play's.
      */
     @Test
     fun testAPurchaseFromBeforeTheSheetGetsNoFreeMonth() = runTest {
         val computers = FakeComputers("a.ts.net" to off)
-        val store = store(computers)
-        store.opened(emptyList())
-        store.buy(store.plans.value!!.first(), activity = null)
-        // The process ended with the sheet up, and the Play Store is on an account that bought before it showed.
-        owned = listOf(purchase("paid").copy(time = wall.toEpochMilli() - 1))
-        assertTrue(store(computers).settle())
-        assertNull(preferences.getString(PilotLightStore.FREE_MONTH_KEY))
-        assertEquals(emptyMap<Int, Instant>(), reminders)
-        assertNull(preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        for ((minutes, free) in listOf(59L to true, 61L to false)) {
+            val saved = MemoryStore()
+            reminders.clear()
+            val store = store(computers, saved)
+            store.opened(emptyList())
+            store.buy(store.plans.value!!.first(), activity = null)
+            // The process ended with the sheet up, and Play shows a purchase from before it showed.
+            owned = listOf(purchase("paid").copy(time = (wall - Duration.ofMinutes(minutes)).toEpochMilli()))
+            assertTrue(store(computers, saved).settle())
+            assertEquals("$minutes minutes before", free, saved.getString(PilotLightStore.FREE_MONTH_KEY) != null)
+            assertEquals("$minutes minutes before", if (free) 2 else 0, reminders.size)
+            assertNull(saved.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
+        }
     }
 
     /**
