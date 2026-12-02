@@ -285,7 +285,9 @@ type pilot struct {
 	acked int64
 	// lastRefusal is the relay's last refusal of a request under the stored purchase, by
 	// its code (see refusalCode), lastRefusalAt when, lastReason push.Error's Reason, and
-	// lastUntil when its Retry-After ends, zero for none: the view's.
+	// lastUntil when its Retry-After ends, zero for none: the view's. A purchase stored in
+	// its place or forgotten clears them, as does a request the relay takes under it (see
+	// paid).
 	lastRefusal   string
 	lastRefusalAt time.Time
 	lastReason    string
@@ -613,6 +615,11 @@ func (p *pilot) paid(proof string, err error) {
 			p.lastUntil = p.lastRefusalAt.Add(e.RetryAfter)
 		}
 	}
+	// A request taken clears the last refusal, but for a limit whose Retry-After is still
+	// ahead: the day's notifications stay spent while the heartbeat's check-ins go on.
+	if err == nil && proof == p.st.Proof && !p.lastUntil.After(p.now()) {
+		p.forgetRefusalLocked()
+	}
 	if answered && proof == p.st.Proof {
 		p.ask = false
 	}
@@ -670,8 +677,16 @@ func (p *pilot) saveLocked(change func(*pilotState)) error {
 	if err := jsonfile.Save(p.path, st); err != nil {
 		return err
 	}
+	if st.Proof != p.st.Proof {
+		p.forgetRefusalLocked() // the stored purchase's, which this one replaces
+	}
 	p.st = st
 	return nil
+}
+
+// forgetRefusalLocked clears the last refusal. p.mu is held.
+func (p *pilot) forgetRefusalLocked() {
+	p.lastRefusal, p.lastRefusalAt, p.lastReason, p.lastUntil = "", time.Time{}, "", time.Time{}
 }
 
 // refusalCode names the relay's refusal: its code, or its HTTP status for an answer with
@@ -792,6 +807,9 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 		return
 	}
 	if st.Proof != p.st.Proof {
+		if !p.lastUntil.After(p.now()) {
+			p.forgetRefusalLocked() // a renewal's limits run on, as paid keeps them
+		}
 		p.pokeHeartbeat()
 		p.pokeMailbox()
 	}
@@ -1212,7 +1230,8 @@ func relayRefusal(err error, now time.Time) error {
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay can't be reached right now: " + err.Error(), 0}
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
-			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
+			"Pilot Light's relay didn't accept this computer's purchase. Once the subscription is active again, or the owner subscribes again, " +
+				"opening Ovenlight on the phone with the subscription sends this computer what it needs.", 0}
 	case e.Reason == push.ReasonDay:
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited,
 			"Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. " + deliversMore(now.Add(e.RetryAfter), now), e.RetryAfter}

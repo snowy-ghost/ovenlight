@@ -516,12 +516,14 @@ func pilotLine(v *pilotView, now time.Time) string {
 	case v.Active:
 		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.",
 			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
-	case v.Refused && v.Expires != nil:
-		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds, which ran to %s. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
-			v.Expires.Local().Format("2 Jan 2006"), upperFirst(devices))
 	case v.Refused:
-		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
-			upperFirst(devices))
+		// A refund leaves the period's end ahead, which the purchase never ran to.
+		ran := ""
+		if v.Expires != nil && !v.Expires.After(now) {
+			ran = ", which ran to " + v.Expires.Local().Format("2 Jan 2006")
+		}
+		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds%s. "+
+			"Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. %s.", ran, upperFirst(devices))
 	}
 	return "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. " + upperFirst(alert) + "."
 }

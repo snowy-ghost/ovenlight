@@ -1595,7 +1595,7 @@ func TestNotify(t *testing.T) {
 
 	// The relay refuses: each refusal says what to do.
 	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed, Message: "no"})
-	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || !strings.Contains(err.Error(), "Opening Ovenlight") {
+	if _, err := d.notify(ctx, "coach", nil, true, "Hi", "", ""); !isNotify(err, 402, codeNotSubscribed) || !strings.Contains(err.Error(), "opening Ovenlight on the phone with the subscription") {
 		t.Errorf("refused purchase: %v", err)
 	}
 	// The refusal is kept until a phone hands the purchase on: notify answers it without
@@ -3211,13 +3211,14 @@ func TestARefusalUnderAnOlderPurchaseIsNotTheLastRefusal(t *testing.T) {
 	older, stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
 	d.pilot.setProof(older)
 	d.pilot.paid(older, notSubscribed)
-	refused := d.pilotView().LastRefusalAt
 	d.pilot.setProof(stored)
 	d.pilot.paid(stored, nil)
+	d.pilot.paid(stored, &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	refused := d.pilotView().LastRefusalAt
 	clock.add(time.Minute)
 	d.pilot.paid(older, notSubscribed)
-	if v := d.pilotView(); !v.Active || v.LastRefusalAt == nil || !v.LastRefusalAt.Equal(*refused) {
-		t.Fatalf("active %v, last refusal at %v, the older purchase's own at %v", v.Active, v.LastRefusalAt, refused)
+	if v := d.pilotView(); !v.Active || v.LastRefusal != push.CodeTooManyConnectors || v.LastRefusalAt == nil || !v.LastRefusalAt.Equal(*refused) {
+		t.Fatalf("active %v, last refusal %q at %v, the stored purchase's own at %v", v.Active, v.LastRefusal, v.LastRefusalAt, refused)
 	}
 }
 
@@ -3250,6 +3251,75 @@ func TestTheLastRefusalKeepsTheDaysLimit(t *testing.T) {
 	if v := d.pilotView(); v.LastRefusal != push.CodeNotSubscribed || v.LastRefusalReason != "" || v.LastRefusalUntil != nil {
 		t.Fatalf("a refusal after it: %q %q until %v", v.LastRefusal, v.LastRefusalReason, v.LastRefusalUntil)
 	}
+}
+
+// The last refusal goes with the purchase it came under, and with a request the relay
+// takes under it, so pilot-light never shows one a working purchase outlived.
+func TestTheLastRefusalClears(t *testing.T) {
+	notSubscribed := &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	tooMany := &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}
+	first, second := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	for _, c := range []struct {
+		name   string
+		refuse *push.Error
+		then   func(*pilot, *testClock)
+	}{
+		{"a new purchase stored", notSubscribed, func(p *pilot, _ *testClock) { p.setProof(second) }},
+		{"the purchase forgotten", tooMany, func(p *pilot, _ *testClock) { p.forgetProof() }},
+		{"a request accepted", tooMany, func(p *pilot, clock *testClock) { clock.add(time.Minute); p.paid(first, nil) }},
+		{"a newer purchase the relay hands back", tooMany, func(p *pilot, _ *testClock) { p.answered(first, second, time.Time{}) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d, _, clock := pilotDaemon(t)
+			d.pilot.setProof(first)
+			d.pilot.paid(first, c.refuse)
+			if lines := refusalLines(t, d, clock); len(lines) != 1 {
+				t.Fatalf("after the refusal: %q", lines)
+			}
+			c.then(d.pilot, clock)
+			if lines := refusalLines(t, d, clock); len(lines) != 0 {
+				t.Errorf("after %s: %q", c.name, lines)
+			}
+		})
+	}
+}
+
+// A limit whose Retry-After is still ahead stays the last refusal through a request the
+// relay takes on another route, as the day's notifications do through the heartbeat's
+// check-ins, and through the renewal an answer hands back, whose purchase the limit runs
+// on in. The first request taken once it ends clears it.
+func TestTheDaysLimitOutlastsARequestTaken(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	stored, renewed := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(stored)
+	d.pilot.paid(stored, limitedBy(t, false, 10*time.Hour))
+	clock.add(time.Minute)
+	d.pilot.paid(stored, nil)
+	if lines := refusalLines(t, d, clock); len(lines) != 1 || !strings.Contains(lines[0], "2,000 notifications a day") {
+		t.Fatalf("a check-in taken within the day's limit: %q", lines)
+	}
+	d.pilot.answered(stored, renewed, time.Time{})
+	if lines := refusalLines(t, d, clock); d.pilot.st.Proof != renewed || len(lines) != 1 || !strings.Contains(lines[0], "2,000 notifications a day") {
+		t.Fatalf("a renewal handed back within the day's limit: stored %v, %q", d.pilot.st.Proof == renewed, lines)
+	}
+	clock.add(10 * time.Hour)
+	d.pilot.paid(renewed, nil)
+	if lines := refusalLines(t, d, clock); len(lines) != 0 {
+		t.Errorf("a check-in taken after the day's limit: %q", lines)
+	}
+}
+
+// refusalLines are the lines pilot-light shows of the relay's last refusal now.
+func refusalLines(t *testing.T, d *daemon, clock *testClock) []string {
+	t.Helper()
+	v := d.pilotView()
+	var lines []string
+	for _, line := range pilotRelayLines(&v, clock.now(), t.TempDir()) {
+		if strings.Contains(line, "last refused") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 // limitedBy is the error the relay's rate_limited answer to a send, or to a box PUT when
@@ -3661,15 +3731,17 @@ func TestPilotLine(t *testing.T) {
 		nil: "Pilot Light: restart the connector to use it.",
 		{}:  "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. ",
 		// Alert settings changed before a purchase show they took.
-		{Quiet: &quietHours{"23:00", "07:00"}}:                   "Settings > Pilot Light. With Pilot Light, the offline alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
-		{Alerts: true, AlertsDefault: true}:                      "Settings > Pilot Light. With Pilot Light, the offline alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}:  "Pilot Light: on (this period runs to 12 Nov 2026), the offline alert is on, 1 phone registered.",
-		{Active: true, Expires: &exp, Devices: 2}:                "the offline alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
-		{Refused: true, Expires: &exp, Devices: 2}:               "no longer accepts the purchase this computer holds, which ran to 12 Nov 2026. Opening Ovenlight on the phone that bought it sends a renewal. 2 phones registered.",
+		{Quiet: &quietHours{"23:00", "07:00"}}:                  "Settings > Pilot Light. With Pilot Light, the offline alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
+		{Alerts: true, AlertsDefault: true}:                     "Settings > Pilot Light. With Pilot Light, the offline alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "Pilot Light: on (this period runs to 12 Nov 2026), the offline alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Devices: 2}:               "the offline alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
+		// A refund leaves the period's end ahead, so the line names no end.
+		{Refused: true, Expires: &exp, Devices: 2}:               "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered.",
+		{Refused: true, Expires: &past, Devices: 2}:              "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds, which ran to 1 Jan 2020. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The offline alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
 		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the offline alert is on but can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered.",
-		{Refused: true, Devices: 1}:                                  "no longer accepts the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. 1 phone registered.",
+		{Refused: true, Devices: 1}:                                  "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 1 phone registered.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
 		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the offline alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
 		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the offline alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
@@ -3886,7 +3958,7 @@ func TestRelayRefusalFallback(t *testing.T) {
 		limitedBy(t, false, time.Minute):                                      "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
 		limitedBy(t, true, 36000*time.Second):                                 "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
 		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
-		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.",
+		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Once the subscription is active again, or the owner subscribes again, opening Ovenlight on the phone with the subscription sends this computer what it needs.",
 		{Status: 403, Code: push.CodeClosed}:                                  "Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.",
 		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
 		{Status: 503, Code: "busy"}:                                           "Pilot Light's relay answered 503 busy",
@@ -4353,7 +4425,8 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 }
 
 // A request held under the refused purchase, as a phone hands it on again, leaves the
-// relay asked about it, and records no refusal the relay didn't make.
+// relay asked about it, and records no refusal the relay didn't make. The relay's answer
+// taking it clears the refusal it did make.
 func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
@@ -4379,9 +4452,12 @@ func TestHeldRequestAsThePurchaseIsHandedOn(t *testing.T) {
 	if _, err := d.pilot.relay.Send(t.Context(), "play:held", d.pilot.connectorID(), nil); err == nil {
 		t.Fatal("a request under the refused purchase went")
 	}
+	if v := d.pilotView(); v.LastRefusalAt == nil || !v.LastRefusalAt.Equal(*refused) {
+		t.Errorf("after a request held as the purchase was handed on: the last refusal at %v, not %v", v.LastRefusalAt, refused)
+	}
 	d.pilot.askRenewal(context.Background())
-	if v := d.pilotView(); emptySends(relay) != asks+1 || !v.LastRefusalAt.Equal(*refused) {
-		t.Errorf("after a request held as the purchase was handed on: %d asks, the last refusal at %v, not %v", emptySends(relay)-asks, v.LastRefusalAt, refused)
+	if v := d.pilotView(); emptySends(relay) != asks+1 || v.LastRefusalAt != nil {
+		t.Errorf("after the relay took the purchase handed on: %d asks, the last refusal at %v", emptySends(relay)-asks, v.LastRefusalAt)
 	}
 }
 
