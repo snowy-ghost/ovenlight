@@ -50,8 +50,7 @@ struct AppChrome: View {
     }
     /// How far below the top the status bar keeps the handle starts beside a bar down one side,
     /// with no top safe area to keep it from the screen's edge: a pull on the handle starts
-    /// clear of the system's own pull from that edge, and its mark sits level with the
-    /// launcher's corner controls.
+    /// clear of the system's own pull from that edge.
     static let handleClearance: CGFloat = 16
 
     /// How far the band reaches below the top safe area. Under a status bar with an island or
@@ -104,7 +103,8 @@ struct AppChrome: View {
         VStack {
             if isShown || voiceOver {
                 pill
-                    // Level with the launcher's corner controls.
+                    // Under an island, level with the launcher's corner controls. Beside a status
+                    // bar down one side, just below the top it keeps.
                     .padding(.top, 4 + belowStatusBarTaps)
                     .transition(reduceMotion
                                 ? .opacity

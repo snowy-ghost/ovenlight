@@ -1894,39 +1894,48 @@ final class FitTests: XCTestCase {
 /// what VoiceOver finds.
 @MainActor
 final class TopBarInsetTests: XCTestCase {
-    /// Where Lock and More sit in a view whose safe insets are exactly `insets`, relative to its corner.
-    private func corners(_ insets: UIEdgeInsets) async throws -> [(label: String, frame: CGRect)] {
+    /// The iPhone Duo's screens with their safe areas, as the simulator reports them.
+    private let cover = CGSize(width: 466, height: 678)
+    private let open = CGSize(width: 951, height: 669)
+    private let barOnTheRight = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+    private let island = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+
+    /// Where the elements VoiceOver reads as `labels` sit in `content`, hosted in a view `size`
+    /// big whose safe insets are exactly `insets`, relative to its corner. A control's is its
+    /// 44 point circle.
+    private func frames(of labels: Set<String>, in content: some View, insets: UIEdgeInsets, size: CGSize,
+                        then inspect: (UIWindow, CGPoint) -> Void = { _, _ in }) async throws -> [String: CGRect] {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         let root = UIViewController()
         window.rootViewController = root
-        window.frame = CGRect(x: 0, y: 0, width: 380, height: 400)
+        window.frame = CGRect(origin: .zero, size: size)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         window.layoutIfNeeded()
-        // A window's root view takes the screen's top inset wherever the window is: the bar goes
-        // in below it, as a child, and takes only `insets`.
-        let host = UIHostingController(rootView: VStack {
-            HomeTopBar(isEditing: .constant(false), showsLock: true, showsAddApp: false, showsEditApps: false,
-                       lock: {}, addApp: {}, settings: {}) { EmptyView() } menuItems: { EmptyView() }
-            Spacer()
-        })
+        // A window's root view takes the screen's top inset wherever the window is: the content
+        // goes in below it, as a child, and takes only `insets`.
+        let own = root.view.safeAreaInsets
+        window.frame = CGRect(x: 0, y: 0, width: size.width + own.left + own.right, height: size.height + own.top + own.bottom)
+        window.layoutIfNeeded()
+        let host = UIHostingController(rootView: content)
         root.addChild(host)
         root.view.addSubview(host.view)
         host.view.frame = root.view.bounds.inset(by: root.view.safeAreaInsets)
         host.didMove(toParent: root)
         host.additionalSafeAreaInsets = insets
         host.view.layoutIfNeeded()
+        XCTAssertEqual(host.view.bounds.size, size)
         XCTAssertEqual(host.view.safeAreaInsets, insets)
         let corner = host.view.convert(CGPoint.zero, to: nil)
-        var found: [(label: String, frame: CGRect)] = []
-        // The safe area is read after the first layout: wait for the bar to settle.
+        var found: [String: CGRect] = [:]
+        // Let the content settle.
         for _ in 0..<20 {
             try await Task.sleep(for: .milliseconds(100))
-            found = []
+            found = [:]
             func walk(_ element: NSObject) {
-                if element.isAccessibilityElement, let label = element.accessibilityLabel, ["Lock Ovenlight", "More"].contains(label) {
-                    found.append((label, element.accessibilityFrame.offsetBy(dx: -corner.x, dy: -corner.y)))
+                if element.isAccessibilityElement, let label = element.accessibilityLabel, labels.contains(label), found[label]?.width != 44 {
+                    found[label] = element.accessibilityFrame.offsetBy(dx: -corner.x, dy: -corner.y)
                 }
                 let count = element.accessibilityElementCount()
                 let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
@@ -1936,21 +1945,155 @@ final class TopBarInsetTests: XCTestCase {
             }
             walk(window)
         }
-        XCTAssertEqual(Set(found.map(\.label)), ["Lock Ovenlight", "More"])
+        inspect(window, corner)
         return found
     }
 
+    /// The bar's controls, and "Below" where what follows it starts, stacked and placed as the
+    /// launcher does.
+    private struct Stack: View {
+        let editing: Bool, showsLock: Bool, showsAddApp: Bool
+        @State private var sideBar: CGPoint?
+
+        var body: some View {
+            VStack(spacing: 0) {
+                HomeTopBar(isEditing: .constant(editing), showsLock: showsLock, showsAddApp: showsAddApp, showsEditApps: false,
+                           sideBar: sideBar, lock: {}, addApp: {}, settings: {}) { EmptyView() } menuItems: { EmptyView() }
+                Text("Below")
+                // As the grid's, it reaches into the bar beside it.
+                ScrollView { Color.clear.frame(height: 1) }
+            }
+            .readingSideBar($sideBar)
+        }
+    }
+
+    private func controls(_ insets: UIEdgeInsets, size: CGSize, editing: Bool = false, showsLock: Bool = true,
+                          showsAddApp: Bool = false, heightClass: UserInterfaceSizeClass = .regular,
+                          typeSize: DynamicTypeSize = .large, direction: LayoutDirection = .leftToRight) async throws -> [String: CGRect] {
+        try await frames(of: ["Lock Ovenlight", "More", "Add App", "Done", "Below"],
+                         in: Stack(editing: editing, showsLock: showsLock, showsAddApp: showsAddApp)
+                            .environment(\.verticalSizeClass, heightClass).dynamicTypeSize(typeSize).environment(\.layoutDirection, direction),
+                         insets: insets, size: size)
+    }
+
+    private func circle(x: CGFloat, y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 44, height: 44) }
+
     /// Beside a status bar down one side (the iPhone Duo's cover), with no top safe area, Lock
-    /// and More start as far from the top as from the side, below the top iOS keeps for the
-    /// status bar's taps. Under an island they stay 4 below the safe area.
+    /// and More sit in the bar, centred 36 in from its inner edge on the system's glyphs, the
+    /// first 21 under them and the second 8 below that. What follows starts below the top iOS
+    /// keeps for the status bar's taps, so the grid's first row is 40 from the top. Under an
+    /// island they stay 4 below the safe area, and what follows starts below their row.
     func testTheCornerControlsStartBelowTheTopTheStatusBarKeeps() async throws {
-        for (label, frame) in try await corners(UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)) where frame.width == 44 {
-            XCTAssertGreaterThanOrEqual(frame.minY, AppChrome.statusBarTaps, label)
-            XCTAssertGreaterThanOrEqual(frame.minY, 16, "\(label): as far from the top as from the side")
+        let duo = try await controls(barOnTheRight, size: cover)
+        XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 396, y: 172))
+        XCTAssertEqual(duo["More"], circle(x: 396, y: 224))
+        XCTAssertEqual(try XCTUnwrap(duo["Below"]).minY + HomeGridLayout.topMargin, 40)
+        let iPhone = try await controls(island, size: CGSize(width: 380, height: 338))
+        XCTAssertEqual(iPhone["Lock Ovenlight"]?.minY, 66)
+        XCTAssertEqual(iPhone["More"]?.minY, 66)
+        XCTAssertEqual(iPhone["Below"]?.minY, 62 + 52, "below the row, as on every phone with the bar across the top")
+    }
+
+    /// Open, the glyphs end higher, and the controls with them.
+    func testOpenTheControlsSitUnderTheShorterGlyphs() async throws {
+        let duo = try await controls(barOnTheRight, size: open)
+        XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 881, y: 119))
+        XCTAssertEqual(duo["More"], circle(x: 881, y: 171))
+        XCTAssertEqual(try XCTUnwrap(duo["Below"]).minY + HomeGridLayout.topMargin, 40)
+    }
+
+    /// With the bar on the left, the controls go in it, mirrored.
+    func testABarOnTheLeftMirrorsTheControls() async throws {
+        let duo = try await controls(UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), size: cover)
+        XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 26, y: 172))
+        XCTAssertEqual(duo["More"], circle(x: 26, y: 224))
+    }
+
+    /// The cover on its side, where iOS hides the glyphs: Lock is level with the grid's first row
+    /// of icons, at their size, and with the bar on the left, where the camera sits at its top,
+    /// 21 under the camera. The camera is where the bar is in either direction of writing.
+    func testOnItsSideTheControlsRiseToTheFirstRow() async throws {
+        let sideways = CGSize(width: 678, height: 466)
+        let onTheRight = UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84), onTheLeft = UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0)
+        let right = try await controls(onTheRight, size: sideways, heightClass: .compact)
+        XCTAssertEqual(right["Lock Ovenlight"], circle(x: 608, y: 50))
+        XCTAssertEqual(right["More"], circle(x: 608, y: 102))
+        let large = try await controls(onTheRight, size: sideways, heightClass: .compact, typeSize: .accessibility1)
+        XCTAssertEqual(large["Lock Ovenlight"]?.minY, 54)
+        let left = try await controls(onTheLeft, size: sideways, heightClass: .compact)
+        XCTAssertEqual(left["Lock Ovenlight"], circle(x: 26, y: 87))
+        XCTAssertEqual(left["More"], circle(x: 26, y: 139))
+        let rightToLeft = try await controls(onTheLeft, size: sideways, heightClass: .compact, direction: .rightToLeft)
+        XCTAssertEqual(rightToLeft["Lock Ovenlight"], circle(x: 26, y: 87))
+    }
+
+    /// The scroll view under the bar's controls doesn't take their taps.
+    func testTheControlsInTheBarTakeTheirTaps() async throws {
+        var under: [String: Bool] = [:]
+        _ = try await frames(of: ["Lock Ovenlight", "More"], in: Stack(editing: false, showsLock: true, showsAddApp: false),
+                                     insets: barOnTheRight, size: cover) { window, corner in
+            // Each circle's centre.
+            for (label, y) in [("Lock Ovenlight", 194.0), ("More", 246.0)] {
+                var view = window.hitTest(CGPoint(x: 418 + corner.x, y: y + corner.y), with: nil)
+                var scrolls = false
+                while let v = view { if v is UIScrollView { scrolls = true }; view = v.superview }
+                under[label] = scrolls
+            }
         }
-        for (label, frame) in try await corners(UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)) where frame.width == 44 {
-            XCTAssertEqual(frame.minY, 66, label)
+        XCTAssertEqual(under, ["Lock Ovenlight": false, "More": false], "a tap there goes to the scroll view")
+    }
+
+    /// While editing in the bar, Add App takes Lock's place and Done, a checkmark there, takes More's.
+    func testEditingPutsAddAppAndDoneInTheBar() async throws {
+        let duo = try await controls(barOnTheRight, size: cover, editing: true, showsAddApp: true)
+        XCTAssertEqual(duo["Add App"], circle(x: 396, y: 172))
+        XCTAssertEqual(duo["Done"], circle(x: 396, y: 224))
+        XCTAssertNil(duo["Lock Ovenlight"])
+        XCTAssertNil(duo["More"])
+    }
+
+    /// One control alone takes the first place: More on the welcome, with nothing to lock, and
+    /// Done editing a guest's apps, with no Add App.
+    func testAControlAloneTakesTheFirstPlace() async throws {
+        let welcome = try await controls(barOnTheRight, size: cover, showsLock: false)
+        XCTAssertEqual(welcome["More"], circle(x: 396, y: 172))
+        XCTAssertNil(welcome["Lock Ovenlight"])
+        let guest = try await controls(barOnTheRight, size: cover, editing: true)
+        XCTAssertEqual(guest["Done"], circle(x: 396, y: 172))
+        XCTAssertNil(guest["Add App"])
+    }
+
+    /// The status at the foot of the apps hides while editing, as the row's does.
+    func testTheStatusAtTheFootHidesWhileEditing() async throws {
+        let registry = AppRegistry(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                   session: { _ in nil })
+        func foot(editing: Bool) async throws -> CGRect? {
+            let grid = HomeScreenGrid(apps: [], ownerEnabled: false, isEditing: .constant(editing), isOffline: { _ in false },
+                                      copyMade: { _ in nil }, open: { _ in }, move: { _, _ in }, remove: { _ in }, addApp: {},
+                                      refresh: {}) { _ in EmptyView() } preview: { _ in EmptyView() } header: { EmptyView() } footer: { Text("Offline") }
+            return try await frames(of: ["Offline"], in: grid.environmentObject(registry), insets: barOnTheRight, size: cover)["Offline"]
         }
+        let shown = try await foot(editing: false), editing = try await foot(editing: true)
+        XCTAssertNotNil(shown)
+        XCTAssertNil(editing)
+    }
+
+    /// The status at the foot of the apps pads itself: it insets them by nothing while it shows
+    /// nothing, and by the pill and the 8 under it while it shows.
+    func testTheStatusAtTheFootInsetsNothingWhileItShowsNothing() async throws {
+        let size = CGSize(width: 380, height: 338)
+        func foot(_ pill: TailnetStatusPill) async throws -> CGFloat? {
+            let content = VStack {
+                Spacer()
+                Text("Foot")
+            }
+            .statusAtFoot { pill }
+            return try await frames(of: ["Foot"], in: content, insets: .zero, size: size)["Foot"]?.maxY
+        }
+        let nothing = try await foot(TailnetStatusPill(state: .ready, footing: 8) {})
+        XCTAssertEqual(nothing, size.height)
+        let offline = try await foot(TailnetStatusPill(state: .ready, offline: true, footing: 8) {})
+        XCTAssertEqual(offline, size.height - 34 - 8)
     }
 }
 

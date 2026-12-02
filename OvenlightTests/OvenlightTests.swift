@@ -2591,8 +2591,7 @@ final class StatusBarSideTests: XCTestCase {
 
     /// The band under the status bar: none under an island, the handle's height where the bar
     /// has no room for it, and beside a bar down one side the top the bar keeps as well, with
-    /// the handle as far below that as the launcher's controls are from the side, clear of the
-    /// system's pull from the top edge.
+    /// the handle 16 below that, clear of the system's pull from the top edge.
     func testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom() {
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: false, voiceOver: false), 0, "a live page, whatever its calls' tag says")
         XCTAssertEqual(AppChrome.bandBelowSafeArea(iPhone, isCopy: true, voiceOver: false), 20, "a copy's tag, from the moment the copy opens")

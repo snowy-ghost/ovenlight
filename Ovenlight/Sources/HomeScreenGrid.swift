@@ -22,11 +22,12 @@ struct HomeGridLayout: Equatable {
         // Four across in portrait (three with large text), as many as fit in landscape.
         let usable = width - 2 * Self.sideMargin(width)
         columns = largeText ? max(3, Int(usable / 140)) : max(4, Int(usable / 92))
-        iconSize = largeText ? 72 : (width >= 400 ? 64 : 60)
+        iconSize = Self.iconSize(width: width, largeText: largeText)
         tileHeight = iconSize + Self.labelGap + labelHeight
         tileGap = largeText ? 12 : 4
     }
 
+    static func iconSize(width: CGFloat, largeText: Bool) -> CGFloat { largeText ? 72 : (width >= 400 ? 64 : 60) }
     static func sideMargin(_ width: CGFloat) -> CGFloat { (width * 0.064).rounded() }
     var sideMargin: CGFloat { Self.sideMargin(width) }
     var columnWidth: CGFloat { (width - 2 * sideMargin) / CGFloat(columns) }
@@ -63,7 +64,7 @@ enum HomeReorder {
 /// The apps as one scrolling grid of icons, like the Home Screen. Long-press an icon for
 /// its menu or long-press empty space to edit. While editing, icons jiggle, show a remove
 /// badge and can be dragged to a new place among the ones on screen.
-struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
+struct HomeScreenGrid<Menu: View, Preview: View, Header: View, Footer: View>: View {
     let apps: [WebApp]
     /// Set up for the owner's own machines: the empty grid invites their apps. A guest's
     /// stays blank while the first invite joins.
@@ -84,6 +85,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
     /// Above the icons, scrolling with them, so a card that grows with the text keeps every
     /// control in reach.
     @ViewBuilder let header: Header
+    /// Over the foot of the grid, the apps scrolling clear of it (`statusAtFoot`).
+    @ViewBuilder let footer: Footer
 
     @EnvironmentObject private var registry: AppRegistry
     @Environment(\.launchNamespace) private var launchNamespace
@@ -140,6 +143,8 @@ struct HomeScreenGrid<Menu: View, Preview: View, Header: View>: View {
                 .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
                 .background { background }
             }
+            // Not while editing, as in the row.
+            .statusAtFoot { if !isEditing { footer } }
             .scrollDisabled(drag != nil)
             // Pulls down even when everything fits, for the refresh.
             .refreshable { await refresh() }
