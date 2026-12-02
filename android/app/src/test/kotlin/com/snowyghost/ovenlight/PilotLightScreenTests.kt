@@ -1126,7 +1126,8 @@ class PilotLightScreenTests {
         state = held.copy(computers = mapOf("recipes.tail1.ts.net" to refused))
         val fact = "recipes had 3 notifications with no server to deliver them."
         inEveryLook { assertShows(fact) }
-        composeRule.onNodeWithText("subscription isn’t active.", substring = true).assertDoesNotExist()
+        // The stopped line's lead, which no line of the held page shares.
+        composeRule.onNodeWithText("Pilot Light is off for", substring = true).assertDoesNotExist()
         listOf(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE, PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS).zipWithNext { above, below ->
             assertTrue("$above above $below", top(above) < top(below))
         }
