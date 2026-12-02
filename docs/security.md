@@ -724,7 +724,11 @@ repository: the bullets below and
   the relay its grants from its own IP address: it claims its address, answers the
   challenge the relay pushes there (at most one in 10 minutes and 6 a day), and sends its
   set under a secret it made, again whenever the set changes and at least every 300 days
-  while in use. A phone with no Pilot Light computer and no purchase of its own never
+  while in use. Each answer gives back a ticket made from the address and that secret
+  under a relay key, which the phone keeps with its secret and sends with its later sets,
+  so a flood of made-up requests can't hold back a registered phone's changes. It proves
+  nothing the secret doesn't and is useless without it, and the relay keeps nothing for
+  it. A phone with no Pilot Light computer and no purchase of its own never
   does. One whose computer's purchase was refused is still told for about a day after the
   first refusal that the computer has Pilot Light, so it keeps its row until it next
   reaches that computer after that. For each address, under a hash of it, the relay keeps
