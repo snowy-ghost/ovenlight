@@ -856,6 +856,7 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 		if !p.lastUntil.After(p.now()) {
 			p.forgetRefusalLocked() // a renewal's limits run on, as paid keeps them
 		}
+		p.reask = false // as saveLocked clears it
 		p.pokeHeartbeat()
 		p.pokeMailbox()
 	}

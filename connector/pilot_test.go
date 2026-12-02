@@ -4679,6 +4679,27 @@ func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 	}
 }
 
+// A renewal the relay hands back with its answer ends the minute asks, as any purchase
+// stored does.
+func TestARenewalHandedBackEndsTheMinuteAsks(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	quietPurchase(t, d, relay)
+	stored, renewed := d.pilot.st.Proof, signedTransaction(monthly, wireT0.Add(400*24*time.Hour))
+	relay.setRefuse(errCut)
+	d.pilot.askRenewal(t.Context())
+	relay.setRefuse(nil)
+	relay.mu.Lock()
+	relay.replaced[stored] = renewed
+	relay.mu.Unlock()
+	for range 2 {
+		clock.add(time.Minute)
+		d.pilot.askRenewal(t.Context())
+	}
+	if got := emptySends(relay); got != 2 || d.pilot.st.Proof != renewed {
+		t.Errorf("two minutes on: %d asks, renewal stored %v", got, d.pilot.st.Proof == renewed)
+	}
+}
+
 // A clock set back counts the asks' waits from now, not from when it read ahead.
 func TestARenewalAskCountsFromNowAfterTheClockGoesBack(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
