@@ -318,3 +318,11 @@ func TestPad(t *testing.T) {
 		t.Errorf("Pad wrote into plain: %s", plain)
 	}
 }
+
+// Each body has its own random key.
+func TestNewKeysAreRandom(t *testing.T) {
+	a, b := NewKey(), NewKey()
+	if len(a) != 32 || bytes.Equal(a, b) || bytes.Equal(a, make([]byte, 32)) {
+		t.Errorf("NewKey gave %d bytes, the same key twice or zeros", len(a))
+	}
+}

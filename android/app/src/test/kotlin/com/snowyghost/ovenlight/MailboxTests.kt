@@ -388,6 +388,17 @@ class MailboxTests {
         assertEquals("and after a restart", Mailbox.Outcome.Refused, restarted.refresh(target, unlocked = true, now))
     }
 
+    /** A manifest that names another app's host is refused and changes nothing here, though it opens with this app's key. */
+    @Test
+    fun testAManifestForAnotherHostIsRefused() = runTest {
+        val elsewhere = Mailbox.Target("notes.tailabc123.ts.net", storeID, "/", key, target.slot)
+        assertEquals(Mailbox.Outcome.Failed, mailbox.refresh(elsewhere, unlocked = true, now))
+        assertNull(store.copy(storeID, now))
+        assertEquals("the refused copy was written to the ledger", Mailbox.Outcome.Updated, mailbox.refresh(target, unlocked = true, now))
+        assertEquals(Mailbox.Outcome.Failed, mailbox.revoke(sealing.seal(MailboxVectors.plain("removed"), key), elsewhere, now))
+        assertNotNull(store.copy(storeID, now))
+    }
+
     /** A wake's record is taken as a fetched one, with no network: a copy in its place and one no newer than the highest taken are refused. */
     @Test
     fun testAWakesRecordRevokesWithoutTheNetwork() = runTest {

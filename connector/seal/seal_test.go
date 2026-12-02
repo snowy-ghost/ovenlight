@@ -98,3 +98,20 @@ func TestSealingRoundTrips(t *testing.T) {
 		t.Error("slot names")
 	}
 }
+
+// A starter is sealed again under the same invite's key each time it changes, so each
+// seal takes a fresh nonce and the same input never seals the same way twice.
+func TestSealingTakesAFreshNonce(t *testing.T) {
+	key := make([]byte, 32)
+	first, _ := SealBody(key, []byte("hello"))
+	second, _ := SealBody(key, []byte("hello"))
+	if bytes.Equal(first, second) {
+		t.Error("one body sealed the same way twice")
+	}
+	_, signerKey, _ := ed25519.GenerateKey(nil)
+	first, _ = SealStarter(key, signerKey, []byte(`{"kind":"starter"}`))
+	second, _ = SealStarter(key, signerKey, []byte(`{"kind":"starter"}`))
+	if bytes.Equal(first, second) {
+		t.Error("one starter sealed the same way twice")
+	}
+}

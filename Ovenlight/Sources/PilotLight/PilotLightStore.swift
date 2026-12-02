@@ -778,7 +778,7 @@ enum TrialReminder {
         let content = UNMutableNotificationContent()
         content.title = PilotLightCopy.trialEndsTitle
         content.body = PilotLightCopy.trialEndsBody
-        content.threadIdentifier = "pilot-light"
+        content.threadIdentifier = PushPresentation.pilotLight
         content.userInfo = [marker: true]
         return content
     }

@@ -10388,6 +10388,57 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	}
 }
 
+// An app left out of the mailbox for its size that then turns Keep Warm off, or is
+// unpublished, isn't left out from the next round on, with no restart.
+func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
+	for name, stop := range map[string]func(s *scene){
+		"Keep Warm off": func(s *scene) { s.keepWarm("coach", keepWarmOff) },
+		"unpublished": func(s *scene) {
+			s.d.mu.Lock()
+			s.d.cfg.Apps = nil
+			delete(s.d.nodes, "coach")
+			s.d.mu.Unlock()
+			s.d.sweepPush(nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			box := s.d.pilot.box
+			box.mu.Lock()
+			box.tooLarge = map[string]bool{"coach": true} // as a round that found it past maxBoxApp leaves it
+			box.mu.Unlock()
+			stop(s)
+			s.round(mailboxPace)
+			if box.tooLargeApps()["coach"] {
+				t.Error("coach is still left out for its size")
+			}
+		})
+	}
+}
+
+// Status gives an app left out for its size the mailbox's own limits.
+func TestMailboxATooLargeAppSaysTheLimits(t *testing.T) {
+	was := maxBoxObjects
+	t.Cleanup(func() { maxBoxObjects = was })
+	maxBoxObjects = 1_234
+	v := pilotView{Apps: []appCounts{{Slug: "coach", TooLarge: true}}}
+	lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: appInfo{Slug: "coach"}}}})
+	if len(lines) != 1 || !strings.Contains(lines[0], "pass 64 MiB or would fill the mailbox past the 1,234 files") {
+		t.Errorf("status: %q", lines)
+	}
+}
+
+// The status tool's description gives the mailbox's limits in the words it always had, as
+// TestPilotRelayLines does the relay's over-quota reason.
+func TestMailboxTheStatusToolSaysTheLimits(t *testing.T) {
+	status := mcpTools[slices.IndexFunc(mcpTools, func(t mcpTool) bool { return t.Name == "status" })]
+	if want := "and tooLarge, an app whose copies pass 64 MiB or would take the mailbox past the 155,000 files it can hold, which Pilot Light's mailbox leaves out)."; !strings.Contains(status.Description, want) {
+		t.Errorf("the status tool doesn't say %q: %q", want, status.Description)
+	}
+}
+
 // Every copy and starter carries its app's Keep Warm limit, and a change to the limit sends
 // each slot's again under the new one in the next round. A revocation carries none, and nor
 // does an empty starter holding a name, since a phone keeps nothing of either.

@@ -5468,17 +5468,58 @@ final class AppHostViewTests: XCTestCase {
     /// When the phone's own connection never came up, the screen says Couldn't Connect over
     /// Wi-Fi and points at the phone; the owner's and a guest's Can't Reach keep the computer.
     func testAPhoneThatNeverConnectedSeesCouldntConnect() throws {
-        let failed = try XCTUnwrap(LoadErrorView.failure(for: .notConnected, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        let coach = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.ts.net/")!)
+        let failed = try XCTUnwrap(LoadErrorView.failure(for: .notConnected, app: coach, refused: false, cantReachDetail: "asleep"))
         XCTAssertEqual(failed.title, "Couldn’t Connect")
         XCTAssertEqual(failed.message, "Check that your phone is online, then try again.")
         XCTAssertEqual(failed.symbol, "wifi.exclamationmark")
         CopyRules.assertNeutral(failed.message)
-        let unreachable = try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        let unreachable = try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: coach, refused: false, cantReachDetail: "asleep"))
         XCTAssertEqual(unreachable.title, ConnectionCopy.cantReach("Coach"))
         XCTAssertEqual(unreachable.message, "asleep")
         XCTAssertEqual(unreachable.symbol, LoadErrorView.cantReachSymbol)
-        XCTAssertEqual(LoadErrorView.failure(for: .offline, app: "Coach", refused: false, cantReachDetail: "asleep")?.symbol, "wifi.exclamationmark")
-        XCTAssertNil(LoadErrorView.failure(for: .ready, app: "Coach", refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(LoadErrorView.failure(for: .offline, app: coach, refused: false, cantReachDetail: "asleep")?.symbol, "wifi.exclamationmark")
+        XCTAssertNil(LoadErrorView.failure(for: .ready, app: coach, refused: false, cantReachDetail: "asleep"))
+    }
+
+    /// A starter past its expiry that can't reach its computer, with no copy to open, says the
+    /// invite no longer works, in joining's words, and not that the computer may be asleep. One
+    /// still within its expiry says Can't Reach.
+    func testAnExpiredStarterSaysItsInviteNoLongerWorks() throws {
+        var coach = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.ts.net/")!)
+        coach.membershipID = "m1"
+        coach.sharedBy = "Sam"
+        coach.starterExpires = .now + 3600
+        let waiting = try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: coach, refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(waiting.title, ConnectionCopy.cantReach("Coach"))
+        XCTAssertEqual(waiting.message, "asleep")
+        coach.starterExpires = .now - 1
+        let ended = try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: coach, refused: false, cantReachDetail: "asleep"))
+        XCTAssertEqual(ended.title, "This Invite No Longer Works")
+        XCTAssertEqual(ended.message, "Invites expire, and each works only once. Ask Sam for a new one.")
+        XCTAssertEqual(LoadErrorView.failure(for: .offline, app: coach, refused: false, cantReachDetail: "asleep")?.title, ConnectionCopy.offline,
+                       "offline, being online comes first")
+    }
+
+    /// An expired starter's screen offers no Try Again, which can't help, and Back to Apps is
+    /// its one button, as joining's is for an invite that ran out. Can't Reach within the expiry
+    /// keeps Try Again.
+    func testAnExpiredStartersScreenOffersNoTryAgain() throws {
+        var coach = WebApp(name: "Coach", startURL: URL(string: "https://coach.example.ts.net/")!)
+        coach.membershipID = "m1"
+        coach.sharedBy = "Sam"
+        coach.starterExpires = .now + 3600
+        func screen() throws -> LoadErrorView {
+            LoadErrorView(try XCTUnwrap(LoadErrorView.failure(for: .unreachable, app: coach, refused: false, cantReachDetail: "asleep")),
+                          refused: false, retry: {}, close: {})
+        }
+        let waiting = try screen()
+        XCTAssertNotNil(waiting.retry, "Can't Reach keeps Try Again")
+        XCTAssertFalse(waiting.backIsPrimary)
+        coach.starterExpires = .now - 1
+        let ended = try screen()
+        XCTAssertNil(ended.retry, "an invite that ran out offers no Try Again")
+        XCTAssertTrue(ended.backIsPrimary, "Back to Apps is its one button")
     }
 
     /// The owner's Can't Reach sets the command to run, ovenlight doctor, in a monospaced face.

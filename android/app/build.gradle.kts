@@ -400,13 +400,17 @@ dependencies {
     androidTestImplementation(libs.androidx.test.espresso.core)
 }
 
-// The connector's wire fixtures, which the wire test decodes, its mailbox vectors, whose
-// manifests and body the mailbox tests take, and its mailbox simulator's traces, which they
-// replay, so a connector change that breaks Android fails the same push.
+// The connector's wire fixtures, which the wire test decodes, its push and mailbox vectors,
+// whose messages, manifests and body the push and mailbox tests take, and its mailbox
+// simulator's traces, which they replay, so a connector change that breaks Android fails the
+// same push.
 tasks.withType<Test>().configureEach {
     val wire = rootProject.layout.projectDirectory.dir("../connector/testdata/wire")
     inputs.dir(wire).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("ovenlight.wireDir", wire.asFile.absolutePath)
+    val push = rootProject.layout.projectDirectory.file("../connector/testdata/push/vectors.json")
+    inputs.file(push).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("ovenlight.pushVectors", push.asFile.absolutePath)
     val mailbox = rootProject.layout.projectDirectory.file("../connector/testdata/mailbox/vectors.json")
     inputs.file(mailbox).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("ovenlight.mailboxVectors", mailbox.asFile.absolutePath)

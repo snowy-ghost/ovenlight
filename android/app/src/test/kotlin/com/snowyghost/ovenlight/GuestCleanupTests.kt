@@ -621,6 +621,22 @@ class GuestCleanupTests {
         CopyRules.assertNeutral(ConnectionCopy.couldNotConnectDetail)
     }
 
+    /**
+     * A starter past its expiry that can't reach its computer, with no copy to open, says the
+     * invite no longer works, in joining's words, and not that the computer may be asleep. One
+     * still within its expiry says Can't reach.
+     */
+    @Test
+    fun testAnExpiredStarterSaysItsInviteNoLongerWorks() {
+        val starter = app("coach.other.ts.net", "m1").copy(name = "Coach", sharedBy = "Sam", starterExpires = Instant.now().plusSeconds(3600))
+        fun cover(app: WebApp) = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, null, app, ownerEnabled = true) { "asleep" }
+        assertEquals(Cover.CantReach("asleep"), cover(starter))
+        assertEquals(
+            Cover.CantReach("Invites expire, and each works only once. Ask Sam for a new one.", "This invite no longer works", inviteEnded = true),
+            cover(starter.copy(starterExpires = Instant.now().minusSeconds(1))),
+        )
+    }
+
     /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */
     @Test
     fun testBackUnderACoverLeavesTheApp() {

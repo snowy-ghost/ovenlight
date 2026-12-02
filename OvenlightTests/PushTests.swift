@@ -2237,6 +2237,39 @@ final class PushGrantTests: XCTestCase {
         XCTAssertEqual(registration.binding?.grants, [own])
     }
 
+    /// Sign Out takes the owner's Offline Alerts, all-clears and Pilot Light's test out of
+    /// Notification Center, which name the computer and its apps. It leaves the apps' and the
+    /// free month's reminder, whose subscription outlives Sign Out.
+    func testSignOutClearsTheOwnersComputerNotifications() async throws {
+        let registration = try registration()
+        registration.removalsWait = .seconds(2)
+        let center = UNUserNotificationCenter.current()
+        _ = try? await center.requestAuthorization(options: [.alert, .provisional])
+        let threads = [PushPresentation.computers: "\(#function).down", PushPresentation.pilotLight: "\(#function).test",
+                       Self.guide.host: "\(#function).guide"]
+        var requests = threads.map { thread, id in
+            let content = UNMutableNotificationContent()
+            content.title = "Den PC is offline"
+            content.threadIdentifier = thread
+            content.interruptionLevel = .passive
+            return UNNotificationRequest(identifier: id, content: content, trigger: nil)
+        }
+        requests.append(UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil))
+        for request in requests { try await center.add(request) }
+        let ids = Set(requests.map(\.identifier))
+        defer { center.removeDeliveredNotifications(withIdentifiers: Array(ids)) }
+        func delivered() async -> Set<String> {
+            Set(await center.deliveredNotifications().map(\.request.identifier)).intersection(ids)
+        }
+        for _ in 0..<50 where await delivered().count < ids.count { try await Task.sleep(for: .milliseconds(100)) }
+        let shown = await delivered()
+        XCTAssertEqual(shown, ids)
+        await registration.forgetOwnersApps(in: [])
+        for _ in 0..<50 where await delivered().count > 2 { try await Task.sleep(for: .milliseconds(100)) }
+        let left = await delivered()
+        XCTAssertEqual(left, ["\(#function).guide", TrialReminder.id], "Sign Out left the computer's or took the reminder")
+    }
+
     /// A removal while the keys can't be read is owed at once: its computer drops out of the
     /// set and gets nothing more. Once the keys read, the next look puts the smaller set and
     /// queues its connector's removal by the key the app had, and the key goes.

@@ -116,7 +116,7 @@ struct PushPresentation: Equatable {
                                     thread: Self.computers, quiet: true)
         case "test":
             guard let title = message.title, !title.isEmpty else { return nil }
-            return PushPresentation(title: title, subtitle: "", body: message.body ?? "", thread: "pilot-light",
+            return PushPresentation(title: title, subtitle: "", body: message.body ?? "", thread: Self.pilotLight,
                                     quiet: seenBefore || age > appNews)
         default:
             return nil
@@ -125,6 +125,9 @@ struct PushPresentation: Equatable {
 
     /// The thread of the Offline Alerts and all-clears.
     static let computers = "computers"
+    /// The thread of Pilot Light's own notifications: its test, which Sign Out takes, and the
+    /// trial's reminder, which it leaves.
+    static let pilotLight = "pilot-light"
 
     private static func computer(_ message: PushMessage) -> String {
         message.computer.flatMap { $0.isEmpty ? nil : $0 } ?? "Your computer"

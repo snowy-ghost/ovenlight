@@ -150,13 +150,15 @@ class KeepWarmSession(
      * there's none to show: no copy, one without the app's start page, one built for someone
      * other than the person the app's computer takes this phone for, as after a move the copy's
      * drop hasn't caught up with (CopyStore.copy), one the page on screen didn't make way
-     * for, or one whose revocation is under way ([revoking]) or that is going ([removing]). The copy's own words name the app [appName], as it's named now. [clear] makes way
+     * for, one whose revocation is under way ([revoking]) or that is going ([removing]), or a
+     * starter past its expiry. The copy's own words name the app [appName], as it's named now. [clear] makes way
      * (AppPage.clearPage), with the copy read and not yet answering.
      * [refused] runs for each change the copy turns down, off the main thread. One open at a
      * time: the page's own open runs once for every call meanwhile (AppPage.showCopy).
      */
     suspend fun open(appName: String, refused: () -> Unit = {}, clear: suspend (CopyServer) -> Boolean = { true }): Instant? {
         if (server != null || revoking.containsKey(app.dataStoreID) || going.containsKey(app.dataStoreID)) return null
+        if (starterExpired(app)) return null
         // From here no new copy may replace the copy's files under the page, and a fetch under
         // way ends first.
         abandoned = false
@@ -273,6 +275,17 @@ class KeepWarmSession(
     fun refreshIfDue(now: Instant = Instant.now()) = refreshIfDue(app, makeSession, scope, now)
 
     companion object {
+        /** The time [starterExpired] reads, which tests move on. */
+        @Volatile
+        internal var clock: () -> Instant = Instant::now
+
+        /**
+         * Whether [app] is a starter past the expiry its connector signed into it, at [clock]'s
+         * time, by the test GuestManager.resumePending removes its copy by. Such a copy doesn't
+         * open, and a page brought back to it goes ([AppPage.dropIfAged]).
+         */
+        fun starterExpired(app: WebApp): Boolean = app.starterExpires?.isBefore(clock()) == true
+
         /** When each store last asked its computer for a copy, this launch, and whether a look asked (see [refreshIfDue]). */
         private val asked = mutableMapOf<UUID, Ask>()
 

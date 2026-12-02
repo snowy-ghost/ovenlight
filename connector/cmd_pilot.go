@@ -310,6 +310,15 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// thousands writes n with a comma between each three digits, as 155,000.
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
 // relayReasons are what the relay's refusal codes mean for this computer, for status's
 // lines. relayRefusal words its errors from the same facts.
 var relayReasons = map[string]string{
@@ -317,7 +326,7 @@ var relayReasons = map[string]string{
 	push.CodeClosed:            "support closed this purchase to all but the computers it named",
 	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
 	push.CodeRateLimited:       "it asked for a pause",
-	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
+	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or " + thousands(maxBoxObjects) + " files)",
 }
 
 // deliversMore is when the relay delivers notifications again after its day's are used, at
@@ -554,7 +563,8 @@ func countLines(v *pilotView, apps []appStatus) []string {
 				plural(a.CopiesOff, "time"), a.Slug))
 		}
 		if a.TooLarge {
-			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
+			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the %s files it can hold",
+				maxBoxApp>>20, thousands(maxBoxObjects)))
 		}
 		for j := 1; j < len(said); j++ {
 			said[j] = upperFirst(said[j])

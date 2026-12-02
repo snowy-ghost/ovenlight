@@ -9,9 +9,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +74,11 @@ class FitPassShots {
         }
         composeRule.setContent { Looked(look, content) }
         composeRule.waitForIdle()
+    }
+
+    /** [content] as the app page shows a cover, with the content color it gives one (`AppHostView`). */
+    private fun showCover(content: @Composable () -> Unit) = show {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, content = content)
     }
 
     private val look = when (getArguments().getString("look")) { "dark" -> Look.Dark; "largest" -> Look.LargeText; else -> Look.Light }
@@ -378,7 +386,7 @@ class FitPassShots {
 
     @Test
     fun testLaunchPlaceholder() {
-        show { LaunchPlaceholder(recipes, null) }
+        showCover { LaunchPlaceholder(recipes, null) }
         shot("launch-placeholder")
         // A slow open: its spinner comes after a beat.
         composeRule.mainClock.advanceTimeBy(1_500)
@@ -389,7 +397,7 @@ class FitPassShots {
     fun testNodeCardSignIn() {
         var action by mutableStateOf<NodeActionOverlay.Action>(NodeActionOverlay.Action.SignIn)
         var busy by mutableStateOf(false)
-        show { Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) { NodeActionCard(recipes, action, "pixel-9", {}, {}, {}, busy = busy) } }
+        showCover { Box(Modifier.fillMaxSize().background(LocalOvenColors.current.pageBackground)) { NodeActionCard(recipes, action, "pixel-9", {}, {}, {}, busy = busy) } }
         shot("node-card-sign-in")
         busy = true
         shot("node-card-sign-in-busy")
@@ -401,7 +409,7 @@ class FitPassShots {
 
     @Test
     fun testAppErrorPage() {
-        show { LoadErrorView(R.drawable.ic_error, ConnectionCopy.offline, ConnectionCopy.offlineDetail, retry = {}, close = {}) }
+        showCover { LoadErrorView(R.drawable.ic_error, ConnectionCopy.offline, ConnectionCopy.offlineDetail, retry = {}, close = {}) }
         shot("app-error-offline")
     }
 

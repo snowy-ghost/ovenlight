@@ -5964,6 +5964,63 @@ final class KeepWarmSessionTests: XCTestCase {
         session.close()
     }
 
+    /// A starter copy past the expiry its connector signed into it doesn't open, though the
+    /// sweep that removes it (`GuestManager.resumePending`) hasn't run, as with Ovenlight in
+    /// front all along. One before its expiry opens.
+    func testAStarterPastItsExpiryDoesntOpen() async throws {
+        var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        app.starterExpires = .now - 1
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let expired = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let refused = await expired.open(appName: app.name)
+        XCTAssertNil(refused, "a starter past its expiry opened")
+        app.starterExpires = .now + 3600
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened, "a starter before its expiry didn't open")
+        session.close()
+    }
+
+    /// A starter's page the pool keeps off screen, as the person went back to the launcher, goes
+    /// once past the starter's expiry as it's brought back, and the app's screen gets a new view,
+    /// whose copy doesn't open, so a page that won't load says it couldn't. On screen as
+    /// Ovenlight comes back to the front past its expiry, the page keeps it.
+    func testAPooledStarterPastItsExpiryGoesWhenBroughtBack() async throws {
+        try await waitOutTheLaunchSweep()
+        var (app, _) = try await guestApp()
+        let expires = Date.now.addingTimeInterval(3600)
+        app.starterExpires = expires
+        let id = app.dataStoreID, appID = app.id
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        addTeardownBlock { @MainActor in WebViewPool.shared.discard(appID) }
+        coordinator.gateTask?.cancel()
+        inWindow(webView)
+        try await showDownAppsCopy(coordinator, in: webView)
+        addTeardownBlock { @MainActor in KeepWarmSession.clock = { .now } }
+        KeepWarmSession.clock = { expires.addingTimeInterval(1) }
+        coordinator.pageAppeared(cameToFront: true)
+        XCTAssertNotNil(KeepWarmSession.showing[id], "the starter on screen closed as Ovenlight came to the front")
+
+        // Back to the launcher, then the app again.
+        webView.removeFromSuperview()
+        inWindow(webView)
+        coordinator.appeared()
+        XCTAssertNil(KeepWarmSession.showing[id], "the pooled starter's view stayed open past its expiry")
+        let (newView, page) = WebViewPool.shared.webView(for: app)
+        XCTAssertFalse(page === coordinator, "the pooled starter's view stayed in the pool")
+        page.gateTask?.cancel()
+        inWindow(newView)
+        for _ in 0..<3 { page.webView(newView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<50 where page.loadError == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(page.loadError, ConnectionCopy.pageFailed, "the new view doesn't say the page couldn't load")
+        XCTAssertNil(page.copyMade, "the new view opened the starter past its expiry")
+    }
+
     /// A look's own whoami answers, through the node: one with Annie's ID takes the phone for
     /// her. A look whose answers name no one, as one cut short or from a 1.0.x connector,
     /// changes nothing, though it ends after hers.

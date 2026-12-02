@@ -622,7 +622,7 @@ class GuestManager(
         log("access ended for ${ended.joinToString(", ") { it.host }}")
         closePages(ended)
         scope.launch {
-            for (app in ended) registry.remove(app.id)
+            registry.remove(ended.map { it.id })
             collectOrphans()
             // The notice waits for the app and any sheet to close.
             if (notice != null) show(notice)
@@ -644,7 +644,7 @@ class GuestManager(
         unpublishing += gone.map { it.id }
         closePages(gone)
         scope.launch {
-            for (app in gone) registry.remove(app.id, dismiss = false)
+            registry.remove(gone.map { it.id }, dismiss = false)
             unpublishing -= gone.map { it.id }.toSet()
             show(Notice.unpublished(gone.map { it.name }))
         }
