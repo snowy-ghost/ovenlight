@@ -154,10 +154,11 @@ a:hover { text-decoration-thickness: 2px; }
   text-decoration: none;
 }
 /* The name is outlines, 1.1875rem: the mark stands on its baseline 0.3 em from the O and
-   rises 0.73 em to the top of the l. The outlines end 0.231 em below the baseline, where the
-   g descends, so that margin under the mark centers it on the name's line. */
-.brand img { width: calc(0.73 * 1.1875rem); height: calc(0.73 * 1.1875rem); margin-bottom: calc(0.231 * 1.1875rem); }
-.brand-name { display: block; font-size: 1.1875rem; width: 4.592em; height: 0.961em; }
+   rises 0.73 em. The outlines rise 0.767 em above the baseline to the top of the l and end
+   0.23 em below it, where the g descends, so the margins that make up the difference round
+   the mark center it on the name's line. */
+.brand img { width: calc(0.73 * 1.1875rem); height: calc(0.73 * 1.1875rem); margin: calc(0.037 * 1.1875rem) 0 calc(0.23 * 1.1875rem); }
+.brand-name { display: block; font-size: 1.1875rem; width: 4.825em; height: 0.997em; }
 .brand-row { display: inline-flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
 .brand-by { color: var(--ink-soft); font-size: var(--step--1); text-decoration: none; }
 .brand-by:hover { color: var(--ink); text-decoration: underline; }
@@ -183,7 +184,7 @@ a:hover { text-decoration-thickness: 2px; }
 }
 @media (max-width: 21.24em) {
   .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .brand img { margin-bottom: 0; }
+  .brand img { margin: 0; }
 }
 
 /* A page too short to fill the screen, the not-found page, keeps its footer at the bottom. */
@@ -265,12 +266,12 @@ a:hover { text-decoration-thickness: 2px; }
   padding-top: clamp(5rem, 10vw, 7rem);
 }
 .hero .lamp { z-index: -1; }
-/* The name as outlines, 0.979 em tall at the display size. */
+/* The name as outlines, 0.997 em tall at the display size. */
 .wordmark {
   font-size: var(--display);
   line-height: 1;
 }
-.wordmark svg { display: block; width: 3.968em; height: 0.979em; margin-inline: auto; }
+.wordmark svg { display: block; width: 4.646em; height: 0.997em; margin-inline: auto; }
 .rack {
   display: block;
   width: min(14rem, 52%);
