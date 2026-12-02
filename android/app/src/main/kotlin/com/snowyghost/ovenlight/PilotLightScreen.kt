@@ -489,15 +489,16 @@ private fun Subscribed(
             }
         }
         // Each computer's offline alert, which opens its sheet, under its name when there's more
-        // than one, with what it warns of; one with a warning and no alert says it in the same place.
+        // than one, with what it warns of; one with a warning and no alert, or one the relay
+        // refused, which it won't watch, says it in the same place.
         // One that arrives while the page is open moves in as the plans page's lines do, unless it takes the line's place under the title.
         val hosts = state.computers.keys.sorted()
-        val alerting = hosts.filter { (state.computers[it] as? PilotLightComputer.Status)?.status?.sleepAlert != null }
+        val alerting = hosts.filter { (state.computers[it] as? PilotLightComputer.Status)?.status?.let { it.sleepAlert != null && !it.refused } == true }
         val blocks = hosts.mapNotNull { host ->
             val status = (state.computers[host] as? PilotLightComputer.Status)?.status
             val alert = status?.sleepAlert
             val warning = warnings[host]
-            if (status == null || alert == null) {
+            if (status == null || alert == null || status.refused) {
                 warning?.takeUnless { waiting }?.let { "warning $host" to @Composable { Linked(it, state.openDocs, Modifier.padding(horizontal = 16.dp)) } }
             } else {
                 "alert $host" to @Composable {
@@ -814,8 +815,9 @@ private fun computerWarnings(state: PilotLightScreenState): Map<String, String> 
 
 /**
  * The sheet open over Pilot Light ([PilotLightSheet]), composed whether Pilot Light is on or off.
- * A computer's offline alert shows only while Pilot Light is on and the computer has it, so one
- * that closed for losing either stays closed when it comes back.
+ * A computer's offline alert shows only while Pilot Light is on and the computer has it and
+ * isn't refused, as its row does, so one that closed for losing any of those stays closed when it
+ * comes back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -823,7 +825,7 @@ private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightS
     val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
     var open by sheet
     val alertFor = (open as? PilotLightSheet.Alert)?.host
-    val alertShown = alertFor?.takeIf { state.active && (state.computers[it] as? PilotLightComputer.Status)?.status?.sleepAlert != null }
+    val alertShown = alertFor?.takeIf { state.active && (state.computers[it] as? PilotLightComputer.Status)?.status?.let { it.sleepAlert != null && !it.refused } == true }
     LaunchedEffect(alertFor, alertShown) { if (alertFor != null && alertShown == null) open = null }
     // However it closes, the screen leaving included.
     alertShown?.let { host -> DisposableEffect(host) { onDispose { state.alertSheetClosed(host) } } }

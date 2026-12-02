@@ -91,8 +91,9 @@ class FitTests {
      * a cancel and a refund leave, and the links under them, with
      * the stopped line clear of them, unscrolled, under the headline. The reasons and the Missed
      * row with its fact come up above the pinned plans with a short scroll. With no computer line,
-     * the plain page shows all four reasons above the pinned plans unscrolled. The line for a
-     * computer past its subscription's limit fits the same way.
+     * the plain page shows all four reasons above the pinned plans unscrolled. The lines for a
+     * computer past its subscription's limit, and for one support closed the subscription to, fit
+     * the same way.
      */
     @Test
     fun testThePlansFitWithAStoppedComputerAndMisses() {
@@ -103,7 +104,8 @@ class FitTests {
         assertInside(last, "the last reason")
         assertTrue("the last reason ends at ${last.getUnclippedBoundsInRoot().bottom}, Monthly starts at ${plain.top}", last.getUnclippedBoundsInRoot().bottom <= plain.top)
         val full = refused.copy(computers = refused.computers.mapValues { (_, computer) -> PilotLightComputer.Status((computer as PilotLightComputer.Status).status.copy(refusedFor = PilotLightStatus.RefusedFor.TooManyConnectors)) })
-        val pages = listOf(PilotLightCopy.stoppedRest(many = false, boughtHere = false) to refused, PilotLightCopy.noPlace(many = false) to full)
+        val closed = refused.copy(computers = refused.computers.mapValues { (_, computer) -> PilotLightComputer.Status((computer as PilotLightComputer.Status).status.copy(refusedFor = PilotLightStatus.RefusedFor.Closed)) })
+        val pages = listOf(PilotLightCopy.stoppedRest(many = false, boughtHere = false) to refused, PilotLightCopy.noPlace(many = false) to full, PilotLightCopy.closed(many = false) to closed)
         // Each unscrolled first, then each scrolled.
         for ((line, each) in pages) {
             state = each

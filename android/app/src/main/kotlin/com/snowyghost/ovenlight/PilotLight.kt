@@ -829,12 +829,12 @@ class PilotLightStore(
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
     }
 
-    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, the relay not watching it, and no refusal, which hides the row. */
     private fun awaitsWatch(): Boolean {
         if (!isActive) return false
         val online = computers.online()
         return mutableComputers.value.any { (host, computer) ->
-            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched } == true
+            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched && !it.refused } == true
         }
     }
 
@@ -2033,20 +2033,25 @@ object PilotLightCopy {
     fun noPlace(many: Boolean) =
         "${if (many) "Their" else "Its"} subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
 
+    /** The stopped line's second sentence, in place of [stoppedRest], for computers support closed the subscription to: why, and how to add them back. The code is the one `ovenlight pilot-light` shows on each computer. */
+    fun closed(many: Boolean) =
+        if (many) "Support closed their subscription to all but the computers it named. To add them, tap Contact us in Settings and send the codes that ovenlight pilot-light shows on them."
+        else "Support closed its subscription to all but the computers it named. To add this one, tap Contact us in Settings and send the code that ovenlight pilot-light shows on it."
+
     /**
      * Why the stopped computers refused for one [reason] did, said after the last of them on the
-     * plans: an ended subscription's, with the question for a phone that never bought here, or the
-     * subscription's limit. Support closing it to other computers has none.
+     * plans: an ended subscription's, with the question for a phone that never bought here, the
+     * subscription's limit, or support's close with how to add them.
      */
     fun stoppedRest(reason: PilotLightStatus.RefusedFor?, many: Boolean, boughtHere: Boolean) = when (reason) {
         null -> stoppedRest(many, boughtHere)
         PilotLightStatus.RefusedFor.TooManyConnectors -> noPlace(many)
-        PilotLightStatus.RefusedFor.Closed -> null
+        PilotLightStatus.RefusedFor.Closed -> closed(many)
     }
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused
-     * ([stopped], with [only] as there, then [noPlace] when that's why), then copies paused for a rate limit until more than 5
+     * ([stopped], with [only] as there, then [noPlace] or [closed] when that's why), then copies paused for a rate limit until more than 5
      * minutes from [now], then notifications past its phone line, then the offline alert past its
      * own. The lines are LinePhones and SleepLinePhones in connector/internal/push/relay.go.
      * [phoneOffset]: the phone's offset from UTC in minutes, which a pause's end is told in.
@@ -2054,7 +2059,11 @@ object PilotLightCopy {
     fun warning(status: PilotLightStatus, apps: List<String>, only: Boolean, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
         val until = heldUntil(status, now)
         return when {
-            status.refused -> stopped(apps, only) + if (status.refusedFor == PilotLightStatus.RefusedFor.TooManyConnectors) " ${noPlace(false)}" else ""
+            status.refused -> stopped(apps, only) + when (status.refusedFor) {
+                PilotLightStatus.RefusedFor.TooManyConnectors -> " ${noPlace(false)}"
+                PilotLightStatus.RefusedFor.Closed -> " ${closed(false)}"
+                null -> ""
+            }
             until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
             warnsOfPhoneLimit(status, now) ->
                 "Notifications from ${computer(status.computer, apps)} reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +

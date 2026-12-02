@@ -1876,7 +1876,7 @@ struct PilotLightComputers: View {
                     guard line.plain, case .status(let status) = computers[line.id] else { return false }
                     return status.refusedFor == reason
                 }
-                if !group.isEmpty, let rest = rest(reason, several: group.count > 1, bought: bought) { group[group.count - 1].text += " " + rest }
+                if !group.isEmpty { group[group.count - 1].text += " " + rest(reason, several: group.count > 1, bought: bought) }
                 lines += group
             }
         }
@@ -1897,25 +1897,30 @@ struct PilotLightComputers: View {
     }
 
     /// Why the stopped computers refused for one `reason` did, said after the last of them on the
-    /// plans: an ended subscription's, with the question for a phone that never `bought`, or the
-    /// subscription's limit. Support closing it to other computers has none.
-    static func rest(_ reason: PilotLightStatus.RefusedFor?, several: Bool, bought: Bool) -> String? {
+    /// plans: an ended subscription's, with the question for a phone that never `bought`, the
+    /// subscription's limit, or support's close with how to add them.
+    static func rest(_ reason: PilotLightStatus.RefusedFor?, several: Bool, bought: Bool) -> String {
         switch reason {
         case nil: PilotLightCopy.stoppedRest(several: several, bought: bought)
         case .tooManyConnectors: PilotLightCopy.noPlace(several: several)
-        case .closed: nil
+        case .closed: PilotLightCopy.closed(several: several)
         }
     }
 
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
-    /// relay turned its purchase down (the stopped line's first sentence, then the limit when
-    /// that's why), its mailbox is paused, its phone line is full, then its Offline Alert is past
+    /// relay turned its purchase down (the stopped line's first sentence, then the limit or
+    /// support's close when that's why), its mailbox is paused, its phone line is full, then its
+    /// Offline Alert is past
     /// its line. `only` when it's the owner's one computer.
     static func warning(_ status: PilotLightStatus, apps: [String], only: Bool = false, now: Date = .now,
                         locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
         if status.refused {
             let stopped = PilotLightCopy.stopped(apps: apps, only: only)
-            return status.refusedFor == .tooManyConnectors ? stopped + " " + PilotLightCopy.noPlace(several: false) : stopped
+            return switch status.refusedFor {
+            case .tooManyConnectors: stopped + " " + PilotLightCopy.noPlace(several: false)
+            case .closed: stopped + " " + PilotLightCopy.closed(several: false)
+            case nil: stopped
+            }
         }
         // A pause of a few minutes passes before it's worth saying.
         if let until = status.mailboxHeldUntil, until > now + 5 * 60, status.mailboxHeldFor == "rate_limited" {
@@ -1928,9 +1933,10 @@ struct PilotLightComputers: View {
     }
 
     /// The computers that show the Offline Alert's row, by admin host: while Pilot Light is on,
-    /// each that said how it's set. With more than one, each is named.
+    /// each that said how it's set, unless the relay refused it, since the relay won't watch it.
+    /// With more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
-        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil } else { false } }
+        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil && !status.refused } else { false } }
     }
 
     /// The owner's own apps whose computer this host's connector is: they share its domain
@@ -2433,6 +2439,14 @@ enum PilotLightCopy {
     /// took (relay `STALE`).
     static func noPlace(several: Bool) -> String {
         "\(several ? "Their" : "Its") subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+    }
+    /// The stopped line's second sentence, in place of `stoppedRest`, for computers support
+    /// closed the subscription to: why, and how to add them back. The code is the one
+    /// `ovenlight pilot-light` shows on each computer.
+    static func closed(several: Bool) -> String {
+        several
+            ? "Support closed their subscription to all but the computers it named. To add them, tap Contact Us in Settings and send the codes that ovenlight pilot-light shows on them."
+            : "Support closed its subscription to all but the computers it named. To add this one, tap Contact Us in Settings and send the code that ovenlight pilot-light shows on it."
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
