@@ -457,34 +457,26 @@ final class PilotLightStore: ObservableObject {
     /// overlap, and an older read can't land after a newer one.
     private var refreshing: Task<Void, Never>?
 
-    /// What `refresh` reads from StoreKit, and the state it applies from it.
+    /// What `refresh` reads from StoreKit, and the state it applies from it. A read StoreKit
+    /// doesn't answer in time ends the refresh with nothing applied: the page, the computers and
+    /// the reminders stay as the last read left them, and the next refresh reads again.
     private func readAndApply() async {
         if remembered.isEmpty { remembered = Self.saved() }
-        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
-        var live: Set<String> = [], bought: [Bought] = []
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
-                  transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
-            live.insert(String(transaction.originalID))
-            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
-        }
-        for await result in Transaction.all {
-            let transaction = result.unsafePayloadValue
-            guard Self.productIDs.contains(transaction.productID) else { continue }
-            let verified = if case .verified = result { true } else { false }
-            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
-                                 revoked: transaction.revocationDate != nil, verified: verified))
-        }
+        guard let entitled = await answered(Self.entitled), let bought = await answered(Self.bought) else { return }
+        let (latest, live) = entitled
         let ended = Self.ended(bought, live: live)
-        let renews = if let latest { await readsRenewal(latest.transaction) } else { true }
+        guard let renews = await answered({ if let latest { await self.readsRenewal(latest.transaction) } else { true } }) else { return }
         // Asked of the store again only as the plan changes, or until it answers.
         let planID = latest?.transaction.productID
-        let plan = if planID == self.plan?.id { self.plan } else if let planID { try? await Product.products(for: [planID]).first } else { Product?.none }
-        let lapsed = await Self.lapse()
+        guard let plan = await answered({ () -> Product? in
+            if planID == self.plan?.id { self.plan } else if let planID { try? await Product.products(for: [planID]).first } else { nil }
+        }), let lapsed = await answered(Self.lapse) else { return }
         // The reminders give the price of the plan the free month renews into, which a switch of
         // plan in the free month changes. A later read that finds another replaces them.
-        let renewsInto = if let latest { await Self.renewsInto(latest.transaction) } else { String?.none }
-        let renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
+        guard let renewsInto = await answered({ () -> String? in if let latest { await Self.renewsInto(latest.transaction) } else { nil } }),
+              let renewal = await answered({ () -> Product? in
+                  if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
+              }) else { return }
         // Applied together once every read is in, so no state shows half of one read.
         if ended != self.ended { self.ended = ended }
         everBought = bought.contains(where: \.verified)
@@ -513,6 +505,54 @@ final class PilotLightStore: ObservableObject {
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
     /// second refresh starts.
     var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
+
+    /// How long a refresh waits on each of StoreKit's answers: a minute, as Android waits on
+    /// Google Play's. Tests end the wait when they choose.
+    var waitsForAnswer: () async -> Void = { try? await Task.sleep(for: .seconds(60)) }
+
+    /// `read`'s answer, or nil once `waitsForAnswer` ends first. The read is left to finish on
+    /// its own, since a StoreKit query needn't stop when cancelled, so no refresh waits behind it.
+    private func answered<T: Sendable>(_ read: @escaping @MainActor () async -> T) async -> T? {
+        let once = Once()
+        return await withCheckedContinuation { continuation in
+            let timer = Task { @MainActor in
+                await self.waitsForAnswer()
+                guard !Task.isCancelled else { return }
+                once.run { continuation.resume(returning: nil) }
+            }
+            Task { @MainActor in
+                let answer = await read()
+                timer.cancel()
+                once.run { continuation.resume(returning: answer) }
+            }
+        }
+    }
+
+    /// The covering purchase StoreKit lists, the latest to expire, and every live original transaction.
+    nonisolated static func entitled() async -> (latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?, live: Set<String>) {
+        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
+        var live: Set<String> = []
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result, productIDs.contains(transaction.productID),
+                  transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
+            live.insert(String(transaction.originalID))
+            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
+        }
+        return (latest, live)
+    }
+
+    /// Every Pilot Light transaction this Apple Account made, as `ended` reads them.
+    nonisolated static func bought() async -> [Bought] {
+        var bought: [Bought] = []
+        for await result in Transaction.all {
+            let transaction = result.unsafePayloadValue
+            guard productIDs.contains(transaction.productID) else { continue }
+            let verified = if case .verified = result { true } else { false }
+            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
+                                 revoked: transaction.revocationDate != nil, verified: verified))
+        }
+        return bought
+    }
 
     /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
     struct Bought {

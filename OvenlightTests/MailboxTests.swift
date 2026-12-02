@@ -5779,6 +5779,63 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertFalse(store.isLapsing)
     }
 
+    /// A refresh waits on each of StoreKit's answers for at most a minute, as Android waits on
+    /// Google Play's. One that never comes leaves everything as it was: the purchase, its renewal
+    /// and the reminders. The next refresh runs and reads the change.
+    @MainActor
+    func testAStoreKitAnswerThatNeverComesLeavesEverythingAsItWas() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared
+        var released = false
+        addTeardownBlock { @MainActor in
+            released = true
+            store.readsRenewal = { await PilotLightStore.renews($0) }
+            store.waitsForAnswer = { try? await Task.sleep(for: .seconds(60)) }
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        func reminders() async -> [String] {
+            await UNUserNotificationCenter.current().pendingNotificationRequests().map(\.identifier).filter(TrialReminder.ids.contains).sorted()
+        }
+        let trial = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        await trial.finish()
+        try await refreshed("the trial") { let pending = await reminders(); return store.willAutoRenew && store.transaction != nil && !pending.isEmpty }
+        let (transaction, freeUntil, before) = (store.transaction, store.freeUntil, await reminders())
+
+        // From here every renewal read waits for good, and each wait ends when the test says.
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        var overdue = false
+        store.readsRenewal = { @MainActor _ in
+            enter.yield()
+            while !released { try? await Task.sleep(for: .milliseconds(20)) }
+            return false
+        }
+        store.waitsForAnswer = { @MainActor in
+            while !overdue, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+        }
+        try session.disableAutoRenewForTransaction(identifier: UInt(trial.id))
+        let done = expectation(description: "the refresh ended")
+        Task { await store.refresh(handingOff: false); done.fulfill() }
+        for await _ in entered { break }
+        overdue = true
+        guard await XCTWaiter().fulfillment(of: [done], timeout: 30) == .completed else { return XCTFail("the refresh still waits on StoreKit") }
+        XCTAssertTrue(store.willAutoRenew, "renews, as last read")
+        XCTAssertEqual(store.transaction, transaction, "the same purchase")
+        XCTAssertEqual(store.freeUntil, freeUntil, "the same free month")
+        let after = await reminders()
+        XCTAssertEqual(after, before, "no reminder cancelled")
+
+        store.readsRenewal = { await PilotLightStore.renews($0) }
+        store.waitsForAnswer = { try? await Task.sleep(for: .seconds(60)) }
+        try await refreshed("auto-renew off, read once StoreKit answers") { !store.willAutoRenew }
+        let gone = await reminders()
+        XCTAssertEqual(gone, [], "cancelled once the cancel is read")
+    }
+
     /// A refresh whose caller is cancelled partway still reads to the end and lets the next one
     /// run.
     @MainActor
