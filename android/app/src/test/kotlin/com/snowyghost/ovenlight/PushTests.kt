@@ -3199,7 +3199,7 @@ class PushTests {
     fun testAClaimItsAnswerAndADeleteNeverCarryTheTicket() = runTest {
         val relay = FakeRelay()
         assertTrue(keys.bind(PushKeys.Binding(FakeAddress.fid(1), retired = listOf(PushKeys.Retired(FakeAddress.fid(2), "s")), ticket = ticket(7))))
-        relay.answer = { if (it.method == "DELETE") FetchResponse(503) else relay.honest(it) }
+        relay.answer = { if (it.method in setOf("DELETE", "PUT")) FetchResponse(503) else relay.honest(it) }
         // Firebase's address is the binding's from the start, so the binding stands.
         val push = granting(relay, MemoryStore().apply { putString(PushRegistration.ADDRESS_KEY, FakeAddress.fid(1)) })
         keys.key(chores.host, owner = true, create = true)!!
@@ -3208,6 +3208,8 @@ class PushTests {
         assertEquals(setOf("DELETE", "POST", "PUT"), relay.calls.map { it.method }.toSet())
         assertEquals("a ticket sent", listOf<String>(), relay.calls.filter { "ticket" in it.body }.map { it.method })
         assertEquals(JsonPrimitive("c1"), relay.puts.last()["c"])
+        // Only a 200 sets a ticket, so one still held went with every call.
+        assertEquals("the ticket was gone before the calls", ticket(7), keys.binding().getOrThrow()!!.ticket)
     }
 
     /**
