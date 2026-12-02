@@ -2822,6 +2822,33 @@ class PilotLightTests {
     }
 
     /**
+     * A computer with no place under its subscription doesn't cover: a phone with no purchase of
+     * its own shows the plans, Settings' row says nothing and no Offline Alert row shows. On a
+     * phone whose own purchase covers, its row reads not watching yet, since the relay isn't
+     * watching it, and the line under the row says why. A code this version doesn't know reads
+     * as an ended subscription.
+     */
+    @Test
+    fun testAComputerWithNoPlaceDoesntCover() = runTest {
+        fun status(code: String) = PilotLightStatus.decode("""{"active":false,"refused":true,"refusedFor":"$code","proof":"apple:jws","alerts":true,"apps":[]}""".toByteArray())
+        val full = status("too_many_connectors")
+        assertEquals(PilotLightStatus.RefusedFor.TooManyConnectors, full.refusedFor)
+        assertEquals(PilotLightStatus.RefusedFor.Closed, status("closed").refusedFor)
+        assertNull(status("a_new_code").refusedFor)
+        val store = store(FakeComputers("a.ts.net" to full))
+        store.look(emptyList())
+        // Settings' row and the page's alert rows both follow coverage.
+        assertEquals(Coverage.None, store.coverage())
+        assertFalse(store.isActive)
+
+        assertEquals(PilotLightCopy.ALERT_NOT_WATCHED, PilotLightCopy.sleepAlert(full.sleepAlert!!, is24Hour = false, watched = full.watched, shows = true))
+        assertEquals(
+            "Pilot Light is off for the computer with Budget. Its subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it.",
+            PilotLightCopy.warning(full, listOf("Budget"), false, Instant.EPOCH, 0, false),
+        )
+    }
+
+    /**
      * While the screen is open and Pilot Light is on, it looks each minute, none sooner with
      * every row watched, so a refund or a lapse the computer learns of shows. A look that fails
      * leaves it on, and once a look finds it off the plans show and the looks go on.
@@ -3097,6 +3124,16 @@ class PilotLightTests {
         val remembered = store(FakeComputers().apply { connected = false }).computerStates.value
         assertEquals(Coverage.Elsewhere, PilotLightStore.coverage(null, remembered, wall, held = emptySet()))
         assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
+    }
+
+    /** Past the ten computers one subscription covers, both subscriptions are in use, so the line naming another says nothing: it shows with ten of the owner's computers read, not eleven. */
+    @Test
+    fun testTheTwoSubscriptionsLineHidesPastTenComputers() {
+        val on = PilotLightComputer.Status(PilotLightStatus(active = true, proof = "apple:jws", expires = wall.plus(Duration.ofDays(30))))
+        val full = PilotLightComputer.Status(PilotLightStatus(refused = true, refusedFor = PilotLightStatus.RefusedFor.TooManyConnectors, proof = "play:t2"))
+        val computers = (1..9).associate { "c$it.ts.net" to on } + ("full.ts.net" to full)
+        assertTrue("ten computers, which one subscription covers", PilotLightStore.twoSubscriptions(purchase("t2"), computers, wall))
+        assertFalse("eleven, past one subscription's ten", PilotLightStore.twoSubscriptions(purchase("t2"), computers + ("c10.ts.net" to on), wall))
     }
 
     /** Play's offers: monthly first, so it opens picked, a trial this account can have from its free phase, and the price it renews at. */

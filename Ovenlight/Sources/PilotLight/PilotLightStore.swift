@@ -133,6 +133,8 @@ final class PilotLightStore: ObservableObject {
     /// handed it again: a Play purchase back from account hold keeps its token, and the
     /// computer's connector asks the relay about a refused one again only once it's handed.
     static let handAgainEvery: TimeInterval = 3600
+    /// The most computers one subscription covers: the relay's `MAX_CONNECTORS`.
+    static let computersPerSubscription = 10
     /// Each computer's read under way, by admin host: another look waits on it rather than ask again.
     private var reading: [String: Task<Void, Never>] = [:]
     /// Sign-outs so far: an answer to a read begun before one is dropped.
@@ -219,9 +221,10 @@ final class PilotLightStore: ObservableObject {
     /// This iPhone's purchase renews while a computer read this launch holds a live one from
     /// another subscription: a Google Play one, or an App Store one with another original
     /// transaction. Two of the owner's would both renew. The relay checked the computer's, so
-    /// reading its transaction is a match, not a trust check.
+    /// reading its transaction is a match, not a trust check. Not past the computers one
+    /// subscription covers, where both are needed.
     static func anotherSubscription(own: String?, willAutoRenew: Bool, computers: [String: Computer], now: Date) -> Bool {
-        guard let own, willAutoRenew else { return false }
+        guard let own, willAutoRenew, computers.count <= computersPerSubscription else { return false }
         return computers.values.contains {
             guard case .status(let status) = $0, status.active, let expires = status.expires, expires > now, let proof = status.proof else { return false }
             return proof.hasPrefix("play:") || proof.hasPrefix("apple:") && purchase(of: proof) != originalTransaction(of: own)
@@ -971,6 +974,9 @@ struct PilotLightStatus: Decodable, Equatable {
     var active: Bool
     /// The relay turned down the purchase it holds, the last time it was asked.
     var refused: Bool
+    /// Why, while `refused`: none for an ended subscription, or a code this version doesn't know,
+    /// which reads as one.
+    var refusedFor: RefusedFor?
     /// That purchase, which this iPhone hands to the owner's computers that have none,
     /// whatever store sold it. Anyone holding it could send as the owner: never logged or shown.
     var proof: String?
@@ -1004,6 +1010,13 @@ struct PilotLightStatus: Decodable, Equatable {
     var mailboxHeldFor: String?
     /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
     var answered: Date
+
+    /// The relay's codes for refusing a purchase that hasn't ended: the computers it already
+    /// covers are as many as one subscription takes, or support closed it to the ones it names.
+    enum RefusedFor: String, Decodable {
+        case tooManyConnectors = "too_many_connectors"
+        case closed
+    }
 
     struct AppCounts: Decodable, Equatable {
         /// The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't overflow.
@@ -1066,6 +1079,7 @@ struct PilotLightStatus: Decodable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
         refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
+        refusedFor = (try? c.decodeIfPresent(String.self, forKey: .refusedFor)).flatMap(RefusedFor.init(rawValue:))
         proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = try? c.decodeIfPresent(Date.self, forKey: .expires)
@@ -1083,7 +1097,7 @@ struct PilotLightStatus: Decodable, Equatable {
         answered = .now
     }
 
-    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere, sleepPhoneLimit, mailboxHeldUntil, mailboxHeldFor }
+    private enum CodingKeys: String, CodingKey { case active, refused, refusedFor, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere, sleepPhoneLimit, mailboxHeldUntil, mailboxHeldFor }
 }
 
 /// A computer's quiet hours: one daily window, in its own local time, as "HH:MM". The
@@ -1770,19 +1784,31 @@ struct PilotLightComputers: View {
 
     /// The plans page's lines, the plain ones first: the computers that turned the owner's
     /// purchase down, together (the stopped line), with why and what to do said once after the
-    /// last; then the computers too old for Pilot Light, in one line however they get the
-    /// update (`isUpdate`); then each other computer's `warning`. The stopped line waits until
-    /// it's known whether this phone `bought` Pilot Light (`PilotLightStore.everBought`), so it
-    /// shows once, at its length. While a `freeMonth` is offered and no computer can take
-    /// Pilot Light yet, the update line ends by saying when the free month starts.
+    /// last of those refused for the same reason (`rest`); then the computers too old for Pilot
+    /// Light, in one line however they get the update (`isUpdate`); then each other computer's
+    /// `warning`. The stopped line waits until it's known whether this phone `bought` Pilot Light
+    /// (`PilotLightStore.everBought`), so it shows once, at its length. While a `freeMonth` is
+    /// offered and no computer can take Pilot Light yet, the update line ends by saying when the
+    /// free month starts.
     static func warnings(_ computers: [String: PilotLightStore.Computer], bought: Bool?, freeMonth: Bool = false) -> [Line] {
         let only = ownsOne(computers)
         let found = computers.keys.sorted().compactMap { host -> Line? in
-            guard case .status(let status) = computers[host], let warning = warning(status, apps: names(on: host), only: only) else { return nil }
-            return Line(id: host, text: warning, plain: status.refused)
+            guard case .status(let status) = computers[host] else { return nil }
+            // A stopped computer's first sentence alone: why follows its group.
+            if status.refused { return Line(id: host, text: PilotLightCopy.stopped(apps: names(on: host), only: only), plain: true) }
+            return warning(status, apps: names(on: host), only: only).map { Line(id: host, text: $0, plain: false) }
         }
-        var lines = bought == nil ? [] : found.filter(\.plain)
-        if let bought, !lines.isEmpty { lines[lines.count - 1].text += " " + PilotLightCopy.stoppedRest(several: lines.count > 1, bought: bought) }
+        var lines: [Line] = []
+        if let bought {
+            for reason in [nil, .tooManyConnectors, .closed] as [PilotLightStatus.RefusedFor?] {
+                var group = found.filter { line in
+                    guard line.plain, case .status(let status) = computers[line.id] else { return false }
+                    return status.refusedFor == reason
+                }
+                if !group.isEmpty, let rest = rest(reason, several: group.count > 1, bought: bought) { group[group.count - 1].text += " " + rest }
+                lines += group
+            }
+        }
         let owned = owned(computers)
         let counts = [PilotLightStore.Update.itself, .install].map { update in (update, computers.values.filter { $0 == .tooOld(update) }.count) }
         let tooOld = counts.map(\.1).reduce(0, +)
@@ -1799,13 +1825,27 @@ struct PilotLightComputers: View {
         return lines + found.filter { !$0.plain }
     }
 
+    /// Why the stopped computers refused for one `reason` did, said after the last of them on the
+    /// plans: an ended subscription's, with the question for a phone that never `bought`, or the
+    /// subscription's limit. Support closing it to other computers has none.
+    static func rest(_ reason: PilotLightStatus.RefusedFor?, several: Bool, bought: Bool) -> String? {
+        switch reason {
+        case nil: PilotLightCopy.stoppedRest(several: several, bought: bought)
+        case .tooManyConnectors: PilotLightCopy.noPlace(several: several)
+        case .closed: nil
+        }
+    }
+
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
-    /// relay turned its purchase down (the stopped line's first sentence), its mailbox is
-    /// paused, its phone line is full, then its Offline Alert is past its line. `only` when it's
-    /// the owner's one computer.
+    /// relay turned its purchase down (the stopped line's first sentence, then the limit when
+    /// that's why), its mailbox is paused, its phone line is full, then its Offline Alert is past
+    /// its line. `only` when it's the owner's one computer.
     static func warning(_ status: PilotLightStatus, apps: [String], only: Bool = false, now: Date = .now,
                         locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
-        if status.refused { return PilotLightCopy.stopped(apps: apps, only: only) }
+        if status.refused {
+            let stopped = PilotLightCopy.stopped(apps: apps, only: only)
+            return status.refusedFor == .tooManyConnectors ? stopped + " " + PilotLightCopy.noPlace(several: false) : stopped
+        }
         // A pause of a few minutes passes before it's worth saying.
         if let until = status.mailboxHeldUntil, until > now + 5 * 60, status.mailboxHeldFor == "rate_limited" {
             let at = Calendar.current.dateComponents(in: timeZone, from: until)
@@ -2315,6 +2355,12 @@ enum PilotLightCopy {
     /// a phone that never `bought` Pilot Light is asked whether the owner subscribed on another.
     static func stoppedRest(several: Bool, bought: Bool) -> String {
         "\(several ? "Their" : "Its") subscription isn’t active." + (bought ? "" : " Subscribed on another phone? Open Ovenlight there.")
+    }
+    /// Why computers the relay's limit refused stopped: the stopped line's second sentence in
+    /// place of `stoppedRest`. A place frees 30 days after a computer's last request the relay
+    /// took (relay `STALE`).
+    static func noPlace(several: Bool) -> String {
+        "\(several ? "Their" : "Its") subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past

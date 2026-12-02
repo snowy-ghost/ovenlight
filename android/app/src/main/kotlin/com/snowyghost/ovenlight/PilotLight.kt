@@ -54,8 +54,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 data class PilotLightStatus(
     val active: Boolean = false,
-    /** The relay turned the purchase there down (402 `not_subscribed`). */
+    /** The relay turned the purchase there down, the last time it was asked. */
     val refused: Boolean = false,
+    /** Why, while [refused]: none for an ended subscription, or a code this version doesn't know, which reads as one. */
+    val refusedFor: RefusedFor? = null,
     val proof: String? = null,
     val apps: List<AppCounts> = emptyList(),
     /** When the purchase stops counting, as the relay last told the connector: none before its first answer. */
@@ -83,6 +85,12 @@ data class PilotLightStatus(
 ) {
     /** Whether the relay is watching the computer for the Offline Alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
+
+    /**
+     * The relay's codes for refusing a purchase that hasn't ended: the computers it already covers
+     * are as many as one subscription takes, or support closed it to the ones it names.
+     */
+    enum class RefusedFor(val code: String) { TooManyConnectors("too_many_connectors"), Closed("closed") }
 
     /** What one published app missed for want of Pilot Light, over 7 days. */
     @Serializable
@@ -133,7 +141,8 @@ data class PilotLightStatus(
             fun bool(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
             val apps = runCatching { EachDecoded.decode(fields.getValue("apps"), AppEntry).elements }.getOrDefault(emptyList())
             return PilotLightStatus(
-                flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
+                flag("active"), flag("refused"), fields.string("refusedFor")?.let { code -> RefusedFor.entries.find { it.code == code } },
+                fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
                 expires = runCatching { fields.date("expires") }.getOrNull(),
                 sleepAlert = bool("alerts")?.let { on ->
                     SleepAlert(
@@ -1528,6 +1537,8 @@ class PilotLightStore(
         private const val LOOK_EVERY = 60_000L
         private const val WATCH_LOOK_FIRST = 15_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
+        /** The most computers one subscription covers: the relay's `MAX_CONNECTORS`. */
+        private const val COMPUTERS_PER_SUBSCRIPTION = 10
         private const val RESTORE_EVERY = 4 * 3_600_000L
 
         /**
@@ -1554,10 +1565,11 @@ class PilotLightStore(
         /**
          * This phone's purchase renews while a computer read this launch holds another store's
          * active subscription: a remembered computer carries no proof. Two `play:` proofs say
-         * nothing, since a plan switch issues a new token that the computer takes only later.
+         * nothing, since a plan switch issues a new token that the computer takes only later. Not
+         * past the computers one subscription covers, where both are needed.
          */
         fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Boolean =
-            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && computers.values.any { computer ->
+            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && computers.size <= COMPUTERS_PER_SUBSCRIPTION && computers.values.any { computer ->
                 (computer as? PilotLightComputer.Status)?.status?.let { it.active && it.expires?.isAfter(now) == true && it.proof?.startsWith("apple:") == true } == true
             }
 
@@ -1986,7 +1998,7 @@ object PilotLightCopy {
 
     /**
      * A computer whose purchase the relay turned down, by its apps, or as "your computer" when it
-     * is the owner's [only] one. The plans page follows it with [stoppedRest].
+     * is the owner's [only] one. The plans page follows it with [stoppedRest], or [noPlace].
      */
     fun stopped(apps: List<String>, only: Boolean) =
         "Pilot Light is off for ${if (only) "your computer" else which(apps).replaceFirstChar { it.lowercase() }}."
@@ -2000,8 +2012,27 @@ object PilotLightCopy {
         "${if (many) "Their" else "Its"} subscription isn’t active." + if (boughtHere) "" else " Subscribed on another phone? Open Ovenlight there."
 
     /**
+     * Why computers the relay's limit refused stopped: the [stopped] line's second sentence in
+     * place of [stoppedRest]. A place frees 30 days after a computer's last request the relay took
+     * (relay `STALE`).
+     */
+    fun noPlace(many: Boolean) =
+        "${if (many) "Their" else "Its"} subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+
+    /**
+     * Why the stopped computers refused for one [reason] did, said after the last of them on the
+     * plans: an ended subscription's, with the question for a phone that never bought here, or the
+     * subscription's limit. Support closing it to other computers has none.
+     */
+    fun stoppedRest(reason: PilotLightStatus.RefusedFor?, many: Boolean, boughtHere: Boolean) = when (reason) {
+        null -> stoppedRest(many, boughtHere)
+        PilotLightStatus.RefusedFor.TooManyConnectors -> noPlace(many)
+        PilotLightStatus.RefusedFor.Closed -> null
+    }
+
+    /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused
-     * ([stopped], with [only] as there), then copies paused for a rate limit until more than 5
+     * ([stopped], with [only] as there, then [noPlace] when that's why), then copies paused for a rate limit until more than 5
      * minutes from [now], then notifications past its phone line, then the offline alert past its
      * own. The lines are LinePhones and SleepLinePhones in connector/internal/push/relay.go.
      * [phoneOffset]: the phone's offset from UTC in minutes, which a pause's end is told in.
@@ -2009,7 +2040,7 @@ object PilotLightCopy {
     fun warning(status: PilotLightStatus, apps: List<String>, only: Boolean, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
         val until = heldUntil(status, now)
         return when {
-            status.refused -> stopped(apps, only)
+            status.refused -> stopped(apps, only) + if (status.refusedFor == PilotLightStatus.RefusedFor.TooManyConnectors) " ${noPlace(false)}" else ""
             until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
             warnsOfPhoneLimit(status, now) ->
                 "Notifications from ${computer(status.computer, apps)} reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +

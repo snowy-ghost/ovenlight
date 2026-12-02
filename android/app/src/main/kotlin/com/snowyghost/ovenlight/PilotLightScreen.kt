@@ -531,18 +531,24 @@ private fun Subscribed(
 @Composable
 private fun Pitch(state: PilotLightScreenState, trial: String?, open: (PilotLightSheet) -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
-    // What holds Pilot Light back on a computer, before what it does: a computer that refused the
-    // purchase, said once with what to do for all of them, then any other warning. Those too old
-    // for it say so at the end, under How it works.
+    // What holds Pilot Light back on a computer, before what it does: the computers that refused the
+    // purchase, each by its first sentence, with why and what to do said once after the last of those
+    // refused for the same reason, then any other warning. Those too old for it say so at the end,
+    // under How it works.
     val warnings = computerWarnings(state)
-    val (stopped, rest) = warnings.entries.partition { (state.computers[it.key] as? PilotLightComputer.Status)?.status?.refused == true }
-    val others = rest.filter { state.computers[it.key] !is PilotLightComputer.TooOld }
+    fun status(host: String) = (state.computers[host] as? PilotLightComputer.Status)?.status
+    val (stopped, rest) = warnings.keys.sorted().partition { status(it)?.refused == true }
+    val others = rest.filter { state.computers[it] !is PilotLightComputer.TooOld }
     val lines = buildList<Pair<String, @Composable () -> Unit>> {
         if (stopped.isNotEmpty()) {
-            val line = (stopped.map { it.value } + PilotLightCopy.stoppedRest(many = stopped.size > 1, boughtHere = state.boughtOnPlay)).joinToString(" ")
+            val line = listOf(null, PilotLightStatus.RefusedFor.TooManyConnectors, PilotLightStatus.RefusedFor.Closed).flatMap { reason ->
+                val group = stopped.filter { status(it)?.refusedFor == reason }
+                group.map { PilotLightCopy.stopped(state.appsOn(it), ownsOne(state)) } +
+                    listOfNotNull(PilotLightCopy.stoppedRest(reason, many = group.size > 1, boughtHere = state.boughtOnPlay).takeIf { group.isNotEmpty() })
+            }.joinToString(" ")
             add("stopped" to { Text(line, style = MaterialTheme.typography.bodyMedium) })
         }
-        for (warning in others) add("warning ${warning.key}" to { Warning(warning.value) })
+        for (host in others) add("warning $host" to { Warning(warnings.getValue(host)) })
     }
     val updates = updateLines(state, freeMonth = trial != null).map { (kind, line) -> "update $kind" to line }
     val atOpen = remember { (lines.map { it.first } + updates.map { it.first }).toSet() }
