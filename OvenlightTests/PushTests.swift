@@ -2469,13 +2469,15 @@ final class PushGrantTests: XCTestCase {
     func testAClaimItsAnswerAndADeleteNeverCarryTheTicket() async throws {
         let registration = try registration()
         registration.binding = PushRegistration.Binding(token: "ab12", retired: [PushRegistration.Retired(token: "cd34", secret: "s")], ticket: Self.ticket(7))
-        relay.answer = { request in request.method == "DELETE" ? (503, "") : StubRelay.honest(request) }
+        relay.answer = { request in ["DELETE", "PUT"].contains(request.method) ? (503, "") : StubRelay.honest(request) }
         registration.didRegister(Data([0xab, 0x12]))
         try await hearPilotLight(Self.chores, at: registration)
         await registration.answer("c1").value
         XCTAssertEqual(Set(relay.requests.map(\.method)), ["DELETE", "POST", "PUT"])
         XCTAssertEqual(relay.requests.filter { $0.body["ticket"] != nil }.map(\.method), [], "a ticket sent")
         XCTAssertEqual(puts.last?.body["c"] as? String, "c1")
+        // Only a 200 sets a ticket, so one still held went with every call.
+        XCTAssertEqual(registration.binding?.ticket, Self.ticket(7), "the ticket was gone before the calls")
     }
 
     /// A 200 with no ticket leaves none held, as from a relay before tickets, and so does one
