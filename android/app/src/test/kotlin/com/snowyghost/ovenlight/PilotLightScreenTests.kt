@@ -1578,7 +1578,10 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
     }
 
-    /** On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. */
+    /**
+     * On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. A computer
+     * the relay refused shows no row, since the relay won't watch it, and its line says why.
+     */
     @Test
     fun testTheSleepAlertRowSaysWhenTheRelayIsntWatching() {
         val watched = PilotLightStatus.decode(
@@ -1596,6 +1599,10 @@ class PilotLightScreenTests {
         assertTrue("another purchase's watch covers it", elsewhere.watched)
         state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(elsewhere)))
         assertShows(PilotLightCopy.ALERT_ON)
+        val refused = PilotLightStatus(refused = true, refusedFor = PilotLightStatus.RefusedFor.Closed, proof = "play:t", sleepAlert = SleepAlert(on = true), answered = java.time.Instant.EPOCH)
+        state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(refused)))
+        assertShows("Pilot Light is off for your computer. ${PilotLightCopy.closed(many = false)}")
+        assertLacks(PilotLightCopy.SLEEP_ALERT, PilotLightCopy.ALERT_NOT_WATCHED)
     }
 
     /** [text] on one line, as the smallest phone draws it at the default text size. */

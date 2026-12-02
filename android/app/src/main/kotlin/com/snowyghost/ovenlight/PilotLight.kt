@@ -829,12 +829,12 @@ class PilotLightStore(
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
     }
 
-    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, the relay not watching it, and no refusal, which hides the row. */
     private fun awaitsWatch(): Boolean {
         if (!isActive) return false
         val online = computers.online()
         return mutableComputers.value.any { (host, computer) ->
-            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched } == true
+            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched && !it.refused } == true
         }
     }
 

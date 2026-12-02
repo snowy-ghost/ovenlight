@@ -3882,8 +3882,8 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// A computer with no place under its subscription doesn't cover: a phone with no purchase of
     /// its own shows the plans, Settings' row says nothing and no Offline Alert row shows. On a
-    /// phone whose own purchase covers, its row reads not watching yet, since the relay isn't
-    /// watching it, and the line under the row says why.
+    /// phone whose own purchase covers, no row shows either, since the relay won't watch it, and
+    /// its line says why.
     @MainActor
     func testAComputerWithNoPlaceDoesntCover() throws {
         let fields: [String: Any] = ["active": false, "refused": true, "refusedFor": "too_many_connectors", "proof": "apple:" + signedTransaction("1000"), "alerts": true, "apps": []]
@@ -3895,8 +3895,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertNil(PilotLightCopy.settingsRow(active: coverage != .none, lapse: nil, notificationsOff: false, computerHasIt: false))
         XCTAssertEqual(PilotLightComputers.withSleepAlert(computers, covered: coverage != .none), [])
 
-        XCTAssertEqual(PilotLightComputers.withSleepAlert(computers, covered: true), ["a"])
-        XCTAssertEqual(SleepAlert(status).row(watched: status.watched), PilotLightCopy.alertNotWatched)
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(computers, covered: true), [])
         XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget"]),
                        "Pilot Light is off for the computer with Budget. Its subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it.")
     }
@@ -4300,7 +4299,8 @@ final class PilotLightSleepAlertTests: XCTestCase {
     }
 
     /// The row says On only while the relay is watching: the connector's `checkedIn`, which
-    /// it sends only then, as `ovenlight status` reads it.
+    /// it sends only then, as `ovenlight status` reads it. A computer the relay refused shows no
+    /// row, since the relay won't watch it, and its line says why.
     func testTheSleepAlertRowSaysWhenTheRelayIsntWatching() throws {
         let watched = try status(["alerts": true, "alertsDefault": false, "checkedIn": "2026-11-02T15:04:05.123456789-05:00"])
         XCTAssertEqual(try XCTUnwrap(watched.checkedIn).timeIntervalSince1970, 1_793_649_845.123, accuracy: 0.001, "Go's nanoseconds")
@@ -4312,6 +4312,9 @@ final class PilotLightSleepAlertTests: XCTestCase {
         let elsewhere = try status(["alerts": true, "alertsDefault": false, "sleepWatchedElsewhere": true])
         XCTAssertTrue(elsewhere.watched, "another purchase's watch covers it")
         XCTAssertFalse(unwatched.watched)
+        let refused = try status(["alerts": true, "alertsDefault": false, "refused": true, "refusedFor": "closed"])
+        XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(refused)], covered: true), [])
+        XCTAssertEqual(PilotLightComputers.warning(refused, apps: [], only: true), "Pilot Light is off for your computer. " + PilotLightCopy.closed(several: false))
     }
 
     func testTheSleepAlertRowShowsTheSetting() throws {

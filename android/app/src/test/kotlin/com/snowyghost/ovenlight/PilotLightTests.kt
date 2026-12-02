@@ -2827,9 +2827,9 @@ class PilotLightTests {
     /**
      * A computer with no place under its subscription doesn't cover: a phone with no purchase of
      * its own shows the plans, Settings' row says nothing and no Offline Alert row shows. On a
-     * phone whose own purchase covers, its row reads not watching yet, since the relay isn't
-     * watching it, and the line under the row says why. A code this version doesn't know reads
-     * as an ended subscription.
+     * phone whose own purchase covers, no row shows either, since the relay won't watch it, and
+     * its line says why (PilotLightScreenTests' testTheSleepAlertRowSaysWhenTheRelayIsntWatching).
+     * A code this version doesn't know reads as an ended subscription.
      */
     @Test
     fun testAComputerWithNoPlaceDoesntCover() = runTest {
@@ -2844,7 +2844,6 @@ class PilotLightTests {
         assertEquals(Coverage.None, store.coverage())
         assertFalse(store.isActive)
 
-        assertEquals(PilotLightCopy.ALERT_NOT_WATCHED, PilotLightCopy.sleepAlert(full.sleepAlert!!, is24Hour = false, watched = full.watched, shows = true))
         assertEquals(
             "Pilot Light is off for the computer with Budget. Its subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it.",
             PilotLightCopy.warning(full, listOf("Budget"), false, Instant.EPOCH, 0, false),

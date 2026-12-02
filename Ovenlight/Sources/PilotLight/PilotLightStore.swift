@@ -1925,9 +1925,10 @@ struct PilotLightComputers: View {
     }
 
     /// The computers that show the Offline Alert's row, by admin host: while Pilot Light is on,
-    /// each that said how it's set. With more than one, each is named.
+    /// each that said how it's set, unless the relay refused it, since the relay won't watch it.
+    /// With more than one, each is named.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
-        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil } else { false } }
+        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil && !status.refused } else { false } }
     }
 
     /// The owner's own apps whose computer this host's connector is: they share its domain
