@@ -24,9 +24,6 @@ import androidx.core.content.UnusedAppRestrictionsConstants
 object UnusedAppPause {
     const val TURN_OFF = "Open App info"
 
-    /** The switch's name in App info, which Android 13 renamed. */
-    fun switchLabel(sdk: Int) = if (sdk >= Build.VERSION_CODES.TIRAMISU) "“Pause app activity if unused”" else "“Remove permissions and free up space”"
-
     /**
      * Android would pause Ovenlight: only Android 12's status, whose pause stops Firebase's
      * messages. Android 11's, and the backport to Android 10, only reset permissions, which no
@@ -35,13 +32,13 @@ object UnusedAppPause {
     fun shows(status: Int) = status == UnusedAppRestrictionsConstants.API_31
 
     enum class Line(private val misses: String) {
-        Owner("notifications or offline alerts"),
+        Owner("notifications and offline alerts"),
         Guest("notifications"),
         ;
 
-        /** As Android at [sdk] names the switch. */
-        fun text(sdk: Int = Build.VERSION.SDK_INT) =
-            "Android pauses apps left unopened for a few months, and a paused Ovenlight gets no $misses. To keep them coming, turn off ${switchLabel(sdk)} in its App info."
+        /** It names no switch: Android versions and phone makers each name it their own way. */
+        fun text() =
+            "If Ovenlight goes unopened for a few months, Android may stop its $misses. To keep them coming, find the setting for unused apps in Ovenlight’s App info and turn it off."
     }
 
     /**
