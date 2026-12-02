@@ -484,7 +484,7 @@ func pilotLine(v *pilotView, now time.Time) string {
 		return "Pilot Light: restart the connector to use it."
 	}
 	v = v.onComputer()
-	devices := plural(v.Devices, "phone") + " registered"
+	devices := plural(v.Devices, "phone") + " registered in all"
 	// Without Pilot Light, the setting is what applies once it's on.
 	alert := "the offline alert is "
 	if !v.Active {
@@ -512,7 +512,7 @@ func pilotLine(v *pilotView, now time.Time) string {
 	case v.SleepNoPhone:
 		alert += " but none of your phones has allowed it yet (a phone does once Ovenlight opens on it with notifications allowed and this computer reachable)"
 	case v.SleepPhoneLimit > 0:
-		alert += fmt.Sprintf(" but can't reach %s of yours, past Pilot Light's limit of %d phones", plural(v.SleepPhoneLimit, "phone"), push.SleepLinePhones)
+		alert += fmt.Sprintf(", though the relay can't reach %s of yours, past Pilot Light's limit of %d phones", plural(v.SleepPhoneLimit, "phone"), push.SleepLinePhones)
 	}
 	if v.Quiet != nil {
 		alert += fmt.Sprintf(", quiet hours %s to %s (this computer's time)", v.Quiet.From, v.Quiet.To)

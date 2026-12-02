@@ -3966,19 +3966,20 @@ func TestPilotLine(t *testing.T) {
 		// Alert settings changed before a purchase show they took.
 		{Quiet: &quietHours{"23:00", "07:00"}}:                  "Settings > Pilot Light. With Pilot Light, the offline alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
 		{Alerts: true, AlertsDefault: true}:                     "Settings > Pilot Light. With Pilot Light, the offline alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "Pilot Light: on (this period runs to 12 Nov 2026), the offline alert is on, 1 phone registered.",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "Pilot Light: on (this period runs to 12 Nov 2026), the offline alert is on, 1 phone registered in all.",
 		{Active: true, Expires: &exp, Devices: 2}:               "the offline alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
 		// A refund leaves the period's end ahead, so the line names no end.
-		{Refused: true, Expires: &exp, Devices: 2}:               "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered.",
-		{Refused: true, Expires: &past, Devices: 2}:              "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds, which ran to 1 Jan 2020. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered.",
+		{Refused: true, Expires: &exp, Devices: 2}:               "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered in all.",
+		{Refused: true, Expires: &past, Devices: 2}:              "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds, which ran to 1 Jan 2020. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered in all.",
 		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The offline alert is on, 1 phone",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the offline alert is on but can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered.",
-		{Refused: true, Devices: 1}:                                  "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 1 phone registered.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the offline alert is on, though the relay can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered in all.",
+		{Active: true, Alerts: true, Devices: 4, SleepPhoneLimit: 2, SleepPhones: 3, SleepPhonesSeen: []time.Time{now.Add(-11*24*time.Hour - time.Hour), now, now}}: "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 12 days, though the relay can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 4 phones registered in all.",
+		{Refused: true, Devices: 1}: "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 1 phone registered in all.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
-		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the offline alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered.",
-		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the offline alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered.",
-		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the offline alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered.",
+		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the offline alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered in all.",
+		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the offline alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered in all.",
+		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the offline alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered in all.",
 	} {
 		if got := pilotLine(v, now); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
@@ -4004,13 +4005,13 @@ func TestPilotLineSaysWhenThePhonesLastSaidSo(t *testing.T) {
 		seen   []time.Time
 		line   string
 	}{
-		{1, ago(2 * time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last day, 4 phones registered."},
-		{3, ago(11*day+3*time.Hour, 2*day, time.Hour), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 12 days, 4 phones registered."},
-		{1, ago(60*day + 12*time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 61 days, 4 phones registered."},
-		{1, ago(75 * day), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 75 days, 4 phones registered. It hasn't said so in over 60 days: opening Ovenlight on it checks it still gets the alert."},
-		{2, ago(75*day, 3*day), "Pilot Light: on, the offline alert is on for 2 of your phones, as each said in the last 75 days, 4 phones registered. One hasn't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
-		{3, ago(90*day, 70*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 90 days, 4 phones registered. 2 of them haven't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
-		{3, ago(75*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, 4 phones registered."},
+		{1, ago(2 * time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last day, 4 phones registered in all."},
+		{3, ago(11*day+3*time.Hour, 2*day, time.Hour), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 12 days, 4 phones registered in all."},
+		{1, ago(60*day + 12*time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 61 days, 4 phones registered in all."},
+		{1, ago(75 * day), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 75 days, 4 phones registered in all. It hasn't said so in over 60 days: opening Ovenlight on it checks it still gets the alert."},
+		{2, ago(75*day, 3*day), "Pilot Light: on, the offline alert is on for 2 of your phones, as each said in the last 75 days, 4 phones registered in all. One hasn't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
+		{3, ago(90*day, 70*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 90 days, 4 phones registered in all. 2 of them haven't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
+		{3, ago(75*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, 4 phones registered in all."},
 	} {
 		v := &pilotView{Active: true, Alerts: true, Devices: 4, SleepPhones: c.phones, SleepPhonesSeen: c.seen}
 		if got := pilotLine(v, now); got != c.line {
@@ -4031,13 +4032,13 @@ func TestPilotLineSaysWhyAComputerHasNoPlace(t *testing.T) {
 		line, last string
 	}{
 		{push.CodeTooManyConnectors,
-			"Pilot Light: off on this computer, since this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay. 2 phones registered.",
+			"Pilot Light: off on this computer, since this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay. 2 phones registered in all.",
 			"Pilot Light's relay last refused this computer at 11:40 AM."},
 		{push.CodeClosed,
-			"Pilot Light: off on this computer, since support closed this purchase to all but the computers it named. 2 phones registered.",
+			"Pilot Light: off on this computer, since support closed this purchase to all but the computers it named. 2 phones registered in all.",
 			"Pilot Light's relay last refused this computer at 11:40 AM. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it."},
 		{push.CodeNotSubscribed,
-			"Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered.",
+			"Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered in all.",
 			"Pilot Light's relay last refused this computer at 11:40 AM."},
 	} {
 		v := &pilotView{Refused: true, RefusedFor: c.code, Devices: 2, LastRefusal: c.code, LastRefusalAt: &at}
@@ -4667,7 +4668,7 @@ func TestTheViewSaysWhenEachPhoneLastRegistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen("one untimed", `"sleepPhones":2,"sleepPhonesSeen":[`+at(first)+`]`)
-	if v := d.pilotView(); !strings.Contains(pilotLine(&v, clock.now()), "the offline alert is on for 2 of your phones, 2 phones registered.") {
+	if v := d.pilotView(); !strings.Contains(pilotLine(&v, clock.now()), "the offline alert is on for 2 of your phones, 2 phones registered in all.") {
 		t.Errorf("one untimed: %q", pilotLine(&v, clock.now()))
 	}
 }
