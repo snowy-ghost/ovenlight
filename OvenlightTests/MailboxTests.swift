@@ -5745,8 +5745,9 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertFalse(pending, "no reminder for a trial that won't renew")
     }
 
-    /// The first read lands whole: the page is told the store has read only once renewal and
-    /// billing retry are read too, so a cold launch never shows a state it then takes back.
+    /// The first read lands whole: nothing it read is applied, and the page isn't told the store
+    /// has read, until renewal and billing retry are read too, so a cold launch never shows a
+    /// state it then takes back.
     @MainActor
     func testTheFirstReadLandsOnlyOnceRenewalIsRead() async throws {
         try await cancelledTrial()
@@ -5761,7 +5762,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         }
         let first = Task { await store.refresh(handingOff: false) }
         for await _ in entered { break }
-        XCTAssertNotNil(store.transaction, "the purchase is read before its renewal")
+        XCTAssertNil(store.transaction, "the purchase waits for its renewal")
         XCTAssertFalse(store.readOnce, "read once while its renewal was still out")
         release.yield()
         await first.value

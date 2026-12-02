@@ -476,6 +476,16 @@ final class PilotLightStore: ObservableObject {
                                  revoked: transaction.revocationDate != nil, verified: verified))
         }
         let ended = Self.ended(bought, live: live)
+        let renews = if let latest { await readsRenewal(latest.transaction) } else { true }
+        // Asked of the store again only as the plan changes, or until it answers.
+        let planID = latest?.transaction.productID
+        let plan = if planID == self.plan?.id { self.plan } else if let planID { try? await Product.products(for: [planID]).first } else { Product?.none }
+        let lapsed = await Self.lapse()
+        // The reminders give the price of the plan the free month renews into, which a switch of
+        // plan in the free month changes. A later read that finds another replaces them.
+        let renewsInto = if let latest { await Self.renewsInto(latest.transaction) } else { String?.none }
+        let renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
+        // Applied together once every read is in, so no state shows half of one read.
         if ended != self.ended { self.ended = ended }
         everBought = bought.contains(where: \.verified)
         // A purchase found again, as a restore finds one, goes to every computer again.
@@ -486,25 +496,18 @@ final class PilotLightStore: ObservableObject {
         freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory && $0.expires > .now ? $0.expires : nil }
         paidUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.expires }
         if transaction != nil { purchaseAwaitingApproval = false }
-        willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
-        // Asked of the store again only as the plan changes, or until it answers.
-        let planID = latest?.transaction.productID
-        if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
-        let lapsed = await Self.lapse()
+        willAutoRenew = renews
+        self.plan = plan
         #if DEBUG
         lapse = lapsed?.lapse ?? pretendsLapse
         #else
         lapse = lapsed?.lapse
         #endif
         retrying = lapsed?.lapse == .retry ? lapsed?.original : nil
-        // Once renewal and billing retry are read too, so the first read lands whole.
+        self.renewal = renewal
         readOnce = true
-        // The reminders give the price of the plan the free month renews into, which a switch of
-        // plan in the free month changes. A later read that finds another replaces them.
-        let renewsInto = if let latest { await Self.renewsInto(latest.transaction) } else { String?.none }
-        renewal = if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
         await TrialReminder.update(for: latest?.transaction, price: renewal.flatMap { PilotLightCopy.priced($0.displayPrice, plan: $0.id) },
-                                   willAutoRenew: willAutoRenew)
+                                   willAutoRenew: renews)
     }
 
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
