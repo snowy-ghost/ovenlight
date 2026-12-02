@@ -1516,47 +1516,96 @@ func TestNotifyWithoutPilotLightCountsOnlyWhereAPhoneTakesIt(t *testing.T) {
 }
 
 // Until this start's first guest sync ends, or syncWait passes, a notify a guest the
-// tailnet hasn't vouched for yet would miss answers that the apps are starting, as the
-// owner's does before the config is read. One for the owner alone goes at once.
+// tailnet hasn't vouched for yet would miss waits for it, once, and then goes to everyone
+// it reaches. One for the owner alone goes at once, and a caller that gives up sends nothing.
 func TestANotifyAtTheStartWaitsForTheGuestSync(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]
 	register(n, ownerID, newDevice(t, "a1").body(true))
 	claimSam(t, d)
 	register(n, samDev, newDevice(t, "b2").body(true))
+	res, err := d.createInvite(guestRef{To: "Kim"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	if code, out := claim(t, d, kimDev, link.Key); code != 200 {
+		t.Fatalf("claim: %d %v", code, out)
+	}
+	register(n, kimDev, newDevice(t, "c3").body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*24*time.Hour)))
+	waits, fire := make(chan time.Duration), make(chan time.Time)
+	d.after = func(wait time.Duration) <-chan time.Time { waits <- wait; return fire }
 	start := func() {
 		d.synced, d.started = make(chan struct{}), clock.now()
 		d.sh.mu.Lock()
 		d.sh.vouched = nil // as a start finds it
 		d.sh.mu.Unlock()
+		d.sh.vouch(clock.now(), "coach", kimDev.DeviceID)
 	}
-	notify := func(to ...string) (int, error) {
-		sent, err := d.notify(t.Context(), "coach", to, len(to) == 0, "Bins", "", "")
-		return sent.Devices, err
+	type result struct {
+		sent int
+		err  error
 	}
+	// waiting starts a notify for everyone and returns once it waits, and how long for.
+	waiting := func(ctx context.Context) (chan result, time.Duration) {
+		t.Helper()
+		done := make(chan result, 1)
+		go func() {
+			sent, err := d.notify(ctx, "coach", nil, true, "Bins", "", "")
+			done <- result{sent.Devices, err}
+		}()
+		select {
+		case wait := <-waits:
+			return done, wait
+		case r := <-done:
+			t.Fatalf("answered without waiting: %d sent, %v", r.sent, r.err)
+		}
+		return nil, 0
+	}
+	answer := func(done chan result) result {
+		t.Helper()
+		select {
+		case r := <-done:
+			return r
+		case <-waits:
+			t.Fatal("waited twice")
+		}
+		return result{}
+	}
+
 	start()
-	if got, err := notify(); !isNotify(err, http.StatusServiceUnavailable, codeUnavailable) || got != 0 {
-		t.Fatalf("at the start: %d sent, %v", got, err)
+	clock.add(10 * time.Second)
+	done, wait := waiting(t.Context())
+	if wait != syncWait-10*time.Second {
+		t.Errorf("waits %v", wait)
 	}
-	if got, err := notify(ownerID.Login); err != nil || got != 1 {
-		t.Fatalf("the owner's alone at the start: %d sent, %v", got, err)
+	if sent, err := d.notify(t.Context(), "coach", []string{ownerID.Login}, false, "Bins", "", ""); err != nil || sent.Devices != 1 {
+		t.Errorf("the owner's alone at the start: %d sent, %v", sent.Devices, err)
 	}
-	clock.add(syncWait)
-	if got, err := notify(); err != nil || got != 1 {
-		t.Errorf("syncWait on: %d sent, %v", got, err)
+	// The timer may fire a hair before the pilot's clock says syncWait is up.
+	clock.add(syncWait - 10*time.Second - time.Millisecond)
+	fire <- clock.now()
+	if r := answer(done); r.err != nil || r.sent != 2 {
+		t.Errorf("syncWait on, Sam still doubted: %d sent, %v", r.sent, r.err)
 	}
+
 	start()
-	close(d.synced)
-	if got, err := notify(); err != nil || got != 1 {
-		t.Errorf("once the sync ended: %d sent, %v", got, err)
-	}
-	start()
+	done, _ = waiting(t.Context())
 	d.sh.vouch(clock.now(), "coach", samDev.DeviceID)
-	if got, err := notify(); err != nil || got != 2 {
-		t.Errorf("Sam vouched for at the start: %d sent, %v", got, err)
+	close(d.synced)
+	if r := answer(done); r.err != nil || r.sent != 3 {
+		t.Errorf("the sync vouched for Sam: %d sent, %v", r.sent, r.err)
 	}
-	if sends := relay.calls("/v1/send"); len(sends) != 4 {
+
+	start()
+	ctx, cancel := context.WithCancel(t.Context())
+	done, _ = waiting(ctx)
+	cancel()
+	if r := answer(done); !isNotify(r.err, http.StatusServiceUnavailable, codeUnavailable) || r.sent != 0 {
+		t.Errorf("given up: %d sent, %v", r.sent, r.err)
+	}
+	if sends := relay.calls("/v1/send"); len(sends) != 3 {
 		t.Errorf("%d sends", len(sends))
 	}
 }

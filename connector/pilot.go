@@ -1140,6 +1140,11 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	case !everyone && len(to) == 0:
 		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
+	// A call waits for the first guest sync at most once: after the wait, a guest still
+	// doubted is skipped, even if the timer fired a hair before starting says syncWait is
+	// up.
+	waited := false
+again:
 	cfg := d.config()
 	reaches, known := d.pilotReaches(cfg)
 	meant := func(reg push.Registration) bool {
@@ -1169,15 +1174,27 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	if !known {
 		return notified{}, starting
 	}
-	// A guest it's for whose device the tailnet hasn't vouched for waits, as the owner does,
-	// while this start's first guest sync may yet vouch for it (see daemon.starting). Until
-	// then doubted can only mean "not vouched for since this start": lacked is set only by
-	// a list, and away only by two map reads relistAfter apart, longer than syncWait.
+	// A guest it's for whose device the tailnet hasn't vouched for holds the notification
+	// while this start's first guest sync may yet vouch for it (see daemon.starting), and
+	// then it goes to everyone it reaches. Until then doubted can only mean "not vouched for
+	// since this start": lacked is set only by a list, and away only by two map reads
+	// relistAfter apart, longer than syncWait. A caller that gives up sends nothing.
 	inApp := d.reachesApp(cfg)
-	if d.starting() && len(p.reg.For(slug, func(reg push.Registration) bool {
+	if !waited && d.starting() && len(p.reg.For(slug, func(reg push.Registration) bool {
 		return reg.To != nil && !reg.Owner && meant(reg) && inApp(reg) && d.sh.doubted(reg.App, reg.Device)
 	})) > 0 {
-		return notified{}, starting
+		after := d.after
+		if after == nil {
+			after = time.After
+		}
+		select {
+		case <-d.synced:
+		case <-after(syncWait - p.now().Sub(d.started)):
+		case <-ctx.Done():
+			return notified{}, starting
+		}
+		waited = true
+		goto again
 	}
 	app := n.App()
 	devices := p.reg.For(slug, func(reg push.Registration) bool { return reg.To != nil && wants(reg) })
