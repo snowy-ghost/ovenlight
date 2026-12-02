@@ -2436,6 +2436,8 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A copy that can't load (its server stopped) has nothing to show: Can't Reach, whose
         // Try Again looks for the computer, then the copy, again.
         if copyMade != nil {
+            // Not as it leaves: a page the empty one stops fails then, and the clearing decides.
+            guard clearing == nil else { return }
             Task { [weak self] in
                 guard let self, await leaveCopy() else { return }
                 fail(cantReachDetail, Self.failure(ns))
