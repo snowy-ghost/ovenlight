@@ -238,6 +238,27 @@ class FitTests {
         }
     }
 
+    /**
+     * Android only: with the line that Android's unused-app pause would stop notifications, a
+     * subscriber's page keeps Manage subscription in view under it, and Settings shows the line
+     * and Open App info, for an owner and for a guest, unscrolled.
+     */
+    @Test
+    fun testTheUnusedAppPauseLineLeavesEachScreenInView() {
+        val mac = PilotLightStatus(active = true, computer = "Riley’s MacBook", sleepAlert = SleepAlert(on = true, quiet = QuietHours.NIGHT), checkedIn = Instant.now(), answered = Instant.now())
+        val subscriber = PilotLightScreenState(active = true, boughtHere = true, unusedAppPause = true, computers = mapOf("riley-mac.tail1.ts.net" to PilotLightComputer.Status(mac)), manage = {})
+        var screen by mutableStateOf<@Composable () -> Unit>({ PilotLightScreen(subscriber, onBack = {}) })
+        composeRule.setContent { Looked(Look.Light) { screen() } }
+        for (text in listOf(UnusedAppPause.Line.Owner.text(), UnusedAppPause.TURN_OFF, PilotLightCopy.MANAGE)) assertInside(text)
+        val owner = SettingsState(owner = OwnerSettings(NodeState.Ready, deviceName = "pixel-9"), pilotLightOn = true, unusedAppPause = true)
+        val guest = SettingsState(shared = listOf(sharedOwner("riley", "Riley", "Recipe Box")), appNotificationsShow = true, unusedAppPause = true)
+        for ((state, line) in listOf(owner to UnusedAppPause.Line.Owner, guest to UnusedAppPause.Line.Guest)) {
+            screen = { SettingsScreen(state, onClose = {}) }
+            composeRule.waitForIdle()
+            for (text in listOf(line.text(), UnusedAppPause.TURN_OFF)) assertInside(text)
+        }
+    }
+
     /** Android only: the lock screen's name grows as Compose scales text, to at most 66 dp, so it stays on one line. */
     @Test
     fun testTheNameStopsGrowingAtSixtySixDp() {
