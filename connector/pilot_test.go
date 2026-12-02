@@ -4679,6 +4679,22 @@ func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 	}
 }
 
+// A clock set back counts the asks' waits from now, not from when it read ahead.
+func TestARenewalAskCountsFromNowAfterTheClockGoesBack(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	quietPurchase(t, d, relay)
+	relay.setRefuse(errCut)
+	d.pilot.askRenewal(t.Context())
+	relay.setRefuse(nil)
+	clock.step(-24 * time.Hour) // as NTP sets back a clock that ran ahead
+	d.pilot.askRenewal(t.Context())
+	clock.add(time.Minute)
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); emptySends(relay) != 2 || !v.Active {
+		t.Errorf("a minute after the clock went back a day: %d asks", emptySends(relay))
+	}
+}
+
 // emptySends counts the relay requests that ask about a purchase alone.
 func emptySends(relay *fakeRelay) int {
 	count := 0

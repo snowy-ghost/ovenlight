@@ -777,6 +777,9 @@ func (p *pilot) askRenewal(ctx context.Context) {
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
 	relayNow, _ := p.relayNowLocked(now)
 	lapsed := p.st.Until == nil || !relayNow.Before(*p.st.Until)
+	if p.heard.After(now) {
+		p.heard = now // a clock set back counts from now, as recentLocked does
+	}
 	since := now.Sub(p.heard)
 	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
