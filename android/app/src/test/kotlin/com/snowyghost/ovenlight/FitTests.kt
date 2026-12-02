@@ -31,7 +31,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
@@ -87,10 +86,10 @@ class FitTests {
 
     /**
      * The paid screen, for an owner whose only computer refused an earlier purchase and whose week
-     * has misses: the plans, Try it free, the line that it renews with the free month's dates, what
-     * a cancel and a refund leave, and the links under them, with
-     * the stopped line clear of them, unscrolled, under the headline. The reasons and the Missed
-     * row with its fact come up above the pinned plans with a short scroll. With no computer line,
+     * has misses: the line that it renews with the free month's dates and what a cancel and a
+     * refund leave, directly above the plans, then Try it free and the links under it, unscrolled.
+     * The reasons, the stopped line under them and the Missed row with its fact come up above the
+     * pinned words with a short scroll. With no computer line,
      * the plain page shows all four reasons above the pinned plans unscrolled. The lines for a
      * computer past its subscription's limit, and for one support closed the subscription to, fit
      * the same way.
@@ -99,10 +98,10 @@ class FitTests {
     fun testThePlansFitWithAStoppedComputerAndMisses() {
         var state by mutableStateOf(refused.copy(computers = emptyMap()))
         composeRule.setContent { Looked(Look.Light) { PilotLightScreen(state, onBack = {}) } }
-        val plain = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
+        val plain = composeRule.onNodeWithText("First payment on", substring = true).getUnclippedBoundsInRoot()
         val last = composeRule.onNodeWithText(PilotLightCopy.pitch.last().second, substring = true)
         assertInside(last, "the last reason")
-        assertTrue("the last reason ends at ${last.getUnclippedBoundsInRoot().bottom}, Monthly starts at ${plain.top}", last.getUnclippedBoundsInRoot().bottom <= plain.top)
+        assertTrue("the last reason ends at ${last.getUnclippedBoundsInRoot().bottom}, the renewal words start at ${plain.top}", last.getUnclippedBoundsInRoot().bottom <= plain.top)
         val full = refused.copy(computers = refused.computers.mapValues { (_, computer) -> PilotLightComputer.Status((computer as PilotLightComputer.Status).status.copy(refusedFor = PilotLightStatus.RefusedFor.TooManyConnectors)) })
         val closed = refused.copy(computers = refused.computers.mapValues { (_, computer) -> PilotLightComputer.Status((computer as PilotLightComputer.Status).status.copy(refusedFor = PilotLightStatus.RefusedFor.Closed)) })
         val pages = listOf(PilotLightCopy.stoppedRest(many = false, boughtHere = false) to refused, PilotLightCopy.noPlace(many = false) to full, PilotLightCopy.closed(many = false) to closed)
@@ -111,18 +110,20 @@ class FitTests {
             state = each
             composeRule.waitForIdle()
             for (text in listOf(PilotLightCopy.TRY_FREE, PilotLightCopy.REFUND_TERMS, PilotLightCopy.RESTORE, "Privacy policy")) assertInside(text)
-            assertInside(composeRule.onNodeWithText("First payment on", substring = true), "the free month's dates")
+            val dates = composeRule.onNodeWithText("First payment on", substring = true)
+            assertInside(dates, "the free month's dates")
             val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
-            val stopped = composeRule.onNodeWithText("Pilot Light is off for your computer. $line").getUnclippedBoundsInRoot()
-            assertTrue("the stopped line ends at ${stopped.bottom}, Monthly starts at ${monthly.top}", stopped.bottom + 16.dp <= monthly.top)
+            val refunds = composeRule.onNodeWithText(PilotLightCopy.REFUND_TERMS).getUnclippedBoundsInRoot()
+            assertTrue("the dates end above the refund terms", dates.getUnclippedBoundsInRoot().bottom <= refunds.top)
+            assertTrue("the refund terms end at ${refunds.bottom}, Monthly starts at ${monthly.top}", refunds.bottom <= monthly.top)
         }
-        for ((_, each) in pages) {
+        for ((line, each) in pages) {
             state = each
             composeRule.waitForIdle()
-            val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
-            for (text in listOf(PilotLightCopy.pitch.last().second, "Sam waited 12 minutes to join Chores.")) {
+            val words = composeRule.onNodeWithText("First payment on", substring = true).getUnclippedBoundsInRoot()
+            for (text in listOf(PilotLightCopy.pitch.last().second, "Pilot Light is off for your computer. $line", "Sam waited 12 minutes to join Chores.")) {
                 val shown = composeRule.onNodeWithText(text, substring = true).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
-                assertTrue("$text ends at ${shown.bottom}, Monthly starts at ${monthly.top}", shown.bottom <= monthly.top)
+                assertTrue("$text ends at ${shown.bottom}, the renewal words start at ${words.top}", shown.bottom <= words.top)
             }
             composeRule.onNodeWithText(PilotLightCopy.MISSED).assertHasClickAction()
         }
@@ -150,10 +151,10 @@ class FitTests {
             val hosts = computers.mapIndexed { index, computer -> "c$index.tail1.ts.net" to computer }.toMap()
             state = PilotLightScreenState(plans = plans, computers = hosts, owned = hosts.keys)
             composeRule.waitForIdle()
-            val monthly = composeRule.onNodeWithText("Monthly").getUnclippedBoundsInRoot()
+            val words = composeRule.onNodeWithText("First payment on", substring = true).getUnclippedBoundsInRoot()
             assertInside(reason, "the last reason")
             assertEquals("the last reason for $computers", plain, reason.getUnclippedBoundsInRoot().bottom)
-            assertTrue("the last reason ends at $plain, Monthly starts at ${monthly.top}", plain <= monthly.top)
+            assertTrue("the last reason ends at $plain, the renewal words start at ${words.top}", plain <= words.top)
             assertEquals("update lines for $computers", 1, composeRule.onAllNodesWithText("Pilot Light starts", substring = true).fetchSemanticsNodes().size)
         }
     }

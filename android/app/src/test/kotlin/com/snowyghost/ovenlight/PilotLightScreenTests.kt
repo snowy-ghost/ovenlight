@@ -136,11 +136,11 @@ class PilotLightScreenTests {
 
     /**
      * The offer's scroll: the headline and what Pilot Light does, who pays, the Missed this week
-     * row with its fact, How it works, then the small print. Under it, pinned, the plans, Monthly
-     * first, Try it free, the line that it renews, with the free month's dates, and what a cancel and
-     * a refund leave. With nothing missed the
-     * row goes and How it works stays. A computer that stopped says so under the headline, before
-     * the reasons.
+     * row with its fact, How it works, then the small print. Under it, pinned, the line that it
+     * renews, with the free month's dates, and what a cancel and a refund leave, then the plans,
+     * Monthly first, and Try it free. With nothing missed the
+     * row goes and How it works stays. A computer that stopped says so under the reasons, before
+     * who pays.
      */
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
@@ -165,12 +165,12 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.ON, "What if I don’t subscribe?")
         composeRule.onNodeWithText(PilotLightCopy.HEADLINE).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         val order = listOf(
-            PilotLightCopy.HEADLINE, stopped, PilotLightCopy.pitch.first().first, PilotLightCopy.pitch.last().second, PilotLightCopy.YOU_PAY,
+            PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, PilotLightCopy.pitch.last().second, stopped, PilotLightCopy.YOU_PAY,
             PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES,
         )
         order.zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         // Pinned under the scroll, in this order.
-        listOf("Monthly", "Yearly", PilotLightCopy.TRY_FREE, freeMonth, PilotLightCopy.REFUND_TERMS, PilotLightCopy.RESTORE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
+        listOf(freeMonth, PilotLightCopy.REFUND_TERMS, "Monthly", "Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.RESTORE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         // The largest text, the last look, ends the scroll with the bar: pinned at the default size.
         look.value = Look.Light
         composeRule.waitForIdle()
@@ -732,8 +732,8 @@ class PilotLightScreenTests {
     }
 
     /**
-     * On the plans page, what holds Pilot Light back on a computer comes right under the headline,
-     * before the reasons: the stopped line, then any other warning. A computer too old for Pilot
+     * On the plans page, what holds Pilot Light back on a computer comes under the reasons, before
+     * who pays: the stopped line, then any other warning. A computer too old for Pilot
      * Light says so at the end instead.
      */
     @Test
@@ -749,7 +749,7 @@ class PilotLightScreenTests {
         val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
         val held = composeRule.onNodeWithText("The computer with Recipes won’t send new copies", substring = true)
         inEveryLook { assertShows(stopped) }
-        val order = listOf(top(PilotLightCopy.HEADLINE), top(stopped), held.getUnclippedBoundsInRoot().top, top(PilotLightCopy.pitch.first().first), top(PilotLightCopy.YOU_PAY))
+        val order = listOf(top(PilotLightCopy.HEADLINE), top(PilotLightCopy.pitch.last().second), top(stopped), held.getUnclippedBoundsInRoot().top, top(PilotLightCopy.YOU_PAY))
         assertEquals(order.sorted(), order)
     }
 
@@ -783,7 +783,7 @@ class PilotLightScreenTests {
 
     /**
      * A computer that stopped and one that needs an update, together: the stopped line under the
-     * headline, before the reasons, and the update line under How it works, each in its own place.
+     * reasons, before who pays, and the update line under How it works, each in its own place.
      */
     @Test
     fun testAStoppedLineAndAnUpdateLineEachKeepTheirPlace() {
@@ -793,15 +793,16 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(stopped, update) }
         composeRule.onAllNodesWithText("Pilot Light is off", substring = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(1)
-        listOf(PilotLightCopy.HEADLINE, stopped, PilotLightCopy.pitch.first().first, PilotLightCopy.YOU_PAY, PilotLightCopy.HOW_IT_WORKS, update, PilotLightCopy.FOOTNOTE)
+        listOf(PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, stopped, PilotLightCopy.YOU_PAY, PilotLightCopy.HOW_IT_WORKS, update, PilotLightCopy.FOOTNOTE)
             .zipWithNext { upper, lower -> assertTrue("$upper above $lower", top(upper) < top(lower)) }
     }
 
     /**
      * A line that arrives after the page opened first makes its room, sliding what follows down
-     * over about 0.3 s, then fades in: under the headline, the reasons slide and the headline never
-     * moves; above the small print, the small print slides and the reasons stay. A line there when
-     * the page opens shows at once.
+     * over about 0.3 s, then fades in. Under the reasons, who pays slides and the reasons never
+     * move. Above the small print, the small print slides and who pays stays. A line there when
+     * the page opens shows at once. The computers are still being read throughout, so only the
+     * line arriving moves what follows.
      */
     @Test
     fun testArrivingLinesMakeRoomThenFadeIn() {
@@ -823,19 +824,21 @@ class PilotLightScreenTests {
             composeRule.mainClock.autoAdvance = true
             return after
         }
-        val reasonAt = slides(reason) { state = owning("a" to refused, apps = apps).copy(owned = setOf("a", "b")) }
+        val reasonAt = top(reason)
+        val payAt = slides(PilotLightCopy.YOU_PAY) { state = owning("a" to refused, apps = apps).copy(owned = setOf("a", "b"), looking = true) }
         assertEquals(headline, top(PilotLightCopy.HEADLINE))
+        assertEquals(reasonAt, top(reason))
         // TalkBack says a line that arrives, and not one there at the open.
         val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
         composeRule.onNode(shows(stopped)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        val printAt = slides(PilotLightCopy.FOOTNOTE) { state = owning("a" to refused, "b" to tooOld(true), apps = apps) }
-        assertEquals(reasonAt, top(reason))
+        val printAt = slides(PilotLightCopy.FOOTNOTE) { state = owning("a" to refused, "b" to tooOld(true), apps = apps).copy(looking = true) }
+        assertEquals(payAt, top(PilotLightCopy.YOU_PAY))
 
         // Opened again with both lines already known: in place from the first frame.
         composeRule.mainClock.autoAdvance = false
         opened++
         composeRule.mainClock.advanceTimeByFrame()
-        assertEquals(reasonAt, top(reason))
+        assertEquals(payAt, top(PilotLightCopy.YOU_PAY))
         assertEquals(printAt, top(PilotLightCopy.FOOTNOTE))
         composeRule.mainClock.autoAdvance = true
         assertShows(stopped, "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating")
