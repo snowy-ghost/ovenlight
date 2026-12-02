@@ -55,9 +55,10 @@ object UnusedAppPause {
     }
 
     /**
-     * Asks Android, then hands [shows]'s answer to [answer] on the main thread. Only from Android
-     * 12, since no earlier answer shows, and Android 10's would bind Google Play's service. Android
-     * answers on the calling thread, with calls to the package manager, so call it off the main one.
+     * Asks Android from Android 12, since no earlier answer shows and Android 10's would bind Google
+     * Play's service, and hands [shows]'s answer to [answer] on the main thread. Before Android 12, or
+     * when the ask throws, [answer] gets false at once, on the calling thread. Android works out its
+     * answer on the calling thread, with calls to the package manager, so call it off the main one.
      */
     fun read(context: Context, answer: (Boolean) -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return answer(false)
