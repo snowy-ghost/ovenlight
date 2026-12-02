@@ -645,10 +645,10 @@ unlock_now() {
   done
   fail "Ovenlight didn't unlock: $(screen_text | tr '\n' '|')"
 }
-# The system's prompt for the screen lock again, titled $1, answered with fingerprint 1. Its
-# fingerprint line tells it from a row of the page that shares its title.
+# The system's prompt for the screen lock again, titled $1, answered with fingerprint 1. A line
+# of the prompt's own as $2 tells it from a row of the page that shares its title.
 confirm_with_finger() {
-  KEEP_LOCK=1 await_text 15 "$1" "Fingerprint sensor" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
+  KEEP_LOCK=1 await_text 15 "$1" ${2:+"$2"} || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
   a emu finger touch 1 >/dev/null
 }
 
@@ -1511,13 +1511,13 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     shot refundrow-confirm
     since_tap=$(phone_now)
     tap_text "Refund"
-    confirm_with_finger "Request a refund"
+    confirm_with_finger "Request a refund" "Fingerprint sensor"
     refunded=$SECONDS
 
     say "refundrow: the relay revokes at the fake Play, and the refunded line shows in a dialog with no title"
     await_text 60 "$done_line" OK || { shot refundrow-no-line; fail "no dialog saying \"$done_line\" after Refund: $(screen_text | tr '\n' '|')"; }
     shot refundrow-dialog
-    note "$((SECONDS - refunded)) s after the tap, the dialog: $(screen_text | tr '\n' '|')"
+    note "$((SECONDS - refunded)) s after the answered prompt, the dialog: $(screen_text | tr '\n' '|')"
     until_ok 5 revoked || fail "the screen says refunded, but the fake Play took no revoke: $(tail -5 $D/play.jsonl)"
 
     say "refundrow: OK, and while Play Billing still holds the purchase, the plans with no row and no warning"
@@ -1540,7 +1540,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     until_ok $((REFUND_PERIOD + 180)) pilot_says "Pilot Light's relay no longer accepts the purchase this computer holds" ||
       fail "the connector still says: $(pilot)"
     pilot > $OUT/refundrow-connector.txt
-    note "$((SECONDS - refunded)) s after the tap: $(grep -F 'no longer accepts' $OUT/refundrow-connector.txt)"
+    note "$((SECONDS - refunded)) s after the answered prompt: $(grep -F 'no longer accepts' $OUT/refundrow-connector.txt)"
     # The page opened again is the check, rather than the open screen's minute look (lookAgainWhileOpen).
 
     say "refundrow: Pilot Light opened again reads the refusal, while Play Billing still holds the purchase, and raises no warning for it"
@@ -1571,7 +1571,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     logged "$since_drop" "debugBilling: holds none" OvenlightLab || fail "Pilot Light opened again never asked Play Billing's stand-in"
     shot refundrow-off
     absent "Pilot Light opened again after the drop warns" -F "$refusal" -- page_text
-    say "Pilot Light opened again offers the plans with no warning, $((SECONDS - refunded)) s after the tap"
+    say "Pilot Light opened again offers the plans with no warning, $((SECONDS - refunded)) s after the answered prompt"
 
     say "refundrow: the fake Play took one revoke, $revoke_kind, after reading the order's date"
     grep -F '"url":"orders.get","known":true' $D/play.jsonl >/dev/null || fail "the relay never read the order's date: $(tail -5 $D/play.jsonl)"

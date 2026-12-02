@@ -177,19 +177,19 @@ internal class FakeRelay {
 
 /**
  * A computer's connector as handlePush in connector/pilot.go answers a registration: `notifies`
- * while it has Pilot Light, and `push` worked out from the body as the connector does, with
- * `notifies && (reg.Alerts || sleepOn || reg.Wakes && copies)`. [copies]: its Keep Warm keeps
- * copies for this phone (keepsCopiesFor in connector/copies.go). [sleepOn]: the owner's Offline
- * Alert is on, which counts only for a body that takes it. Each body it took is in [bodies].
+ * while it has Pilot Light, and `push` worked out from the body as the connector does with the
+ * owner's Offline Alert off: `notifies && (reg.Alerts || reg.Wakes && copies)`. [copies]: its Keep
+ * Warm keeps copies for this phone (keepsCopiesFor in connector/copies.go). Each body it took is in
+ * [bodies].
  */
-internal class FakeConnector(var notifies: Boolean = true, private val copies: Boolean = false, private val sleepOn: Boolean = false) {
+internal class FakeConnector(var notifies: Boolean = true, private val copies: Boolean = false) {
     val bodies = mutableListOf<JsonObject>()
 
     val session: () -> Send = {
         { request ->
             val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()).also { bodies += it }
             fun says(field: String) = body[field] == JsonPrimitive(true)
-            val push = notifies && (says("alerts") || says("sleep") && sleepOn || says("wakes") && copies)
+            val push = notifies && (says("alerts") || says("wakes") && copies)
             FetchResponse(200, """{"push":$push,"notifies":$notifies}""".toByteArray())
         }
     }
