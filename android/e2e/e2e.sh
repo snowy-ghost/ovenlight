@@ -90,9 +90,10 @@
 # refundrow plays Request a refund on the phone that bought: as in refund, the connector holds a
 # Play purchase the relay looked up at the fake Play, and here the debug build's Play Billing holds
 # it too, with its order (PlayBillingStandIn), so Settings > Pilot Light offers Request a refund
-# under Manage subscription. Refund in its dialog asks the relay, which reads the order's date at the
-# fake and revokes there: fullRefund when it was paid REFUNDROW_PAID_DAYS days ago (1 unless told
-# otherwise) and that's under 14, proratedRefund at 14 or more. The refunded line shows in a dialog
+# under Manage subscription. Refund in its dialog asks for the screen lock again (the prompt titled
+# Request a refund, answered with fingerprint 1), then asks the relay, which reads the order's date
+# at the fake and revokes there: fullRefund when it was paid REFUNDROW_PAID_DAYS days ago (1 unless
+# told otherwise) and that's under 14, proratedRefund at 14 or more. The refunded line shows in a dialog
 # with no title (refundrow-dialog), and after OK, while Play Billing still holds the purchase, the
 # screen offers the plans with no Request a refund, no warning, and no new ask of Play Billing
 # (refundrow-before-drop.txt). Once the connector says the relay no longer accepts the purchase,
@@ -643,6 +644,12 @@ unlock_now() {
     locked || return 0
   done
   fail "Ovenlight didn't unlock: $(screen_text | tr '\n' '|')"
+}
+# The system's prompt for the screen lock again, titled $1, answered with fingerprint 1. Its
+# fingerprint line tells it from a row of the page that shares its title.
+confirm_with_finger() {
+  KEEP_LOCK=1 await_text 15 "$1" "Fingerprint sensor" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
+  a emu finger touch 1 >/dev/null
 }
 
 # The activity in front, as the activity manager names it, or the first line matching $1. Fails
@@ -1498,12 +1505,13 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     logged "$since_open" "debugBilling: holds one" OvenlightLab || fail "Pilot Light never asked Play Billing's stand-in"
     shot refundrow-on
 
-    say "refundrow: Request a refund, and Refund in its dialog"
+    say "refundrow: Request a refund, Refund in its dialog, and the screen lock's prompt"
     tap_text "Request a refund"
     await_text 10 "Request a refund?" "Refund" "Keep subscription" || { shot refundrow-no-dialog; fail "no refund dialog: $(screen_text | tr '\n' '|')"; }
     shot refundrow-confirm
     since_tap=$(phone_now)
     tap_text "Refund"
+    confirm_with_finger "Request a refund"
     refunded=$SECONDS
 
     say "refundrow: the relay revokes at the fake Play, and the refunded line shows in a dialog with no title"
@@ -2360,11 +2368,6 @@ if [[ $SCENARIO == sharing ]]; then
   # The connector's guests and invites, as the admin API lists them.
   # The names it fences for agents come unfenced.
   guests() { c guests --config $D/config.json --state $D/st --json | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))'; }
-  # The system's prompt for the screen lock again, titled $1, answered with fingerprint 1.
-  confirm_with_finger() {
-    KEEP_LOCK=1 await_text 15 "$1" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
-    a emu finger touch 1 >/dev/null
-  }
   # Opens the composer from Recipes' menu, once the connector has said Recipes is shareable.
   share_recipes() {
     for i in 1 2 3 4 5 6; do
@@ -2538,11 +2541,6 @@ if [[ $SCENARIO == groups ]]; then
   shareable_recipes Owen
   # The names it fences for agents come unfenced.
   guests_json() { c guests --config $D/config.json --state $D/st --json | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))'; }
-  # The system's prompt for the screen lock again, titled $1, answered with fingerprint 1.
-  confirm_with_finger() {
-    KEEP_LOCK=1 await_text 15 "$1" || fail "no prompt for the screen lock titled \"$1\": $(screen_text | tr '\n' '|')"
-    a emu finger touch 1 >/dev/null
-  }
   # Puts the keyboard away, if it's up, so what it covers can be tapped.
   hide_keyboard() {
     if a shell dumpsys input_method | LC_ALL=C grep -E 'mInputShown=true|isInputViewShown=true' >/dev/null; then a shell input keyevent KEYCODE_BACK; sleep 1; fi
