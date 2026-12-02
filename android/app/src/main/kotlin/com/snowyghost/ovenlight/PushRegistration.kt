@@ -172,6 +172,9 @@ class PushRegistration(
     /** One call to the relay at a time, so each seq follows the one before. */
     private val relayCalls = Mutex()
 
+    /** A challenge that came while bound has its PUT on the way ([answerClaim]): another one starts none. */
+    private var healing = false
+
     /**
      * Firebase was started, whether or not it gave an address, and Google hasn't confirmed its
      * registration and installation ID deleted since: they go once no connector wants an
@@ -531,9 +534,10 @@ class PushRegistration(
      * seq the relay answers, and a 401 says the relay holds no binding for this secret: each app
      * registers again without the address, and the address is claimed again. A set the relay
      * refuses otherwise, as with a 429, waits out each [look] for a registration until the next
-     * change or return to the front.
+     * change or return to the front. A [challenge] the relay pushed while bound makes the set go
+     * now, and a 401 answers it instead of claiming ([answerClaim]).
      */
-    suspend fun syncGrants(look: Boolean = false): Boolean = relayCalls.withLock {
+    suspend fun syncGrants(look: Boolean = false, challenge: String? = null): Boolean = relayCalls.withLock {
         val address = fcmAddress
         var binding = withContext(io) { keys.binding() }.getOrElse { return@withLock false } ?: PushKeys.Binding(address)
         val granted = grantKeys() ?: return@withLock false
@@ -567,7 +571,7 @@ class PushRegistration(
         }
         val grants = grants(granted, secret)
         val hashes = grants.map { it.second }
-        if (binding.grants == hashes && now().toEpochMilli() - binding.confirmed <= PUT_AGAIN.inWholeMilliseconds) return@withLock true
+        if (challenge == null && binding.grants == hashes && now().toEpochMilli() - binding.confirmed <= PUT_AGAIN.inWholeMilliseconds) return@withLock true
         if (look && hashes == refused) return@withLock false
         var seq = binding.seq + 1
         repeat(PUT_TRIES) {
@@ -587,6 +591,11 @@ class PushRegistration(
                     seq = held + 1
                 }
                 401 -> {
+                    // The relay's challenge binds the address again before any computer hears it went.
+                    if (challenge != null) {
+                        val newSecret = newSecret()
+                        if (answer(binding, challenge, newSecret, grants(granted, newSecret), rebinding = true)) return@withLock true
+                    }
                     withContext(io) { keys.bind(PushKeys.Binding(address, retired = binding.retired)) }
                     sendAgain(wanted)
                     claim(address)
@@ -604,43 +613,58 @@ class PushRegistration(
 
     /**
      * The relay's challenge for a claim of this phone's address, whenever it comes, in the
-     * background too: answered while the address is unbound here and the set holds a grant, and
-     * passed by once it's bound, as a stranger's claim. Not while the binding or a key won't
-     * open: the next return to the front claims again.
+     * background too: answered while the address is unbound here and the set holds a grant.
+     * While bound, it says the relay found the address unbound, as when it lost the row: the set
+     * goes at once, and a 401 answers the challenge, held only in memory until then
+     * ([syncGrants]). Not while the binding or a key won't open: the next return to the front
+     * claims again.
      */
     suspend fun answerClaim(challenge: String) {
         relayCalls.withLock {
             val address = fcmAddress ?: return
             val binding = withContext(io) { keys.binding() }.getOrElse { return } ?: PushKeys.Binding(address)
-            if (binding.to != address || binding.secret != null) return
+            if (binding.to != address) return
             val granted = grantKeys()?.takeIf { it.isNotEmpty() } ?: return
-            val secret = newSecret()
-            answer(binding.copy(challenge = challenge, challenged = now().toEpochMilli()), challenge, secret, grants(granted, secret))
+            if (binding.secret != null) {
+                if (healing) return
+                healing = true
+            } else {
+                val secret = newSecret()
+                answer(binding.copy(challenge = challenge, challenged = now().toEpochMilli()), challenge, secret, grants(granted, secret))
+                return
+            }
+        }
+        try {
+            syncGrants(challenge = challenge)
+        } finally {
+            healing = false
         }
     }
 
     /**
      * Answers [challenge] for the unbound [binding] with the new [secret] and [grants], hashed
      * with it. The challenge is kept first, so one whose answer doesn't get through is answered
-     * again (see [syncGrants]). One the relay no longer takes (401) claims again.
+     * again (see [syncGrants]). One the relay no longer takes (401) claims again. [rebinding]: for
+     * the bound [binding] whose PUT the relay refused, which a failure leaves to [syncGrants].
      */
-    private suspend fun answer(binding: PushKeys.Binding, challenge: String, secret: String, grants: List<Pair<String, String>>): Boolean {
+    private suspend fun answer(binding: PushKeys.Binding, challenge: String, secret: String, grants: List<Pair<String, String>>, rebinding: Boolean = false): Boolean {
         val address = binding.to ?: return false
-        withContext(io) { keys.bind(binding) }
+        if (!rebinding) withContext(io) { keys.bind(binding) }
         val answer = relayCall("PUT", put(address, 1, grants, "c" to JsonPrimitive(challenge), "newSecret" to JsonPrimitive(secret)))
         when (answer?.status) {
             200 -> {
                 val bound = binding.copy(secret = secret, seq = seq(answer) ?: 1, grants = grants.map { it.second }, confirmed = now().toEpochMilli(), challenge = null, ticket = ticket(answer))
-                if (!kept(bound, grants, before = emptyList())) {
+                // Rebound, each registration is as it was: the address and grants are the same.
+                if (!kept(bound, grants, before = if (rebinding) bound.grants else emptyList())) {
                     // Its secret is lost: the next return claims afresh, and what it retired is still deleted.
                     withContext(io) { keys.bind(binding.copy(challenge = null)) }
                     return false
                 }
                 // The test after a purchase waits for a binding.
-                onAddress()
+                if (!rebinding) onAddress()
                 return true
             }
-            401 -> {
+            401 -> if (!rebinding) {
                 withContext(io) { keys.bind(binding.copy(challenge = null)) }
                 claim(address)
             }
