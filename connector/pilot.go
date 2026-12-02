@@ -629,7 +629,7 @@ func (p *pilot) noPlaceCode(proof string) string {
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed for the
 // stored purchase is kept, as is a 403 that leaves this computer no place under it
-// (noPlace), one for an older purchase leaving the stored one's standing as it is, and
+// (noPlace), each in place of the other, one for an older purchase leaving the stored one's standing as it is, and
 // anything it took clears either, letting the heartbeat, the mailbox and at once the
 // all-clear owed go again. Any answer about the stored purchase is the one a phone
 // handing it on asked for (ask), but for the relay's failure or its rate limit, after
@@ -655,10 +655,10 @@ func (p *pilot) paid(proof string, err error) {
 	}
 	switch {
 	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:
-		p.unpaid = proof
+		p.unpaid, p.noPlace, p.noPlaceFor = proof, "", ""
 		p.refuseLocked(proof)
 	case e != nil && (e.Code == push.CodeTooManyConnectors || e.Code == push.CodeClosed) && proof == p.st.Proof:
-		p.noPlace, p.noPlaceFor = proof, e.Code
+		p.unpaid, p.noPlace, p.noPlaceFor = "", proof, e.Code
 		p.refuseLocked(proof)
 	case err == nil && (p.unpaid == proof || p.noPlace == proof):
 		p.unpaid, p.noPlace, p.noPlaceFor, p.upNext, p.upWait = "", "", "", time.Time{}, allClearWait

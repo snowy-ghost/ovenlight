@@ -3470,6 +3470,28 @@ func TestANotifyWithNoPlaceSaysWhy(t *testing.T) {
 	}
 }
 
+// The relay's latest refusal of the stored purchase is the one that counts: a 403 after a
+// 402, or a 402 after a 403, leaves the computer as the later one alone would.
+func TestTheLatestRefusalCounts(t *testing.T) {
+	notSubscribed := &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	noPlace := &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}
+	after := func(answers ...*push.Error) string {
+		d, _, _ := pilotDaemon(t)
+		stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+		d.pilot.setProof(stored)
+		for _, e := range answers {
+			d.pilot.paid(stored, e)
+		}
+		v := d.pilotView()
+		return fmt.Sprintf("active %v, refused %v for %q, held %v, notifies %v, no place %q", v.Active, v.Refused, v.RefusedFor, d.pilot.held(stored), d.pilot.notifies(), d.pilot.noPlaceCode(stored))
+	}
+	for _, order := range [][2]*push.Error{{notSubscribed, noPlace}, {noPlace, notSubscribed}} {
+		if got, want := after(order[0], order[1]), after(order[1]); got != want {
+			t.Errorf("%s then %s: %s, want %s", order[0].Code, order[1].Code, got, want)
+		}
+	}
+}
+
 // refusalLines are the lines pilot-light shows of the relay's last refusal now.
 func refusalLines(t *testing.T, d *daemon, clock *testClock) []string {
 	t.Helper()
