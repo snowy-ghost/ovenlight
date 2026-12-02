@@ -4536,6 +4536,37 @@ func TestAQuietComputerAsksAboutItsPurchaseWeekly(t *testing.T) {
 	}
 }
 
+// A computer with no place under its purchase, with no phone or app sending, still asks
+// the relay weekly however old its run of refusals, so a place that frees is taken.
+func TestAComputerWithNoPlaceAsksWeekly(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	until := wireT0.Add(300 * 24 * time.Hour)
+	proof := signedTransaction(monthly, until)
+	relay.mu.Lock()
+	relay.until[proof] = until
+	relay.mu.Unlock()
+	relayUntil := mailbox.RelayDate(until)
+	if err := d.pilot.update(func(st *pilotState) { st.Proof, st.Until = proof, &relayUntil }); err != nil { // as a restart finds it
+		t.Fatal(err)
+	}
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); emptySends(relay) != 1 || v.RefusedFor != push.CodeTooManyConnectors {
+		t.Fatalf("at the start: %d asks, %+v", emptySends(relay), v)
+	}
+	relay.setRefuse(nil) // a place frees
+	clock.add(recheckEvery - time.Minute)
+	d.pilot.askRenewal(t.Context())
+	if emptySends(relay) != 1 {
+		t.Fatalf("%d asks within the week", emptySends(relay))
+	}
+	clock.add(time.Minute)
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); emptySends(relay) != 2 || !v.Active {
+		t.Errorf("after a week: %d asks, active %v", emptySends(relay), v.Active)
+	}
+}
+
 // emptySends counts the relay requests that ask about a purchase alone.
 func emptySends(relay *fakeRelay) int {
 	count := 0
