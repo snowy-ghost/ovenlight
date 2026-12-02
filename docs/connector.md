@@ -619,6 +619,13 @@ that fails its trial and goes back, until a release with Pilot Light checks in a
 `ovenlight pilot-light` says when the relay turns this computer away, and
 `ovenlight doctor` warns when this computer's clock is more than a day behind the
 relay's, since the alert can then reach your phone with no sound or banner.
+`ovenlight pilot-light` also says how many of your phones take the alert, and within how
+many days each last told this computer so, which a phone does each time Ovenlight opens
+there with this computer reachable. A phone can stop showing alerts without telling it:
+Ovenlight's notifications turned off in the phone's settings, the app force stopped, or
+the phone's system pausing or offloading it. Opening Ovenlight on that phone tells the
+computer again, and once one has been quiet for over two months, `ovenlight pilot-light`
+suggests it.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
