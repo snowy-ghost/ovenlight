@@ -163,8 +163,8 @@ a:hover { text-decoration-thickness: 2px; }
 .brand-by { color: var(--ink-soft); font-size: var(--step--1); text-decoration: none; }
 .brand-by:hover { color: var(--ink); text-decoration: underline; }
 /* Hidden on every iPhone (up to 440 px wide), where it would wrap beside the nav, and up to
-   488 px, where the row is still too narrow to hold it. */
-@media (max-width: 30.5em) { .brand-by { display: none; } }
+   512 px, where the row is still too narrow to hold it. */
+@media (max-width: 32em) { .brand-by { display: none; } }
 
 .site-nav { display: flex; gap: 0.25rem; }
 .site-nav a {
