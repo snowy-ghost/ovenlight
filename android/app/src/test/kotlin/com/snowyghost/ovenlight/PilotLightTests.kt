@@ -3152,13 +3152,18 @@ class PilotLightTests {
         assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
-    /** Past the ten computers one subscription covers, both subscriptions are in use, so the line naming another says nothing: it shows with ten of the owner's computers read, not eleven. */
+    /**
+     * Past the ten computers one subscription covers, both subscriptions are in use, so the line
+     * naming another says nothing: it shows with ten of the owner's computers read, not eleven,
+     * nor ten read and an eleventh their apps list that didn't answer.
+     */
     @Test
     fun testTheTwoSubscriptionsLineHidesPastTenComputers() {
         val on = PilotLightComputer.Status(PilotLightStatus(active = true, proof = "apple:jws", expires = wall.plus(Duration.ofDays(30))))
         val full = PilotLightComputer.Status(PilotLightStatus(refused = true, refusedFor = PilotLightStatus.RefusedFor.TooManyConnectors, proof = "play:t2"))
         val computers = (1..9).associate { "c$it.ts.net" to on } + ("full.ts.net" to full)
         assertTrue("ten computers, which one subscription covers", PilotLightStore.twoSubscriptions(purchase("t2"), computers, wall))
+        assertFalse("ten read, and an eleventh listed that didn't answer", PilotLightStore.twoSubscriptions(purchase("t2"), computers, wall, computers.keys + "asleep.ts.net"))
         assertFalse("eleven, past one subscription's ten", PilotLightStore.twoSubscriptions(purchase("t2"), computers + ("c10.ts.net" to on), wall))
     }
 

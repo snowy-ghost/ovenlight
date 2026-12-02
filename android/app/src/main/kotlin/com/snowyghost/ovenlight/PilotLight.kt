@@ -1576,10 +1576,11 @@ class PilotLightStore(
          * This phone's purchase renews while a computer read this launch holds another store's
          * active subscription: a remembered computer carries no proof. Two `play:` proofs say
          * nothing, since a plan switch issues a new token that the computer takes only later. Not
-         * past the computers one subscription covers, where both are needed.
+         * while the owner has more computers than one subscription covers, read or only [owned]
+         * (as their apps list them), where both are needed.
          */
-        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Boolean =
-            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && computers.size <= COMPUTERS_PER_SUBSCRIPTION && computers.values.any { computer ->
+        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, owned: Set<String> = emptySet()): Boolean =
+            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && (computers.keys + owned).size <= COMPUTERS_PER_SUBSCRIPTION && computers.values.any { computer ->
                 (computer as? PilotLightComputer.Status)?.status?.let { it.active && it.expires?.isAfter(now) == true && it.proof?.startsWith("apple:") == true } == true
             }
 

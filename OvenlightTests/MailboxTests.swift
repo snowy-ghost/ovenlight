@@ -3142,7 +3142,8 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// Past the ten computers one subscription covers, both subscriptions are in use, so the line
-    /// naming another says nothing: it shows with ten of the owner's computers read, not eleven.
+    /// naming another says nothing: it shows with ten of the owner's computers read, not eleven,
+    /// nor ten read and an eleventh their apps list that didn't answer.
     @MainActor
     func testTheTwoSubscriptionsLineHidesPastTenComputers() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
@@ -3155,6 +3156,11 @@ final class PilotLightActivationTests: XCTestCase {
         }
         func line() -> Bool { PilotLightStore.anotherSubscription(own: signedTransaction("1000"), willAutoRenew: true, computers: computers, now: now) }
         XCTAssertTrue(line(), "ten computers, which one subscription covers")
+        let sharing = OwnerSharing.shared
+        addTeardownBlock { @MainActor in sharing.forget() }
+        sharing.useFixture((1...9).map { OwnerSharing.Machine(adminHost: "c\($0).ts.net", apps: []) } + [OwnerSharing.Machine(adminHost: "asleep.ts.net", apps: [])])
+        XCTAssertFalse(line(), "ten read, and an eleventh listed that didn't answer")
+        sharing.forget()
         computers["c10.ts.net"] = on
         XCTAssertFalse(line(), "eleven, past one subscription's ten")
     }

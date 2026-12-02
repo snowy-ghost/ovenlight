@@ -228,10 +228,11 @@ final class PilotLightStore: ObservableObject {
     /// This iPhone's purchase renews while a computer read this launch holds a live one from
     /// another subscription: a Google Play one, or an App Store one with another original
     /// transaction. Two of the owner's would both renew. The relay checked the computer's, so
-    /// reading its transaction is a match, not a trust check. Not past the computers one
-    /// subscription covers, where both are needed.
+    /// reading its transaction is a match, not a trust check. Not while the owner has more
+    /// computers than one subscription covers, read or not (`PilotLightComputers.owned`), where
+    /// both are needed.
     static func anotherSubscription(own: String?, willAutoRenew: Bool, computers: [String: Computer], now: Date) -> Bool {
-        guard let own, willAutoRenew, computers.count <= computersPerSubscription else { return false }
+        guard let own, willAutoRenew, PilotLightComputers.owned(computers) <= computersPerSubscription else { return false }
         return computers.values.contains {
             guard case .status(let status) = $0, status.active, let expires = status.expires, expires > now, let proof = status.proof else { return false }
             return proof.hasPrefix("play:") || proof.hasPrefix("apple:") && purchase(of: proof) != originalTransaction(of: own)
