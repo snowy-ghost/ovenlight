@@ -1033,8 +1033,15 @@ class PilotLightStore(
 
     private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
 
-    /** This phone holds the record of the free month it bought, not yet over: How it works tells its subscriber how to avoid a charge. */
-    val inFreeMonth: Boolean get() = freeMonth?.let { !freeMonthOver(it) } == true
+    /**
+     * The free month this phone bought isn't over, and Play last said its purchase is here and
+     * still set to renew, as [remind] asks: only then does How it works tell its subscriber how
+     * to avoid a charge and that Ovenlight reminds them.
+     */
+    val freeMonthRenews: Boolean get() = freeMonth?.let { record ->
+        val bought = mutablePurchase.value
+        !freeMonthOver(record) && bought?.autoRenewing == true && bought.time == record.bought
+    } == true
 
     /** The free month is over: its record, its reminders and one still shown go. */
     private fun forgetFreeMonth() {
@@ -1569,10 +1576,11 @@ class PilotLightStore(
          * This phone's purchase renews while a computer read this launch holds another store's
          * active subscription: a remembered computer carries no proof. Two `play:` proofs say
          * nothing, since a plan switch issues a new token that the computer takes only later. Not
-         * past the computers one subscription covers, where both are needed.
+         * while the owner has more computers than one subscription covers, read or only [owned]
+         * (as their apps list them), where both are needed.
          */
-        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Boolean =
-            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && computers.size <= COMPUTERS_PER_SUBSCRIPTION && computers.values.any { computer ->
+        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, owned: Set<String> = emptySet()): Boolean =
+            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && (computers.keys + owned).size <= COMPUTERS_PER_SUBSCRIPTION && computers.values.any { computer ->
                 (computer as? PilotLightComputer.Status)?.status?.let { it.active && it.expires?.isAfter(now) == true && it.proof?.startsWith("apple:") == true } == true
             }
 

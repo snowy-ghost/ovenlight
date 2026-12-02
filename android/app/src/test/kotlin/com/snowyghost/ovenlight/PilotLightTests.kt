@@ -1400,9 +1400,9 @@ class PilotLightTests {
         assertEquals(record.due(java.time.ZoneOffset.UTC).withIndex().associate { it.index to it.value }, reminders)
         assertEquals(2, reminders.size)
         assertNull("gone with the purchase", preferences.getString(PilotLightStore.BUYING_FREE_MONTH_KEY))
-        assertTrue("in the free month", later.inFreeMonth)
+        assertTrue("in the free month", later.freeMonthRenews)
         wall = record.ends(java.time.ZoneOffset.UTC).toInstant()
-        assertFalse("once it's over", later.inFreeMonth)
+        assertFalse("once it's over", later.freeMonthRenews)
     }
 
     /**
@@ -2297,6 +2297,29 @@ class PilotLightTests {
     }
 
     /**
+     * How it works tells a subscriber how to avoid a charge, and that Ovenlight reminds them, only
+     * while the free month this phone bought still renews: not once it's canceled in Google Play,
+     * nor while the purchase Play shows is another. A resubscribe brings it back.
+     */
+    @Test
+    fun testHowItWorksSaysHowToAvoidAChargeOnlyWhileTheFreeMonthRenews() = runTest {
+        wall = Instant.parse("2027-01-15T08:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off))
+        store.opened(emptyList())
+        val made = boughtWithFreeMonth(store)
+        assertTrue("set to renew", store.freeMonthRenews)
+        owned = listOf(made.copy(autoRenewing = false))
+        store.restore(asking = false)
+        assertFalse("canceled in Google Play", store.freeMonthRenews)
+        owned = listOf(purchase("other").copy(time = made.time!! - 1))
+        store.restore(asking = false)
+        assertFalse("another purchase", store.freeMonthRenews)
+        owned = listOf(made)
+        store.restore(asking = false)
+        assertTrue("resubscribed", store.freeMonthRenews)
+    }
+
+    /**
      * Android only: a sign-out leaves the free month's reminders and their record, since Play's
      * subscription and its charge go on, so one still comes signed out, and a sign-in after
      * changes nothing.
@@ -3129,13 +3152,18 @@ class PilotLightTests {
         assertFalse("remembered", PilotLightStore.twoSubscriptions(renews, remembered, wall))
     }
 
-    /** Past the ten computers one subscription covers, both subscriptions are in use, so the line naming another says nothing: it shows with ten of the owner's computers read, not eleven. */
+    /**
+     * Past the ten computers one subscription covers, both subscriptions are in use, so the line
+     * naming another says nothing: it shows with ten of the owner's computers read, not eleven,
+     * nor ten read and an eleventh their apps list that didn't answer.
+     */
     @Test
     fun testTheTwoSubscriptionsLineHidesPastTenComputers() {
         val on = PilotLightComputer.Status(PilotLightStatus(active = true, proof = "apple:jws", expires = wall.plus(Duration.ofDays(30))))
         val full = PilotLightComputer.Status(PilotLightStatus(refused = true, refusedFor = PilotLightStatus.RefusedFor.TooManyConnectors, proof = "play:t2"))
         val computers = (1..9).associate { "c$it.ts.net" to on } + ("full.ts.net" to full)
         assertTrue("ten computers, which one subscription covers", PilotLightStore.twoSubscriptions(purchase("t2"), computers, wall))
+        assertFalse("ten read, and an eleventh listed that didn't answer", PilotLightStore.twoSubscriptions(purchase("t2"), computers, wall, computers.keys + "asleep.ts.net"))
         assertFalse("eleven, past one subscription's ten", PilotLightStore.twoSubscriptions(purchase("t2"), computers + ("c10.ts.net" to on), wall))
     }
 
