@@ -5387,6 +5387,7 @@ final class PilotLightStoreKitTests: XCTestCase {
             XCTAssertEqual(request.content.title, reminder.title)
             XCTAssertEqual(request.content.body, reminder.body, "the plan's price with its period")
             XCTAssertTrue(request.content.body.hasPrefix("If you haven’t canceled, "), "true after a cancel made since: \(request.content.body)")
+            XCTAssertNotNil(request.content.sound, "\(request.identifier) arrives silent, while Android's sounds")
         }
         await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true, now: expires - 10 * day)
         scheduled = await times()

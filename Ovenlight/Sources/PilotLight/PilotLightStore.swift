@@ -879,6 +879,7 @@ enum TrialReminder {
         content.title = PilotLightCopy.trialEndsTitle(ends)
         content.body = PilotLightCopy.trialEndsBody(ends, price: price)
         content.threadIdentifier = PushPresentation.pilotLight
+        content.sound = .default
         content.userInfo = [marker: true]
         return content
     }
