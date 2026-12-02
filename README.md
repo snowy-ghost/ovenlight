@@ -1,8 +1,9 @@
 <p align="center">
-  <img src="site/icon.svg" width="128" height="128" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/icon/lockup-dark.svg">
+    <img src="design/icon/lockup-light.svg" width="340" alt="Ovenlight">
+  </picture>
 </p>
-
-<h1 align="center">Ovenlight</h1>
 
 <p align="center">
   <strong>Cooking up apps with AI? Serve them to the people you made them for, and no one else.</strong><br>
