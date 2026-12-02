@@ -126,7 +126,7 @@ struct PushPresentation: Equatable {
     /// The thread of the Offline Alerts and all-clears.
     static let computers = "computers"
     /// The thread of Pilot Light's own notifications: its test, which Sign Out takes, and the
-    /// trial's reminder, which it leaves.
+    /// trial's reminders, which it leaves.
     static let pilotLight = "pilot-light"
 
     private static func computer(_ message: PushMessage) -> String {

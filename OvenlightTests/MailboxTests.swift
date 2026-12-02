@@ -2849,8 +2849,11 @@ final class PilotLightActivationTests: XCTestCase {
     }
 
     /// The relay answers 200 whatever the push service said, so the test counts as sent only
-    /// when its result is `sent`; until then it stays owed, and goes again at the next refresh.
-    func testTheTestIsSentOnlyWhenItReachesThePhone() {
+    /// when its result is `sent`. Until then it stays owed, and goes again at the next refresh.
+    /// Once sent, it doesn't go again for the same purchase. Before the alerts question has been
+    /// asked, as after a reinstall, it waits, so it doesn't arrive quietly.
+    @MainActor
+    func testTheTestIsSentOnlyWhenItReachesThePhone() async throws {
         func reached(_ status: Int, _ body: String) -> Bool { PilotLightTest.reached(Data(body.utf8), status: status) }
         XCTAssertTrue(reached(200, #"{"until":"2026-11-25T00:00:00Z","result":{"status":"sent"}}"#))
         XCTAssertFalse(reached(200, #"{"result":{"status":"failed","reason":"Unregistered"}}"#), "the push service failed")
@@ -2858,6 +2861,61 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertFalse(reached(200, "{}"))
         XCTAssertFalse(reached(429, #"{"result":{"status":"sent"}}"#))
         XCTAssertFalse(PilotLightTest.reached(Data(), status: nil))
+
+        // The test itself, through a relay that holds the self key's grant.
+        let saved = PilotLightTest.sentFile.read(), asked = UserDefaults.standard.bool(forKey: PilotLightStore.askedKey)
+        PushKeys.deleteAll()
+        PushKeys.setBinding(nil)
+        let relay = StubRelay()
+        relay.start()
+        addTeardownBlock { @MainActor in
+            UserDefaults.standard.set(asked, forKey: PilotLightStore.askedKey)
+            PilotLightTest.pretended = nil
+            PilotLightTest.sentFile.write(nil)
+            if let saved { PilotLightTest.sentFile.write(saved) }
+            StubProtocol.onRequest = nil
+            StubProtocol.answers = [:]
+            PushKeys.deleteAll()
+            PushKeys.setBinding(nil)
+        }
+        PilotLightTest.sentFile.write(nil)
+        try await holding(signedTransaction("2000000123456789"))
+        _ = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true)
+        let registration = PushRegistration(defaults: .throwaway(for: self), directory: .throwaway(for: self))
+        registration.relaySession = { StubProtocol.session() }
+        registration.didRegister(Data([0xab, 0x12]))
+        func settle() async {
+            while let work = registration.relayWork {
+                await work.value
+                if registration.relayWork == work { return }
+            }
+        }
+        await settle()
+        await registration.answer("c").value
+        await settle()
+        XCTAssertNotNil(registration.binding?.secret, "bound")
+        await registration.readAuthorization()
+        try XCTSkipIf(registration.denied, "this simulator denies Ovenlight's notifications")
+        PilotLightTest.pretended = (registration, "2000000123456789")
+        StubProtocol.seen = []
+        func sentCount() -> Int { StubProtocol.seen.filter { $0.url?.path == "/v1/test" }.count }
+        func answering(_ status: String) {
+            StubProtocol.answers["/v1/test"] = (200, ["Content-Type": "application/json"], Data(#"{"result":{"status":"\#(status)"}}"#.utf8))
+        }
+        answering("failed")
+        UserDefaults.standard.set(false, forKey: PilotLightStore.askedKey)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(sentCount(), 0, "the alerts question not yet asked")
+        UserDefaults.standard.set(true, forKey: PilotLightStore.askedKey)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(sentCount(), 1)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(sentCount(), 2, "still owed")
+        answering("sent")
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(sentCount(), 3)
+        await PilotLightTest.sendIfDue()
+        XCTAssertEqual(sentCount(), 3, "sent: not again")
     }
 
     /// With notifications denied the test would only be dropped, so the one a purchase owes
@@ -3887,30 +3945,28 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// Sign Out, and Stop Using My Own Computers before a sign-in, say a subscription this phone
     /// holds keeps renewing and where Pilot Light stays, only while it renews: a canceled one
-    /// ends by itself. With a payment failing (billing retry), they say the App Store keeps
-    /// trying instead; a grace period, still covered, keeps the renewing sentence.
+    /// ends by itself. With the last payment failed, in Apple's grace period or billing retry,
+    /// they say the App Store keeps trying instead.
     @MainActor
     func testSigningOutNamesARenewingSubscription() {
         let renews = " Your Pilot Light subscription keeps renewing until you cancel it. Pilot Light stays in Settings, so you can manage it there."
         let failing = " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there."
         for (signedIn, title) in [(true, "Sign Out of Your Computers?"), (false, "Stop Using Your Own Computers?")] {
-            let plain = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true, paymentFailing: false)
+            let plain = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true, lapsing: false)
             XCTAssertEqual(plain.title, title)
             XCTAssertFalse(plain.message.contains("Pilot Light"), "not subscribed: \(plain.message)")
-            let renewing = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true, paymentFailing: false)
+            let renewing = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true, lapsing: false)
             XCTAssertEqual(renewing.title, title)
             XCTAssertEqual(renewing.message, plain.message + renews, title)
-            let canceled = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: false, paymentFailing: false)
+            let canceled = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: false, lapsing: false)
             XCTAssertEqual(canceled.message, plain.message, "canceled, not yet ended: \(title)")
             // Billing retry: StoreKit lists no purchase, and Settings says Payment Problem.
-            let retrying = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true,
-                                              paymentFailing: PilotLightStore.paymentFailing(active: false, lapsing: true))
+            let retrying = OwnerRemoval.words(signedIn: signedIn, transaction: nil, willAutoRenew: true, lapsing: true)
             XCTAssertEqual(retrying.title, title)
             XCTAssertEqual(retrying.message, plain.message + failing, "billing retry: \(title)")
-            // A grace period: the purchase still covers, so it renews as before.
-            let grace = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true,
-                                           paymentFailing: PilotLightStore.paymentFailing(active: true, lapsing: true))
-            XCTAssertEqual(grace.message, plain.message + renews, "grace period: \(title)")
+            // A grace period: the purchase still covers, but the renewal has already failed.
+            let grace = OwnerRemoval.words(signedIn: signedIn, transaction: "2000000123456789", willAutoRenew: true, lapsing: true)
+            XCTAssertEqual(grace.message, plain.message + failing, "grace period: \(title)")
         }
     }
 
@@ -3941,19 +3997,91 @@ final class PilotLightActivationTests: XCTestCase {
         ])
     }
 
-    /// The plans' free-month line gives the day it would end. When am I charged? speaks of the
-    /// free month only while one applies, and of the Settings app only where the App Store
-    /// manages the purchase.
+    /// With Reduce Motion the Pilot Light page moves nothing: each of its animations and its
+    /// lines' arrival go through `motion`, which then gives none.
+    @MainActor
+    func testThePilotLightPageMovesNothingWithReduceMotion() {
+        XCTAssertNil(PilotLightView.motion(.default, reduceMotion: true))
+        XCTAssertNil(PilotLightView.motion(.easeInOut(duration: 0.3), reduceMotion: true))
+        XCTAssertEqual(PilotLightView.motion(.default, reduceMotion: false), .default)
+    }
+
+    /// Every animation in PilotLightStore.swift goes through `PilotLightView.motion`, so none
+    /// moves with Reduce Motion: each `.animation(` takes `Self.motion(`, past the one allowed
+    /// below, with why. This reads the app's source.
+    private static let otherAnimations: [String: String] = [
+        ".opacity.animation($0)": "PilotLightLines' arrival, where $0 is what PilotLightView.motion gives",
+    ]
+
+    func testThePilotLightPagesAnimationsAllGoThroughMotion() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Ovenlight/Sources/PilotLight/PilotLightStore.swift")
+        let animation = try NSRegularExpression(pattern: #"[\w.]*\.animation\((?!Self\.motion\()[^)]*\)?"#)
+        var found: [String] = []
+        for line in try String(contentsOf: file, encoding: .utf8).components(separatedBy: .newlines) {
+            let code = line.trimmingCharacters(in: .whitespaces)
+            guard !code.hasPrefix("//") else { continue }
+            found += animation.matches(in: code, range: NSRange(code.startIndex..., in: code)).compactMap { Range($0.range, in: code).map { String(code[$0]) } }
+        }
+        XCTAssertEqual(found, Array(Self.otherAnimations.keys), "an animation past PilotLightView.motion: \(Self.otherAnimations)")
+    }
+
+    /// VoiceOver hears a plans line once, as it lands: not again when the free month's sentence
+    /// joins the update line already showing, and not while the lock, a pushed page or the Safari
+    /// sheet covers it.
+    /// A computer's warning that becomes the stopped line, on the same host, is said.
+    @MainActor
+    func testThePlansSayOnlyTheLinesThatLand() {
+        let update = PilotLightComputers.Line(id: "update", text: "Update Ovenlight on your computer.", plain: true)
+        let stopped = PilotLightComputers.Line(id: "stopped", text: "Riley’s MacBook stopped Pilot Light.", plain: true)
+        var starts = update
+        starts.text += " " + PilotLightCopy.freeMonthStarts
+        XCTAssertEqual(PilotLightView.landed([update], before: [], locked: false, page: nil, policy: nil), update.text)
+        XCTAssertNil(PilotLightView.landed([starts], before: [update.key], locked: false, page: nil, policy: nil), "the same line, its words changed")
+        XCTAssertEqual(PilotLightView.landed([stopped, starts], before: [update.key], locked: false, page: nil, policy: nil), stopped.text, "only the new line")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], locked: true, page: nil, policy: nil), "under the lock")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], locked: false, page: .missed, policy: nil), "under a pushed page")
+        XCTAssertNil(PilotLightView.landed([stopped, starts], before: [update.key], locked: false, page: nil, policy: PilotLightView.terms),
+                     "under the Safari sheet")
+        XCTAssertNil(PilotLightView.landed([], before: [update.key], locked: false, page: nil, policy: nil), "a line leaving says nothing")
+        let full = PilotLightComputers.Line(id: "mac.tail1.ts.net", text: "Riley’s MacBook’s phone line is full.", plain: false)
+        let refused = PilotLightComputers.Line(id: "mac.tail1.ts.net", text: "Riley’s MacBook stopped Pilot Light.", plain: true)
+        XCTAssertEqual(PilotLightView.landed([refused], before: [full.key], locked: false, page: nil, policy: nil), refused.text, "a warning become the stopped line")
+    }
+
+    /// The plans' terms state the renewal in bold, with a free month and without, then the refund
+    /// policy and the links, which VoiceOver reads as the words alone.
+    func testThePlansTermsStateTheRenewalInBold() throws {
+        let ends = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
+        let refund = " If you cancel, you keep the time left and it won’t renew. Apple handles refund requests. Terms of Use and Privacy Policy"
+        for (free, renewal, rest) in [(ends as Date?, "First payment on Dec 26, then renews until you cancel in the Settings app.", " Cancel by Dec 24 to pay nothing." + refund),
+                                      (nil, "Renews until canceled.", refund)] {
+            let terms = try AttributedString(markdown: PilotLightTerms.markdown(freeMonthEnds: free),
+                                             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+            XCTAssertEqual(String(terms.characters), renewal + rest)
+            let bold = terms.runs.filter { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+            XCTAssertEqual(bold.map { String(terms[$0.range].characters) }.joined(), renewal)
+        }
+    }
+
+    /// The plans' terms give the day the free month would end and the day to cancel by, and so
+    /// does the trial reminder, with the plan's price. When am I charged? speaks of the free
+    /// month only while one applies, and of the Settings app only where the App Store manages
+    /// the purchase.
     func testTheFreeMonthEndsOnItsDateAndHowItWorksSaysHowToAvoidACharge() throws {
         let ends = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 15)))
         XCTAssertEqual(PilotLightCopy.freeMonth(ends: ends),
-                       "Start today and your free month ends Dec 26. Cancel at least a day before it ends and you won’t be charged.")
+                       "First payment on Dec 26, then renews until you cancel in the Settings app. Cancel by Dec 24 to pay nothing.")
+        let reminder = TrialReminder.content(ends: ends, price: "$4.99 a month")
+        XCTAssertEqual(reminder.title, "Your Pilot Light free month ends Dec 26")
+        XCTAssertEqual(reminder.body, "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel by Dec 24: tap here, then Manage Subscription. Questions: ovenlight.app/support")
+        XCTAssertFalse(reminder.body.contains("@"), "no email address in the notification")
         func charged(_ freeMonth: Bool, _ settings: Bool) throws -> String {
             try XCTUnwrap(PilotLightHowItWorks.answers(freeMonth: freeMonth, cancelInSettings: settings).first { $0.question == "When am I charged?" }).answer
         }
         let base = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
-        XCTAssertEqual(try charged(true, true), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends. You can cancel any time in the Settings app.")
-        XCTAssertEqual(try charged(true, false), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends.")
+        XCTAssertEqual(try charged(true, true), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel. You can cancel any time in the Settings app.")
+        XCTAssertEqual(try charged(true, false), base + " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel.")
         XCTAssertEqual(try charged(false, true), base + " You can cancel any time in the Settings app.")
         XCTAssertEqual(try charged(false, false), base)
         XCTAssertEqual(PilotLightHowItWorks.answers(freeMonth: false, cancelInSettings: true).map(\.question), [
@@ -4025,7 +4153,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(line(monthly, free: try day(2026, 12, 26), renews: false), "Free until Dec 26")
         XCTAssertEqual(line(monthly, free: try day(2027, 1, 5), renews: false), "Free until Jan 5", "the free month's lines keep no year")
         XCTAssertEqual(PilotLightCopy.freeMonth(ends: try day(2027, 1, 5)),
-                       "Start today and your free month ends Jan 5. Cancel at least a day before it ends and you won’t be charged.")
+                       "First payment on Jan 5, then renews until you cancel in the Settings app. Cancel by Jan 3 to pay nothing.")
     }
 }
 
@@ -4568,16 +4696,18 @@ fileprivate extension XCTestCase {
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
     /// One refresh that reads no subscription, as StoreKit can for a moment, isn't a reason to
-    /// take the reminder away: a trial that is over, or won't renew, says so itself.
+    /// take the reminders away: a trial that is over, or won't renew, says so itself.
     @MainActor
     func testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder() async throws {
         let center = UNUserNotificationCenter.current()
-        addTeardownBlock { center.removePendingNotificationRequests(withIdentifiers: [TrialReminder.id]) }
-        try await center.add(UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content,
-                                                   trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
-        await TrialReminder.update(for: nil, willAutoRenew: true)
-        let pending = await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
-        XCTAssertTrue(pending)
+        addTeardownBlock { center.removePendingNotificationRequests(withIdentifiers: TrialReminder.ids) }
+        for id in TrialReminder.ids {
+            try await center.add(UNNotificationRequest(identifier: id, content: TrialReminder.content(ends: .now, price: "$4.99 a month"),
+                                                       trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: false)))
+        }
+        await TrialReminder.update(for: nil, price: "$4.99 a month", willAutoRenew: true)
+        let pending = await center.pendingNotificationRequests().map(\.identifier).filter(TrialReminder.ids.contains)
+        XCTAssertEqual(Set(pending), Set(TrialReminder.ids))
     }
 
     /// A purchase that waits for approval, as Ask to Buy holds one, says so over the plans.
@@ -4591,7 +4721,8 @@ final class PilotLightStoreKitTests: XCTestCase {
 
     /// Restore where a computer covers hands back what it found: nothing of this Apple
     /// Account's, or why the App Store couldn't be asked. A cancelled sign-in says nothing. The
-    /// store keeps none of it, so it ends with the visit of the screen that asked.
+    /// store keeps none of it, so it ends with the visit of the screen that asked. A purchase of
+    /// this Apple Account's in billing retry is one found, though it doesn't cover.
     @MainActor
     func testARestoreThatFindsNothingSaysSo() async throws {
         let pilot = PilotLightStore.shared
@@ -4607,6 +4738,11 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(failed, offline.localizedDescription)
         let cancelled = await pilot.restore(sync: { throw StoreKitError.userCancelled })
         XCTAssertNil(cancelled, "the person cancelled")
+        pilot.pretend(purchase: nil, lapsing: true)
+        defer { pilot.pretend(purchase: nil, lapsing: false) }
+        XCTAssertEqual(pilot.coverage, .elsewhere, "billing retry doesn't cover")
+        let retrying = await pilot.restore(sync: {})
+        XCTAssertNil(retrying, "this Apple Account's purchase, in billing retry")
     }
 
 
@@ -4878,6 +5014,28 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertNotEqual(ends, hijri.date(byAdding: .month, value: 1, to: start), "the dates don't tell the calendars apart")
     }
 
+    /// Cancelling at any hour of the cancel-by day is at least the 24 hours Apple needs before
+    /// the free month ends: for an end at midnight, just after it, and on the night after the
+    /// clocks spring forward, where two days before the end day would leave 23 and a half hours.
+    func testTheCancelByDayLeavesApple24Hours() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        func at(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int) throws -> Date {
+            try XCTUnwrap(calendar.date(from: DateComponents(year: 2027, month: month, day: day, hour: hour, minute: minute)))
+        }
+        // New York springs forward at 2:00 on Mar 14, 2027.
+        for (ends, day, why) in try [(at(1, 5, 0, 0), 3, "at midnight"), (at(1, 5, 0, 1), 3, "just after midnight"),
+                                     (at(3, 15, 0, 30), 12, "across the change")] {
+            let start = PilotLightCopy.cancelBy(ends, in: calendar)
+            XCTAssertEqual(calendar.component(.day, from: start), day, why)
+            XCTAssertEqual(start, calendar.startOfDay(for: start), why)
+            let next = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: start))
+            for hour in stride(from: 0, to: next.timeIntervalSince(start), by: 3600).map({ start + $0 }) + [next - 1] {
+                XCTAssertGreaterThanOrEqual(ends.timeIntervalSince(hour), 24 * 3600, "\(why): \(hour)")
+            }
+        }
+    }
+
     /// The plans' free-month line shows only while this Apple Account can still take the free
     /// month: it ends the day the App Store ends the free month it sells, and once a purchase
     /// has used it there's none.
@@ -4911,30 +5069,92 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertNil(used, "no second free month")
     }
 
-    /// The trial reminder comes at its instant, wherever the phone is by then.
-    func testTrialReminderCarriesInstant() throws {
-        let date = Date(timeIntervalSince1970: 1_801_000_000)
-        let when = TrialReminder.trigger(at: date).dateComponents
-        XCTAssertNotNil(when.timeZone, "a clock time, not an instant")
-        XCTAssertEqual(when.date, date)
+    /// Each reminder is due only while its time is ahead: 10:00 on the days 16 and 3 days before
+    /// the end of a trial that renews, so both with a month left, the 3-day one with ten days
+    /// left, and neither with two days left or for a trial that won't renew. The same whatever
+    /// calendar the phone reads dates in, as its trigger fires them, in a Chinese leap month too.
+    func testTheTrialRemindersComeSixteenAndThreeDaysBefore() throws {
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = newYork
+        func at(_ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) throws -> Date {
+            try XCTUnwrap(gregorian.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)))
+        }
+        let day: TimeInterval = 24 * 3600
+        // Ending Jan 26, 2027, and Jul 12, 2028, at 4:46 p.m. there: the second's reminders fall in
+        // the Chinese calendar's leap fifth month.
+        let trials = [(ends: try at(2027, 1, 26, 16, 46), sixteen: try at(2027, 1, 10, 10), three: try at(2027, 1, 23, 10)),
+                      (ends: try at(2028, 7, 12, 16, 46), sixteen: try at(2028, 6, 26, 10), three: try at(2028, 7, 9, 10))]
+        for identifier in [Calendar.Identifier.gregorian, .chinese, .japanese, .buddhist] {
+            var calendar = Calendar(identifier: identifier)
+            calendar.timeZone = newYork
+            for trial in trials {
+                // When the trigger fires: the next time the components match, by their own calendar
+                // or else the phone's, in the phone's zone.
+                func due(_ left: TimeInterval) -> [Date?] {
+                    TrialReminder.due(ends: trial.ends, now: trial.ends - left, calendar: calendar).map { reminder in
+                        XCTAssertNil(reminder.at.timeZone, "the phone's own zone")
+                        var fires = reminder.at.calendar ?? calendar
+                        fires.timeZone = newYork
+                        return fires.nextDate(after: trial.ends - left, matching: reminder.at, matchingPolicy: .nextTime)
+                    }
+                }
+                XCTAssertEqual(due(30 * day), [trial.sixteen, trial.three], "a month left, \(identifier), \(trial.ends)")
+                XCTAssertEqual(due(10 * day), [trial.three], "ten days left, \(identifier), \(trial.ends)")
+                XCTAssertEqual(due(2 * day), [], "two days left, \(identifier), \(trial.ends)")
+            }
+            XCTAssertEqual(TrialReminder.due(ends: nil, now: .now, calendar: calendar).map(\.at), [], "a trial that won't renew")
+        }
     }
 
-    /// The plan line says when this iPhone's free month ends, and the reminder comes two days
-    /// before it while the plan renews.
+    /// The 16-day reminder lands 15 to 21 days before the free month ends, the window the law
+    /// asks for, whatever hour the month began, however long the month, and across clock
+    /// changes: a month begun on the 20th of March or November has one between its reminder and
+    /// its end. It names no time zone, so it comes at 10:00 wherever the phone is.
+    func testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let day: TimeInterval = 24 * 3600
+        var acrossAChange = 0
+        for year in [2027, 2028] {
+            for month in 1...12 {
+                for first in [1, 20] {
+                    for hour in 0..<24 {
+                        let start = try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: first, hour: hour, minute: 30)))
+                        let ends = try XCTUnwrap(calendar.date(byAdding: .month, value: 1, to: start))
+                        let reminder = try XCTUnwrap(TrialReminder.due(ends: ends, now: start, calendar: calendar).first { $0.id == TrialReminder.ids[0] })
+                        XCTAssertNil(reminder.at.timeZone, "the phone's own zone")
+                        XCTAssertEqual(reminder.at.hour, 10)
+                        let at = try XCTUnwrap(calendar.date(from: reminder.at))
+                        let before = ends.timeIntervalSince(at)
+                        XCTAssertTrue((15 * day...21 * day).contains(before), "\(start): \(before / day) days before")
+                        if calendar.timeZone.secondsFromGMT(for: at) != calendar.timeZone.secondsFromGMT(for: ends) { acrossAChange += 1 }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(acrossAChange, 0, "some months put a clock change between the reminder and the end")
+    }
+
+    /// The plan line says when this iPhone's free month ends, and the reminders come 16 and 3 days
+    /// before it while the plan renews. Once it won't renew, one already shown goes too.
     @MainActor
     func testTheTrialReminderAutoRenewAndExpiry() async throws {
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
-        addTeardownBlock { session.clearTransactions() }
+        addTeardownBlock {
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: TrialReminder.ids)
+        }
         let product = "com.snowyghost.ovenlight.pilotlight.monthly"
         // Bought through the session itself, never the App Store sandbox, which asks for a sign-in.
         // The session refuses an app without get-task-allow (notEntitled): see project.yml.
         let transaction = try await session.buyProduct(identifier: product)
         await transaction.finish()
         let expires = try XCTUnwrap(transaction.expirationDate)
-        XCTAssertEqual(TrialReminder.date(for: transaction), expires - 2 * 24 * 3600, "two days before the trial ends")
+        XCTAssertEqual(TrialReminder.ends(transaction), expires, "a trial's")
 
         let store = PilotLightStore.shared
         await store.refresh()
@@ -4948,23 +5168,56 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.plan(plan.id, price: plan.displayPrice), "Monthly plan, $4.99 a month")
         XCTAssertEqual(store.freeUntil, expires, "in the free month")
         let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests().first { $0.identifier == TrialReminder.id }
-        XCTAssertEqual((pending?.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) },
-                       Int((expires - 2 * 24 * 3600).timeIntervalSince1970))
+        let day: TimeInterval = 24 * 3600
+        func pending() async -> [UNNotificationRequest] {
+            await center.pendingNotificationRequests().filter { TrialReminder.ids.contains($0.identifier) }
+        }
+        func times() async -> [Int] {
+            await pending().compactMap { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate().map { Int($0.timeIntervalSince1970) } }.sorted()
+        }
+        let both = try TrialReminder.due(ends: expires, now: .distantPast).map { Int(try XCTUnwrap(Calendar.current.date(from: $0.at)).timeIntervalSince1970) }
+        let reminder = TrialReminder.content(ends: expires, price: "$4.99 a month")
+        var scheduled = await times()
+        XCTAssertEqual(scheduled, both, "a month left: both")
+        for request in await pending() {
+            XCTAssertEqual(request.content.title, reminder.title)
+            XCTAssertEqual(request.content.body, reminder.body, "the plan's price with its period")
+        }
+        await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true, now: expires - 10 * day)
+        scheduled = await times()
+        XCTAssertEqual(scheduled, [both[1]], "ten days left: the 3-day one")
+        await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true, now: expires - 2 * day)
+        scheduled = await times()
+        XCTAssertEqual(scheduled, [], "two days left: neither")
+        await TrialReminder.update(for: transaction, price: "$4.99 a month", willAutoRenew: true)
+        scheduled = await times()
+        XCTAssertEqual(scheduled, both, "a refresh redoes both")
+        // The 16-day one shown, as the day it comes shows it.
+        _ = try? await center.requestAuthorization(options: [.alert, .provisional])
+        let shownReminder = try XCTUnwrap(reminder.mutableCopy() as? UNMutableNotificationContent)
+        shownReminder.interruptionLevel = .passive
+        try await center.add(UNNotificationRequest(identifier: TrialReminder.ids[0], content: shownReminder, trigger: nil))
+        func shown() async -> Bool { await center.deliveredNotifications().contains { TrialReminder.ids.contains($0.request.identifier) } }
+        for _ in 0..<50 where await !shown() { try await Task.sleep(for: .milliseconds(100)) }
+        let delivered = await shown()
+        XCTAssertTrue(delivered, "the reminder shows")
 
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
         XCTAssertFalse(store.willAutoRenew, "the mail link goes to the top")
         // The app's own status listener refreshes on the same change, and can turn the flag off
         // while the test's refresh is still finishing, before the listener's removal goes: wait
-        // for the reminder itself, with no refresh of the test's to take it.
-        func reminded() async -> Bool { await center.pendingNotificationRequests().contains { $0.identifier == TrialReminder.id } }
+        // for the reminders themselves, with no refresh of the test's to take them.
+        func reminded() async -> Bool { await !pending().isEmpty }
         for _ in 0..<50 {
             guard await reminded() else { break }
             try await Task.sleep(for: .milliseconds(100))
         }
         let left = await reminded()
-        XCTAssertFalse(left, "no reminder for a trial that won't renew")
+        XCTAssertFalse(left, "neither reminder for a trial that won't renew")
+        for _ in 0..<50 where await shown() { try await Task.sleep(for: .milliseconds(100)) }
+        let stillShown = await shown()
+        XCTAssertFalse(stillShown, "nor the one already shown")
 
         try session.expireSubscription(productIdentifier: product)
         try await refreshed("the expiry", handingOff: true) { !store.isActive }
@@ -5057,7 +5310,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
@@ -5104,7 +5357,7 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let product = PilotLightStore.monthly
@@ -5138,6 +5391,109 @@ final class PilotLightStoreKitTests: XCTestCase {
                        "Monthly plan until \(PilotLightCopy.day(ends, from: .now))")
     }
 
+    /// A renewal whose payment fails after the free month reads as lapsing, and Settings' row says
+    /// Payment Problem. In billing grace the subscription still covers, so the header says the
+    /// payment failed in place of the plan line, with Pilot Light still on. In billing retry it no
+    /// longer covers, the header says Pilot Light is off, and the screen shows it as this
+    /// iPhone's, to be fixed, not the plans. In billing retry while another purchase covers, the
+    /// header says this one can be canceled, and the row says On.
+    @MainActor
+    func testARenewalThatFailsReadsAsLapsing() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        session.shouldEnterBillingRetryOnRenewal = true
+        let store = PilotLightStore.shared
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil && !store.isLapsing }
+            // Only once none is left: a subscription in billing retry renews when retry goes off.
+            session.shouldEnterBillingRetryOnRenewal = false
+            session.billingGracePeriodIsEnabled = false
+        }
+        let product = PilotLightStore.monthly
+        for grace in [true, false] {
+            session.clearTransactions()
+            try await refreshed("no purchase before the next case") { store.transaction == nil && !store.isLapsing }
+            session.billingGracePeriodIsEnabled = grace
+            let trial = try await session.buyProduct(identifier: product)
+            await trial.finish()
+            try await refreshed("the trial") { store.transaction != nil }
+            XCTAssertFalse(store.isLapsing)
+
+            // As in the refund test: forced once more if the first renewal missed StoreKit's reads.
+            // The test session can report the failed renewal's status before the trial's
+            // transaction ends, so both are waited for. The waits are bounded by time, as in
+            // testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff: a renewal
+            // StoreKit missed brings no status update to wait on instead.
+            func lapsed() -> Bool { store.isLapsing && store.freeUntil == nil }
+            try session.forceRenewalOfSubscription(productIdentifier: product)
+            if try await !refreshed("grace \(grace)", within: .seconds(10), failing: false, until: lapsed) {
+                try session.forceRenewalOfSubscription(productIdentifier: product)
+                try await refreshed("grace \(grace), the renewal forced again", until: lapsed)
+            }
+            XCTAssertEqual(store.lapse, grace ? .grace : .retry, "StoreKit's renewal state")
+            // None in billing retry, where no purchase covers.
+            let planLine = store.plan.flatMap {
+                PilotLightCopy.planLine($0.id, price: $0.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil, renews: store.willAutoRenew, now: .now)
+            }
+            let header = PilotLightView.underTitle(lapse: store.lapse, covered: store.coverage != .none, plan: planLine)
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: store.isActive, lapse: store.lapse, notificationsOff: false, computerHasIt: true),
+                           "Payment Problem", "grace \(grace)")
+            if grace {
+                XCTAssertNotNil(store.transaction, "grace still covers")
+                XCTAssertNil(store.freeUntil, "the free month has ended")
+                XCTAssertNotEqual(store.coverage, .none)
+                XCTAssertEqual(header, "Your last payment didn’t go through.\nTap Manage Subscription to fix it.")
+            } else {
+                XCTAssertEqual(store.coverage, .none, "nothing covers in billing retry")
+                XCTAssertEqual(store.shownCoverage, .own, "this iPhone's, to be fixed")
+                XCTAssertEqual(header, "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it.",
+                               "the words for retry with nothing covering, unchanged")
+                // Another purchase covering, as a computer's answer says.
+                XCTAssertEqual(PilotLightView.underTitle(lapse: store.lapse, covered: true, plan: planLine),
+                               "Your last payment didn’t go through.\nAnother purchase already keeps Pilot\u{00A0}Light on for your computers, so you can tap Manage Subscription and cancel this one.")
+                XCTAssertEqual(PilotLightCopy.settingsRow(active: true, lapse: store.lapse, notificationsOff: false, computerHasIt: true), "On")
+            }
+        }
+    }
+
+    /// A Yearly free month switched to Monthly renews as Monthly: its reminders and the page's
+    /// free month line give Monthly's price in place of Yearly's, as soon as a read finds the
+    /// switch.
+    @MainActor
+    func testTheRemindersPriceThePlanTheFreeMonthRenewsInto() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        let store = PilotLightStore.shared, center = UNUserNotificationCenter.current()
+        addTeardownBlock { @MainActor in
+            session.clearTransactions()
+            center.removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
+        }
+        func bodies() async -> Set<String> {
+            Set(await center.pendingNotificationRequests().filter { TrialReminder.ids.contains($0.identifier) }.map(\.content.body))
+        }
+        let trial = try await session.buyProduct(identifier: PilotLightStore.yearly)
+        await trial.finish()
+        let ends = try XCTUnwrap(TrialReminder.ends(trial))
+        let yearly = TrialReminder.content(ends: ends, price: "$39.99 a year").body
+        try await refreshed("the Yearly reminders") { await bodies() == [yearly] }
+        XCTAssertEqual(store.planLine, "Free until \(PilotLightCopy.day(ends)), then $39.99 a year")
+
+        let switched = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        await switched.finish()
+        let monthly = TrialReminder.content(ends: ends, price: "$4.99 a month").body
+        try await refreshed("the switch to Monthly") { await bodies() == [monthly] }
+        XCTAssertEqual(store.freeUntil, ends, "the same free month")
+        XCTAssertEqual(store.plan?.id, PilotLightStore.yearly, "Yearly until the renewal")
+        XCTAssertEqual(store.planLine, "Free until \(PilotLightCopy.day(ends)), then $4.99 a month")
+    }
+
     /// A trial bought through the test session and set not to renew, once the store reads it
     /// so: the store's own refreshes in the test host then read as a fresh refresh does.
     @MainActor
@@ -5149,13 +5505,13 @@ final class PilotLightStoreKitTests: XCTestCase {
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in
             session.clearTransactions()
-            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [TrialReminder.id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             // The next test finds the store holding no purchase, as it was.
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
         let transaction = try await session.buyProduct(identifier: "com.snowyghost.ovenlight.pilotlight.monthly")
         await transaction.finish()
-        XCTAssertNotNil(TrialReminder.date(for: transaction), "a trial's")
+        XCTAssertNotNil(TrialReminder.ends(transaction), "a trial's")
         try session.disableAutoRenewForTransaction(identifier: UInt(transaction.id))
         try await refreshed("auto-renew off", handingOff: true) { !store.willAutoRenew }
     }
@@ -5217,8 +5573,33 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertTrue(olderRenews, "the older refresh's own read when its wait returned")
         XCTAssertFalse(newerRenews, "the newer refresh's own read when its wait returned")
         XCTAssertFalse(store.willAutoRenew, "the older refresh's stale read came last")
-        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { $0.identifier == TrialReminder.id }
+        let pending = await UNUserNotificationCenter.current().pendingNotificationRequests().contains { TrialReminder.ids.contains($0.identifier) }
         XCTAssertFalse(pending, "no reminder for a trial that won't renew")
+    }
+
+    /// The first read lands whole: the page is told the store has read only once renewal and
+    /// billing retry are read too, so a cold launch never shows a state it then takes back.
+    @MainActor
+    func testTheFirstReadLandsOnlyOnceRenewalIsRead() async throws {
+        try await cancelledTrial()
+        // A store of its own, read here for the first time.
+        let store = PilotLightStore()
+        let (entered, enter) = AsyncStream<Void>.makeStream()
+        let (released, release) = AsyncStream<Void>.makeStream()
+        store.readsRenewal = { @MainActor transaction in
+            enter.yield()
+            for await _ in released { break }
+            return await PilotLightStore.renews(transaction)
+        }
+        let first = Task { await store.refresh(handingOff: false) }
+        for await _ in entered { break }
+        XCTAssertNotNil(store.transaction, "the purchase is read before its renewal")
+        XCTAssertFalse(store.readOnce, "read once while its renewal was still out")
+        release.yield()
+        await first.value
+        XCTAssertTrue(store.readOnce)
+        XCTAssertFalse(store.willAutoRenew, "renewal off, as read")
+        XCTAssertFalse(store.isLapsing)
     }
 
     /// A refresh whose caller is cancelled partway still reads to the end and lets the next one

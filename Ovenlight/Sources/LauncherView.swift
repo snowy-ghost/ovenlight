@@ -1161,7 +1161,7 @@ struct SettingsView: View {
                             LabeledContent {
                                 // A payment problem waits for the computers' read, as the screen's does.
                                 if let value = PilotLightCopy.settingsRow(active: pilotLight.isActive,
-                                                                          lapsing: pilotLight.isLapsing && !pilotLight.looking,
+                                                                          lapse: pilotLight.looking ? nil : pilotLight.lapse,
                                                                           notificationsOff: push.denied,
                                                                           computerHasIt: pilotLight.computerHasIt) {
                                     Text(value)

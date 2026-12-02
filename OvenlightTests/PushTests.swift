@@ -605,8 +605,8 @@ final class PushRegistrationTests: XCTestCase {
     /// The trial's reminder says to cancel in Settings: its tap opens the Pilot Light screen,
     /// which manages the subscription. A remote push with its marker opens nothing.
     func testTheTrialRemindersTapOpensPilotLight() {
-        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: false, keys: []), .pilotLight)
-        XCTAssertNil(PushRegistration.tap(of: TrialReminder.content.userInfo, remote: true, keys: []), "a remote push chose the tap")
+        XCTAssertEqual(PushRegistration.tap(of: TrialReminder.content(ends: .now, price: "$4.99 a month").userInfo, remote: false, keys: []), .pilotLight)
+        XCTAssertNil(PushRegistration.tap(of: TrialReminder.content(ends: .now, price: "$4.99 a month").userInfo, remote: true, keys: []), "a remote push chose the tap")
         XCTAssertNil(PushRegistration.tap(of: [:], remote: false, keys: []))
     }
 
@@ -652,7 +652,7 @@ final class PushRegistrationTests: XCTestCase {
     func testATapIsAnsweredOnTheMainThread() async throws {
         let response = try XCTUnwrap(UNNotificationResponse(coder: Fields(["notification": try trialReminder(),
                                                                            "actionIdentifier": UNNotificationDefaultActionIdentifier])))
-        XCTAssertEqual(response.notification.request.identifier, TrialReminder.id)
+        XCTAssertEqual(response.notification.request.identifier, TrialReminder.ids[0])
         XCTAssertEqual(response.actionIdentifier, UNNotificationDefaultActionIdentifier)
         let registration = PushRegistration(defaults: .throwaway(for: self), directory: .throwaway(for: self))
         let router = Router()
@@ -694,9 +694,9 @@ final class PushRegistrationTests: XCTestCase {
 
     /// The trial's reminder as iOS hands it over.
     private func trialReminder() throws -> UNNotification {
-        let request = UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil)
+        let request = UNNotificationRequest(identifier: TrialReminder.ids[0], content: TrialReminder.content(ends: .now, price: "$4.99 a month"), trigger: nil)
         let notification = try XCTUnwrap(UNNotification(coder: Fields(["date": Date(), "request": request])))
-        XCTAssertEqual(notification.request.identifier, TrialReminder.id)
+        XCTAssertEqual(notification.request.identifier, TrialReminder.ids[0])
         return notification
     }
 
@@ -2239,7 +2239,7 @@ final class PushGrantTests: XCTestCase {
 
     /// Sign Out takes the owner's Offline Alerts, all-clears and Pilot Light's test out of
     /// Notification Center, which name the computer and its apps. It leaves the apps' and the
-    /// free month's reminder, whose subscription outlives Sign Out.
+    /// free month's two reminders, whose subscription outlives Sign Out.
     func testSignOutClearsTheOwnersComputerNotifications() async throws {
         let registration = try registration()
         registration.removalsWait = .seconds(2)
@@ -2254,7 +2254,9 @@ final class PushGrantTests: XCTestCase {
             content.interruptionLevel = .passive
             return UNNotificationRequest(identifier: id, content: content, trigger: nil)
         }
-        requests.append(UNNotificationRequest(identifier: TrialReminder.id, content: TrialReminder.content, trigger: nil))
+        requests += TrialReminder.ids.map {
+            UNNotificationRequest(identifier: $0, content: TrialReminder.content(ends: .now, price: "$4.99 a month"), trigger: nil)
+        }
         for request in requests { try await center.add(request) }
         let ids = Set(requests.map(\.identifier))
         defer { center.removeDeliveredNotifications(withIdentifiers: Array(ids)) }
@@ -2265,9 +2267,10 @@ final class PushGrantTests: XCTestCase {
         let shown = await delivered()
         XCTAssertEqual(shown, ids)
         await registration.forgetOwnersApps(in: [])
-        for _ in 0..<50 where await delivered().count > 2 { try await Task.sleep(for: .milliseconds(100)) }
+        let stays = Set(["\(#function).guide"] + TrialReminder.ids)
+        for _ in 0..<50 where await delivered().count > stays.count { try await Task.sleep(for: .milliseconds(100)) }
         let left = await delivered()
-        XCTAssertEqual(left, ["\(#function).guide", TrialReminder.id], "Sign Out left the computer's or took the reminder")
+        XCTAssertEqual(left, stays, "Sign Out left the computer's or took a reminder")
     }
 
     /// A removal while the keys can't be read is owed at once: its computer drops out of the

@@ -435,13 +435,13 @@ final class PushRegistration: NSObject, ObservableObject {
     /// there, all at once and all within `removalsWait`, which a node still coming up (as one
     /// started for a Sign Out finished at launch) spends waiting for it. One still owed then
     /// stays owed for a later sign-in to the same tailnet. The owner's Offline Alerts, all-clears
-    /// and Pilot Light's test leave Notification Center. The free month's reminder stays, since
-    /// the subscription it warns about outlives Sign Out and it names no computer.
+    /// and Pilot Light's test leave Notification Center. The free month's reminders stay, since
+    /// the subscription they warn about outlives Sign Out and they name no computer.
     func forgetOwnersApps(in apps: [WebApp]) async {
         let center = UNUserNotificationCenter.current()
         let owners: Set = [PushPresentation.computers, PushPresentation.pilotLight]
         let shown = await center.deliveredNotifications().filter {
-            owners.contains($0.request.content.threadIdentifier) && $0.request.identifier != TrialReminder.id
+            owners.contains($0.request.content.threadIdentifier) && !TrialReminder.ids.contains($0.request.identifier)
         }
         center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
         // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).

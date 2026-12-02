@@ -95,6 +95,7 @@ testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit on
 testThePlanLineNamesThePlanAndItsPrice         # Play Billing's Purchase names no base plan, so Android's subscriber screen has no plan line
 testAPlanThatWontRenewSaysTheDayItEnds         # iPhone only, as above: no plan line on Android
 testAPaidPlanThatWontRenewPublishesItsEnd      # StoreKit only, as above: the end the plan line gives
+testARenewalThatFailsReadsAsLapsing            # StoreKit only: SKTestSession's billing grace and retry. Android reads Play's hold from the purchase's state (testAHeldSubscriptionCanBeFixedFromTheApp), and its row and page say On while another purchase covers, as the iPhone's do in retry (testSettingsPilotLightRowSaysWhatIsWrong, testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers). Play gives the phone no grace state, so Android says nothing in grace
 testAGuestNodeGoesOnceNothingHoldsIt           # iPhone only: ARC's retain cycle. The JVM's collector frees a node its own handlers capture (GuestManager.wire)
 testAPurchaseTheScreenNeverHearsEndGoesWithIt  # iPhone only: StoreKit's store view holds its plans up until the purchase it began ends. Play's sheet is its own, and a purchase it took is found at the next return (PilotLight.cameToFront)
 testOnlyARevokedLatestTransactionEndsAPurchase  # Android has no on-device revocation signal: Play Billing drops a refunded purchase as it drops another account's, so only the computer's 402 uncovers (offer design, Refund residual)
@@ -182,7 +183,15 @@ testFirstResultEndsAtTheWorkAndCancelsTheWait  # iPhone only: Swift's FirstResul
 testNoSectionTakesABareTitle  # SwiftUI only: a title handed to Section takes the system's color. Android's group headers are SettingsGroup's own, in the theme's primary
 testNoTextTakesTheSystemsSecondaryStyle  # SwiftUI only: a source guard on the system's .secondary style, which fails 4.5:1 on the rows. Android's Compose has no such style: its text takes the theme's colors
 testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Buddhist. Android's free month adds its Period to a LocalDate, which is always ISO (PilotLightScreen)
-testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
+testTheCancelByDayLeavesApple24Hours  # iPhone only: Apple needs 24 hours, and Play takes a cancel until the end, so Android's day is the one before the end day
+testThePlansTermsStateTheRenewalInBold  # iPhone only: the bold comes from Markdown in the terms' Text, which Android doesn't use
+testThePilotLightPageMovesNothingWithReduceMotion  # iPhone only: each SwiftUI view reads Reduce Motion itself. Android's Compose animations follow the system's animation scale, which Remove animations sets to none
+testThePilotLightPagesAnimationsAllGoThroughMotion  # iPhone only, as above: a source guard that each SwiftUI animation on the page reads Reduce Motion
+testTheFirstReadLandsOnlyOnceRenewalIsRead  # iPhone only: StoreKit reads renewal in a second await after the purchase. Play Billing's Purchase carries isAutoRenewing, so Android's read lands in one step
+testThePlansSayOnlyTheLinesThatLand  # iPhone only: the plans page tells VoiceOver of a line that lands late. Android's late lines (Arriving in PilotLightScreen.kt) post no announcement to twin
+testTheRemindersPriceThePlanTheFreeMonthRenewsInto  # StoreKit only: the plan a free month renews into, from StoreKit's renewal info (autoRenewPreference). Android's reminder prices the base plan the free month was bought on, at Play's price when it comes, since a switch on Play replaces the purchase and takes the reminders back
+testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore  # iPhone only: a UNCalendarNotificationTrigger's date components, with no time zone so the phone's own applies. Android schedules no trial reminder of its own
+testTheTrialRemindersComeSixteenAndThreeDaysBefore  # Android's twin of the same name, in PilotLightTests, arrives with prod-fix-android-purchase-rounds: this line goes when that branch merges
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)
 testThePitchRowsReadTitleFirst  # iPhone only: Android hides the pitch rows' icons (PilotLightScreen), so a row reads its title first already
 testStatusLineIsWireText  # iPhone only: the copy server writes its own status line. Android's copy answers through WebResourceResponse, which needs a reason, from a fixed table (CopyServer.reason)
