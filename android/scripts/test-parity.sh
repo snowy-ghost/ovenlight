@@ -144,6 +144,7 @@ testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone 
 testAnOlderRefreshFinishingLastLeavesTheNewerRenewalRead  # StoreKit only: Android reads no renewal apart from the purchase Play hands over, and its questions to Play take turns under one lock (PilotLightStore.restore)
 testACancelledRefreshLetsTheNextOneRun  # StoreKit only, as above
 testAStoreKitAnswerThatNeverComesLeavesEverythingAsItWas  # StoreKit only: Android bounds each answer from Play the same way in PlayBilling, as testAnAnswerPlayNeverGivesEndsAsAFailure shows
+testAProductTheStoreDoesntGiveInTimeLeavesTheRestOfTheRead  # StoreKit only: Android reads Play's plans apart from the purchase (PilotLightStore.opened), and one Play doesn't give in time fails alone in PlayBilling (testAnAnswerPlayNeverGivesEndsAsAFailure)
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testASignInTakenAwayWithItsAppStillGoes  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
 testAPagesSafariViewAskedForDuringTheSignInsWaitWaitsForAClear  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs

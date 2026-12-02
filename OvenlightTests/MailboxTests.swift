@@ -5862,6 +5862,59 @@ final class PilotLightStoreKitTests: XCTestCase {
         XCTAssertEqual(gone, [], "cancelled once the cancel is read")
     }
 
+    /// A plan the store doesn't give within the wait reads as one it couldn't give: the rest of
+    /// the read applies (the purchase, its free month and its renewal) with no plan or renewal
+    /// price, as when the fetch fails. The next read asks for them again.
+    @MainActor
+    func testAProductTheStoreDoesntGiveInTimeLeavesTheRestOfTheRead() async throws {
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        var hung: [CheckedContinuation<Void, Never>] = []
+        addTeardownBlock { @MainActor in
+            hung.forEach { $0.resume() }
+            session.clearTransactions()
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
+            _ = try? await self.refreshed("no purchase left after the test") { PilotLightStore.shared.transaction == nil }
+        }
+        let trial = try await session.buyProduct(identifier: PilotLightStore.monthly)
+        await trial.finish()
+        // A store of its own, with no plan read yet. Every product fetch hangs, and the wait on
+        // one ends as soon as it's out. Every other read answers before its wait ends.
+        let store = PilotLightStore()
+        var overdue = false
+        var timer: AsyncStream<Void>.Continuation?
+        store.readsProduct = { @MainActor _ in
+            overdue = true
+            timer?.yield()
+            await withCheckedContinuation { hung.append($0) }
+            return nil
+        }
+        store.waitsForAnswer = { @MainActor in
+            if !overdue {
+                let (ends, end) = AsyncStream<Void>.makeStream()
+                timer = end
+                // Ends at a product fetch's yield, or once the read it times answers.
+                for await _ in ends { break }
+            }
+            if !Task.isCancelled { overdue = false }
+        }
+        await store.refresh(handingOff: false)
+        XCTAssertFalse(hung.isEmpty, "a product fetch was out")
+        XCTAssertNotNil(store.transaction, "the purchase applies")
+        XCTAssertNotNil(store.freeUntil, "its free month")
+        XCTAssertTrue(store.willAutoRenew, "its renewal")
+        XCTAssertTrue(store.readOnce)
+        XCTAssertNil(store.plan, "no plan, as when the fetch fails")
+        XCTAssertNil(store.renewal, "no renewal price either")
+
+        store.readsProduct = { try? await Product.products(for: [$0]).first }
+        store.waitsForAnswer = { try? await Task.sleep(for: .seconds(60)) }
+        await store.refresh(handingOff: false)
+        XCTAssertEqual(store.plan?.id, PilotLightStore.monthly, "asked again")
+    }
+
     /// A refresh whose caller is cancelled partway still reads to the end and lets the next one
     /// run.
     @MainActor

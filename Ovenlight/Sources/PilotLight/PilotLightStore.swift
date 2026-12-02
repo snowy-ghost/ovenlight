@@ -459,7 +459,8 @@ final class PilotLightStore: ObservableObject {
 
     /// What `refresh` reads from StoreKit, and the state it applies from it. A read StoreKit
     /// doesn't answer in time ends the refresh with nothing applied: the page, the computers and
-    /// the reminders stay as the last read left them, and the next refresh reads again.
+    /// the reminders stay as the last read left them, and the next refresh reads again. Only a
+    /// product (`product`) the store doesn't give in time reads as none, as when it fails.
     private func readAndApply() async {
         if remembered.isEmpty { remembered = Self.saved() }
         guard let entitled = await answered(Self.entitled), let bought = await answered(Self.bought) else { return }
@@ -468,15 +469,12 @@ final class PilotLightStore: ObservableObject {
         guard let renews = await answered({ if let latest { await self.readsRenewal(latest.transaction) } else { true } }) else { return }
         // Asked of the store again only as the plan changes, or until it answers.
         let planID = latest?.transaction.productID
-        guard let plan = await answered({ () -> Product? in
-            if planID == self.plan?.id { self.plan } else if let planID { try? await Product.products(for: [planID]).first } else { nil }
-        }), let lapsed = await answered(Self.lapse) else { return }
+        let plan = if planID == self.plan?.id { self.plan } else { await product(planID) }
+        guard let lapsed = await answered(Self.lapse) else { return }
         // The reminders give the price of the plan the free month renews into, which a switch of
         // plan in the free month changes. A later read that finds another replaces them.
-        guard let renewsInto = await answered({ () -> String? in if let latest { await Self.renewsInto(latest.transaction) } else { nil } }),
-              let renewal = await answered({ () -> Product? in
-                  if let renewsInto, renewsInto != plan?.id { try? await Product.products(for: [renewsInto]).first } else { plan }
-              }) else { return }
+        guard let renewsInto = await answered({ () -> String? in if let latest { await Self.renewsInto(latest.transaction) } else { nil } }) else { return }
+        let renewal = if let renewsInto, renewsInto != plan?.id { await product(renewsInto) } else { plan }
         // Applied together once every read is in, so no state shows half of one read.
         if ended != self.ended { self.ended = ended }
         everBought = bought.contains(where: \.verified)
@@ -505,6 +503,17 @@ final class PilotLightStore: ObservableObject {
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
     /// second refresh starts.
     var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
+
+    /// The product the store sells as `id`, or nil where it can't say: one it doesn't give in
+    /// time reads as one it couldn't give, so the rest of the read still applies.
+    private func product(_ id: String?) async -> Product? {
+        guard let id else { return nil }
+        return await answered { await self.readsProduct(id) } ?? nil
+    }
+
+    /// The product the store sells as an ID, as `Product.products` reads it. Tests hold a fetch
+    /// back.
+    var readsProduct: (String) async -> Product? = { try? await Product.products(for: [$0]).first }
 
     /// How long a refresh waits on each of StoreKit's answers: a minute, as Android waits on
     /// Google Play's. Tests end the wait when they choose.
