@@ -723,8 +723,8 @@ repository: the bullets below and
   Every phone that uses an app whose computer has Pilot Light, a guest's included, tells
   the relay its grants from its own IP address: it claims its address, answers the
   challenge the relay pushes there (at most one in 10 minutes and 6 a day), and sends its
-  set under a secret it made, again whenever the set changes and at least every 300 days
-  while in use. Each answer gives back a ticket made from the address and that secret
+  set under a secret it made, again whenever the set changes, once when a challenge reaches
+  it while it's registered, and at least every 300 days while in use. Each answer gives back a ticket made from the address and that secret
   under a relay key, which the phone keeps with its secret and sends with its later sets,
   so a flood of made-up requests can't hold back a registered phone's changes. It proves
   nothing the secret doesn't and is useless without it, and the relay keeps nothing for
@@ -743,7 +743,11 @@ repository: the bullets below and
   does a removal by the app's owner once the phone learns of it. A computer that kept the
   address then gets `not_allowed`, and its connector drops the address. Someone who knows
   an address can spend that day's challenges, holding back a phone that lost its row
-  until the next day. A grant doesn't tell the relay which app it's for, so a guest who
+  until the next day. The relay may also push a challenge itself when a computer names an
+  address with no row, or one whose phone allows nothing, so a phone that lost its row
+  registers again once one of those challenges reaches it. Someone who knows a registered
+  phone's address can make it send its set once for each challenge, at most six times a
+  day, which tells them nothing and changes no grant. A grant doesn't tell the relay which app it's for, so a guest who
   also shares an app of their own can hand another owner's connector the address and
   grant of someone using the guest's app, as the guest's own. That owner's messages to
   the guest then reach that phone, which can't open them: an iPhone shows the relay's
