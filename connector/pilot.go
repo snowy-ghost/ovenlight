@@ -616,6 +616,17 @@ func (p *pilot) held(proof string) bool {
 
 func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
 
+// noPlaceCode is the code of the relay's 403 that leaves this computer no place under
+// proof (see noPlace), or none.
+func (p *pilot) noPlaceCode(proof string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if proof == "" || p.noPlace != proof {
+		return ""
+	}
+	return p.noPlaceFor
+}
+
 // paid notes how the relay answered a request under proof: a 402 not_subscribed for the
 // stored purchase is kept, as is a 403 that leaves this computer no place under it
 // (noPlace), one for an older purchase leaving the stored one's standing as it is, and
@@ -1117,14 +1128,19 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	}
 	// Without Pilot Light, a notification counts only where it would have reached a phone: one
 	// that takes the app's notifications, of someone it's for. Not by `to`, which a phone sends
-	// only to a computer with Pilot Light.
+	// only to a computer with Pilot Light. One the relay left no place under the purchase
+	// answers its 403 here too: the heartbeat and askRenewal find a place that frees.
 	proof, held := p.current()
-	if proof == "" || held {
+	noPlace := p.noPlaceCode(proof)
+	if proof == "" || held || noPlace != "" {
 		if known && len(p.reg.For(slug, wants)) > 0 {
 			p.counts.refused(slug)
 		}
-		if proof == "" {
+		switch {
+		case proof == "":
 			return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+		case noPlace != "":
+			return notified{}, relayRefusal(&push.Error{Status: http.StatusForbidden, Code: noPlace}, p.now())
 		}
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}, p.now())
 	}

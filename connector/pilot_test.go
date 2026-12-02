@@ -3451,6 +3451,25 @@ func TestALimitRefusalPastItsDayNotifiesNoPhone(t *testing.T) {
 	}
 }
 
+// Past a day of refusals that leave this computer no place, its phones have let their
+// addresses go, and a notify answers the relay's refusal, not that nobody allowed the
+// app's notifications.
+func TestANotifyWithNoPlaceSaysWhy(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": true}`, phone.key)) // its address let go
+	stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(stored)
+	d.pilot.paid(stored, &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	clock.add(refusedWhile)
+	sends := len(relay.calls("/v1/send"))
+	_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	var ne *notifyError
+	if want := relayRefusal(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}, clock.now()).(*notifyError); !asNotify(err, &ne) || *ne != *want || len(relay.calls("/v1/send")) != sends {
+		t.Errorf("notify: %v, %d sent, want %v", err, len(relay.calls("/v1/send"))-sends, want)
+	}
+}
+
 // refusalLines are the lines pilot-light shows of the relay's last refusal now.
 func refusalLines(t *testing.T, d *daemon, clock *testClock) []string {
 	t.Helper()
