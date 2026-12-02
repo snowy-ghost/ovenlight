@@ -455,7 +455,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         }
         let riley = Membership(invite: invite("Riley", "Book Club", "book-club.tailr1.ts.net"))
         var sam = Membership(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))
-        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"), accepted: .now)]
+        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))]
         let apps = [("Book Club", "book-club.tailr1.ts.net"), ("Budget", "budget.tailr1.ts.net")].map { name, host in
             var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
             (app.membershipID, app.sharedBy) = (riley.id, "Riley")
@@ -1951,5 +1951,47 @@ final class TopBarInsetTests: XCTestCase {
         for (label, frame) in try await corners(UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)) where frame.width == 44 {
             XCTAssertEqual(frame.minY, 66, label)
         }
+    }
+}
+
+/// The launcher card and Missed This Week as a week's opens draw them, light and dark, as PNGs
+/// into `PITCH_CAPTURES` for a person to read. Skipped without it. A run may spend the card's one
+/// showing (`MaxDisplayCount(1)`) in the simulator's TipKit store: launch Ovenlight once with
+/// `-resetTips YES` to see the card in the app again.
+extension FooterContrastTests {
+    func testPitchCountCaptures() throws {
+        guard let path = ProcessInfo.processInfo.environment["PITCH_CAPTURES"] else { throw XCTSkip("no PITCH_CAPTURES") }
+        let out = URL(fileURLWithPath: path)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil }), store = PilotLightStore.shared, mac = "riley-mac.tail1.ts.net"
+        try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { @MainActor in session.clearTransactions(); store.ownerForgotten(); OwnerSharing.shared.forget() }
+        Tips.showTipsForTesting([PilotLightTip.self]) // lasts the process: all tips would keep the handle's due in later classes
+        OwnerSharing.shared.useFixture([OwnerSharing.Machine(adminHost: mac, apps: ["Budget", "Chores", "Recipes"].map {
+            AdminApp(slug: $0.lowercased(), name: $0, url: "https://\($0.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
+        })])
+        func week(active: Bool, _ budget: [String: Any]) throws {
+            let answer = ["active": active, "computer": "Riley’s MacBook", "apps": [budget.merging(["slug": "budget"]) { $1 }]] as [String: Any]
+            let status = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: answer))
+            store.took([mac: .status(status)], proof: "play:token", asked: store.alertAnswers)
+        }
+        func capture(_ name: String, _ root: some View) throws {
+            for (style, look) in [(UIUserInterfaceStyle.light, "light"), (.dark, "dark")] {
+                var (pixels, w, h) = try render(root.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(Router()), style: style)
+                let image = try XCTUnwrap(CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+                try XCTUnwrap(UIImage(cgImage: image).pngData()).write(to: out.appendingPathComponent("\(name)-\(look).png"))
+            }
+        }
+        let card = VStack { PilotLightCard(); Spacer() }.padding()
+        try week(active: false, ["missing": 1]); try capture("card-one-open", card)
+        try week(active: false, ["missing": 4]); try capture("card-several-opens", card)
+        try week(active: false, ["old": 3]); try capture("old-only-card", card)
+        try week(active: true, ["old": 3]); try capture("subscriber-row", NavigationStack { PilotLightView() })
+        try capture("subscriber-sheet", NavigationStack { PilotLightMissedPage(apps: []) })
     }
 }

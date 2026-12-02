@@ -1492,6 +1492,29 @@ func openMessage(t *testing.T, dv device, sealed string, into any) {
 	}
 }
 
+// Without Pilot Light, a notification counts only where it would have reached a phone: one
+// that takes the app's notifications, of someone it's for. Phones send no address to a
+// computer without Pilot Light, so none is needed.
+func TestNotifyWithoutPilotLightCountsOnlyWhereAPhoneTakesIt(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	n := d.nodes["coach"]
+	ctx := t.Context()
+	unaddressed := func(dv device, alerts bool) string {
+		return fmt.Sprintf(`{"key": %q, "alerts": %v, "wakes": true, "sleep": true}`, dv.key, alerts)
+	}
+	register(n, ownerID, unaddressed(newDevice(t, "a1"), true))
+	sam := claimSam(t, d)
+	register(n, samDev, unaddressed(newDevice(t, "b2"), false))
+	for _, to := range [][]string{{"guest:nobody"}, {sam}, nil, {"alex@example.com"}} {
+		if _, err := d.notify(ctx, "coach", to, to == nil, "Bins", "", ""); !isNotify(err, 402, codeNotSubscribed) {
+			t.Fatalf("to %q: %v", to, err)
+		}
+	}
+	if v := d.pilotView(); len(v.Apps) != 1 || v.Apps[0].Refused != 2 {
+		t.Errorf("counts: %+v", v.Apps)
+	}
+}
+
 func TestNotify(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	n := d.nodes["coach"]

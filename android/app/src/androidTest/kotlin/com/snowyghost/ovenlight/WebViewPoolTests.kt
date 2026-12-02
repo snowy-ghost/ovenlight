@@ -2202,7 +2202,7 @@ class WebViewPoolTests {
         val app = onMain { registry.apps.single() }
         // The app's host has a claim pending, as a starter copy's does.
         claimed.set(false)
-        onMain { nodes.memberships.update(app.membershipID!!) { it.copy(pendingClaims = listOf(PendingClaim(invite, Instant.now()))) } }
+        onMain { nodes.memberships.update(app.membershipID!!) { it.copy(pendingClaims = listOf(PendingClaim(invite))) } }
         assertTrue(onMain { pool.guests.isClaiming(app) })
         val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
         waitFor("the live page") { onMain { page.hasLoadedOnce.value } }

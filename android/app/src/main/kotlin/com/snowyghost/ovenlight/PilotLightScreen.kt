@@ -342,7 +342,7 @@ fun PilotLightScreen(state: PilotLightScreenState, onBack: () -> Unit, sheet: Mu
             else -> Pitch(state, trial, open)
         }
     }
-    Sheets(state, sheet, freeMonth = trial != null)
+    Sheets(state, sheet, freeMonth = trial != null, subscribed)
     noEmailApp?.let { NoEmailAppDialog(it, onDismiss = { noEmailApp = null }) }
     state.problem?.let { problem ->
         AlertDialog(
@@ -810,7 +810,7 @@ private fun computerWarnings(state: PilotLightScreenState): Map<String, String> 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightSheet?>, freeMonth: Boolean) {
+private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightSheet?>, freeMonth: Boolean, subscribed: Boolean) {
     val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
     var open by sheet
     val alertFor = (open as? PilotLightSheet.Alert)?.host
@@ -832,7 +832,7 @@ private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightS
                     take = { state.changeAlert(host, it) },
                 )
             }
-            PilotLightSheet.Missed -> MissedSheet(state)
+            PilotLightSheet.Missed -> MissedSheet(state, subscribed)
             PilotLightSheet.HowItWorks -> HowItWorksSheet(freeMonth, cancelInPlay = state.purchasesAnswered && !managedElsewhere(state), state.privacyPolicy)
         }
     }
@@ -843,9 +843,9 @@ private fun Sheets(state: PilotLightScreenState, sheet: MutableState<PilotLightS
  * lines), under its computer's name when more than one computer missed something, and who keeps the counts.
  */
 @Composable
-private fun MissedSheet(state: PilotLightScreenState) {
+private fun MissedSheet(state: PilotLightScreenState, subscribed: Boolean) {
     val byComputer = state.computers.keys.sorted().map { host ->
-        host to countedOn(state, host).map { (name, counts) -> name to PilotLightCopy.counts(counts) }.filter { it.second.isNotEmpty() }
+        host to countedOn(state, host).map { (name, counts) -> name to PilotLightCopy.counts(counts, subscribed) }.filter { it.second.isNotEmpty() }
     }.filter { it.second.isNotEmpty() }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(PilotLightCopy.MISSED, style = OvenType.displayTitle, modifier = Modifier.semantics { heading() })

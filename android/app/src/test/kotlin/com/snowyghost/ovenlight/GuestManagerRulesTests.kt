@@ -76,7 +76,7 @@ class GuestManagerRulesTests {
     @Test
     fun testPendingInvitesQueueAndTheClaimedOneLeaves() {
         val start = Membership(invite(), id = "m1").copy(guestName = "Sam")
-        val waiting = start.awaiting(invite(id = "i0"), Instant.EPOCH).awaiting(invite("notes.taildef456.ts.net", id = "i1"), Instant.EPOCH)
+        val waiting = start.awaiting(invite(id = "i0")).awaiting(invite("notes.taildef456.ts.net", id = "i1"))
         assertEquals(listOf("i0", "i1"), waiting.pendingClaims.map { it.invite.invite })
         assertSame("an invite already waiting isn't added twice", waiting, waiting.awaiting(invite(id = "i1")))
         assertEquals(listOf("i1", "i0"), waiting.puttingFirst("i1").pendingClaims.map { it.invite.invite })

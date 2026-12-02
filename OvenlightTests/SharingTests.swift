@@ -395,7 +395,7 @@ final class MembershipTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         var membership = Membership(invite: invite())
-        membership.pendingClaims = [PendingClaim(invite: invite(), accepted: Date(timeIntervalSince1970: 1_000))]
+        membership.pendingClaims = [PendingClaim(invite: invite())]
         let store = MembershipStore(directory: dir)
         store.upsert(membership)
         store.update(membership.id) { $0.joined = true }
@@ -952,7 +952,7 @@ final class MembershipTests: XCTestCase {
     func testJoinKeyOnlyUntilJoined() {
         var membership = Membership(invite: invite())
         XCTAssertNil(membership.joinKey)
-        membership.pendingClaims = [PendingClaim(invite: invite(), accepted: .now)]
+        membership.pendingClaims = [PendingClaim(invite: invite())]
         XCTAssertEqual(membership.joinKey, "tskey-inv1")
         membership.joined = true
         XCTAssertNil(membership.joinKey, "a joined node restarts from its state, never the spent key")
@@ -1137,7 +1137,7 @@ final class GuestCleanupTests: XCTestCase {
         m.joined = joined
         m.pendingClaims = hosts.enumerated().map { index, host in
             PendingClaim(invite: InviteLink(control: m.controlURL, key: "k\(index)", owner: "Riley", app: "a", invite: "i\(index)",
-                                            host: host, name: "App", to: "Sam"), accepted: .now)
+                                            host: host, name: "App", to: "Sam"))
         }
         return m
     }
@@ -1268,7 +1268,7 @@ final class GuestCleanupTests: XCTestCase {
         var m = membership("m1")
         let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
                                to: "", group: true)
-        m.pendingClaims = [PendingClaim(invite: group, accepted: .now)]
+        m.pendingClaims = [PendingClaim(invite: group)]
         XCTAssertTrue(Claim.registersAgain("g", membership: m, apps: []))
         var starter = app(echo, in: "m1")
         starter.starterExpires = .distantFuture
@@ -1281,11 +1281,11 @@ final class GuestCleanupTests: XCTestCase {
         registered.pendingClaims[0].registeredNode = true
         XCTAssertFalse(Claim.registersAgain("g", membership: registered, apps: []), "this link registered it")
         var behind = membership("m1", claiming: [echo])
-        behind.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
+        behind.pendingClaims.append(PendingClaim(invite: group))
         XCTAssertFalse(Claim.registersAgain("g", membership: behind, apps: []), "another claim waits")
         var person = group
         person.group = nil
-        m.pendingClaims = [PendingClaim(invite: person, accepted: .now)]
+        m.pendingClaims = [PendingClaim(invite: person)]
         XCTAssertFalse(Claim.registersAgain("g", membership: m, apps: []))
     }
 
@@ -1295,7 +1295,7 @@ final class GuestCleanupTests: XCTestCase {
         var m = membership("m1", claiming: [echo])
         let group = InviteLink(control: m.controlURL, key: "kg", owner: "Riley", app: "notes", invite: "g", host: notes, name: "Notes",
                                to: "", group: true)
-        m.pendingClaims.append(PendingClaim(invite: group, accepted: .now))
+        m.pendingClaims.append(PendingClaim(invite: group))
         XCTAssertTrue(Claim.waits("g", in: m, apps: []))
         XCTAssertFalse(Claim.waits("i0", in: m, apps: []), "the claim before it goes first")
         XCTAssertFalse(Claim.waits("g", in: m, apps: [app(echo, in: "m1")]), "a claim again for an app already here, which the node holds")
@@ -1304,7 +1304,7 @@ final class GuestCleanupTests: XCTestCase {
         XCTAssertFalse(Claim.waits("g", in: m, apps: []), "nothing before it now")
         var person = group
         person.group = nil
-        m.pendingClaims = [membership("m1", claiming: [echo]).pendingClaims[0], PendingClaim(invite: person, accepted: .now)]
+        m.pendingClaims = [membership("m1", claiming: [echo]).pendingClaims[0], PendingClaim(invite: person)]
         XCTAssertFalse(Claim.waits("g", in: m, apps: []), "a person's invite doesn't wait")
         XCTAssertFalse(Claim.waits("g", in: nil, apps: []))
     }
@@ -1951,15 +1951,12 @@ final class GuestCleanupTests: XCTestCase {
         if let membershipID { await NodeManager.shared.removeGuest(membershipID) }
     }
 
-    /// A claim tried again says how long it has waited since the invite was accepted, by the
-    /// date: not since the try, nor since Ovenlight started.
+    /// An invite accepted with the phone offline, on the wall clock `wall` reads, kept for Try
+    /// Again; the clock and the network go back as they were after the test.
     @MainActor
-    func testAClaimTriedAgainSaysHowLongItWaited() async throws {
-        let invite = InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
-                                invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+    private func acceptOffline(_ invite: InviteLink, wall: @escaping () -> Date) async throws -> String {
         let guests = GuestManager.shared
-        var wall = Date(timeIntervalSince1970: 1_800_000_000)
-        guests.pretend(now: { wall })
+        guests.pretend(now: wall)
         NetworkPath.shared.pretend(satisfied: false)
         addTeardownBlock { @MainActor in
             guests.pretend(now: nil)
@@ -1971,13 +1968,66 @@ final class GuestCleanupTests: XCTestCase {
         }
         await guests.accept(invite)
         XCTAssertEqual(guests.phase(for: invite), .failed(.network))
-        let membershipID = try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
+        return try XCTUnwrap(guests.membershipID(for: invite), "kept for Try Again")
+    }
+
+    private func echoInvite() -> InviteLink {
+        InviteLink(control: URL(string: "http://127.0.0.1:9")!, key: "tskey-1", owner: "Riley", app: "echo-board",
+                   invite: UUID().uuidString, host: echo, name: "Echo Board", to: "Sam")
+    }
+
+    /// A join held up only by the phone's own network says it waited for nothing: a starter
+    /// copy wouldn't have shortened it. Nor does a claim that finds its computer out of reach
+    /// while the phone has no network.
+    @MainActor
+    func testAJoinHeldUpOnlyByThePhonesNetworkSendsNoWait() async throws {
+        let invite = echoInvite(), guests = GuestManager.shared
+        var wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let membershipID = try await acceptOffline(invite) { wall }
         wall += 600
         await guests.retry(invite)
-        XCTAssertEqual(guests.phase(for: invite), .failed(.network))
+        await guests.openStarter(invite.invite, in: membershipID, status: nil)
+        // Long enough after that an out-of-reach moment noted offline would read as a wait.
+        wall += 600
+        XCTAssertNil(guests.claimWaited(invite.invite, in: membershipID))
+        let body = try XCTUnwrap(Claim.request(for: invite, at: echo, waited: guests.claimWaited(invite.invite, in: membershipID)).httpBody)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: AnyHashable], ["key": "tskey-1"])
+    }
+
+    /// A claim tried again says how long it has waited since it first found its computer out of
+    /// reach, by the date: not since the invite was accepted, the try, nor Ovenlight's start.
+    @MainActor
+    func testAClaimTriedAgainSaysHowLongItWaited() async throws {
+        let invite = echoInvite(), guests = GuestManager.shared
+        var wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let membershipID = try await acceptOffline(invite) { wall }
+        wall += 300
+        NetworkPath.shared.pretend(satisfied: true)
+        await guests.openStarter(invite.invite, in: membershipID, status: nil) // as a pass that ended in retry
+        wall += 60
+        await guests.openStarter(invite.invite, in: membershipID, status: nil)
+        wall += 540
         XCTAssertEqual(guests.claimWaited(invite.invite, in: membershipID), 600)
         let body = try XCTUnwrap(Claim.request(for: invite, at: echo, waited: guests.claimWaited(invite.invite, in: membershipID)).httpBody)
         XCTAssertEqual(try JSONSerialization.jsonObject(with: body) as? [String: AnyHashable], ["key": "tskey-1", "waited": 600])
+    }
+
+    /// The moment a claim found its computer out of reach goes with its invite: the same link
+    /// accepted again after Stop Joining waits afresh.
+    @MainActor
+    func testTheOutOfReachMomentGoesWithItsInvite() async throws {
+        let invite = echoInvite(), guests = GuestManager.shared
+        var wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let first = try await acceptOffline(invite) { wall }
+        addTeardownBlock { @MainActor in await NodeManager.shared.removeGuest(first) }
+        NetworkPath.shared.pretend(satisfied: true)
+        await guests.openStarter(invite.invite, in: first, status: nil)
+        NetworkPath.shared.pretend(satisfied: false)
+        await guests.cancel(invite)
+        await guests.accept(invite)
+        let again = try XCTUnwrap(guests.membershipID(for: invite))
+        wall += 600
+        XCTAssertNil(guests.claimWaited(invite.invite, in: again))
     }
 
     /// After Leave, the same invite opened again asks to join, rather than saying its app is
@@ -2020,7 +2070,7 @@ final class GuestCleanupTests: XCTestCase {
         let guests = GuestManager.shared, nodes = NodeManager.shared
         NetworkPath.shared.pretend(satisfied: true)
         var waiting = Membership(invite: invite)
-        waiting.pendingClaims = [PendingClaim(invite: invite, accepted: .now)]
+        waiting.pendingClaims = [PendingClaim(invite: invite)]
         let membership = waiting
         nodes.memberships.upsert(membership)
         addTeardownBlock { @MainActor in await NodeManager.shared.removeGuest(membership.id) }

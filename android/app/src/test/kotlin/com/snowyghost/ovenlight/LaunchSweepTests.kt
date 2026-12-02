@@ -153,7 +153,7 @@ class LaunchSweepTests {
             assertEquals(sent, List(5) { read } + read, listOf(counts.refused, counts.phoneLimit, counts.missing, counts.old, counts.copiesOff, status.sleepPhoneLimit))
             if (read > 0) counts.copy(refused = 0).let { missed ->
                 val line = PilotLightCard.line(mapOf("mac.t.ts.net" to PilotLightComputer.Status(status.copy(apps = listOf(missed))))) { slug, _ -> slug }
-                assertEquals(sent, PilotLightCopy.cardMissed("notes", read + read), line)
+                assertEquals(sent, PilotLightCopy.cardMissed("notes", read), line)
             }
         }
     }

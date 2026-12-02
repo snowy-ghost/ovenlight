@@ -38,7 +38,7 @@ class GuestManager(
     private val log: (String) -> Unit,
     /** The phone has a network (see [TailnetCore.online]). */
     private val isOnline: () -> Boolean = { true },
-    /** The date, for when an invite was accepted and how long its claim waited. */
+    /** The date, for how long a claim waited. */
     private val wallClock: () -> Instant = ::savedNow,
     /** A claim landed for an app already here: its push key is made anew (PushRegistration.renew). */
     private val renewPushKey: suspend (WebApp) -> Unit = {},
@@ -231,7 +231,7 @@ class GuestManager(
         // Claimed again even for an app already here: after the owner removed it, a new
         // invite must reach the connector (an old link just fails quietly). An existing
         // membership keeps its names until this invite's claim succeeds.
-        val membership = (store.membership(invite) ?: Membership(invite)).awaiting(invite, wallClock(), name)
+        val membership = (store.membership(invite) ?: Membership(invite)).awaiting(invite, name)
         store.upsert(membership)
         start(invite.invite, membership.id)
     }
@@ -433,7 +433,8 @@ class GuestManager(
         // A computer listed offline won't answer the claim soon: its starter copy, if it left one, opens meanwhile.
         if (node.isListedOffline(invite.host)) openStarter(inviteID, membershipID, status)
         val pending = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID }
-        val outcome = claim(invite, node, through, pending?.accepted?.let { Claim.waited(it, wallClock()) }, pending?.name)
+        // None for a claim held up only by the phone's own network, which a starter copy wouldn't have shortened.
+        val outcome = claim(invite, node, through, pending?.outOfReach?.let { Claim.waited(it, wallClock()) }, pending?.name)
         // Claimed through another app, the device's new tag reaches the node in a moment: the app
         // is added once it has, so it opens.
         if (outcome is Claim.Step.Claimed && through.isNotEmpty()) waitForPeer(node, invite.host, timeoutMillis = 30_000)
@@ -487,8 +488,16 @@ class GuestManager(
      * the real one, while a link relayed with a made-up host and the relayer's own signing key opens
      * nothing. A guest who already has another of the owner's apps gets no starter for a new one
      * until the retag lists its host, so none while the computer is off.
+     * Called where the claim finds its computer out of reach, it first notes the first such moment,
+     * with a network, whether or not a starter opens: the claim's wait counts from it.
      */
     private suspend fun openStarter(inviteID: String, membershipID: String, status: TailnetStatus?) {
+        if (isOnline() && store[membershipID]?.pendingClaims?.any { it.invite.invite == inviteID && it.outOfReach == null } == true) {
+            val at = wallClock()
+            store.update(membershipID) { m ->
+                m.copy(pendingClaims = m.pendingClaims.map { if (it.invite.invite == inviteID && it.outOfReach == null) it.copy(outOfReach = at) else it })
+            }
+        }
         val starters = starters ?: return
         val claim = store[membershipID]?.pendingClaims?.firstOrNull { it.invite.invite == inviteID } ?: return
         val invite = claim.invite

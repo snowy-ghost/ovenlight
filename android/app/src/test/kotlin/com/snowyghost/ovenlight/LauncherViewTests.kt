@@ -107,7 +107,7 @@ class LauncherViewTests {
     )
 
     private fun membership(vararg invites: InviteLink) = Membership(invites.firstOrNull() ?: invite("i0", "House Guide"), id = "m1")
-        .copy(pendingClaims = invites.map { PendingClaim(it, Instant.ofEpochSecond(1_000)) })
+        .copy(pendingClaims = invites.map { PendingClaim(it) })
 
     private fun show(state: LauncherState, fontScale: Float = 1f) {
         composeRule.setContent {
