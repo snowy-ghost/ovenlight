@@ -2442,7 +2442,24 @@ final class PilotLightCountTests: XCTestCase {
     }
 }
 
+extension XCTestCase {
+    /// Waits out the test host's launch read of StoreKit (`PilotLightStore.start`) by reading once
+    /// more, since refreshes take turns. Until a read lands, `readOnce` is false and a computer's
+    /// purchase offers `.statusUnread`, so every class that uses the shared store calls this in its
+    /// setUp. A store a test makes itself, and the static `PilotLightStore.offer(read:)`, still
+    /// show the unread state.
+    @MainActor
+    func awaitStoreKitRead() async {
+        await PilotLightStore.shared.refresh(handingOff: false)
+    }
+}
+
 final class PilotLightActivationTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
+
     /// The title the test shows, as `sendIfDue` seals it from the store's computers.
     @MainActor
     private func shownTitle(_ computers: [String: PilotLightStore.Computer]) throws -> String? {
@@ -3025,8 +3042,6 @@ final class PilotLightActivationTests: XCTestCase {
     @MainActor
     func testAComputerWhosePeopleDontAnswerIsStillRead() async throws {
         let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
-        // StoreKit read first, since the launch's read may still be out, so a computer's purchase reads as on.
-        await store.refresh(handingOff: false)
         try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
         try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
         let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
@@ -4292,6 +4307,11 @@ final class PilotLightActivationTests: XCTestCase {
 /// Each of the owner's computers' sleep alert, as `GET /v1/pilot-light` gives it and the
 /// Pilot Light screen's sheet changes it through `PUT /v1/pilot-light/alerts`.
 final class PilotLightSleepAlertTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
+
     private func status(_ fields: [String: Any]) throws -> PilotLightStatus {
         try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []].merging(fields) { $1 }))
     }
@@ -4867,6 +4887,11 @@ fileprivate extension XCTestCase {
 
 /// StoreKit through the test session and PilotLight.storekit.
 final class PilotLightStoreKitTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
+
     /// One refresh that reads no subscription, as StoreKit can for a moment, isn't a reason to
     /// take the reminders away: a trial that is over, or won't renew, says so itself.
     @MainActor
@@ -5494,8 +5519,6 @@ final class PilotLightStoreKitTests: XCTestCase {
             UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: TrialReminder.ids)
             _ = try? await self.refreshed("no purchase left after the test") { store.transaction == nil }
         }
-        // StoreKit read once, as a test run before this one leaves it, so a computer's purchase reads as on.
-        await store.refresh(handingOff: false)
         let covering = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
         store.took(["refund.tailabc123.ts.net": .status(covering)], proof: "play:token", asked: store.alertAnswers)
         XCTAssertEqual(store.offer(), .status)
