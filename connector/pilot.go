@@ -630,12 +630,13 @@ func (p *pilot) noPlaceCode(proof string) string {
 // stored purchase is kept, as is a 403 that leaves this computer no place under it
 // (noPlace), each in place of the other, one for an older purchase leaving the stored one's standing as it is, and
 // anything it took clears either, letting the heartbeat, the mailbox and at once the
-// all-clear owed go again. Any answer about the stored purchase is the one a phone
-// handing it on asked for (ask), but for the relay's failure or its rate limit, after
-// which askRenewal asks again.
+// all-clear owed go again. Only an answer about the stored purchase, a 2xx, a 402 or the
+// relay's coded 403, is the one a phone handing it on asked for (ask) and the one
+// askRenewal waits for (reask): not a failure, a 5xx or a 429, a 4xx the relay sends
+// before it looks at the purchase, or a 403 or a redirect from in front of it.
 func (p *pilot) paid(proof string, err error) {
 	var e *push.Error
-	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
+	errors.As(err, &e)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e != nil && proof == p.st.Proof {
@@ -649,13 +650,8 @@ func (p *pilot) paid(proof string, err error) {
 	if err == nil && proof == p.st.Proof && !p.lastUntil.After(p.now()) {
 		p.forgetRefusalLocked()
 	}
-	if answered && proof == p.st.Proof {
-		p.ask = false
-	}
-	// Only a 2xx, a 402 or a relay's coded 403 says the relay looked at the purchase: not a
-	// 4xx it sent before, or a 403 from in front of it.
 	if proof == p.st.Proof && (err == nil || e != nil && (e.Status == http.StatusPaymentRequired || e.Status == http.StatusForbidden && e.Code != "")) {
-		p.reask = false
+		p.ask, p.reask = false, false
 	}
 	switch {
 	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:

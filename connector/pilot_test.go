@@ -4700,6 +4700,32 @@ func TestARenewalHandedBackEndsTheMinuteAsks(t *testing.T) {
 	}
 }
 
+// A purchase a phone hands on again is let through until the relay itself answers about
+// it: a 403 from in front of the relay, a 400 or a redirect leaves it let through, and
+// asked about again a minute on.
+func TestAHandedOnPurchaseWaitsForTheRelaysAnswer(t *testing.T) {
+	for _, other := range []*push.Error{{Status: http.StatusForbidden}, {Status: http.StatusBadRequest, Code: "bad_request"}, {Status: http.StatusFound}} {
+		d, relay, clock := pilotDaemon(t)
+		quietPurchase(t, d, relay)
+		stored := d.pilot.st.Proof
+		d.pilot.paid(stored, &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+		relay.setRefuse(other)
+		if err := d.pilot.setProof(stored); err != nil {
+			t.Fatal(err)
+		}
+		d.pilot.askRenewal(t.Context())
+		if d.pilot.held(stored) {
+			t.Errorf("%d: held after the answer", other.Status)
+		}
+		relay.setRefuse(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed})
+		clock.add(time.Minute)
+		d.pilot.askRenewal(t.Context())
+		if got := emptySends(relay); got != 2 || !d.pilot.held(stored) {
+			t.Errorf("%d: a minute on, %d asks, held %v", other.Status, got, d.pilot.held(stored))
+		}
+	}
+}
+
 // A clock set back counts the asks' waits from now, not from when it read ahead.
 func TestARenewalAskCountsFromNowAfterTheClockGoesBack(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
