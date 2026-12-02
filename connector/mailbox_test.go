@@ -421,6 +421,44 @@ func TestMailboxThroughAClosedPurchase(t *testing.T) {
 	}
 }
 
+// A box request that fails leaves the object's name out of the log: the name reads the
+// copy's ciphertext.
+func TestABoxFailureLogsNoName(t *testing.T) {
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	s.round(mailboxPace)
+	var names []string
+	s.refuseFor(func(path string) *push.Error {
+		if kind, name, ok := strings.Cut(strings.TrimPrefix(path, "/v1/box/"), "/"); ok && kind != "index" {
+			names = append(names, name)
+			return errCut
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxPace)
+	s.remove(sam) // whose removal is a record
+	s.round(time.Minute)
+	s.refuseFor(nil)
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if len(names) == 0 || !strings.Contains(logs.String(), "Pilot Light: uploading a copy") || !strings.Contains(logs.String(), "Pilot Light: sending the removed record") {
+		t.Fatalf("no box request failed: %q", logs.String())
+	}
+	for _, name := range names {
+		if strings.Contains(logs.String(), name) {
+			t.Errorf("the log names %s: %s", name, logs.String())
+			break
+		}
+	}
+}
+
 // The connector ID stays between this computer and the relay: under a closed purchase,
 // whose words name this computer, status, pilot-light, doctor, notify, the MCP tools and
 // the log show its computer code and never the ID.
