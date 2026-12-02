@@ -1133,11 +1133,12 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	// Without Pilot Light, a notification counts only where it would have reached a phone: one
 	// that takes the app's notifications, of someone it's for. Not by `to`, which a phone sends
 	// only to a computer with Pilot Light. One the relay left no place under the purchase
-	// answers its 403 here too: the heartbeat and askRenewal find a place that frees.
+	// answers its 403 here too, uncounted, as the relay's own 403 is: the heartbeat and
+	// askRenewal find a place that frees.
 	proof, held := p.current()
 	noPlace := p.noPlaceCode(proof)
 	if proof == "" || held || noPlace != "" {
-		if known && len(p.reg.For(slug, wants)) > 0 {
+		if noPlace == "" && known && len(p.reg.For(slug, wants)) > 0 {
 			p.counts.refused(slug)
 		}
 		switch {

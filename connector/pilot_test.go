@@ -3468,6 +3468,10 @@ func TestANotifyWithNoPlaceSaysWhy(t *testing.T) {
 	if want := relayRefusal(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}, clock.now()).(*notifyError); !asNotify(err, &ne) || *ne != *want || len(relay.calls("/v1/send")) != sends {
 		t.Errorf("notify: %v, %d sent, want %v", err, len(relay.calls("/v1/send"))-sends, want)
 	}
+	// Nor does it count among those no server delivered for want of a subscription.
+	if v := d.pilotView(); len(v.Apps) != 1 || v.Apps[0].Refused != 0 {
+		t.Errorf("counted: %+v", v.Apps)
+	}
 }
 
 // The relay's latest refusal of the stored purchase is the one that counts: a 403 after a
