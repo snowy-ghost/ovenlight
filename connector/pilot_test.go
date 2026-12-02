@@ -3213,11 +3213,11 @@ func TestARefusalUnderAnOlderPurchaseIsNotTheLastRefusal(t *testing.T) {
 	d.pilot.paid(older, notSubscribed)
 	d.pilot.setProof(stored)
 	d.pilot.paid(stored, nil)
-	d.pilot.paid(stored, &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	d.pilot.paid(stored, &push.Error{Status: http.StatusForbidden, Code: push.CodeOverQuota})
 	refused := d.pilotView().LastRefusalAt
 	clock.add(time.Minute)
 	d.pilot.paid(older, notSubscribed)
-	if v := d.pilotView(); !v.Active || v.LastRefusal != push.CodeTooManyConnectors || v.LastRefusalAt == nil || !v.LastRefusalAt.Equal(*refused) {
+	if v := d.pilotView(); !v.Active || v.LastRefusal != push.CodeOverQuota || v.LastRefusalAt == nil || !v.LastRefusalAt.Equal(*refused) {
 		t.Fatalf("active %v, last refusal %q at %v, the stored purchase's own at %v", v.Active, v.LastRefusal, v.LastRefusalAt, refused)
 	}
 }
@@ -3306,6 +3306,148 @@ func TestTheDaysLimitOutlastsARequestTaken(t *testing.T) {
 	d.pilot.paid(renewed, nil)
 	if lines := refusalLines(t, d, clock); len(lines) != 0 {
 		t.Errorf("a check-in taken after the day's limit: %q", lines)
+	}
+}
+
+// A computer past its purchase's ten, or one support closed the purchase to, has no
+// Pilot Light: the view says refused and why, warm starts stop, and requests still go to
+// the relay, so the first it takes restores it.
+func TestAComputerPastItsPurchasesLimitIsNotActive(t *testing.T) {
+	for _, code := range []string{push.CodeTooManyConnectors, push.CodeClosed} {
+		t.Run(code, func(t *testing.T) {
+			d, relay, _ := pilotDaemon(t)
+			stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+			d.pilot.setProof(stored)
+			relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: code})
+			if _, err := d.pilot.relay.Send(t.Context(), stored, d.pilot.connectorID(), nil); err == nil {
+				t.Fatal("the refused send succeeded")
+			}
+			if v := d.pilotView(); v.Active || !v.Refused || v.RefusedFor != code || d.pilot.active() {
+				t.Fatalf("refused: active %v, refused %v for %q, warm starts %v", v.Active, v.Refused, v.RefusedFor, d.pilot.active())
+			}
+			sends := len(relay.calls("/v1/send"))
+			relay.setRefuse(nil)
+			if _, err := d.pilot.relay.Send(t.Context(), stored, d.pilot.connectorID(), nil); err != nil || len(relay.calls("/v1/send")) != sends+1 {
+				t.Fatalf("a send once the relay takes it: %v, %d sent", err, len(relay.calls("/v1/send"))-sends)
+			}
+			if v := d.pilotView(); !v.Active || v.Refused || v.RefusedFor != "" || !d.pilot.active() {
+				t.Errorf("taken again: active %v, refused %v for %q", v.Active, v.Refused, v.RefusedFor)
+			}
+		})
+	}
+}
+
+// A place that frees is taken at the next check-in, with no phone handing anything on,
+// and the Offline Alert's last check-in shows only while the computer has Pilot Light.
+func TestAFreedPlaceIsTakenAtTheNextCheckIn(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(stored)
+	d.heartbeat()
+	if v := d.pilotView(); !v.Active || v.CheckedIn == nil {
+		t.Fatalf("checked in: %+v", v)
+	}
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	clock.add(heartbeatEvery)
+	d.heartbeat()
+	if v := d.pilotView(); v.Active || v.RefusedFor != push.CodeTooManyConnectors || v.CheckedIn != nil {
+		t.Fatalf("a check-in refused: active %v, refused for %q, checked in %v", v.Active, v.RefusedFor, v.CheckedIn)
+	}
+	relay.setRefuse(nil)
+	clock.add(time.Hour)
+	d.heartbeat()
+	if v := d.pilotView(); !v.Active || v.Refused || v.CheckedIn == nil || !v.CheckedIn.Equal(clock.now()) {
+		t.Errorf("a check-in taken an hour on: active %v, refused %v, checked in %v", v.Active, v.Refused, v.CheckedIn)
+	}
+}
+
+// A purchase handed on takes the place of one that leaves this computer no place, and
+// the old one's refusal goes with it.
+func TestAPurchaseHandedOnReplacesOneWithNoPlace(t *testing.T) {
+	d, _, _ := pilotDaemon(t)
+	full, other := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(full)
+	d.pilot.paid(full, &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	if err := d.pilot.setProof(other); err != nil || d.pilot.st.Proof != other {
+		t.Fatalf("handed on: %v, stored %v", err, d.pilot.st.Proof == other)
+	}
+	if v := d.pilotView(); !v.Active || v.Refused || v.LastRefusal != "" || v.LastRefusalAt != nil {
+		t.Errorf("after: active %v, refused %v, last refusal %q at %v", v.Active, v.Refused, v.LastRefusal, v.LastRefusalAt)
+	}
+}
+
+// The purchase with no place here, handed on again, is asked about at once, as a place
+// may have freed.
+func TestAFullPurchaseHandedOnAgainIsAskedAboutAtOnce(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	full := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(full)
+	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); v.RefusedFor != push.CodeTooManyConnectors {
+		t.Fatalf("not refused: %+v", v)
+	}
+	clock.add(2 * time.Minute)
+	asks := emptySends(relay)
+	d.pilot.askRenewal(t.Context())
+	if emptySends(relay) != asks {
+		t.Fatal("asked again with nothing handed on")
+	}
+	d.pilot.setProof(full)
+	d.pilot.askRenewal(t.Context())
+	if emptySends(relay) != asks+1 {
+		t.Errorf("handed on again: %d asks", emptySends(relay)-asks)
+	}
+}
+
+// A check-in under the stored purchase that leaves this computer no place stops the
+// watch an older purchase holds, which no check-in holds now, so it can't alert.
+func TestARefusedCheckInStopsAnOlderPurchasesWatch(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
+	older, full := signedTransaction(monthly, wireT0.Add(30*24*time.Hour)), signedTransaction(monthly, wireT0.Add(60*24*time.Hour))
+	d.pilot.setProof(older)
+	d.heartbeat()
+	if d.pilot.st.Watched != older {
+		t.Fatal("not watching")
+	}
+	d.pilot.update(func(st *pilotState) { st.Proof = full }) // as a purchase stored in its place
+	refused := false
+	relay.mu.Lock()
+	relay.refuseFor = func(path string) *push.Error {
+		if path == "/v1/heartbeat" && !refused { // the check-in under full, and not the stop after it
+			refused = true
+			return &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}
+		}
+		return nil
+	}
+	relay.mu.Unlock()
+	clock.add(time.Minute)
+	before := len(relay.calls("/v1/heartbeat"))
+	d.heartbeat()
+	beats := relay.calls("/v1/heartbeat")[before:]
+	if len(beats) != 2 || beats[0].Body["proof"] != full || beats[1].Body["proof"] != older || len(beats[1].Body["down"].([]any)) != 0 || d.pilot.st.Watched != "" {
+		t.Fatalf("beats %+v, watched %q", beats, d.pilot.st.Watched)
+	}
+}
+
+// Past a day and 15 minutes of refusals that leave this computer no place, as for a
+// 402, a registration answers that the computer notifies no phone.
+func TestALimitRefusalPastItsDayNotifiesNoPhone(t *testing.T) {
+	d, _, clock := pilotDaemon(t)
+	n := d.nodes["coach"]
+	phone := newDevice(t, "a1")
+	stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(stored)
+	d.pilot.paid(stored, &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	clock.add(refusedWhile - time.Minute)
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":true,"push":true}` {
+		t.Errorf("under refusedWhile: %d %s", rec.Code, rec.Body)
+	}
+	clock.add(time.Minute)
+	if rec := register(n, ownerID, phone.body(true)); strings.TrimSpace(rec.Body.String()) != `{"notifies":false,"push":false}` {
+		t.Errorf("refusedWhile on: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -3749,6 +3891,37 @@ func TestPilotLine(t *testing.T) {
 	} {
 		if got := pilotLine(v, now); !strings.Contains(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
+		}
+	}
+}
+
+// A computer with no place under its purchase says why in pilot-light's first line, and
+// its last refusal, the same reason, doesn't say it again. A refused purchase's own
+// line stays as it is.
+func TestPilotLineSaysWhyAComputerHasNoPlace(t *testing.T) {
+	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
+	at := time.Date(2026, 10, 27, 11, 40, 0, 0, time.Local)
+	dir, code := savedConnector(t)
+	for _, c := range []struct {
+		code       string
+		line, last string
+	}{
+		{push.CodeTooManyConnectors,
+			"Pilot Light: off on this computer, since this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay. 2 phones registered.",
+			"Pilot Light's relay last refused this computer at 11:40 AM."},
+		{push.CodeClosed,
+			"Pilot Light: off on this computer, since support closed this purchase to all but the computers it named. 2 phones registered.",
+			"Pilot Light's relay last refused this computer at 11:40 AM. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it."},
+		{push.CodeNotSubscribed,
+			"Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered.",
+			"Pilot Light's relay last refused this computer at 11:40 AM."},
+	} {
+		v := &pilotView{Refused: true, RefusedFor: c.code, Devices: 2, LastRefusal: c.code, LastRefusalAt: &at}
+		if got := pilotLine(v, now); got != c.line {
+			t.Errorf("%s: pilotLine = %q, want %q", c.code, got, c.line)
+		}
+		if got := pilotRelayLines(v, now, dir); len(got) != 1 || got[0] != c.last {
+			t.Errorf("%s: pilotRelayLines = %q, want %q", c.code, got, c.last)
 		}
 	}
 }

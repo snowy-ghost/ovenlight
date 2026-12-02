@@ -266,6 +266,11 @@ type pilot struct {
 	// the stored one, until it takes one: no request but the heartbeat's, and askRenewal's
 	// hourly ask within refusedWhile, goes under it (see hold) until a phone hands it on.
 	unpaid string
+	// noPlace is the purchase the relay last answered 403 too_many_connectors or closed
+	// for while it was the stored one, until it takes a request under it, and noPlaceFor
+	// that code. Unlike unpaid it holds nothing back: a place that frees is taken at the
+	// next request, with no phone handing anything on.
+	noPlace, noPlaceFor string
 	// heard is when the relay last answered about the stored purchase, or was last asked
 	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
 	// answered about yet: askRenewal asks at once, and hold lets requests under it go.
@@ -428,8 +433,11 @@ type pilotView struct {
 	// stored and the relay didn't turn it down. Past Expires it stays on while the relay
 	// asks the store whether it renewed (see pilot.askRenewal).
 	Active bool `json:"active"`
-	// Refused is a stored purchase the relay turned down, the last time it was asked.
-	Refused bool `json:"refused,omitempty"`
+	// Refused is a stored purchase the relay turned down, the last time it was asked, and
+	// RefusedFor its code: push.CodeNotSubscribed, push.CodeTooManyConnectors or
+	// push.CodeClosed, present exactly while Refused is.
+	Refused    bool   `json:"refused,omitempty"`
+	RefusedFor string `json:"refusedFor,omitempty"`
 	// Expires is when the stored purchase stops counting, as the relay last said, for any
 	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
@@ -505,10 +513,16 @@ func (p *pilot) view() pilotView {
 		v.Expires = &expires
 	}
 	v.Active, v.Refused = p.standing()
+	switch {
+	case v.Refused && p.unpaid == p.st.Proof:
+		v.RefusedFor = push.CodeNotSubscribed
+	case v.Refused:
+		v.RefusedFor = p.noPlaceFor
+	}
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
 		v.SleepWatchedElsewhere = p.watchedElsewhere
-		if took := p.st.Took; !took.IsZero() {
+		if took := p.st.Took; !took.IsZero() && v.Active { // a refused purchase's watch isn't this computer's
 			v.CheckedIn = &took
 		}
 	}
@@ -599,9 +613,10 @@ func (p *pilot) held(proof string) bool {
 func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
 
 // paid notes how the relay answered a request under proof: a 402 not_subscribed for the
-// stored purchase is kept, one for an older purchase leaving the stored one's standing as
-// it is, and anything it took clears one, letting the heartbeat, the mailbox and at once
-// the all-clear owed go again. Any answer about the stored purchase is the one a phone
+// stored purchase is kept, as is a 403 that leaves this computer no place under it
+// (noPlace), one for an older purchase leaving the stored one's standing as it is, and
+// anything it took clears either, letting the heartbeat, the mailbox and at once the
+// all-clear owed go again. Any answer about the stored purchase is the one a phone
 // handing it on asked for (ask), but for the relay's failure or its rate limit, after
 // which askRenewal asks again.
 func (p *pilot) paid(proof string, err error) {
@@ -627,8 +642,11 @@ func (p *pilot) paid(proof string, err error) {
 	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:
 		p.unpaid = proof
 		p.refuseLocked(proof)
-	case err == nil && p.unpaid == proof:
-		p.unpaid, p.upNext, p.upWait = "", time.Time{}, allClearWait
+	case e != nil && (e.Code == push.CodeTooManyConnectors || e.Code == push.CodeClosed) && proof == p.st.Proof:
+		p.noPlace, p.noPlaceFor = proof, e.Code
+		p.refuseLocked(proof)
+	case err == nil && (p.unpaid == proof || p.noPlace == proof):
+		p.unpaid, p.noPlace, p.noPlaceFor, p.upNext, p.upWait = "", "", "", time.Time{}, allClearWait
 		if !p.mayHoldLocked(proof, p.now()) {
 			p.pokeHeartbeat() // held until now (see heartbeat)
 		}
@@ -699,11 +717,12 @@ func refusalCode(e *push.Error) string {
 }
 
 // standing is whether the stored purchase counts, as every reader of it sees it: active,
-// one is stored and the relay didn't turn it down at its last answer; refused, it did. Only
+// one is stored and the relay didn't turn it down at its last answer; refused, it did, for
+// a 402 or for a 403 that leaves this computer no place under it. Only
 // the relay says a purchase lapsed, never the clock: past its until the relay asks the
 // store, and askRenewal makes sure it's asked. p.mu is held.
 func (p *pilot) standing() (active, refused bool) {
-	refused = p.st.Proof != "" && p.unpaid == p.st.Proof
+	refused = p.st.Proof != "" && (p.unpaid == p.st.Proof || p.noPlace == p.st.Proof)
 	return p.st.Proof != "" && !refused, refused
 }
 
@@ -1598,13 +1617,18 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	// The relay takes a beat under a renewal or a successor of the purchase that holds the
 	// watch. One under another purchase it answers not_yours while that purchase counts:
 	// the watch stops under the proof that holds it, and the beat goes again, stamped after
-	// any all-clear the stop owed.
+	// any all-clear the stop owed. One that leaves this computer no place under the stored
+	// purchase stops that watch too, which no check-in holds now, and nothing goes again.
 	if p.checkIn(ctx, proof, down, line, now, at, quietUntil, relayAt) || watched == "" || watched == proof {
 		return
 	}
 	p.mu.Lock()
-	elsewhere := p.watchedElsewhere
+	elsewhere, noPlace := p.watchedElsewhere, p.noPlace == proof
 	p.mu.Unlock()
+	if noPlace {
+		p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, mailbox.RelayTime{})
+		return
+	}
 	if elsewhere && p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, mailbox.RelayTime{}) {
 		at, _ = p.stamp(now)
 		p.checkIn(ctx, proof, seal(at), line, now, at, quietUntil, relayAt)

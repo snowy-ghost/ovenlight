@@ -449,6 +449,9 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
+		if v.LastRefusal == v.RefusedFor {
+			why = "" // pilotLine says it
+		}
 		day := v.LastRefusalReason == push.ReasonDay && v.LastRefusalUntil != nil
 		if day {
 			why = ": your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches"
@@ -509,6 +512,8 @@ func pilotLine(v *pilotView, now time.Time) string {
 		alert += fmt.Sprintf(", quiet hours %s to %s (this computer's time)", v.Quiet.From, v.Quiet.To)
 	}
 	switch {
+	case v.Refused && (v.RefusedFor == push.CodeTooManyConnectors || v.RefusedFor == push.CodeClosed):
+		return fmt.Sprintf("Pilot Light: off on this computer, since %s. %s.", relayReasons[v.RefusedFor], upperFirst(devices))
 	case v.Active && v.Expires == nil:
 		return fmt.Sprintf("Pilot Light: on, %s, %s.", alert, devices)
 	case v.Active && v.Expires.After(now):
