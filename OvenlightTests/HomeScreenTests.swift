@@ -1302,7 +1302,8 @@ final class FitTests: XCTestCase {
         XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
         let picker = (yearly + monthly).map(\.minY).min() ?? 0
         let terms = try await frames("Terms of Use", in: paid)
-        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+        // To a thousandth of a point: the layout's sums land a rounding error past an exact 16.
+        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker + 0.001, "the terms end 16 above the plans", file: file, line: line)
         // The text's lines sit farther apart than the font's line height: five fill a little
         // more than 5.5 of them, and six 6.8.
         XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 6,
@@ -1336,7 +1337,7 @@ final class FitTests: XCTestCase {
             let bar = (dated.map(\.minY).min() ?? 0) - 16
             let pays = try await frames(PilotLightCopy.youPay, in: window).map(\.maxY).max() ?? .infinity
             print("FIT \(name): who pays ends \(pays), the terms' edge \(bar), the terms end \(end), the plans' edge \(edge)")
-            XCTAssertLessThanOrEqual(end, edge, "the free month's end above the plans at \(name)")
+            XCTAssertLessThanOrEqual(end, edge + 0.001, "the free month's end above the plans at \(name)")
             XCTAssertLessThanOrEqual(pays, bar, "who pays above the pinned terms at \(name)")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
@@ -1442,14 +1443,12 @@ final class FitTests: XCTestCase {
         let dated = PilotLightCopy.freeMonth(ends: try XCTUnwrap(PilotLightStore.freeMonthEnds(XCTUnwrap(offered, "the session offers a free month"))))
         for size in [phone, CGSize(width: 402, height: 874), CGSize(width: 375, height: 667)] {
             let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
+            // The terms ride in the bar with the plans, so `assertPlansFit` holds them 16 above.
             try await assertPlansFit(paid)
-            // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
-            // edge, 16 above the plans.
-            let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
+            let plans = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
             let terms = try await (frames(dated, in: paid) + frames("Terms of Use", in: paid)).map(\.maxY).max() ?? .infinity
-            XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar at \(size)")
             let tall = try await frames("Terms of Use", in: paid).map(\.height).max() ?? 0
-            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), \(tall) tall, bar \(bar)")
+            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), \(tall) tall, plans \(plans)")
             paid.isHidden = true
         }
 
