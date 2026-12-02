@@ -668,7 +668,11 @@ A computer takes a place the first time it uses the purchase, and the place free
 after that computer last reached the relay. Nothing frees one sooner: a computer you
 uninstall the connector from frees its place a month later. A reinstall that keeps the
 connector's data keeps its place, and one after `--purge` takes a new one. When the relay
-turns a computer away for this, `ovenlight pilot-light` says so.
+turns a computer away for this, Pilot Light is off on that computer: `ovenlight
+pilot-light` says why, and your phones show it as off. Its first request the relay takes
+after a place frees, such as an app's notification, turns Pilot Light back on. A phone
+that stopped taking its notifications, which happens about a day after the first
+refusal, takes them again once Ovenlight next opens on it.
 
 While a purchase is stored, on or turned down, `ovenlight pilot-light` shows this
 computer's code, such as `ae2a-bc68-ccda-3440-9116`, which support needs to add the
