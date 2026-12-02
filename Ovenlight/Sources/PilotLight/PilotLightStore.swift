@@ -2248,7 +2248,7 @@ enum PilotLightCopy {
     /// The test's title when no computer has Pilot Light by the time it goes.
     static let subscribedTestTitle = "You’re subscribed to Pilot Light"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    static func trialEndsTitle(_ ends: Date) -> String { "Your Pilot Light free month ends \(day(ends))" }
+    static func trialEndsTitle(_ ends: Date) -> String { "Pilot Light: free till \(day(ends))" }
     /// `price` with its period, as `priced` gives it. The support page typed out, never an email
     /// address: a notification's text opens no links. It allows for a cancel since it was
     /// scheduled, which only a later refresh would see.

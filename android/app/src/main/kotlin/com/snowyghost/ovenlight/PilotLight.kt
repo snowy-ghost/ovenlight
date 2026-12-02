@@ -1814,7 +1814,7 @@ object PilotLightCopy {
     private fun monthDay(day: java.time.LocalDate) = day.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))
 
     /** The free month's reminder ([PilotLightReminder]), the same at both times: the day it [ends]. It names no app and no person. */
-    fun reminderTitle(ends: LocalDate) = "Your Pilot Light free month ends ${monthDay(ends)}"
+    fun reminderTitle(ends: LocalDate) = "Pilot Light: free till ${monthDay(ends)}"
 
     /** Under [reminderTitle]: what it renews at, with its term ([price]), and the day to [cancelBy], as [freeMonthDates] gives it. */
     fun reminderBody(price: String, cancelBy: LocalDate) =

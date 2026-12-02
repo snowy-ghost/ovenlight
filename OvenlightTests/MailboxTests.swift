@@ -4184,7 +4184,7 @@ final class PilotLightActivationTests: XCTestCase {
         XCTAssertEqual(PilotLightCopy.freeMonth(ends: ends),
                        "First payment on Dec 26, then renews until you cancel in the Settings app. Cancel by Dec 24 to pay nothing.")
         let reminder = TrialReminder.content(ends: ends, price: "$4.99 a month")
-        XCTAssertEqual(reminder.title, "Your Pilot Light free month ends Dec 26")
+        XCTAssertEqual(reminder.title, "Pilot Light: free till Dec 26")
         XCTAssertEqual(reminder.body, "If you haven’t canceled, it then renews automatically at $4.99 a month until you do. To avoid being charged, cancel by Dec 24: tap here, then Manage Subscription. Questions: ovenlight.app/support")
         // A cancel made since it was scheduled leaves it true, and the trial notice's parts stay:
         // it renews until canceled, at its price, by when and how to cancel, and who to ask.
