@@ -269,7 +269,7 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return bare(err)
 	}
 	for name, values := range header {
 		req.Header[name] = values
