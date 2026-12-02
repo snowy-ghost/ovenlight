@@ -459,9 +459,8 @@ of it ([security.md](security.md#pilot-light)).
   500 `internal` when the connector couldn't send it, and 503 `unavailable` when it can't
   send now. That's while Pilot Light's relay can't be reached or turns the request down
   for another reason, while the owner's purchase is already in use on its 10 computers,
-  or just after the connector starts, before it knows its owner. A 503 with `Retry-After` means the
-  phones' push service failed every send just now, at least one for a reason that may
-  pass. A 503 because the relay didn't answer can come after the relay delivered the
+  or just after the connector starts, before it knows its owner. A 503 with `Retry-After`
+  means it went to none of the phones just now, at least one for a reason that may pass. A 503 because the relay didn't answer can come after the relay delivered the
   message, so an app that sends again may notify someone twice.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most

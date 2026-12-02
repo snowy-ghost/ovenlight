@@ -773,8 +773,8 @@ one someone shared, when its host is a `ts.net` name:
   back, and sends each one all-clear,
   `{"v": 1, "kind": "up", "computer", "key", "id", "at"}`, with the same `collapse`, so
   APNs and the phone put it in the alert's place, whether the alert is still on or not. A
-  phone the relay's answer didn't reach, or that the push service failed for in a way
-  that may pass, gets the same all-clear again 5 minutes on and doubling, for a day. So
+  phone the relay's answer didn't reach, or whose send failed in a way that may pass,
+  gets the same all-clear again 5 minutes on and doubling, for a day. So
   does a phone whose grant the relay refused (`not_allowed`), through another of its
   registrations once it has one. The tries wait while the relay refuses the stored
   purchase, and go at once when a phone hands one on. `at`, `until` and `quietUntil` go
