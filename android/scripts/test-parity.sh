@@ -234,7 +234,6 @@ testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # 
 testAFormsAnswerThatBreaksOffOpensTheCopy  # iPhone only in 1.1.0: it pins that a form's answer which breaks off clears the iPhone's kept form, which Android doesn't have (see the line above).
 testAFormWithNoAnswerSaysWhatWasSentMayNotHaveArrived  # iPhone only in 1.1.0: the words of the iPhone's kept form's alert, which Android doesn't have (see the lines above)
 testSignOutClearsTheOwnersComputerNotifications  # iPhone only: Android deletes the Offline Alert's and Pilot Light's channels, and their notifications with them, once no owner app is left (testChannelsComeAndGoWithTheApps). Pilot Light's channel stays while this phone keeps a free month's reminders (testPilotLightsChannelStaysWhileAFreeMonthIsKept)
-testPitchCountCaptures  # iPhone only: it writes pictures for a person to read and is skipped without PITCH_CAPTURES. Android's own captures are androidTest FitPassShots.kt
 EOF
 }
 
