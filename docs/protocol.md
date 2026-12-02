@@ -850,8 +850,9 @@ SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
   answers `{"status": "failed", "reason": "Rebinding", "passing": true}`, and a check-in
   keeps watching the address. The window after, it's `not_allowed` (`notAllowed`), so
   the computer forgets it. A challenge the push service finds gone answers `gone`
-  (`notAllowed`). A claim whose push fails as may pass, for any reason but `Unreachable`,
-  may be given back, whoever made it, though one the relay made keeps its wake spent.
+  (`notAllowed`). A claim whose push fails at the push service itself, not as a throttle
+  on that address or as `Unreachable` (which may have reached the phone), may be given
+  back, whoever made it, though one the relay made keeps its wake spent.
 - **Binding:** the phone answers with `PUT /v1/phone`, `{"to", "c", "newSecret", "seq",
   "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
   replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
