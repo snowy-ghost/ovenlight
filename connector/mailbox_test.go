@@ -442,8 +442,8 @@ func TestConnectorIDOnlyWithTheRelay(t *testing.T) {
 	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeClosed})
 	d.mailboxRound()
 	_, notified := d.notify(t.Context(), "coach", nil, true, "Closed", "", "")
-	if sends := relay.calls("/v1/send"); len(sends) == 0 || sends[0].Body["connector"] != id {
-		t.Fatalf("the relay wasn't asked as %s: %+v", id, sends)
+	if indexes := relay.calls("/v1/box/index"); len(indexes) == 0 || indexes[0].Connector != id {
+		t.Fatalf("the relay wasn't asked as %s: %+v", id, indexes)
 	}
 
 	// The commands read the saved state where they reach the connector, as one folder

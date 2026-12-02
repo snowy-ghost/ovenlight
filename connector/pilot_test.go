@@ -3451,6 +3451,47 @@ func TestALimitRefusalPastItsDayNotifiesNoPhone(t *testing.T) {
 	}
 }
 
+// Past a day of refusals that leave this computer no place, its phones have let their
+// addresses go, and a notify answers the relay's refusal, not that nobody allowed the
+// app's notifications.
+func TestANotifyWithNoPlaceSaysWhy(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, fmt.Sprintf(`{"key": %q, "alerts": true, "wakes": true, "sleep": true}`, phone.key)) // its address let go
+	stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+	d.pilot.setProof(stored)
+	d.pilot.paid(stored, &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
+	clock.add(refusedWhile)
+	sends := len(relay.calls("/v1/send"))
+	_, err := d.notify(t.Context(), "coach", nil, true, "Hi", "", "")
+	var ne *notifyError
+	if want := relayRefusal(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}, clock.now()).(*notifyError); !asNotify(err, &ne) || *ne != *want || len(relay.calls("/v1/send")) != sends {
+		t.Errorf("notify: %v, %d sent, want %v", err, len(relay.calls("/v1/send"))-sends, want)
+	}
+}
+
+// The relay's latest refusal of the stored purchase is the one that counts: a 403 after a
+// 402, or a 402 after a 403, leaves the computer as the later one alone would.
+func TestTheLatestRefusalCounts(t *testing.T) {
+	notSubscribed := &push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}
+	noPlace := &push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors}
+	after := func(answers ...*push.Error) string {
+		d, _, _ := pilotDaemon(t)
+		stored := signedTransaction(monthly, wireT0.Add(30*24*time.Hour))
+		d.pilot.setProof(stored)
+		for _, e := range answers {
+			d.pilot.paid(stored, e)
+		}
+		v := d.pilotView()
+		return fmt.Sprintf("active %v, refused %v for %q, held %v, notifies %v, no place %q", v.Active, v.Refused, v.RefusedFor, d.pilot.held(stored), d.pilot.notifies(), d.pilot.noPlaceCode(stored))
+	}
+	for _, order := range [][2]*push.Error{{notSubscribed, noPlace}, {noPlace, notSubscribed}} {
+		if got, want := after(order[0], order[1]), after(order[1]); got != want {
+			t.Errorf("%s then %s: %s, want %s", order[0].Code, order[1].Code, got, want)
+		}
+	}
+}
+
 // refusalLines are the lines pilot-light shows of the relay's last refusal now.
 func refusalLines(t *testing.T, d *daemon, clock *testClock) []string {
 	t.Helper()
@@ -4604,8 +4645,8 @@ func TestAFailedStartAskGoesAgainEachMinute(t *testing.T) {
 	}
 }
 
-// A 5xx or a 429 says nothing of the purchase: the ask goes again a minute on, or once
-// the relay's Retry-After passes.
+// A 5xx, a 429, a 400 or a 403 from in front of the relay says nothing of the purchase:
+// the ask goes again a minute on, or once the relay's Retry-After passes.
 func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -4615,6 +4656,8 @@ func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 		{"503", &push.Error{Status: http.StatusServiceUnavailable}, time.Minute},
 		{"503 with Retry-After", &push.Error{Status: http.StatusServiceUnavailable, RetryAfter: 5 * time.Minute}, 5 * time.Minute},
 		{"429", &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: 30 * time.Minute}, 30 * time.Minute},
+		{"400", &push.Error{Status: http.StatusBadRequest, Code: "bad_request"}, time.Minute},
+		{"403 with no relay code", &push.Error{Status: http.StatusForbidden}, time.Minute},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d, relay, clock := pilotDaemon(t)
@@ -4633,6 +4676,22 @@ func TestARenewalAskWaitsOutTheRelaysRetryAfter(t *testing.T) {
 				t.Errorf("at %v: %d asks, active %v", c.wait, emptySends(relay), v.Active)
 			}
 		})
+	}
+}
+
+// A clock set back counts the asks' waits from now, not from when it read ahead.
+func TestARenewalAskCountsFromNowAfterTheClockGoesBack(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	quietPurchase(t, d, relay)
+	relay.setRefuse(errCut)
+	d.pilot.askRenewal(t.Context())
+	relay.setRefuse(nil)
+	clock.step(-24 * time.Hour) // as NTP sets back a clock that ran ahead
+	d.pilot.askRenewal(t.Context())
+	clock.add(time.Minute)
+	d.pilot.askRenewal(t.Context())
+	if v := d.pilotView(); emptySends(relay) != 2 || !v.Active {
+		t.Errorf("a minute after the clock went back a day: %d asks", emptySends(relay))
 	}
 }
 
