@@ -3025,6 +3025,8 @@ final class PilotLightActivationTests: XCTestCase {
     @MainActor
     func testAComputerWhosePeopleDontAnswerIsStillRead() async throws {
         let store = PilotLightStore.shared, nodes = NodeManager.shared, node = nodes.owner, sharing = OwnerSharing.shared
+        // StoreKit read first, since the launch's read may still be out, so a computer's purchase reads as on.
+        await store.refresh(handingOff: false)
         try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
         try XCTSkipIf(node.isRunning || node.state != .idle, "the owner's node runs")
         let asked = UserDefaults.standard.object(forKey: PilotLightStore.askedKey), enabled = nodes.ownerEnabled
