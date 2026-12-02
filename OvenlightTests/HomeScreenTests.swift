@@ -353,6 +353,11 @@ fileprivate extension XCTestCase {
 final class TapAndVoiceOverTests: XCTestCase {
     private var windows: [UIWindow] = []
 
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
+
     override func tearDown() async throws {
         await MainActor.run {
             windows.forEach { $0.isHidden = true }
@@ -1190,6 +1195,11 @@ final class PrivacyCoverTests: XCTestCase {
 @MainActor
 final class FitTests: XCTestCase {
     private var windows: [UIWindow] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
 
     override func tearDown() async throws {
         await MainActor.run {
