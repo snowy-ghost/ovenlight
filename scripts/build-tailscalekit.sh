@@ -39,6 +39,12 @@ NOTICES=THIRD_PARTY_NOTICES.txt
 # are. The pool witness in libtailscale/ fails with the cap in.
 POOL_CAP='device.WithPreallocatedBuffersPerPool(64),'
 POOL_UNCAPPED='device.WithPreallocatedBuffersPerPool(0),'
+# tailscale.com's wgengine/netstack Close waits for netstack's writers before it closes the link
+# endpoint they wait on, so it can hang for good (tailscale#21631). The build takes upstream's
+# one-line fix from 3c0508fa28, which closes the endpoint first, and runs upstream's test of it
+# (libtailscale/netstack/). The harness and its recorded runs are in
+# ~/Sync/ovenlight/field/close-repro/v1.104.7-upstream.
+NETSTACK_CLOSE='ns.linkEP.Close()'
 
 # No Go workspace, go env file or GOFLAGS of this computer's changes what's built, which
 # the stamp below wouldn't show, as for the connector's release. Nor does the shell's module
@@ -79,8 +85,8 @@ stamp="$root/Frameworks/.tailscalekit-pin"
 src="$root/build/libtailscale"
 # A change to this script, android/core's modules, the notices script or the patch rebuilds
 # the framework.
-inputs_sum="$(cat "$0" "$root/android/core/go.mod" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/* | shasum -a 256 | cut -d' ' -f1)"
-want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $NO_LOGS_FILE $NOTICES $POOL_UNCAPPED $inputs_sum"
+inputs_sum="$(cat "$0" "$root/android/core/go.mod" "$root/scripts/third-party-notices.sh" "$root/$PATCH_DIR"/*.go "$root/$PATCH_DIR"/netstack/*.go | shasum -a 256 | cut -d' ' -f1)"
+want="$LIBTAILSCALE_COMMIT $TAILSCALE_VERSION $GO_TOOLCHAIN $GO_FLAGS $BUILD_TAGS $NO_LOGS_FILE $NOTICES $POOL_UNCAPPED $NETSTACK_CLOSE $inputs_sum"
 
 if [ "${1:-}" != "--force" ] && [ -d "$out" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
   echo "TailscaleKit.xcframework is current ($LIBTAILSCALE_COMMIT)"
@@ -157,22 +163,39 @@ cmp -s "$src/notices-arm64.txt" "$src/notices-amd64.txt" ||
   cat "$src/notices-arm64.txt"
 } > "$src/$NOTICES"
 
-# The rest builds from a vendor tree, copied from the module cache, whose mem_ios.go takes the
-# pool fix. The next run's git clean removes the tree before any other go command runs there.
-cached_mem_ios="$(cd "$src" && go list -m -f '{{.Dir}}' tailscale.com)/wgengine/wgcfg/mem_ios.go"
+# The rest builds from a vendor tree, copied from the module cache, with the pool and netstack
+# fixes above. The next run's git clean removes the tree before any other go command runs there.
+cached_ts="$(cd "$src" && go list -m -f '{{.Dir}}' tailscale.com)"
 (cd "$src" && go mod vendor)
-mem_ios="$src/vendor/tailscale.com/wgengine/wgcfg/mem_ios.go"
-cmp -s "$cached_mem_ios" "$mem_ios" || { echo "the vendored mem_ios.go isn't the module cache's" >&2; exit 1; }
-[ "$(grep -oF "$POOL_CAP" "$mem_ios" | wc -l)" -eq 1 ] ||
-  { echo "$cached_mem_ios doesn't hold $POOL_CAP exactly once: recheck the pool fix against tailscale.com $TAILSCALE_VERSION" >&2; exit 1; }
-text="$(cat "$mem_ios")"
-printf '%s\n' "${text/"$POOL_CAP"/$POOL_UNCAPPED}" > "$mem_ios"
-[ "$(diff "$cached_mem_ios" "$mem_ios" | sed -n 's/^[<>][[:space:]]*//p')" = "$POOL_CAP"$'\n'"$POOL_UNCAPPED" ] ||
-  { echo "the vendored mem_ios.go differs from $cached_mem_ios other than in its pool cap" >&2; exit 1; }
+# vendor_edit <file in tailscale.com> <old> <new> <diff>: changes old, found exactly once, to new
+# in the vendored copy of the module cache's file. <diff> is what diff then shows, without its
+# markers and indents, and anything else stops the build.
+vendor_edit() {
+  local cached="$cached_ts/$1" vendored="$src/vendor/tailscale.com/$1"
+  cmp -s "$cached" "$vendored" || { echo "the vendored $1 isn't the module cache's" >&2; exit 1; }
+  OLD="$2" NEW="$3" awk '{ s = s $0 "\n" } END {
+      old = ENVIRON["OLD"]; rest = s; n = 0
+      while ((i = index(rest, old)) > 0) { n++; rest = substr(rest, i + length(old)) }
+      if (n != 1) exit 1
+      i = index(s, old); printf "%s%s%s", substr(s, 1, i - 1), ENVIRON["NEW"], substr(s, i + length(old)) }' \
+    "$cached" > "$vendored.fixed" ||
+    { printf '%s\n' "$cached doesn't hold this exactly once: recheck the fix against tailscale.com $TAILSCALE_VERSION" "$2" >&2; exit 1; }
+  mv "$vendored.fixed" "$vendored"
+  [ "$(diff "$cached" "$vendored" | sed -n 's/^[<>][[:space:]]*//p')" = "$4" ] ||
+    { echo "the vendored $1 differs from $cached other than by its fix" >&2; exit 1; }
+}
+vendor_edit wgengine/wgcfg/mem_ios.go "$POOL_CAP" "$POOL_UNCAPPED" "$POOL_CAP"$'\n'"$POOL_UNCAPPED"
+vendor_edit wgengine/netstack/netstack.go $'\tns.ctxCancel()\n\tns.ipstack.Close()' \
+  $'\tns.ctxCancel()\n\t'"$NETSTACK_CLOSE"$'\n\tns.ipstack.Close()' "$NETSTACK_CLOSE"
+# Upstream's netstack test needs makeNetstack from the package's own netstack_test.go, which
+# vendoring leaves out.
+cp "$cached_ts/wgengine/netstack/netstack_test.go" "$root/$PATCH_DIR"/netstack/*.go "$src/vendor/tailscale.com/wgengine/netstack/"
 # On this computer, so without the ios tag. The end-to-end test runs its own control
 # server, and skips the public site when offline. The pool witness reads the vendored mem_ios.go.
 (cd "$src" && go test -mod=vendor -count=1 -run '^TestOvenlight|^TestConn$' -tags "${BUILD_TAGS#ios,}" .) ||
   { echo "the guarded loopback proxy's or the pool witness's tests failed" >&2; exit 1; }
+(cd "$src" && go test -mod=vendor -count=1 -run '^TestCloseWithFullOutboundQueues$' -tags "${BUILD_TAGS#ios,}" tailscale.com/wgengine/netstack) ||
+  { echo "netstack's Close with full outbound queues failed" >&2; exit 1; }
 
 echo "building TailscaleKit at $LIBTAILSCALE_COMMIT with $GO_TOOLCHAIN, tags $BUILD_TAGS (several minutes)"
 # Apple's tools first: libtailscale's scripts expect Xcode's clang and rsync. libtailscale's
