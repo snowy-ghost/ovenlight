@@ -596,9 +596,9 @@ for it and what it needs.
 Test notifications on a phone with an App Store or TestFlight build, or a Debug build.
 The app tells the relay whether its address is for APNs' sandbox by its build
 configuration (`PushRegistration.sandbox`, `#if DEBUG`), not by how it was signed, so a
-Release build signed for development (Xcode's Profile action, or an ad hoc build) sends
-its sandbox address as a production one: APNs refuses it, and the relay forgets the
-address.
+Release build signed for development (Xcode's Profile action, or an archive exported for
+development) sends its sandbox address as a production one: APNs refuses it, and the
+relay forgets the address.
 
 ### Debug launch arguments
 

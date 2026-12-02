@@ -445,10 +445,14 @@ of it ([security.md](security.md#pilot-light)).
   guest's phone counts only once the tailnet shows it's still that app's guest, usually
   about 15 seconds after the start, or sooner if the guest uses the app. A message for a
   guest before then, in the first 30 seconds after a start, waits for that and then goes
-  to every phone it can, so its answer can take up to 30 seconds. Nothing is sent if the
-  app stops waiting first. After that, a phone the tailnet doesn't show is skipped and
-  the message isn't sent to it later, as while the app's node can't see a guest's device
-  ([security.md](security.md#revocation)). `phoneLimit`,
+  to every phone it can, so its answer can take up to 30 seconds. Messages sent then can
+  reach phones out of order, since all that waited go at once when the wait ends, and
+  one only for the owner never waits. Nothing is sent if the app stops waiting first and
+  its request gave the body's length, as fetch, Python's requests and curl do for a JSON
+  body. A body sent in chunks with no length can still go after the app stops waiting,
+  so sending it again then can notify someone twice. After the wait, a phone the tailnet
+  doesn't show is skipped and the message isn't sent to it later, as while the app's node
+  can't see a guest's device ([security.md](security.md#revocation)). `phoneLimit`,
   present when any, is the phones it's for that Pilot Light's relay didn't deliver it to:
   it sends a computer's notifications to at most 15 phones in 30 days, with 5 more places
   kept for its offline alerts, and a phone's place frees up 30 days after its last one,
