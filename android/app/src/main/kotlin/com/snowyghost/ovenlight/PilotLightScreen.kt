@@ -488,12 +488,11 @@ private fun Subscribed(
                 if (asksWhyLeaving) row { shape -> SettingsRow(shape, PilotLightCopy.TELL_US, color = primary, onClick = tellUs) }
             }
         }
-        // Each computer's offline alert, which opens its sheet, under its name when there's more
-        // than one, with what it warns of; one with a warning and no alert, or one the relay
-        // refused, which it won't watch, says it in the same place.
+        // Each computer's offline alert, which opens its sheet, under its name when the owner has
+        // more than one computer, with what it warns of; one with a warning and no alert, or one
+        // the relay refused, which it won't watch, says it in the same place.
         // One that arrives while the page is open moves in as the plans page's lines do, unless it takes the line's place under the title.
         val hosts = state.computers.keys.sorted()
-        val alerting = hosts.filter { (state.computers[it] as? PilotLightComputer.Status)?.status?.let { it.sleepAlert != null && !it.refused } == true }
         val blocks = hosts.mapNotNull { host ->
             val status = (state.computers[host] as? PilotLightComputer.Status)?.status
             val alert = status?.sleepAlert
@@ -502,7 +501,7 @@ private fun Subscribed(
                 warning?.takeUnless { waiting }?.let { "warning $host" to @Composable { Linked(it, state.openDocs, Modifier.padding(horizontal = 16.dp)) } }
             } else {
                 "alert $host" to @Composable {
-                    SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { alerting.size > 1 }, footer = warning?.let { { Linked(it, state.openDocs, Modifier.padding(horizontal = 16.dp)) } }) {
+                    SettingsGroup(header = PilotLightCopy.computerFirst(status.computer, state.appsOn(host)).takeIf { !ownsOne(state) }, footer = warning?.let { { Linked(it, state.openDocs, Modifier.padding(horizontal = 16.dp)) } }) {
                         row { shape ->
                             SettingsRow(
                                 shape, PilotLightCopy.SLEEP_ALERT, supporting = PilotLightCopy.sleepAlert(alert, is24Hour, watched = status.watched, shows = state.sleepAlertShows, reachable = host !in state.away),

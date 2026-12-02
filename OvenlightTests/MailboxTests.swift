@@ -4329,7 +4329,7 @@ final class PilotLightSleepAlertTests: XCTestCase {
         // The row shows while Pilot Light is on.
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(quiet)], covered: true), ["h"])
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(quiet)], covered: false), [])
-        // Rows are named only when more than one computer has one.
+        // Each computer with an alert shows a row, a computer too old for Pilot Light none.
         let new = PilotLightStore.Computer.status(quiet)
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "c": .tooOld(.install)], covered: true), ["a"])
         XCTAssertEqual(PilotLightComputers.withSleepAlert(["a": new, "b": new], covered: true), ["a", "b"])
@@ -4687,6 +4687,44 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertTrue(away.contains("Can’t Be Reached"), away)
         XCTAssertFalse(back.contains("Can’t Be Reached"), back)
         XCTAssertFalse(unknown.contains("Can’t Be Reached"), "not known while the owner isn't connected: \(unknown)")
+    }
+
+    /// An Offline Alert row is named whenever the owner has more than one computer, so a row under
+    /// another computer's line can't read as that computer's: with a refused computer, or one
+    /// without an alert, the one row there is named too. With one computer, it isn't.
+    @MainActor
+    func testTheAlertRowIsNamedWhenTheOwnerHasMoreThanOneComputer() async throws {
+        OwnerSharing.shared.forget()
+        let mac = "riley-mac.tailabc123.ts.net", pc = "sam-pc.tailabc123.ts.net"
+        func computer(_ name: String, alerts: Bool = true, refused: Bool = false) throws -> PilotLightStore.Computer {
+            var fields: [String: Any] = ["active": !refused, "proof": "apple:jws", "computer": name, "checkedIn": "2026-11-02T15:04:05Z"]
+            if alerts { fields["alerts"] = true }
+            if refused { fields.merge(["refused": true, "refusedFor": "closed"]) { $1 } }
+            return .status(try status(fields))
+        }
+        func labels(_ computers: [String: PilotLightStore.Computer]) async throws -> [String] {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                Form { PilotLightComputers(computers: computers, covered: true, page: .constant(nil)) }
+            })
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            func labels(_ object: NSObject) -> [String] {
+                (object.isAccessibilityElement ? [object.accessibilityLabel].compactMap { $0 } : [])
+                    + (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }.flatMap(labels)
+                    + ((object as? UIView)?.subviews ?? []).flatMap(labels)
+            }
+            for _ in 0..<40 where !labels(window).contains(where: { $0.hasPrefix(PilotLightCopy.sleepAlert) }) { try await Task.sleep(for: .milliseconds(50)) }
+            return labels(window)
+        }
+        let one = try await labels([mac: try computer("Riley’s MacBook")])
+        XCTAssertFalse(one.contains("Riley’s MacBook"), "named with one computer: \(one)")
+        let refused = try await labels([mac: try computer("Riley’s MacBook", refused: true), pc: try computer("Sam’s PC")])
+        XCTAssertTrue(refused.contains("Sam’s PC"), "the covering computer's row unnamed: \(refused)")
+        XCTAssertFalse(refused.contains("Riley’s MacBook"), "the refused computer named as if it had a row: \(refused)")
+        let unset = try await labels([mac: try computer("Riley’s MacBook"), pc: try computer("Sam’s PC", alerts: false)])
+        XCTAssertTrue(unset.contains("Riley’s MacBook"), "the one row unnamed: \(unset)")
     }
 
     /// A laptop's alert, off because nobody set it and it sleeps when closed, says why on its

@@ -1700,7 +1700,7 @@ struct NotificationsOff: View {
 }
 
 /// The Pilot Light list's group for each of the owner's computers: its Offline Alert's row
-/// while Pilot Light is on, a header naming the computer when more than one has a row, and
+/// while Pilot Light is on, a header naming the computer when the owner has more than one, and
 /// under it the one thing wrong with its Pilot Light now (`warning`). One too old for Pilot
 /// Light says how it gets the update, and one with a warning and no row shows the warning,
 /// alone in the same place.
@@ -1726,7 +1726,7 @@ struct PilotLightComputers: View {
                             page = .alert(host)
                         }
                     } header: {
-                        if withAlert.count > 1 {
+                        if !only {
                             FormHeader { Text(PilotLightCopy.computer(status.computer, apps: Self.names(on: host), start: true)) }
                                 .textCase(nil)
                         }
@@ -1926,7 +1926,7 @@ struct PilotLightComputers: View {
 
     /// The computers that show the Offline Alert's row, by admin host: while Pilot Light is on,
     /// each that said how it's set, unless the relay refused it, since the relay won't watch it.
-    /// With more than one, each is named.
+    /// Each is named when the owner has more than one computer.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
         computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil && !status.refused } else { false } }
     }
