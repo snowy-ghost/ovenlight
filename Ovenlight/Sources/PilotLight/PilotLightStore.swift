@@ -522,19 +522,15 @@ final class PilotLightStore: ObservableObject {
     /// `read`'s answer, or nil once `waitsForAnswer` ends first. The read is left to finish on
     /// its own, since a StoreKit query needn't stop when cancelled, so no refresh waits behind it.
     private func answered<T: Sendable>(_ read: @escaping @MainActor () async -> T) async -> T? {
-        let once = Once()
-        return await withCheckedContinuation { continuation in
-            let timer = Task { @MainActor in
-                await self.waitsForAnswer()
-                guard !Task.isCancelled else { return }
-                once.run { continuation.resume(returning: nil) }
-            }
-            Task { @MainActor in
-                let answer = await read()
-                timer.cancel()
-                once.run { continuation.resume(returning: answer) }
-            }
+        let first = FirstResult<T?>()
+        let timer = Task { @MainActor in
+            await self.waitsForAnswer()
+            first.offer(nil)
         }
+        Task { @MainActor in first.offer(await read()) }
+        let answer = await first.value
+        timer.cancel()
+        return answer
     }
 
     /// The covering purchase StoreKit lists, the latest to expire, and every live original transaction.
@@ -857,11 +853,6 @@ final class PilotLightStore: ObservableObject {
     }
 }
 
-/// The reminders the free trial promises, 16 and 3 days before it ends, as local notifications
-/// with fixed IDs, so each refresh replaces them, their days and price as they read then. Both
-/// go once the subscription is set not to renew, since there's then nothing to be reminded of,
-/// or isn't a trial, and each goes once its time has passed. A refresh that read no
-/// subscription at all, or no price for the plan, leaves them: their own dates bound them.
 extension StoreKit.Transaction {
     /// Bought as the free month: an introductory offer that's free. A paid introductory offer is
     /// charged, so it offers a refund and sends no free-month reminders, like any other period.
@@ -872,6 +863,11 @@ extension StoreKit.Transaction {
     }
 }
 
+/// The reminders the free trial promises, 16 and 3 days before it ends, as local notifications
+/// with fixed IDs, so each refresh replaces them, their days and price as they read then. Both
+/// go once the subscription is set not to renew, since there's then nothing to be reminded of,
+/// or isn't a trial, and each goes once its time has passed. A refresh that read no
+/// subscription at all, or no price for the plan, leaves them: their own dates bound them.
 enum TrialReminder {
     /// Each reminder's ID and how many days before the end it comes.
     static let reminders: [(id: String, days: Int)] = [
