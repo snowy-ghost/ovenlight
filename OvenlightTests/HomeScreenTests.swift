@@ -1261,6 +1261,11 @@ final class FitTests: XCTestCase {
         return []
     }
 
+    /// The scroll views in `view` and under it.
+    private func scrollViews(_ view: UIView) -> [UIScrollView] {
+        ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+
     /// `words` show inside the window's insets (`show`).
     private func assertInside(_ words: String, _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
         let clear = window.frame.inset(by: Self.insets)
@@ -1277,11 +1282,19 @@ final class FitTests: XCTestCase {
         _ = try await frames("Ovenlight is locked", in: lock)
     }
 
-    /// The paid screen's plans and Try It Free in view, Monthly first, the terms in five lines at
-    /// most, with a free month's dates and the refund policy, ending 16 above the plans. A
-    /// computer's line under them shows whole too: the news is what the owner must see first.
+    /// The paid screen's terms, plans and Try It Free in view, Monthly first, the terms in five
+    /// lines at most, with a free month's dates and the refund policy, ending 16 above the plans.
+    /// A computer's line sits after the last benefit, where the page scrolls to it.
     private func assertPlansFit(_ paid: UIWindow, computerLine: String? = nil, file: StaticString = #filePath, line: UInt = #line) async throws {
-        if let computerLine { try await assertInside(computerLine, paid, file: file, line: line) }
+        if let computerLine {
+            let benefit = try await frames(PilotLightPitch.rows[PilotLightPitch.rows.count - 1].title, in: paid, file: file, line: line).map(\.maxY).max() ?? .infinity
+            for frame in try await frames(computerLine, in: paid, file: file, line: line) {
+                XCTAssertLessThan(benefit, frame.minY, "\(computerLine) after the last benefit", file: file, line: line)
+                XCTAssertTrue(scrollViews(paid).contains { $0.convert(CGRect(origin: .zero, size: $0.contentSize), to: nil).contains(frame) },
+                              "\(computerLine) at \(frame), where no scroll reaches", file: file, line: line)
+            }
+        }
+        try await assertInside("Terms of Use", paid, file: file, line: line)
         try await assertInside("Try It Free", paid, file: file, line: line)
         try await assertInside("$39.99", paid, file: file, line: line)
         try await assertInside("$4.99", paid, file: file, line: line)
@@ -1289,17 +1302,19 @@ final class FitTests: XCTestCase {
         XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
         let picker = (yearly + monthly).map(\.minY).min() ?? 0
         let terms = try await frames("Terms of Use", in: paid)
-        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
+        // To a thousandth of a point: the layout's sums land a rounding error past an exact 16.
+        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker + 0.001, "the terms end 16 above the plans", file: file, line: line)
         // The text's lines sit farther apart than the font's line height: five fill a little
         // more than 5.5 of them, and six 6.8.
         XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 6,
                           "the terms in five lines at most", file: file, line: line)
     }
 
-    /// Who pays and the free month's end show above the plans' hard edge, as the page opens in
-    /// its sheet: a real sheet on the test phone, and on a 390 x 844 phone a window where that
-    /// sheet would sit, the same gap under its 47-point status bar. The fit's own 62 points of
-    /// slack (`show`) would leave them no room. Ask to Buy's wait hides what the free month says.
+    /// Who pays shows above the pinned terms, and the free month's end, in those terms, above the
+    /// plans, as the page opens in its sheet: a real sheet on the test phone, and on a 390 x 844
+    /// phone a window where that sheet would sit, the same gap under its 47-point status bar. The
+    /// fit's own 62 points of slack (`show`) would leave them no room. Ask to Buy's wait hides
+    /// what the free month says.
     func testWhoPaysAndTheFreeMonthShowAboveThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1315,11 +1330,15 @@ final class FitTests: XCTestCase {
         let free = try XCTUnwrap(PilotLightStore.freeMonthEnds(period))
         func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })) }
         func assertAbove(_ window: UIWindow, _ name: String) async throws {
-            let answers = try await frames(PilotLightCopy.youPay, in: window) + frames(PilotLightCopy.freeMonth(ends: free), in: window)
+            let dated = try await frames(PilotLightCopy.freeMonth(ends: free), in: window)
             let edge = (try await (frames("$39.99", in: window) + frames("$4.99", in: window)).map(\.minY).min() ?? 0) - 16
-            let end = answers.map(\.maxY).max() ?? .infinity
-            print("FIT \(name): the answers end \(end), the plans' edge \(edge)")
-            XCTAssertLessThanOrEqual(end, edge, "both answers above the plans at \(name)")
+            let end = dated.map(\.maxY).max() ?? .infinity
+            // The bar's hard edge sits above the terms it pins.
+            let bar = (dated.map(\.minY).min() ?? 0) - 16
+            let pays = try await frames(PilotLightCopy.youPay, in: window).map(\.maxY).max() ?? .infinity
+            print("FIT \(name): who pays ends \(pays), the terms' edge \(bar), the terms end \(end), the plans' edge \(edge)")
+            XCTAssertLessThanOrEqual(end, edge + 0.001, "the free month's end above the plans at \(name)")
+            XCTAssertLessThanOrEqual(pays, bar, "who pays above the pinned terms at \(name)")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -1424,14 +1443,12 @@ final class FitTests: XCTestCase {
         let dated = PilotLightCopy.freeMonth(ends: try XCTUnwrap(PilotLightStore.freeMonthEnds(XCTUnwrap(offered, "the session offers a free month"))))
         for size in [phone, CGSize(width: 402, height: 874), CGSize(width: 375, height: 667)] {
             let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
+            // The terms ride in the bar with the plans, so `assertPlansFit` holds them 16 above.
             try await assertPlansFit(paid)
-            // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
-            // edge, 16 above the plans.
-            let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
+            let plans = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
             let terms = try await (frames(dated, in: paid) + frames("Terms of Use", in: paid)).map(\.maxY).max() ?? .infinity
-            XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar at \(size)")
             let tall = try await frames("Terms of Use", in: paid).map(\.height).max() ?? 0
-            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), \(tall) tall, bar \(bar)")
+            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), \(tall) tall, plans \(plans)")
             paid.isHidden = true
         }
 
@@ -1531,9 +1548,6 @@ final class FitTests: XCTestCase {
 
         let window = try open(CGSize(width: 852, height: 393))
         let clear = window.bounds.inset(by: side)
-        func scrollViews(_ view: UIView) -> [UIScrollView] {
-            ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
-        }
         for frame in try await frames(words, in: window) {
             print("FIT 852x393 accessibility5: the tip's message \(frame), \(natural) with room, the screen ends \(clear.maxY)")
             XCTAssertGreaterThanOrEqual(frame.height, natural - 1, "the tip's message lost lines")
@@ -1548,7 +1562,8 @@ final class FitTests: XCTestCase {
     }
 
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
-    /// whole stopped line, the plans and Try It Free fit at both sizes (`assertPlansFit`), and
+    /// terms, the plans and Try It Free fit at both sizes, the stopped line after the last
+    /// benefit, where the page scrolls to it (`assertPlansFit`), and
     /// the Missed This Week row has its fact, which the plans pick from what Pilot Light fixes.
     /// The stopped line, landing after the page opened, is said to VoiceOver. The lines for a
     /// computer past its subscription's limit, and for one support closed the subscription to,
@@ -1588,7 +1603,7 @@ final class FitTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
             store.took([host: .status(status)], proof: "apple:2000000123456789", asked: store.alertAnswers)
-            // Four lines at 358 points, all of them in view.
+            // Four lines at 358 points, under what Pilot Light does.
             try await assertPlansFit(paid, computerLine: stoppedLine)
             let missed = try await frames("Sam waited 12 minutes to join Chores.", in: paid)
             let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
@@ -1676,8 +1691,8 @@ final class FitTests: XCTestCase {
         }
     }
 
-    /// On the plans, the terms sit right under the headline, then the stopped line, above the
-    /// reasons, and the read under way stays under the terms.
+    /// On the plans, the headline, then what Pilot Light does, then the stopped line, with the
+    /// read under way after it. The terms are pinned with the plans (`assertPlansFit`).
     func testComputerLinesSitUnderTheHeadline() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1705,13 +1720,12 @@ final class FitTests: XCTestCase {
         // Where the line eases in to.
         try await Task.sleep(for: .milliseconds(600))
         let headline = try await top(PilotLightPitch.headline), reason = try await top(PilotLightPitch.rows[0].title)
-        let terms = try await top("Terms of Use")
-        XCTAssertLessThan(headline, terms)
-        XCTAssertLessThan(terms, line)
-        XCTAssertLessThan(line, reason)
+        let last = try await frames(PilotLightPitch.rows[PilotLightPitch.rows.count - 1].title, in: page).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThan(headline, reason)
+        XCTAssertLessThan(last, line)
         store.pretend(awaitingApproval: false, looking: true)
         let looking = try await top(ConnectionCopy.lookingFor(owner: nil))
-        XCTAssertGreaterThan(looking, terms)
+        XCTAssertGreaterThan(looking, line)
     }
 
     /// The plans for computers `computers` at 402 x 874, once the screen's own look is over and
@@ -1772,21 +1786,22 @@ final class FitTests: XCTestCase {
     }
 
     /// On the plans, a computer that stopped and one that needs an Ovenlight update: each line
-    /// keeps its own place, the stopped line under the headline and the update under the rows.
+    /// keeps its own place, the stopped line under what Pilot Light does and the update under the
+    /// rows.
     func testAStoppedLineAndAnUpdateLineEachKeepTheirPlace() async throws {
         let mac = "riley-mac.tail1.ts.net", pc = "riley-pc.tail1.ts.net"
         var refused = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
         refused.refused = true
         let stopped = "Pilot Light is off for the computer with Budget."
         let update = String(PilotLightCopy.update(.install, computers: 1, owned: 2).prefix(40))
-        let headline = PilotLightPitch.headline, reason = PilotLightPitch.rows[0].title, rows = PilotLightHowItWorks.title, small = PilotLightPitch.footnote
+        let last = PilotLightPitch.rows[PilotLightPitch.rows.count - 1].title, rows = PilotLightHowItWorks.title, small = PilotLightPitch.footnote
         let places = try await plansPlaces([mac: .status(refused), pc: .tooOld(.install)],
                                            machines: [OwnerSharing.Machine(adminHost: mac, apps: [Self.plansApp("Budget")]),
                                                       OwnerSharing.Machine(adminHost: pc, apps: [Self.plansApp("Recipes")])],
-                                           [stopped, update, headline, reason, rows, small])
+                                           [stopped, update, last, rows, small])
         let line = try XCTUnwrap(places[stopped]), below = try XCTUnwrap(places[update])
-        XCTAssertLessThan(try XCTUnwrap(places[headline]).bottom, line.top)
-        XCTAssertLessThan(line.bottom, try XCTUnwrap(places[reason]).top)
+        XCTAssertLessThan(try XCTUnwrap(places[last]).bottom, line.top)
+        XCTAssertLessThan(line.bottom, try XCTUnwrap(places[rows]).top)
         XCTAssertLessThan(try XCTUnwrap(places[rows]).bottom, below.top)
         XCTAssertLessThan(below.bottom, try XCTUnwrap(places[small]).top)
     }

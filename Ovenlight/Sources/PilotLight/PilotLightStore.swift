@@ -1541,36 +1541,32 @@ struct PilotLightView: View {
 
     // MARK: Off
 
-    /// Above the plans: the headline and its terms, dated while a free month is offered, what's
-    /// wrong on each computer, what Pilot Light does, the read under way, who pays, the rows to
-    /// Missed This Week and How It Works, the computers' update line, then the small print. The
-    /// plans, Try It Free and Restore stay pinned below, until the largest text sizes, where they
-    /// end the scroll.
+    /// Above the plans: the headline, what Pilot Light does, what's wrong on each computer, the
+    /// read under way, who pays, the rows to Missed This Week and How It Works, the computers'
+    /// update line, then the small print. The terms, dated while a free month is offered, the
+    /// plans, Try It Free and Restore stay pinned below (`PilotLightControls`), until the largest
+    /// text sizes, where they end the scroll.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
-            // While the store offers a free month: the day it would end, and the update line's word on it.
-            let freeMonthEnds = covered || store.purchaseAwaitingApproval ? nil : offeredFreeMonth.flatMap(PilotLightStore.freeMonthEnds)
             let lines = PilotLightComputers.warnings(store.computers, bought: store.everBought, freeMonth: freeMonthEnds != nil)
-            // The stopped line stays at the top, against paying twice. An update waits under the rows.
+            // The stopped line under what Pilot Light does. An update waits under the rows.
             let top = lines.filter { !$0.isUpdate }, update = lines.filter(\.isUpdate)
             VStack(spacing: 24) {
                 // Closer together, so who pays shows above the plans.
                 VStack(spacing: 14) {
                     if covered {
                         header(store.offer(purchasing: purchasing))
-                        PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else if store.purchaseAwaitingApproval {
                         // The wait for approval, in the pitch's place.
                         Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
-                        PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else {
-                        PilotLightPitch(lines: top, freeMonthEnds: freeMonthEnds)
+                        PilotLightPitch(lines: top)
                     }
                     if case .plans(looking: true) = store.offer(purchasing: purchasing) {
                         Label { Text(ConnectionCopy.lookingFor(owner: nil)) } icon: { ProgressView() }
@@ -1612,7 +1608,7 @@ struct PilotLightView: View {
             // content, not from a modifier on the store view.
             .containerBackground(Color.groupedBackground, for: .subscriptionStoreFullHeight)
         }
-        .subscriptionStoreControlStyle(.compactPicker, placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
+        .subscriptionStoreControlStyle(PilotLightControls(freeMonthEnds: freeMonthEnds), placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
         .tint(Self.storeTint)
         // The paper under the pinned price, Try It Free and Restore where the system takes it.
         // iOS 26's bottom bar paints its own white over it, with or without the hard edge.
@@ -1636,6 +1632,12 @@ struct PilotLightView: View {
         } message: {
             Text(failure ?? "")
         }
+    }
+
+    /// While the store offers a free month and nothing covers or waits for approval: the day it
+    /// would end, for the terms and the update line's word on it.
+    private var freeMonthEnds: Date? {
+        store.shownCoverage != .none || store.purchaseAwaitingApproval ? nil : offeredFreeMonth.flatMap(PilotLightStore.freeMonthEnds)
     }
 
     /// The small print's phones sentence, left out while a computer's warning says its line is
@@ -2596,8 +2598,9 @@ struct PilotLightLines: View {
 }
 
 /// The renewal, the refund policy, then Terms and Privacy, as App Review asks of a subscription,
-/// where the store would show its own. Right under the page's top, so they show above the pinned
-/// plans on a short screen. They open in the page's sheet (`PilotLightView.body`).
+/// where the store would show its own. Pinned right above the plans (`PilotLightControls`), so
+/// they show with the plans and the button on every phone. They open in the page's sheet
+/// (`PilotLightView.body`).
 struct PilotLightTerms: View {
     /// While a free month is offered, the day it would end: its dates take the renew line's place.
     var freeMonthEnds: Date? = nil
@@ -2618,13 +2621,11 @@ struct PilotLightTerms: View {
     }
 }
 
-/// What Pilot Light does, above the store's prices: a headline, its terms, and a row for each
-/// thing it does, a title and a quieter line. Its small print ends the page.
+/// What Pilot Light does, above the store's prices: a headline and a row for each thing it
+/// does, a title and a quieter line. Its small print ends the page.
 struct PilotLightPitch: View {
-    /// What's wrong on the owner's computers, under the headline.
+    /// What's wrong on the owner's computers, under what Pilot Light does.
     var lines: [PilotLightComputers.Line] = []
-    /// While a free month is offered, the day it would end, for the terms.
-    var freeMonthEnds: Date? = nil
 
     struct Row {
         let symbol: String
@@ -2658,8 +2659,6 @@ struct PilotLightPitch: View {
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
-            PilotLightTerms(freeMonthEnds: freeMonthEnds)
-            PilotLightLines(lines: lines)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.rows, id: \.title) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -2677,6 +2676,25 @@ struct PilotLightPitch: View {
                 }
             }
             .font(.subheadline)
+            PilotLightLines(lines: lines)
+        }
+    }
+}
+
+/// The store's pinned controls with the terms right above the plans: the compact picker, Try It
+/// Free and Restore as the store draws them, so the terms stay in view with the button.
+struct PilotLightControls: SubscriptionStoreControlStyle {
+    typealias Placement = CompactPickerSubscriptionStoreControlStyle.Placement
+    var freeMonthEnds: Date?
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 16) {
+            // In from the edges as the plans are.
+            PilotLightTerms(freeMonthEnds: freeMonthEnds)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .tint(Color.ember)
+            CompactPickerSubscriptionStoreControlStyle().makeBody(configuration: configuration)
         }
     }
 }
