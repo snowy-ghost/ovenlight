@@ -154,8 +154,9 @@ apps, node state and update settings.
 
 Checking the signature needs an `ssh-keygen` that can read the release key: macOS 14 or
 later, or OpenSSH 8.2 or later on Linux and 8.9 or later on Windows. Without one, the
-script says so. On a Mac or Linux it then installs nothing: [check a download by
-hand](#check-a-download-first) instead. On Windows it checks the download against the
+script says so. On a Mac it then installs nothing: [install by hand](#install-by-hand)
+instead. On Linux it installs nothing: [check a download by hand](#check-a-download-first)
+instead. On Windows it checks the download against the
 index alone, trusting HTTPS as installing by hand without the check does, and that Snowy
 Ghost LLC signed `ovenlight.exe`, `install.ps1` and `uninstall.ps1`.
 [What it trusts](security.md#what-it-trusts) has the rest.
@@ -669,8 +670,10 @@ after that computer last reached the relay. Nothing frees one sooner: a computer
 uninstall the connector from frees its place a month later. A reinstall that keeps the
 connector's data keeps its place, and one after `--purge` takes a new one. When the relay
 turns a computer away for this, Pilot Light is off on that computer: `ovenlight
-pilot-light` says why, and your phones show it as off. Its first request the relay takes
-after a place frees, such as an app's notification, turns Pilot Light back on. A phone
+pilot-light` says why, and your phones show it as off. Its apps' notifications get the
+same answer. The connector keeps asking the relay, at least weekly and at once when the
+phone with your subscription opens Ovenlight, and its first request the relay takes after
+a place frees turns Pilot Light back on. A phone
 that stopped taking its notifications, which happens about a day after the first
 refusal, takes them again once Ovenlight next opens on it.
 
