@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Looper
 import android.provider.Settings
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
@@ -20,12 +21,14 @@ import androidx.core.content.UnusedAppRestrictionsConstants
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
+import java.util.concurrent.Executors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -61,16 +64,37 @@ class UnusedAppPauseTests {
         for ((status, shows) in shown) assertEquals("status $status", shows, UnusedAppPause.shows(status))
     }
 
-    /** The line names the switch as App info does: Android 13 renamed it. */
+    /** The line names no switch, so it holds on every Android version and phone. */
     @Test
-    fun testTheUnusedAppPauseLineNamesTheSwitchAsEachAndroidDoes() {
-        val ownerAt12 = "Android pauses apps left unopened for a few months, and a paused Ovenlight gets no notifications or offline alerts. To keep them coming, turn off “Remove permissions and free up space” in its App info."
-        val guestAt13 = "Android pauses apps left unopened for a few months, and a paused Ovenlight gets no notifications. To keep them coming, turn off “Pause app activity if unused” in its App info."
-        for (sdk in listOf(31, 32)) assertEquals(ownerAt12, UnusedAppPause.Line.Owner.text(sdk))
-        for (sdk in listOf(33, 36, 37)) assertEquals(guestAt13, UnusedAppPause.Line.Guest.text(sdk))
-        assertEquals(ownerAt12.replace("“Remove permissions and free up space”", "“Pause app activity if unused”"), UnusedAppPause.Line.Owner.text(33))
-        assertEquals(guestAt13.replace("“Pause app activity if unused”", "“Remove permissions and free up space”"), UnusedAppPause.Line.Guest.text(32))
+    fun testTheUnusedAppPauseLineSaysWhatStops() {
+        assertEquals("If Ovenlight goes unopened for a few months, Android may stop its notifications and offline alerts. To keep them coming, find the setting for unused apps in Ovenlight’s App info and turn it off.", UnusedAppPause.Line.Owner.text())
+        assertEquals("If Ovenlight goes unopened for a few months, Android may stop its notifications. To keep them coming, find the setting for unused apps in Ovenlight’s App info and turn it off.", UnusedAppPause.Line.Guest.text())
         for (line in UnusedAppPause.Line.entries) CopyRules.assertNeutral(line.text())
+    }
+
+    /** Android's answer, asked off the main thread, comes back on it. */
+    @Test
+    fun testTheUnusedAppPauseAnswersOnTheMainThread() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val answers = mutableListOf<Looper?>()
+        val reader = Executors.newSingleThreadExecutor()
+        try {
+            reader.submit { UnusedAppPause.read(context) { answers += Looper.myLooper() } }.get()
+        } finally {
+            reader.shutdown()
+        }
+        assertEquals(emptyList<Looper?>(), answers)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(Looper.getMainLooper()), answers)
+    }
+
+    /** Below Android 12, no pause stops a push, so Android isn't asked: the answer is no, at once. */
+    @Test
+    @Config(sdk = [30])
+    fun testTheUnusedAppPauseIsNotAskedBeforeAndroid12() {
+        val answers = mutableListOf<Boolean>()
+        UnusedAppPause.read(ApplicationProvider.getApplicationContext()) { answers += it }
+        assertEquals(listOf(false), answers)
     }
 
     /** The owner's line while Pilot Light covers them, the guest's while an app's notifications show, and none while Android blocks them all. */

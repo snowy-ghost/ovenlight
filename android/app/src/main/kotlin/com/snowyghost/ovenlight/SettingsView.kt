@@ -234,7 +234,7 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
     val unusedAppPause by model.unusedAppPause.collectAsState()
     // Read so the pause's line follows a computer's answer about Pilot Light.
     model.push.pilotLightHosts.collectAsState().value
-    val turnOffPausing = UnusedAppPause.rememberTurnOff(model)
+    val turnOffPausing = UnusedAppPause.rememberTurnOff()
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
     val state = SettingsState(

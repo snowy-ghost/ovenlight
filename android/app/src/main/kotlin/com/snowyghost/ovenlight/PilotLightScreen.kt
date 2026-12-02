@@ -226,7 +226,7 @@ fun PilotLightPage(model: AppModel, sheet: MutableState<PilotLightSheet?>, onBac
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
     val sleepAlertShows by model.sleepAlertShows.collectAsState()
     val unusedAppPause by model.unusedAppPause.collectAsState()
-    val turnOffPausing = UnusedAppPause.rememberTurnOff(model)
+    val turnOffPausing = UnusedAppPause.rememberTurnOff()
     val problem by store.problem.collectAsState()
     val refunding by store.refunding.collectAsState()
     val refundSaid by store.refundSaid.collectAsState()

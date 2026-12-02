@@ -315,10 +315,10 @@ class AppModel(context: Context) {
 
     private val paused = MutableStateFlow(false)
 
-    /** Android would pause Ovenlight if left unopened ([UnusedAppPause]), as it said at the last return or back from its page. Never saved. */
+    /** Android would pause Ovenlight if left unopened ([UnusedAppPause]), as it said at the last return to the front. Never saved. */
     val unusedAppPause: StateFlow<Boolean> get() = paused
 
-    fun readUnusedAppPause(context: Context) = UnusedAppPause.read(context) { paused.value = it }
+    private fun readUnusedAppPause(context: Context) = UnusedAppPause.read(context) { paused.value = it }
 
     /**
      * An app menu's Notifications switch. Turned on while Android blocks them, it asks Android
@@ -634,8 +634,8 @@ class AppModel(context: Context) {
         TailnetCore.reportNetwork()
         // Before the looks that follow, whose answers register each app again.
         push.cameToFront()
-        // Back from App info, say.
-        readUnusedAppPause(context)
+        // Back from App info, say. Apart and off the main thread, since Android asks its package manager.
+        scope.launch(Dispatchers.IO) { readUnusedAppPause(context) }
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
         // Asks Play once a return while signed in to the owner's computers, or holding a purchase (see PilotLightStore.cameToFront).

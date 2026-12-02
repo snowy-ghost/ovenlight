@@ -24,9 +24,6 @@ import androidx.core.content.UnusedAppRestrictionsConstants
 object UnusedAppPause {
     const val TURN_OFF = "Open App info"
 
-    /** The switch's name in App info, which Android 13 renamed. */
-    fun switchLabel(sdk: Int) = if (sdk >= Build.VERSION_CODES.TIRAMISU) "“Pause app activity if unused”" else "“Remove permissions and free up space”"
-
     /**
      * Android would pause Ovenlight: only Android 12's status, whose pause stops Firebase's
      * messages. Android 11's, and the backport to Android 10, only reset permissions, which no
@@ -35,13 +32,13 @@ object UnusedAppPause {
     fun shows(status: Int) = status == UnusedAppRestrictionsConstants.API_31
 
     enum class Line(private val misses: String) {
-        Owner("notifications or offline alerts"),
+        Owner("notifications and offline alerts"),
         Guest("notifications"),
         ;
 
-        /** As Android at [sdk] names the switch. */
-        fun text(sdk: Int = Build.VERSION.SDK_INT) =
-            "Android pauses apps left unopened for a few months, and a paused Ovenlight gets no $misses. To keep them coming, turn off ${switchLabel(sdk)} in its App info."
+        /** It names no switch: Android versions and phone makers each name it their own way. */
+        fun text() =
+            "If Ovenlight goes unopened for a few months, Android may stop its $misses. To keep them coming, find the setting for unused apps in Ovenlight’s App info and turn it off."
     }
 
     /**
@@ -59,7 +56,8 @@ object UnusedAppPause {
 
     /**
      * Asks Android, then hands [shows]'s answer to [answer] on the main thread. Only from Android
-     * 12, since no earlier answer shows, and Android 10's would bind Google Play's service.
+     * 12, since no earlier answer shows, and Android 10's would bind Google Play's service. Android
+     * answers on the calling thread, with calls to the package manager, so call it off the main one.
      */
     fun read(context: Context, answer: (Boolean) -> Unit) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return answer(false)
@@ -72,16 +70,19 @@ object UnusedAppPause {
         systemCall("open the unused app pause", Unit) { launcher.launch(IntentCompat.createManageUnusedAppRestrictionsIntent(context, context.packageName)) }
     }
 
-    /** [open], whose return reads the pause again. */
+    /**
+     * [open], for a result, as androidx's IntentCompat asks of this intent. The return to the front
+     * reads the pause again (AppModel's didBecomeActive), so the result goes unused.
+     */
     @Composable
-    fun rememberTurnOff(model: AppModel): () -> Unit {
+    fun rememberTurnOff(): () -> Unit {
         val context = LocalContext.current
-        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.readUnusedAppPause(context) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {}
         return { open(context, launcher) }
     }
 }
 
-/** [line] above the button that opens Android's page for the pause, in a group as Pilot Light's blocked notifications are. */
+/** [line] below the button that opens Android's page for the pause, in a group as Pilot Light's blocked notifications are. */
 @Composable
 internal fun UnusedAppPauseGroup(line: String, turnOff: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
