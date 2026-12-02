@@ -851,7 +851,7 @@ SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
   keeps watching the address. The window after, it's `not_allowed` (`notAllowed`), so
   the computer forgets it. A challenge the push service finds gone answers `gone`
   (`notAllowed`). A claim whose push fails as may pass, for any reason but `Unreachable`,
-  is given back, though its wake stays spent.
+  may be given back, whoever made it, though one the relay made keeps its wake spent.
 - **Binding:** the phone answers with `PUT /v1/phone`, `{"to", "c", "newSecret", "seq",
   "grants"}`, where `newSecret` is its new `S` in base64url without padding. That
   replaces any binding before. Later PUTs carry `"secret"`, the same value, in place of
@@ -861,9 +861,10 @@ SHA-256(`S`) is `fu5YAN3NOzzJ_QR4Mc2FNuPD9X9E10b1FdqT8EjunpE` and `gh` is
   the address and the secret it now holds, under a key of its own. The phone keeps a ticket of that shape only, with its binding, and drops it
   with the binding. It sends it as `"ticket"` beside `"secret"` on later PUTs, never beside
   `c` or on a `DELETE`. A relay that gives tickets counts a PUT with the right one on limits
-  kept for bound phones, so a flood of made-up requests can't hold back its grant changes. The relay never refuses
+  kept for bound phones, so a flood of made-up requests can't hold back its grant changes,
+  though other phones bound on its network can, past that network's share. The relay never refuses
   a PUT because of its ticket: one with none, an old or wrong one, or one past the ticket's
-  own limits (about one a minute for an address) counts with every other PUT, as before the
+  own limits (one a minute for its address, then its network's and its shard's) counts with every other PUT, as before the
   ticket, and gets the answer it would have got then. When `c` or the secret doesn't match, it answers 401 `unauthorized`, and the
   phone answers a challenge it holds, or else claims again. When `seq` isn't above the relay's, it answers 409 `stale` with the
   relay's `seq`, and the phone sends again above that. A `seq` is a whole number from 0
