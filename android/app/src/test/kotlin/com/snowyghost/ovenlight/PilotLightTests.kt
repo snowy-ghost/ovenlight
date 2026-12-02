@@ -2824,10 +2824,10 @@ class PilotLightTests {
     /**
      * While the screen is open and Pilot Light is on, it looks each minute, none sooner with
      * every row watched, so a refund or a lapse the computer learns of shows. A look that fails
-     * leaves it on, and once a look finds it off the looks stop.
+     * leaves it on, and once a look finds it off the plans show and the looks go on.
      */
     @Test
-    fun testAnOpenScreenLooksEachMinuteWhileCoveredAndStopsOnceOff() = runTest {
+    fun testAnOpenScreenLooksEachMinuteWhileCoveredAndOnceOff() = runTest {
         val computers = FakeComputers("a.ts.net" to PilotLightStatus(active = true))
         val store = store(computers)
         store.look(emptyList())
@@ -2848,7 +2848,32 @@ class PilotLightTests {
         assertEquals(read + 2, computers.reads)
         assertFalse("refused, so the plans show", store.isActive)
         advanceTimeBy(180_000)
-        assertEquals("off now, so the looks end", read + 2, computers.reads)
+        assertEquals("off now, and still each minute", read + 5, computers.reads)
+        open.cancel()
+    }
+
+    /**
+     * While the screen is open and Pilot Light is off, it looks each minute too, so a purchase
+     * another phone handed a computer shows with no other change, and the owner isn't offered a
+     * second.
+     */
+    @Test
+    fun testTheOpenPageSeesAPurchaseFromAnotherPhone() = runTest {
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers)
+        store.look(emptyList())
+        assertFalse(store.isActive)
+        val open = launch { store.lookAgainWhileOpen(MutableStateFlow(null)) { emptyList() } }
+        val read = computers.reads
+        advanceTimeBy(60_001)
+        assertEquals("looked at a minute on", read + 1, computers.reads)
+        assertFalse("still off", store.isActive)
+        computers.statuses["a.ts.net"] = PilotLightStatus(active = true)
+        advanceTimeBy(59_000)
+        assertFalse("not before the next minute", store.isActive)
+        advanceTimeBy(1_000)
+        assertEquals(read + 2, computers.reads)
+        assertTrue("the next look sees the other phone's purchase", store.isActive)
         open.cancel()
     }
 

@@ -1533,7 +1533,7 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
       fail "the connector still says: $(pilot)"
     pilot > $OUT/refundrow-connector.txt
     note "$((SECONDS - refunded)) s after the tap: $(grep -F 'no longer accepts' $OUT/refundrow-connector.txt)"
-    # The open screen reads no computer again once Pilot Light is off (lookAgainWhileOpen), so the page opened again is the check.
+    # The page opened again is the check, rather than the open screen's minute look (lookAgainWhileOpen).
 
     say "refundrow: Pilot Light opened again reads the refusal, while Play Billing still holds the purchase, and raises no warning for it"
     since_reopen=$(phone_now)

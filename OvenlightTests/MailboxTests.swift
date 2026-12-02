@@ -4649,9 +4649,9 @@ final class PilotLightSleepAlertTests: XCTestCase {
 
     /// While the Pilot Light screen is open and Pilot Light is on, it looks each `lookEvery`,
     /// none sooner with every row watched, so a refund or a lapse the computer learns of shows.
-    /// A look that fails leaves it on, and once a look finds it off the looks stop.
+    /// A look that fails leaves it on, and once a look finds it off the plans show and the looks go on.
     @MainActor
-    func testAnOpenScreenLooksEachMinuteWhileCoveredAndStopsOnceOff() async throws {
+    func testAnOpenScreenLooksEachMinuteWhileCoveredAndOnceOff() async throws {
         let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
         try computersOnline([host])
         ComputersProtocol.set(host, .covered(proof: nil))
@@ -4672,8 +4672,44 @@ final class PilotLightSleepAlertTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ComputersProtocol.progress().events, events + 8, "looks that failed")
         XCTAssertTrue(store.isActive, "a look that fails leaves it on")
         ComputersProtocol.set(host, .notCovered)
+        try await until { !store.isActive }
+        XCTAssertFalse(store.isActive, "off now, so the plans show")
+        _ = ComputersProtocol.take()
+        reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 2
+        }
+        XCTAssertGreaterThanOrEqual(reads, 2, "and still each `lookEvery`")
+        looking.cancel()
         await looking.value
-        XCTAssertFalse(store.isActive, "off now, so the plans show, and the looks end")
+    }
+
+    /// While the Pilot Light screen is open and Pilot Light is off, it looks each `lookEvery` too,
+    /// so a purchase another phone handed a computer shows with no other change, and the owner
+    /// isn't offered a second.
+    @MainActor
+    func testTheOpenPageSeesAPurchaseFromAnotherPhone() async throws {
+        let store = PilotLightStore.shared, host = "mac.tailabc123.ts.net"
+        try computersOnline([host])
+        ComputersProtocol.set(host, .notCovered)
+        await store.look(apps: [])
+        XCTAssertFalse(store.isActive)
+        _ = ComputersProtocol.take()
+
+        let looking = Task { await store.lookWhileCovered(apps: [], every: .milliseconds(200)) }
+        var reads = 0
+        try await until {
+            reads += ComputersProtocol.take().filter { $0.get && $0.host == host }.count
+            return reads >= 1
+        }
+        XCTAssertGreaterThanOrEqual(reads, 1, "looked at a `lookEvery` on")
+        XCTAssertFalse(store.isActive, "still off")
+        ComputersProtocol.set(host, .covered(proof: nil))
+        try await until { store.isActive }
+        XCTAssertTrue(store.isActive, "the next look sees the other phone's purchase")
+        looking.cancel()
+        await looking.value
     }
 }
 
