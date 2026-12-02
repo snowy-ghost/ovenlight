@@ -2092,7 +2092,7 @@ class PilotLightTests {
         assertEquals("${wall.toEpochMilli()} monthly", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
         assertEquals(listOf(17L, 3L), PilotLightReminder.DAYS_BEFORE)
         assertEquals(mapOf(0 to Instant.parse("2027-01-29T10:00:00Z"), 1 to Instant.parse("2027-02-12T10:00:00Z")), reminders)
-        val words = "Your Pilot Light free month ends Feb 15" to
+        val words = "Pilot Light: free till Feb 15" to
             "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel in Google Play by Feb 14: tap here, then Manage subscription. Questions: ovenlight.app/support"
         for (slot in listOf(0, 1)) {
             wall = reminders.getValue(slot)
@@ -2293,7 +2293,7 @@ class PilotLightTests {
         owned = listOf(made)
         wall = armed.getValue(1)
         assertTrue(store.remind())
-        assertEquals(listOf("Your Pilot Light free month ends Feb 15"), reminded.map { it.first })
+        assertEquals(listOf("Pilot Light: free till Feb 15"), reminded.map { it.first })
     }
 
     /**
