@@ -1605,6 +1605,30 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.SLEEP_ALERT, PilotLightCopy.ALERT_NOT_WATCHED)
     }
 
+    /**
+     * An Offline Alert row is named whenever the owner has more than one computer, so a row under
+     * another computer's line can't read as that computer's: with a refused computer, or one
+     * without an alert, the one row there is named too. With one computer, it isn't.
+     */
+    @Test
+    fun testTheAlertRowIsNamedWhenTheOwnerHasMoreThanOneComputer() {
+        val pc = "sam-pc.tail1.ts.net"
+        fun status(name: String, alert: Boolean = true, refused: Boolean = false) = PilotLightComputer.Status(PilotLightStatus(
+            active = !refused, refused = refused, refusedFor = PilotLightStatus.RefusedFor.Closed.takeIf { refused }, proof = "play:t",
+            sleepAlert = SleepAlert(on = true).takeIf { alert }, computer = name, checkedIn = java.time.Instant.EPOCH, answered = java.time.Instant.EPOCH,
+        ))
+        var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to status("Riley’s MacBook"))))
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertShows(PilotLightCopy.ALERT_ON)
+        assertLacks("Riley’s MacBook")
+        state = state.copy(computers = mapOf(mac to status("Riley’s MacBook", refused = true), pc to status("Sam’s PC")))
+        assertShows("Sam’s PC", PilotLightCopy.ALERT_ON)
+        assertLacks("Riley’s MacBook")
+        state = state.copy(computers = mapOf(mac to status("Riley’s MacBook"), pc to status("Sam’s PC", alert = false)))
+        assertShows("Riley’s MacBook", PilotLightCopy.ALERT_ON)
+        assertLacks("Sam’s PC")
+    }
+
     /** [text] on one line, as the smallest phone draws it at the default text size. */
     private fun assertOneLine(text: String) {
         val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()

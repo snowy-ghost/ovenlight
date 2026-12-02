@@ -3391,7 +3391,11 @@ final class AdminAPITests: XCTestCase {
                 XCTAssertEqual(status.proof, "play:example-purchase-token")
                 XCTAssertEqual(status.alerts, true)
                 XCTAssertEqual(status.alertsDefault, true)
-                XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(status)], covered: true), ["h"])
+                XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(status)], covered: true), [],
+                               "a refused computer shows its stopped line, not an Offline Alert row")
+                var accepted = status
+                accepted.refused = false
+                XCTAssertEqual(PilotLightComputers.withSleepAlert(["h": .status(accepted)], covered: true), ["h"], "the row reads the file's alerts")
                 XCTAssertEqual(status.quiet, QuietHours(from: "23:00", to: "07:00"))
                 XCTAssertEqual(status.utcOffset, -420)
                 XCTAssertEqual(status.computer, "Studio Mac")
