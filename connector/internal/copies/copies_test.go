@@ -1099,6 +1099,27 @@ func TestTheManifestStaysUnderTheRelaysCap(t *testing.T) {
 	}
 }
 
+// A path the start page asks for at each load stays in a full list until maxRequests newer
+// paths came after its last load, even when they all come within the hour in which a
+// shorter list's times move only once.
+func TestAPathAskedAtEachLoadOutlivesTheNewerOnes(t *testing.T) {
+	s, c := storeIn(t)
+	for i := range maxRequests {
+		c.add(time.Second)
+		opens(t, s, "sam", "/old/"+strconv.Itoa(i), "")
+	}
+	for i := range maxRequests + 1 {
+		if i%20 == 0 && i <= 200 { // the start page loads again
+			opens(t, s, "sam", "/data.json", "application/json")
+		}
+		c.add(time.Second)
+		opens(t, s, "sam", "/photo/"+strconv.Itoa(i), "")
+	}
+	if got := strings.Fields(paths(s, "sam")); !slices.Contains(got, "/data.json") {
+		t.Errorf("/data.json dropped, %d paths kept", len(got))
+	}
+}
+
 // A poll with a changing query keeps only its latest few, not pushing the rest out, nor
 // the path without a query, which isn't one of them.
 func TestQueriesOfOnePathAreCapped(t *testing.T) {

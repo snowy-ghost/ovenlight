@@ -50,7 +50,7 @@ const (
 	maxRequests  = 256                 // paths kept per member besides the start page, the least recently seen dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
 	requestTTL   = 30 * 24 * time.Hour // a member who hasn't opened the app, a path they haven't used, or a copy made, this long ago is dropped (see Keep)
-	seenEvery    = time.Hour           // a path seen again moves up at most this often
+	seenEvery    = time.Hour           // a path seen again moves up at most this often, while fewer than maxRequests are kept
 	MaxBody      = 8 << 20
 	maxCopy      = 32 << 20
 	maxManifest  = push.MaxManifest - 1<<10 // less 1 KiB for the manifest's fields besides its entries and whoami
@@ -315,7 +315,9 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 		if r.Path != path {
 			continue
 		}
-		if r.Accept == accept && r.Opened && now.Sub(r.Seen) < seenEvery {
+		// Only while nothing is dropped: at maxRequests, a time an hour old would rank a
+		// path the start page asks for at each load below the ones it led to since.
+		if r.Accept == accept && r.Opened && now.Sub(r.Seen) < seenEvery && len(m.Requests) < maxRequests {
 			return
 		}
 		m.Requests[i].Accept, m.Requests[i].Seen, m.Requests[i].Opened = accept, now, true
