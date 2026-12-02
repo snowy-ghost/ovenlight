@@ -1540,8 +1540,9 @@ final class FitTests: XCTestCase {
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
     /// whole stopped line, the plans and Try It Free fit at both sizes (`assertPlansFit`), and
     /// the Missed This Week row has its fact, which the plans pick from what Pilot Light fixes.
-    /// The stopped line, landing after the page opened, is said to VoiceOver. The line for a
-    /// computer past its subscription's limit fits the same way.
+    /// The stopped line, landing after the page opened, is said to VoiceOver. The lines for a
+    /// computer past its subscription's limit, and for one support closed the subscription to,
+    /// fit the same way.
     func testThePlansFitWithAStoppedComputerAndMisses() async throws {
         var said: [String] = []
         let post = Announcer.post
@@ -1549,6 +1550,7 @@ final class FitTests: XCTestCase {
         defer { Announcer.post = post }
         let stoppedLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false)
         let limitLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.noPlace(several: false)
+        let closedLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.closed(several: false)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -1586,6 +1588,10 @@ final class FitTests: XCTestCase {
             store.took([host: .status(full)], proof: "apple:2000000123456789", asked: store.alertAnswers)
             try await assertPlansFit(paid, computerLine: limitLine)
             print("FIT \(Int(size.width))x\(Int(size.height)) past the limit: \(try await frames(limitLine, in: paid))")
+            full.refusedFor = .closed
+            store.took([host: .status(full)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+            try await assertPlansFit(paid, computerLine: closedLine)
+            print("FIT \(Int(size.width))x\(Int(size.height)) closed: \(try await frames(closedLine, in: paid))")
             paid.isHidden = true
         }
         XCTAssertTrue(said.contains(stoppedLine), "\(said)")

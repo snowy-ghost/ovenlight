@@ -1099,8 +1099,9 @@ class PilotLightScreenTests {
     /**
      * A computer the relay refused for its subscription's limit says so in the stopped line's
      * second sentence, with no question about another phone whether this one bought or not, and
-     * "Their" for several. Support's closing says the first sentence alone. Refused for different
-     * reasons, each reason follows the last computer refused for it.
+     * "Their" for several. Support's closing says so and how to add the computers, on the plans and
+     * in a covering phone's row. Refused for different reasons, each reason follows the last computer
+     * refused for it.
      */
     @Test
     fun testAComputerPastItsSubscriptionsLimitSaysSo() {
@@ -1117,21 +1118,27 @@ class PilotLightScreenTests {
         }
         val limit = "subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
         val notActive = "Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
+        val closedOne = "Support closed its subscription to all but the computers it named. To add this one, tap Contact us in Settings and send the code that ovenlight pilot-light shows on it."
+        val closedSeveral = "Support closed their subscription to all but the computers it named. To add them, tap Contact us in Settings and send the codes that ovenlight pilot-light shows on them."
         for (bought in listOf(false, true)) {
             page("a.ts.net" to full, bought = bought)
             inEveryLook { assertShows("Pilot Light is off for your computer. Its $limit") }
             page("a.ts.net" to closed, bought = bought)
-            assertShows("Pilot Light is off for your computer.")
+            assertShows("Pilot Light is off for your computer. $closedOne")
         }
         page("a.ts.net" to ended)
         assertShows("Pilot Light is off for your computer. $notActive")
         page("a.ts.net" to full, "b.ts.net" to full)
         assertShows("Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores. Their $limit")
+        page("a.ts.net" to closed, "b.ts.net" to closed, bought = true)
+        assertShows("Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores. $closedSeveral")
         page("a.ts.net" to full, "b.ts.net" to closed, "c.ts.net" to ended, "d.ts.net" to full)
         assertShows(
             "Pilot Light is off for the computer with Recipes. $notActive Pilot Light is off for the computer with Budget. " +
-                "Pilot Light is off for the computer with Todos. Their $limit Pilot Light is off for the computer with Chores.",
+                "Pilot Light is off for the computer with Todos. Their $limit Pilot Light is off for the computer with Chores. $closedOne",
         )
+        // A covering phone's row for the computer says the same.
+        assertEquals("Pilot Light is off for the computer with Budget. $closedOne", PilotLightCopy.warning(closed.status, listOf("Budget"), only = false, now = java.time.Instant.now(), phoneOffset = 0, is24Hour = false))
     }
 
     /** A phone that bought on Play here keeps Manage subscription while Play no longer returns the purchase, on account hold, beside the plans. */

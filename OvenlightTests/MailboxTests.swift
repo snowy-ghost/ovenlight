@@ -3836,9 +3836,10 @@ final class PilotLightActivationTests: XCTestCase {
 
     /// A computer the relay refused for its subscription's limit says so in the stopped line's
     /// second sentence, with no question about another phone whether this one bought or not, and
-    /// "Their" for several. Support's closing says the first sentence alone, and a code this
-    /// version doesn't know reads as an ended subscription. Refused for different reasons, each
-    /// reason follows the last computer refused for it.
+    /// "Their" for several. Support's closing says so and how to add the computers, on the plans
+    /// and in a covering phone's row, and a code this version doesn't know reads as an ended
+    /// subscription. Refused for different reasons, each reason follows the last computer refused
+    /// for it.
     @MainActor
     func testAComputerPastItsSubscriptionsLimitSaysSo() throws {
         func refused(_ code: String) throws -> PilotLightStore.Computer {
@@ -3854,22 +3855,29 @@ final class PilotLightActivationTests: XCTestCase {
         }
         let limit = "subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
         let notActive = "Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
+        let closedOne = "Support closed its subscription to all but the computers it named. To add this one, tap Contact Us in Settings and send the code that ovenlight pilot-light shows on it."
+        let closedSeveral = "Support closed their subscription to all but the computers it named. To add them, tap Contact Us in Settings and send the codes that ovenlight pilot-light shows on them."
         sharing.useFixture([machine("a", "Budget")])
         for bought in [true, false] {
             XCTAssertEqual(PilotLightComputers.warnings(["a": full], bought: bought).map(\.text), ["Pilot Light is off for your computer. Its " + limit], "bought: \(bought)")
-            XCTAssertEqual(PilotLightComputers.warnings(["a": closed], bought: bought).map(\.text), ["Pilot Light is off for your computer."], "bought: \(bought)")
+            XCTAssertEqual(PilotLightComputers.warnings(["a": closed], bought: bought).map(\.text), ["Pilot Light is off for your computer. " + closedOne], "bought: \(bought)")
         }
         XCTAssertEqual(PilotLightComputers.warnings(["a": ended], bought: false).map(\.text), ["Pilot Light is off for your computer. " + notActive])
         XCTAssertEqual(PilotLightComputers.warnings(["a": try refused("a_new_code")], bought: false).map(\.text), ["Pilot Light is off for your computer. " + notActive])
         sharing.useFixture([machine("a", "Budget"), machine("b", "Chores"), machine("c", "Recipes"), machine("d", "Todos")])
         XCTAssertEqual(PilotLightComputers.warnings(["a": full, "b": full], bought: false).map(\.text),
                        ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. Their " + limit])
+        XCTAssertEqual(PilotLightComputers.warnings(["a": closed, "b": closed], bought: true).map(\.text),
+                       ["Pilot Light is off for the computer with Budget.", "Pilot Light is off for the computer with Chores. " + closedSeveral])
         XCTAssertEqual(PilotLightComputers.warnings(["a": full, "b": closed, "c": ended, "d": full], bought: false).map(\.text), [
             "Pilot Light is off for the computer with Recipes. " + notActive,
             "Pilot Light is off for the computer with Budget.",
             "Pilot Light is off for the computer with Todos. Their " + limit,
-            "Pilot Light is off for the computer with Chores.",
+            "Pilot Light is off for the computer with Chores. " + closedOne,
         ])
+        // A covering phone's row for the computer says the same.
+        guard case .status(let status) = closed else { return XCTFail("a status") }
+        XCTAssertEqual(PilotLightComputers.warning(status, apps: ["Budget"]), "Pilot Light is off for the computer with Budget. " + closedOne)
     }
 
     /// A computer with no place under its subscription doesn't cover: a phone with no purchase of
