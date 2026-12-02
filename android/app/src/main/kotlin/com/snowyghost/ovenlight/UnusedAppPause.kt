@@ -6,9 +6,11 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.PackageManagerCompat
@@ -82,7 +84,10 @@ object UnusedAppPause {
 /** [line] above the button that opens Android's page for the pause, in a group as Pilot Light's blocked notifications are. */
 @Composable
 internal fun UnusedAppPauseGroup(line: String, turnOff: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    // Where rows keep an icon column, as on Settings, the gear Android itself shows for App info fills it.
+    val leading: (@Composable () -> Unit)? = if (LocalIconColumn.current) { { Icon(painterResource(R.drawable.ic_settings), contentDescription = null, tint = primary) } } else null
     SettingsGroup(footer = { Footer(line) }) {
-        row { shape -> SettingsRow(shape, UnusedAppPause.TURN_OFF, color = MaterialTheme.colorScheme.primary, onClick = turnOff) }
+        row { shape -> SettingsRow(shape, UnusedAppPause.TURN_OFF, color = primary, leading = leading, onClick = turnOff) }
     }
 }
