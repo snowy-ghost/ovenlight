@@ -491,10 +491,10 @@ final class PilotLightStore: ObservableObject {
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
-        refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
+        refundable = latest.flatMap { $0.transaction.isFreeMonth ? nil : $0.transaction.id }
         // Only while the free month is ahead: in billing grace after it, its end has passed.
-        freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory && $0.expires > .now ? $0.expires : nil }
-        paidUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.expires }
+        freeUntil = latest.flatMap { $0.transaction.isFreeMonth && $0.expires > .now ? $0.expires : nil }
+        paidUntil = latest.flatMap { $0.transaction.isFreeMonth ? nil : $0.expires }
         if transaction != nil { purchaseAwaitingApproval = false }
         willAutoRenew = renews
         self.plan = plan
@@ -813,6 +813,16 @@ final class PilotLightStore: ObservableObject {
 /// go once the subscription is set not to renew, since there's then nothing to be reminded of,
 /// or isn't a trial, and each goes once its time has passed. A refresh that read no
 /// subscription at all, or no price for the plan, leaves them: their own dates bound them.
+extension StoreKit.Transaction {
+    /// Bought as the free month: an introductory offer that's free. A paid introductory offer is
+    /// charged, so it offers a refund and sends no free-month reminders, like any other period.
+    var isFreeMonth: Bool { Self.isFreeMonth(offer?.type, offer?.paymentMode) }
+
+    static func isFreeMonth(_ type: OfferType?, _ mode: Offer.PaymentMode?) -> Bool {
+        type == .introductory && mode == .freeTrial
+    }
+}
+
 enum TrialReminder {
     /// Each reminder's ID and how many days before the end it comes.
     static let reminders: [(id: String, days: Int)] = [
@@ -835,7 +845,7 @@ enum TrialReminder {
 
     /// The trial's end: nil unless the transaction is a trial's.
     static func ends(_ transaction: StoreKit.Transaction) -> Date? {
-        transaction.offer?.type == .introductory ? transaction.expirationDate : nil
+        transaction.isFreeMonth ? transaction.expirationDate : nil
     }
 
     /// The reminders still ahead of `now` for a trial that renews and ends at `ends`, and when:

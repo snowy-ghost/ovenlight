@@ -5453,10 +5453,18 @@ final class PilotLightStoreKitTests: XCTestCase {
     }
 
     /// Request a Refund names this iPhone's covering transaction once one has been paid for:
-    /// never another store's purchase, nor the free month. A refund of it, granted while it
+    /// never another store's purchase, nor the free month, while a paid introductory offer is
+    /// paid for like any period. A refund of it, granted while it
     /// covers, turns Pilot Light off and the plans show again.
     @MainActor
     func testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff() async throws {
+        // Only a free introductory offer is the free month: a paid one is refunded and charged like any period.
+        XCTAssertTrue(StoreKit.Transaction.isFreeMonth(.introductory, .freeTrial))
+        for mode in [StoreKit.Transaction.Offer.PaymentMode.payAsYouGo, .payUpFront] {
+            XCTAssertFalse(StoreKit.Transaction.isFreeMonth(.introductory, mode), "a paid introductory offer, \(mode)")
+        }
+        XCTAssertFalse(StoreKit.Transaction.isFreeMonth(.promotional, .freeTrial), "a promotional offer")
+        XCTAssertFalse(StoreKit.Transaction.isFreeMonth(nil, nil), "no offer")
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
