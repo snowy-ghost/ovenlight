@@ -1310,6 +1310,84 @@ final class FitTests: XCTestCase {
                           "the terms in five lines at most", file: file, line: line)
     }
 
+    /// The plans scroll to their end and back without a stall, the bar pinned over them
+    /// included (`PilotLightControls`): in the best of three passes, no main run loop pass
+    /// holds a frame for two. A stall comes back on every pass, a busy computer on one.
+    func testThePlansScrollToTheirEndWithoutAStall() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let store = PilotLightStore.shared
+        try XCTSkipIf(store.transaction != nil || store.coverage != .none, "this run holds a purchase")
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        let root = UIViewController()
+        window.rootViewController = root
+        window.frame = scene.screen.bounds
+        window.makeKeyAndVisible()
+        windows.append(window)
+        let sheet = UIHostingController(rootView: NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })))
+        root.present(sheet, animated: false)
+        defer { root.dismiss(animated: false) }
+        try await Task.sleep(for: .seconds(1))
+        for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+        try await Task.sleep(for: .seconds(1))
+        let scroll = try XCTUnwrap(scrollViews(sheet.view).max { $0.contentSize.height < $1.contentSize.height })
+        let top = -scroll.adjustedContentInset.top
+        let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+        XCTAssertGreaterThan(end, top + 50, "the plans scroll")
+        var best = CFTimeInterval.infinity
+        for pass in 1...3 {
+            let longest = await ScrollTimer(scroll, from: top, to: end).run()
+            print("FIT plans scroll \(pass): the longest main run loop pass \(Int(longest * 1000)) ms")
+            best = min(best, longest)
+            scroll.contentOffset.y = top
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        XCTAssertLessThan(best, 0.03, "the plans' scroll stalls at its end on every pass")
+    }
+
+    /// Scrolls down to `to` and back over two seconds, a step each frame, and times each pass of
+    /// the main run loop meanwhile.
+    private final class ScrollTimer: NSObject {
+        let scroll: UIScrollView, from: CGFloat, to: CGFloat
+        var start: CFTimeInterval = 0, woke: CFTimeInterval = 0, longest: CFTimeInterval = 0
+        var done: CheckedContinuation<CFTimeInterval, Never>?
+        var link: CADisplayLink?, observer: CFRunLoopObserver?
+        init(_ scroll: UIScrollView, from: CGFloat, to: CGFloat) { self.scroll = scroll; self.from = from; self.to = to }
+        func run() async -> CFTimeInterval {
+            await withCheckedContinuation { done in
+                self.done = done
+                let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [unowned self] _, activity in
+                    let now = CACurrentMediaTime()
+                    if activity == .afterWaiting { woke = now } else if woke > 0 { longest = max(longest, now - woke) }
+                }
+                CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+                self.observer = observer
+                let link = CADisplayLink(target: self, selector: #selector(step))
+                link.add(to: .main, forMode: .common)
+                self.link = link
+            }
+        }
+        @objc func step(_ link: CADisplayLink) {
+            if start == 0 { start = link.timestamp }
+            let t = link.timestamp - start
+            guard t < 2 else {
+                link.invalidate()
+                if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+                done?.resume(returning: longest)
+                return
+            }
+            let phase = t < 1 ? t : 2 - t
+            scroll.contentOffset.y = from + (to - from) * (0.5 - 0.5 * cos(.pi * phase))
+        }
+    }
+
     /// Who pays shows above the pinned terms, and the free month's end, in those terms, above the
     /// plans, as the page opens in its sheet: a real sheet on the test phone, and on a 390 x 844
     /// phone a window where that sheet would sit, the same gap under its 47-point status bar. The
