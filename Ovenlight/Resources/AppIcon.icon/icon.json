@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "srgb:0.41961,0.19608,0.09804,1.00000",
-          "srgb:0.16471,0.07059,0.03529,1.00000"
+          "srgb:0.35294,0.17255,0.09020,1.00000",
+          "srgb:0.10196,0.04314,0.01961,1.00000"
         ],
         "orientation": {
           "start": {
@@ -22,8 +22,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "srgb:0.23137,0.11373,0.06275,1.00000",
-          "srgb:0.06275,0.02353,0.01569,1.00000"
+          "srgb:0.18039,0.09020,0.04706,1.00000",
+          "srgb:0.05882,0.02353,0.01176,1.00000"
         ],
         "orientation": {
           "start": {
@@ -71,7 +71,15 @@
         {
           "name": "Rack",
           "glass": true,
-          "image-name": "rack.svg"
+          "image-name": "rack.svg",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
@@ -87,14 +95,27 @@
       "name": "Light",
       "layers": [
         {
-          "name": "Light",
+          "name": "Hot",
           "glass": false,
-          "image-name": "light.png"
+          "image-name": "hot.svg"
+        },
+        {
+          "name": "Window",
+          "glass": false,
+          "image-name": "window.svg"
         },
         {
           "name": "Spill",
           "glass": false,
-          "image-name": "spill.png"
+          "image-name": "spill.png",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,0.00000"
+              }
+            }
+          ]
         }
       ],
       "shadow": {
