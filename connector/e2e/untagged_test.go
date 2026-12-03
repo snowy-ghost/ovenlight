@@ -18,11 +18,20 @@ import (
 // TestUntaggedBuildRefusesToRun builds the connector as a plain go build does, without the
 // tags in build-tags, and checks that run refuses it before it starts, even in dev mode.
 func TestUntaggedBuildRefusesToRun(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("as root, run refuses a HOME that isn't root's before it gets this far")
+	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "ovenlight")
+	caches, err := exec.Command("go", "env", "GOCACHE", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatalf("go env GOCACHE GOMODCACHE: %v", err)
+	}
+	cache, modcache, _ := strings.Cut(strings.TrimSpace(string(caches)), "\n")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Dir = ".."
-	build.Env = append(os.Environ(), "GOFLAGS=") // so no inherited flag adds the tags
+	// GOENV=off keeps a go env -w GOFLAGS from adding the tags, so the caches come by hand.
+	build.Env = append(os.Environ(), "GOFLAGS=", "GOENV=off", "GOCACHE="+cache, "GOMODCACHE="+modcache)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("building %s: %v\n%s", bin, err, out)
 	}
@@ -55,7 +64,7 @@ func TestUntaggedBuildRefusesToRun(t *testing.T) {
 	}
 	// run logs its version first, then main prints the refusal.
 	logged := regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} ovenlight \S+$`)
-	refusal := "ovenlight: this connector was built without the tags in connector/build-tags, so its app nodes would run parts of Tailscale that Ovenlight leaves out (the peer API server and the saved network map): in the connector folder, build it with go build -tags \"$(cat build-tags)\""
+	refusal := "ovenlight: this connector was built without the tags in connector/build-tags, so its app nodes would carry parts of Tailscale that Ovenlight leaves out (the peer API server and the saved network map): build it again in the connector folder, adding -tags \"$(cat build-tags)\" to the go build command"
 	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
 	if len(lines) != 2 || !logged.MatchString(lines[0]) || lines[1] != refusal || !strings.HasSuffix(stderr.String(), "\n") {
 		t.Errorf("run said\n%s\nwant the version line, then\n%s", stderr.String(), refusal)

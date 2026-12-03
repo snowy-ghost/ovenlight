@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -571,7 +572,7 @@ func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 // e2e's, takes its tags from connector/build-tags, so none can build without the ones that
 // keep guests to the app. The e2e builds all go through buildConnector, which reads them,
 // except TestUntaggedBuildRefusesToRun, whose build leaves the tags out on purpose to check
-// that the connector refuses to run.
+// that the connector refuses to run. The repo's shell scripts that build it read them too.
 // The sources are read with LF line endings, whatever core.autocrlf made of the checkout.
 func TestBuildsReadTheReleaseTags(t *testing.T) {
 	build := regexp.MustCompile(`go build .*-tags "?\$(\w+)"? `)
@@ -632,6 +633,46 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 	}
 	if !refuses {
 		t.Error("e2e's TestUntaggedBuildRefusesToRun is missing, so its exemption from this check must go too")
+	}
+	// A script line that runs go build and names the connector folder passes its tags.
+	goBuild := regexp.MustCompile(`\bgo(\s+-C\s+\S+)?\s+build\b`)
+	tagged := regexp.MustCompile(`-tags "\$\(cat \S*build-tags\)"`)
+	builds := 0
+	err = filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "build", "out", ".gradle":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if ext := filepath.Ext(path); ext != ".sh" && ext != ".zsh" && ext != ".bash" {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "#") || !goBuild.MatchString(line) || !strings.Contains(line, "connector") {
+				continue
+			}
+			builds++
+			if !tagged.MatchString(line) {
+				t.Errorf("%s builds the connector without -tags \"$(cat build-tags)\": %s", path, line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if builds == 0 {
+		t.Error("no shell script in the repo builds the connector, so the scan for its tags is blind")
 	}
 }
 

@@ -121,7 +121,7 @@ func maxSocketPath() int {
 }
 
 // untaggedBuild is why a connector built without the tags in build-tags refuses to run.
-const untaggedBuild = `this connector was built without the tags in connector/build-tags, so its app nodes would run parts of Tailscale that Ovenlight leaves out (the peer API server and the saved network map): in the connector folder, build it with go build -tags "$(cat build-tags)"`
+const untaggedBuild = `this connector was built without the tags in connector/build-tags, so its app nodes would carry parts of Tailscale that Ovenlight leaves out (the peer API server and the saved network map): build it again in the connector folder, adding -tags "$(cat build-tags)" to the go build command`
 
 func runDaemon(configPath, stateDir string, dev devOptions, service bool) error {
 	// A build without build-tags links Tailscale's peer API server and its saved network

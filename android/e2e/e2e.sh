@@ -390,7 +390,7 @@ fi
 
 say "the connector, built from the tree, with its own HOME, config and state"
 export GOCACHE="$(go env GOCACHE)" GOMODCACHE="$(go env GOMODCACHE)"
-go -C $ROOT/connector build -o $D/ovenlight .
+go -C $ROOT/connector build -tags "$(cat $ROOT/connector/build-tags)" -o $D/ovenlight .
 mkdir -p $D/home
 c() { env HOME=$D/home OVENLIGHT_DEV=1 TS_NO_LOGS_NO_SUPPORT=1 $D/ovenlight "$@"; }
 for app in $apps; do
