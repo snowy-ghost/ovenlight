@@ -59,6 +59,16 @@ type mcpTool struct {
 	Annotations toolAnnotations `json:"annotations"`
 }
 
+// MarshalJSON sends each tool's title at the top level too, where MCP 2025-06-18 has
+// clients read it, as well as in annotations, where earlier versions put it.
+func (t mcpTool) MarshalJSON() ([]byte, error) {
+	type plain mcpTool
+	return json.Marshal(struct {
+		plain
+		Title string `json:"title"`
+	}{plain(t), t.Annotations.Title})
+}
+
 // toolAnnotations are MCP's hints about what a tool does, from which a client decides
 // which calls to ask the person about. Every hint goes out, since MCP takes a missing
 // destructiveHint or openWorldHint as true.
