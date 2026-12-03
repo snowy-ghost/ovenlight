@@ -3428,7 +3428,11 @@ class WebViewPoolTests {
             // The next page's copy doesn't open, and the computer answers.
             CopyStore.shared.remove(app.dataStoreID)
             reachable.set(true)
-            onMain { assertTrue(first.view.webViewRenderProcess!!.terminate()) }
+            // The copy's page is held, so its renderer may still be starting, and terminate() does
+            // nothing to one that hasn't started: ask until it ends, or until the pool has seen it go.
+            waitFor("the copy's renderer to start and end", 10_000) {
+                onMain { !pool.hasPage(app.id) || first.view.webViewRenderProcess?.terminate() == true }
+            }
             waitFor("the page dropped") { onMain { !pool.hasPage(app.id) } }
             // As the app's screen takes the replacement.
             val second = onMain {
