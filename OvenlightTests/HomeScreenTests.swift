@@ -1391,6 +1391,140 @@ final class FitTests: XCTestCase {
         }
     }
 
+    /// Held past either end of their scroll, the plans show their paper where the pull opens a
+    /// band, never the store's white: under the title past the top, and past the end above the
+    /// bar pinned over the plans, or at the largest text sizes, where the plans end the scroll,
+    /// above the screen's edge. At rest, the pinned bar keeps the store's own white, set apart
+    /// from the page. Read from the window's own render, with no accessibility tree.
+    func testThePlansShowTheirPaperPastEitherEndOfTheirScroll() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let registry = AppRegistry(directory: dir, session: { _ in nil })
+        let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
+        session.resetToDefaultState()
+        session.disableDialogs = true
+        session.clearTransactions()
+        addTeardownBlock { session.clearTransactions() }
+        let store = PilotLightStore.shared
+        try XCTSkipIf(store.transaction != nil || store.coverage != .none, "this run holds a purchase")
+        let light = UITraitCollection(userInterfaceStyle: .light)
+        let paper = try XCTUnwrap(UIColor(named: "GroupedBackground")).resolvedColor(with: light)
+        let ember = try XCTUnwrap(UIColor(named: "AccentColor")).resolvedColor(with: light)
+        let pull: CGFloat = 120
+        for size in [DynamicTypeSize.large, .accessibility2] {
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .light
+            let root = UIViewController()
+            window.rootViewController = root
+            window.frame = scene.screen.bounds
+            window.makeKeyAndVisible()
+            windows.append(window)
+            let sheet = UIHostingController(rootView: NavigationStack { PilotLightView() }.environment(\.dynamicTypeSize, size)
+                .environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })))
+            root.present(sheet, animated: false)
+            try await Task.sleep(for: .seconds(1))
+            for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+            // The page once StoreKit's plans are in: its scroll unchanged for a second.
+            var scroll: UIScrollView?, content: CGSize?, insets: UIEdgeInsets?, still = 0, tries = 0
+            while still < 10, tries < 150 {
+                tries += 1
+                try await Task.sleep(for: .milliseconds(100))
+                let now = scrollViews(sheet.view).max { $0.contentSize.height < $1.contentSize.height }
+                still = now != nil && now?.contentSize == content && now?.adjustedContentInset == insets ? still + 1 : 0
+                (scroll, content, insets) = (now, now?.contentSize, now?.adjustedContentInset)
+            }
+            let page = try XCTUnwrap(scroll, "no scroll at \(size)")
+            let top = -page.adjustedContentInset.top
+            let end = page.contentSize.height + page.adjustedContentInset.bottom - page.bounds.height
+            let shown = page.convert(page.bounds, to: window), sheetFrame = sheet.view.convert(sheet.view.bounds, to: window)
+            print("FIT plans at \(size): the sheet at \(sheetFrame), its scroll showing \(shown), insets \(page.adjustedContentInset), content \(page.contentSize.height) tall, offsets \(top)...\(end)")
+            // Down the left of the page, clear of the title, Done and the sheet's corners: under
+            // the title past the top, and past the end in the band the pull opens above the bar's
+            // edge, or the screen's. Past the top, the sheet's own edges too, beside the page's
+            // margins, below the corners.
+            let xs = Array(stride(from: sheetFrame.minX + sheetFrame.width * 0.08, through: sheetFrame.minX + sheetFrame.width * 0.2, by: 8))
+            let underTitle = xs.flatMap { x in stride(from: sheetFrame.minY + 16, through: sheetFrame.minY + 48, by: 8).map { CGPoint(x: x, y: $0) } }
+                + [sheetFrame.minX + 4, sheetFrame.maxX - 10].flatMap { x in stride(from: sheetFrame.minY + 60, through: sheetFrame.minY + 100, by: 8).map { CGPoint(x: x, y: $0) } }
+            let edge = shown.maxY - page.adjustedContentInset.bottom
+            let pastEnd = xs.flatMap { x in stride(from: edge - pull * 0.8, through: edge - pull * 0.3, by: 8).map { CGPoint(x: x, y: $0) } }
+            let atRest = try await render(window, holding: page, at: top)
+            let pastTop = try await render(window, holding: page, at: top - pull)
+            let pastBottom = try await render(window, holding: page, at: end + pull)
+            page.contentOffset.y = top
+            // At rest, the bar pinned over the plans down its left margin, clear of the terms and
+            // the plan cards: the store's own near-white, [254, 253, 252] as the store draws it
+            // with nothing behind it, not the paper. At the largest sizes the plans end the
+            // scroll and no bar is pinned.
+            let bar: [CGPoint] = size.isAccessibilitySize ? [] : [4.0, 8, 12].flatMap { x in
+                stride(from: edge + 12, through: edge + 192, by: 12).map { CGPoint(x: sheetFrame.minX + x, y: $0) }
+            }
+            let tinted = bar.filter { point in zip(atRest.color(at: point), [254, 253, 252]).contains { abs($0 - $1) > 3 } }
+            XCTAssertTrue(tinted.isEmpty, "the bar at rest at \(size): \(tinted.count) of \(bar.count) points aren't its white, \(tinted.first.map { "\($0) is \(atRest.color(at: $0))" } ?? "")")
+            for (shot, points, name) in [(atRest, underTitle, "at rest"), (pastTop, underTitle, "past the top"), (pastBottom, pastEnd, "past the end")] {
+                let off = points.filter { !shot.shows(paper, at: $0) }
+                XCTAssertTrue(!points.isEmpty && off.isEmpty, "\(name) at \(size): \(off.count) of \(points.count) points aren't the paper, \(off.first.map { "\($0) is \(shot.color(at: $0))" } ?? "")")
+            }
+            // Try It Free's ember, so the page held is the store's with its plans in.
+            XCTAssertGreaterThan(max(atRest.count(near: ember), pastBottom.count(near: ember)), 2000, "no Try It Free drawn at \(size)")
+            root.dismiss(animated: false)
+            try await Task.sleep(for: .milliseconds(500))
+        }
+    }
+
+    /// `window` drawn by its own render, a point to a pixel, with `scroll` held at `offset`.
+    private func render(_ window: UIWindow, holding scroll: UIScrollView, at offset: CGFloat) async throws -> Render {
+        scroll.contentOffset.y = offset
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(scroll.contentOffset.y, offset, accuracy: 0.5, "the scroll held at \(offset)")
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: window.bounds.size, format: format).image { _ in
+            _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        return try Render(XCTUnwrap(image.cgImage))
+    }
+
+    /// A render's pixels in 8-bit sRGB, the top row first.
+    private struct Render {
+        let width: Int, pixels: [UInt8]
+
+        init(_ image: CGImage) throws {
+            width = image.width
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            try pixels.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                                      bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            }
+            self.pixels = pixels
+        }
+
+        func color(at point: CGPoint) -> [Int] {
+            let i = (Int(point.y) * width + Int(point.x)) * 4
+            return (0..<3).map { Int(pixels[i + $0]) }
+        }
+
+        /// `color` at `point`, give or take rounding.
+        func shows(_ color: UIColor, at point: CGPoint) -> Bool {
+            zip(self.color(at: point), Self.components(color)).allSatisfy { abs($0 - $1) <= 6 }
+        }
+
+        /// The pixels showing `color`, give or take antialiasing's edges.
+        func count(near color: UIColor) -> Int {
+            let want = Self.components(color)
+            return stride(from: 0, to: pixels.count, by: 4).filter { i in (0..<3).allSatisfy { abs(Int(pixels[i + $0]) - want[$0]) <= 12 } }.count
+        }
+
+        static func components(_ color: UIColor) -> [Int] {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [r, g, b].map { Int(($0 * 255).rounded()) }
+        }
+    }
+
     /// Who pays shows above the pinned terms, and the free month's end, in those terms, above the
     /// plans, as the page opens in its sheet: a real sheet on the test phone, and on a 390 x 844
     /// phone a window where that sheet would sit, the same gap under its 47-point status bar. The
