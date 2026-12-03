@@ -168,7 +168,7 @@ describe("/connect", () => {
     const { page, context, seen } = await open(IPHONE, "https://ovenlight.app/connect" + fragment);
     assert.equal(await page.evaluate(() => location.href), "https://ovenlight.app/connect");
     // Only the page and its own files, and none of them carries the box or the code.
-    assert.deepEqual([...new Set(seen.requests)].sort(), ["https://ovenlight.app/connect", "https://ovenlight.app/connect.js", "https://ovenlight.app/favicon.svg"]);
+    assert.deepEqual([...new Set(seen.requests)].sort(), ["https://ovenlight.app/connect", "https://ovenlight.app/connect.js", "https://ovenlight.app/icon.svg"]);
     // The policy itself refuses a fetch and a beacon: neither request goes out.
     const fetched = await page.evaluate(async () => {
       navigator.sendBeacon("/x", "y");
@@ -337,7 +337,7 @@ describe("/join", () => {
   const fake = { v: "1", control: "https://control.example.invalid", key: "fake-key-not-real", owner: "Test Owner", app: "test-app",
     name: "Test App", invite: "fake-invite-not-real", host: "test-host", to: "Sam" };
   const fragment = "#" + new URLSearchParams(fake);
-  const files = ["join", "join.js", "favicon.svg", "icon.svg", "images/app-store-badge-black.svg", "images/google-play-badge.png"].map((f) => "https://ovenlight.app/" + f);
+  const files = ["join", "join.js", "icon.svg", "images/app-store-badge-black.svg", "images/google-play-badge.png"].map((f) => "https://ovenlight.app/" + f);
 
   // Another app's WebView on Android, which puts "; wv)" in the user agent.
   const WEBVIEW = { ...ANDROID, userAgent: ANDROID.userAgent.replace("Pixel 7)", "Pixel 7; wv)").replace(") Chrome/", ") Version/4.0 Chrome/") };
