@@ -6,6 +6,7 @@ import androidx.activity.OnBackPressedDispatcher
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
@@ -29,6 +30,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ExperimentalComposeRuntimeApi
+import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.RecomposeScope
+import androidx.compose.runtime.currentComposer
+import androidx.compose.runtime.tooling.ComposeToolingApi
+import androidx.compose.runtime.tooling.CompositionData
+import androidx.compose.runtime.tooling.CompositionObserver
+import androidx.compose.runtime.tooling.IdentifiableRecomposeScope
+import androidx.compose.runtime.tooling.ObservableComposition
+import androidx.compose.runtime.tooling.setObserver
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -46,6 +57,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.net.URI
@@ -167,6 +180,46 @@ class SettingsViewTests {
         composeRule.runOnIdle { node.config[SemanticsActions.CustomActions].first { it.label == "Refresh" }.action() }
         composeRule.waitForIdle()
         assertEquals(1, refreshes)
+    }
+
+    /**
+     * Android only: a grouped page's scroll moves its content and tints its bars as they draw, so
+     * the screen around them, its Scaffold, bars and content slot, isn't composed again each frame.
+     */
+    @OptIn(ExperimentalComposeRuntimeApi::class, InternalComposeApi::class, ComposeToolingApi::class)
+    @Test
+    fun testAGroupedPagesScrollDoesntRecomposeItsFrame() {
+        val entered = mutableListOf<RecomposeScope>()
+        val observer = object : CompositionObserver {
+            override fun onBeginComposition(composition: ObservableComposition) = Unit
+            override fun onScopeEnter(scope: RecomposeScope) { entered += scope }
+            override fun onReadInScope(scope: RecomposeScope, value: Any) = Unit
+            override fun onScopeExit(scope: RecomposeScope) = Unit
+            override fun onEndComposition(composition: ObservableComposition) = Unit
+            override fun onScopeInvalidated(scope: RecomposeScope, value: Any?) = Unit
+            override fun onScopeDisposed(scope: RecomposeScope) = Unit
+        }
+        lateinit var slots: CompositionData
+        lateinit var scroll: ScrollState
+        var shown by mutableStateOf(false)
+        composeRule.setContent {
+            // Watching from before the page composes, so its first composition is seen too, and
+            // keeping the compiler's source information, as Layout Inspector does, to name what composed.
+            val composer = currentComposer
+            remember { composer.collectParameterInformation(); slots = composer.compositionData; composer.composition.setObserver(observer) }
+            scroll = rememberScrollState()
+            if (shown) Looked(Look.Light) { GroupedScreen("Long", onBack = {}, scroll = scroll) { Spacer(Modifier.height(3000.dp)) } }
+        }
+        composeRule.runOnIdle { shown = true }
+        // Named by the compiler's source information, so a build without it fails here rather than counting nothing.
+        fun groupedScreens() = composeRule.runOnIdle {
+            entered.count { (it as IdentifiableRecomposeScope).identity?.let(slots::find)?.sourceInfo?.contains("C(GroupedScreen)") == true }.also { entered.clear() }
+        }
+        assertEquals("GroupedScreen's first composition, found by its source information", 1, groupedScreens())
+        composeRule.onRoot().performTouchInput { swipeUp(durationMillis = 800) }
+        assertTrue("the page scrolled", composeRule.runOnIdle { scroll.value } > 0)
+        val recomposed = groupedScreens()
+        assertTrue("GroupedScreen composed $recomposed times during the swipe", recomposed <= 2)
     }
 
     @Test

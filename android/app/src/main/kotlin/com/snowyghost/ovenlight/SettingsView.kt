@@ -72,6 +72,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -697,9 +698,11 @@ internal fun GroupedScreen(
     val pinned = bottomBar.takeIf { scroll != null && pinsBar() }
     val direction = LocalLayoutDirection.current
     // A page coming back keeps its place in [scroll], and its bar starts as tinted as that leaves it.
+    // Only the first composition uses the place, so it's read unobserved: scrolling doesn't compose the screen again.
     val barHeight = with(LocalDensity.current) { TopAppBarDefaults.TopAppBarExpandedHeight.toPx() }
+    val place = Snapshot.withoutReadObservation { scroll?.value ?: 0 }
     val bar = TopAppBarDefaults.pinnedScrollBehavior(
-        rememberTopAppBarState(initialHeightOffsetLimit = -barHeight, initialContentOffset = -(scroll?.value ?: 0).toFloat()),
+        rememberTopAppBarState(initialHeightOffsetLimit = -barHeight, initialContentOffset = -place.toFloat()),
     )
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
