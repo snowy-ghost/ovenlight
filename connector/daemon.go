@@ -17,11 +17,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"testing"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
+	"tailscale.com/feature/buildfeatures"
 )
 
 // daemon runs one node per published app, keeps the sharing records (invites, guests,
@@ -118,7 +120,22 @@ func maxSocketPath() int {
 	return 103
 }
 
+// untaggedBuild is why a connector built without the tags in build-tags refuses to run.
+const untaggedBuild = `this connector was built without the tags in connector/build-tags, so its app nodes would run parts of Tailscale that Ovenlight leaves out (the peer API server and the saved network map): in the connector folder, build it with go build -tags "$(cat build-tags)"`
+
 func runDaemon(configPath, stateDir string, dev devOptions, service bool) error {
+	// A build without build-tags links Tailscale's peer API server and its saved network
+	// map, which an app's node must not run, so it refuses before it touches anything.
+	// Both are checked: the peer API has no run-time switch, and node.go's
+	// TS_USE_CACHED_NETMAP=false is a knob Tailscale calls a rollout override, so it may
+	// go. testing.Testing is set only by go test, when it links the test binary, never by
+	// the environment, so the package's own untagged tests still run a daemon.
+	// OVENLIGHT_DEV doesn't skip it.
+	if (buildfeatures.HasPeerAPIServer || buildfeatures.HasCacheNetMap) && !testing.Testing() {
+		err := errors.New(untaggedBuild)
+		serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
+		return err
+	}
 	if n := len(socketPath(stateDir)); n > maxSocketPath() {
 		return fmt.Errorf("the state directory's path is too long for its control socket (%d bytes, at most %d); use a shorter --state", n, maxSocketPath())
 	}

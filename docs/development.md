@@ -129,7 +129,9 @@ the Go version on `connector/go.mod`'s `go` line (through `GOTOOLCHAIN`), as CI 
 with the tags in `connector/build-tags`, which the install scripts build from source with
 too. Unless `--unsigned`, it builds only a clean `HEAD` (no changes or untracked files)
 that is on `origin/master`, checks with `go version -m` that each binary carries that
-commit, and refuses one that `govulncheck` finds calling vulnerable code.
+commit, and refuses one that `govulncheck` finds calling vulnerable code. `ovenlight run`
+refuses to start a connector built without those tags and says how to build it. `status`,
+`doctor` and the MCP server still work.
 
 Notarization uses an App Store Connect API key, named by the environment variables
 `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_PATH`. Over SSH, unlock the login keychain

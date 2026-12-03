@@ -569,7 +569,9 @@ func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 
 // Every build of the connector, the release's, both installers' from a checkout and the
 // e2e's, takes its tags from connector/build-tags, so none can build without the ones that
-// keep guests to the app. The e2e builds all go through buildConnector, which reads them.
+// keep guests to the app. The e2e builds all go through buildConnector, which reads them,
+// except TestUntaggedBuildRefusesToRun, whose build leaves the tags out on purpose to check
+// that the connector refuses to run.
 // The sources are read with LF line endings, whatever core.autocrlf made of the checkout.
 func TestBuildsReadTheReleaseTags(t *testing.T) {
 	build := regexp.MustCompile(`go build .*-tags "?\$(\w+)"? `)
@@ -603,7 +605,8 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 		t.Fatalf("no e2e sources: %v", err)
 	}
 	helper := regexp.MustCompile(`(?s)\nfunc buildConnector\(.*?\n}\n`)
-	reads := false
+	untagged := regexp.MustCompile(`(?s)\nfunc TestUntaggedBuildRefusesToRun\(.*?\n}\n`)
+	reads, refuses := false, false
 	for _, name := range e2e {
 		b, err := os.ReadFile(name)
 		if err != nil {
@@ -614,6 +617,10 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 			reads = strings.Contains(h, `"build-tags"`) && strings.Contains(h, `"-tags", tags`)
 			src = strings.Replace(src, h, "", 1)
 		}
+		if u := untagged.FindString(src); u != "" {
+			refuses = true
+			src = strings.Replace(src, u, "", 1)
+		}
 		for _, line := range strings.Split(src, "\n") {
 			if strings.Contains(line, `"go", "build"`) {
 				t.Errorf("%s builds without -tags: %s", name, strings.TrimSpace(line))
@@ -622,6 +629,9 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 	}
 	if !reads {
 		t.Error("e2e has no buildConnector building with the tags it reads from build-tags")
+	}
+	if !refuses {
+		t.Error("e2e's TestUntaggedBuildRefusesToRun is missing, so its exemption from this check must go too")
 	}
 }
 
