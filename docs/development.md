@@ -12,7 +12,7 @@
 - `scripts/release-connector.sh`: builds a connector release, and
   `scripts/publish-connector.sh` publishes it.
 - `design/icon/generate.py`: writes the iPhone and Android app icons, the Google Play
-  icon, and the site's `icon.svg`, `favicon.svg` and `icon-180.png`.
+  icon, and the site's `icon.svg` and `icon-180.png`.
 - `.claude-plugin/marketplace.json`, `plugins/ovenlight/`: the Claude Code plugin (the
   MCP server and a skill that points to `ovenlight guide`). Check it with
   `claude plugin validate .`. Raise `version` in its `plugin.json` with every change to

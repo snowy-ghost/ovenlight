@@ -4,7 +4,7 @@
 # because actool drops any SVG shape carrying a filter from the flattened renders (TestFlight,
 # App Store, pre-iOS 26), though ictool shows it. Layers carry no painted highlights or
 # shadows; the system supplies them, and Xcode renders every appearance and the pre-iOS 26
-# images from this document. It also writes the website's icon.svg, favicon.svg and icon-180.png, and
+# images from this document. It also writes the website's icon.svg and icon-180.png, and
 # Android's adaptive icon (a gradient background, the flat light, rack and apps in front, and
 # a monochrome layer for themed icons) with the Play Store's 512 px icon, which the Claude
 # Code plugin uses too.
@@ -97,12 +97,9 @@ def spill():
 # and the window land on whole pixels at 32 px and everything does at 64.
 MARK = {"grid": 32, "door": (0, 0, 32, 32), "radius": 8, "ring": (3, 3, 29, 29), "ring_radius": 5.5,
         "window": (5, 5, 27, 27), "window_radius": 3.5, "app": 6, "app_gap": 1, "app_foot": 24, "app_radius": 1.25}
-# Smaller sizes get their own drawings, each on whole pixels at its size: 24 px on a 24 grid,
-# and the favicon's 16 px on a 16 grid, where three 2 px apps sit over 1 px of light.
+# The status bar's 24 px gets its own drawing, on a 24 grid, so every edge lands on a whole pixel.
 MARK_24 = {"grid": 24, "door": (0, 0, 24, 24), "radius": 6, "ring": (2, 2, 22, 22), "ring_radius": 4,
            "window": (4, 4, 20, 20), "window_radius": 2, "app": 4, "app_gap": 1, "app_foot": 18, "app_radius": 0.5}
-MARK_16 = {"grid": 16, "door": (0, 0, 16, 16), "radius": 4, "ring": (2, 2, 14, 14), "ring_radius": 2.5,
-           "window": (3, 3, 13, 13), "window_radius": 1.5, "app": 2, "app_gap": 1, "app_foot": 12, "app_radius": 0}
 
 def box_path(box, radius, at=lambda v: v):
     x1, y1, x2, y2 = (at(v) for v in box)
@@ -198,11 +195,6 @@ with open(os.path.join(OUT, "icon.json"), "w") as f:
     f.write("\n")
 with open(os.path.join(SITE, "icon.svg"), "w") as f:
     f.write(site_svg())
-# The favicon: the 16 px drawing in ember, since currentColor draws black in a favicon or an <img>.
-with open(os.path.join(SITE, "favicon.svg"), "w") as f:
-    f.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="#a8400c">'
-            '<style>@media (prefers-color-scheme: dark){path{fill:#dc6c28}}</style>'
-            + "".join(f'<path fill-rule="evenodd" d="{d}"/>' for d in mark_paths(MARK_16)) + "</svg>\n")
 touch_icon().save(os.path.join(SITE, "icon-180.png"), optimize=True)
 
 # Android: the same door, flat. The whole canvas sits at 92 percent of the 72 dp viewport,
