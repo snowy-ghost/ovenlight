@@ -98,6 +98,7 @@ testATapIsAnsweredOnTheMainThread              # iPhone only: the completion han
 testAShownNotificationIsAnsweredOnTheMainThread # iPhone only, as above: the handler for a notification shown in front is answered the same way
 testWhoPaysAndTheFreeMonthShowAboveThePlans    # iPhone only: Android's pinned plans are taller, so at 360 dp only the reasons fit above them (FitTests)
 testThePlansScrollToTheirEndWithoutAStall      # iPhone only: StoreKit's SubscriptionStoreView measures the page again under a pinned bar that takes the height it's offered
+testThePlansShowTheirPaperPastEitherEndOfTheirScroll # iPhone only: StoreKit's store scrolls the page's paper with the page. Android's page scrolls over the screen's own background, and its overscroll stretches or glows instead of opening a gap
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit only: Apple's refund sheet has no Play twin, and Android's row asks the relay (testARefundRequestCarriesTheOrderAndEndsThePurchaseHere)
 testThePlanLineNamesThePlanAndItsPrice         # Play Billing's Purchase names no base plan, so Android's subscriber screen has no plan line
