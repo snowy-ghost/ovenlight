@@ -875,7 +875,7 @@ final class PageOverSheetsTests: XCTestCase {
 
 /// The keyboard's frame on the screen, as UIKit last announced it.
 @MainActor
-private final class KeyboardFrame {
+final class KeyboardFrame {
     var frame = CGRect.null
     private var watch: NSObjectProtocol?
 
