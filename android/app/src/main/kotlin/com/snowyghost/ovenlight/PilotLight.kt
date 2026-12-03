@@ -1031,7 +1031,7 @@ class PilotLightStore(
         }
     }
 
-    private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
+    private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.over(zone()))
 
     /**
      * The free month this phone bought isn't over, and Play last said its purchase is here and
@@ -1693,6 +1693,12 @@ object PilotLightReminder {
         /** When the free month ends, in [zone], by the plans line's own arithmetic ([PilotLightCopy.freeMonthDates]). */
         fun ends(zone: ZoneId): ZonedDateTime = PilotLightCopy.freeMonthDates(Instant.ofEpochMilli(bought).atZone(zone), FREE_MONTH).first
 
+        /**
+         * When the month counted in [zone] alone ends, never before [ends]. The free month is over
+         * only then, so an earlier [ends] never takes away its record, its notification channel or a reminder shown.
+         */
+        fun over(zone: ZoneId): Instant = Instant.ofEpochMilli(bought).atZone(zone).plus(FREE_MONTH).toInstant()
+
         /** When each reminder is due, in [DAYS_BEFORE]'s order: [AT] in [zone] on the day that many days before the free month ends. */
         fun due(zone: ZoneId): List<Instant> =
             ends(zone).toLocalDate().let { ends -> DAYS_BEFORE.map { ends.minusDays(it).atTime(AT).atZone(zone).toInstant() } }
@@ -1813,11 +1819,15 @@ object PilotLightCopy {
 
     /**
      * The free month that starts at [start], in the phone's time zone: its end, [period] later,
-     * and the day to cancel by, the calendar day before the end's. Play takes a cancel any time
-     * before the end, so cancelling at any hour of that day avoids the charge.
+     * and the day to cancel by, the calendar day before the end's. Play doesn't say which time
+     * zone it counts in, so the end is the earliest of [period] counted in the phone's, in UTC
+     * and in US Pacific time, and no day shown from it is after Play's. Play takes a cancel any
+     * time before the end, so cancelling at any hour of that day avoids the charge.
      */
     fun freeMonthDates(start: java.time.ZonedDateTime, period: java.time.Period): Pair<java.time.ZonedDateTime, java.time.LocalDate> =
-        start.plus(period).let { it to it.toLocalDate().minusDays(1) }
+        listOf(start.zone, java.time.ZoneOffset.UTC, ZoneId.of("America/Los_Angeles"))
+            .minOf { start.withZoneSameInstant(it).plus(period).toInstant() }.atZone(start.zone)
+            .let { it to it.toLocalDate().minusDays(1) }
 
     private fun monthDay(day: java.time.LocalDate) = day.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))
 

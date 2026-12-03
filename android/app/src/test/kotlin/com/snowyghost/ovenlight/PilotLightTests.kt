@@ -235,6 +235,7 @@ class PilotLightTests {
         preferences: KeyValueStore = this@PilotLightTests.preferences,
         keys: PushKeys? = null,
         turnedOn: () -> Unit = { registeredAgain++ },
+        zone: java.time.ZoneId = java.time.ZoneOffset.UTC,
     ) = PilotLightStore(
         preferences, computers,
         makeBilling = { updated ->
@@ -250,7 +251,7 @@ class PilotLightTests {
         signedIn = { signedIn },
         remindAt = { slot, at -> reminders[slot] = at }, remindNone = { reminders.clear(); remindersTakenBack++ }, postReminder = { title, body -> reminded += title to body },
         takeBackReminder = { shownTakenBack++ },
-        zone = { java.time.ZoneOffset.UTC },
+        zone = { zone },
     )
 
     private fun purchase(token: String, state: PlayPurchase.State = PlayPurchase.State.Purchased, acknowledged: Boolean = false) =
@@ -2111,8 +2112,65 @@ class PilotLightTests {
     }
 
     /**
+     * 14 hours east of UTC, the free month's days and its reminders are Kiritimati's:
+     * bought at 09:00 on Jan 21 there, still Jan 20 in UTC, it ends on Feb 21 there.
+     */
+    @Test
+    fun testTheTrialRemindersEastOfUTC() = runTest {
+        wall = Instant.parse("2027-01-20T19:00:00Z")
+        val store = store(FakeComputers("a.ts.net" to off), zone = java.time.ZoneId.of("Pacific/Kiritimati"))
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        assertEquals(mapOf(0 to Instant.parse("2027-02-03T20:00:00Z"), 1 to Instant.parse("2027-02-17T20:00:00Z")), reminders)
+        wall = reminders.getValue(0)
+        assertTrue(store.remind())
+        assertEquals(
+            "Pilot Light: free till Feb 21" to
+                "Then it renews automatically at $4.99 a month until you cancel. To avoid being charged, cancel in Google Play by Feb 20: tap here, then Manage subscription. Questions: ovenlight.app/support",
+            reminded.single(),
+        )
+    }
+
+    /**
+     * Android only: bought Jan 30, 2027 at 20:00 in Honolulu, the reminders and their words go by
+     * UTC's month, which ends Feb 27 there, but the free month is over only once Honolulu's own
+     * month is, at 20:00 on Feb 28: until then its record, the way How it works says to avoid a
+     * charge, and a reminder shown all stay.
+     */
+    @Test
+    fun testTheFreeMonthIsOverOnlyOnceThePhonesMonthIs() = runTest {
+        val honolulu = java.time.ZoneId.of("Pacific/Honolulu")
+        wall = Instant.parse("2027-01-31T06:00:00Z")
+        val computers = FakeComputers("a.ts.net" to off)
+        val store = store(computers, zone = honolulu)
+        store.opened(emptyList())
+        boughtWithFreeMonth(store)
+        assertEquals(mapOf(0 to Instant.parse("2027-02-10T20:00:00Z"), 1 to Instant.parse("2027-02-24T20:00:00Z")), reminders)
+        wall = reminders.getValue(1)
+        assertTrue(store.remind())
+        assertEquals("Pilot Light: free till Feb 27", reminded.single().first)
+        assertTrue(reminded.single().second.contains(" by Feb 26: "))
+        val takenBack = shownTakenBack
+        val forgotten = remindersTakenBack
+        // Noon on Feb 28 there: past UTC's month, inside Honolulu's.
+        wall = Instant.parse("2027-02-28T22:00:00Z")
+        val later = store(computers, zone = honolulu)
+        later.restore(asking = false)
+        assertNotNull("kept", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertTrue("still renews", later.freeMonthRenews)
+        assertEquals("none taken back", takenBack, shownTakenBack)
+        assertEquals(forgotten, remindersTakenBack)
+        wall = Instant.parse("2027-03-01T06:00:00Z")
+        later.restore(asking = false)
+        assertNull("over", preferences.getString(PilotLightStore.FREE_MONTH_KEY))
+        assertFalse(later.freeMonthRenews)
+        assertEquals(takenBack + 1, shownTakenBack)
+    }
+
+    /**
      * Android only: whatever hour the free month starts, on every day of a year and a leap year,
-     * both reminders come at 10:00 local, and the first lands at least 16 days and under 21 before the free month ends.
+     * both reminders come at 10:00 local, and the first lands at least 16 days and under 21 before the free month ends,
+     * and 15 to 21 days before the month counted in the phone's zone ends.
      */
     @Test
     fun testTheFirstReminderLandsSixteenToTwentyOneDaysBeforeTheEnd() {
@@ -2125,6 +2183,8 @@ class PilotLightTests {
                 val due = record.due(zone)
                 val ahead = Duration.between(due.first(), record.ends(zone).toInstant())
                 assertTrue("bought $start: $ahead ahead", ahead >= Duration.ofDays(16) && ahead < Duration.ofDays(21))
+                val aheadOfOver = Duration.between(due.first(), record.over(zone))
+                assertTrue("bought $start: $aheadOfOver ahead of the phone's month", aheadOfOver >= Duration.ofDays(15) && aheadOfOver < Duration.ofDays(21))
                 for (at in due) assertEquals("bought $start", PilotLightReminder.AT, at.atZone(zone).toLocalTime())
             }
             day = day.plusDays(1)
@@ -3640,8 +3700,8 @@ class PilotLightTests {
         val zone = java.time.ZoneId.of("America/New_York")
         fun at(month: Int, day: Int, hour: Int, minute: Int, year: Int = 2026) = java.time.ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone)
         val hours = listOf(
-            // At midnight, the cancel-by day 25 hours long: daylight saving time ends Nov 1, 2026.
-            at(10, 2, 0, 0) to java.time.LocalDate.of(2026, 11, 2),
+            // At midnight, as UTC's month ends there, the cancel-by day 25 hours long: daylight saving time ends Nov 1, 2026.
+            at(10, 2, 1, 0) to java.time.LocalDate.of(2026, 11, 2),
             // Just after midnight.
             at(11, 26, 0, 1) to java.time.LocalDate.of(2026, 12, 26),
             // Across the start of daylight saving time, Mar 14, 2027, the cancel-by day 23 hours long.
@@ -3661,6 +3721,78 @@ class PilotLightTests {
             count
         }
         assertEquals(listOf(25, 24, 23), hours)
+    }
+
+    private fun zoned(zone: String, year: Int, month: Int, day: Int, hour: Int, minute: Int) =
+        java.time.ZonedDateTime.of(year, month, day, hour, minute, 0, 0, java.time.ZoneId.of(zone))
+
+    /** Bought 00:30 in Kiritimati, 14 hours east of UTC, and 23:30 in Honolulu, 10 hours west: the days are theirs. */
+    @Test
+    fun testTheFreeMonthsDaysAreThePhones() {
+        for ((start, ends, cancelBy) in listOf(
+            Triple(zoned("Pacific/Kiritimati", 2027, 1, 15, 0, 30), zoned("Pacific/Kiritimati", 2027, 2, 15, 0, 30), java.time.LocalDate.of(2027, 2, 14)),
+            Triple(zoned("Pacific/Honolulu", 2027, 1, 15, 23, 30), zoned("Pacific/Honolulu", 2027, 2, 15, 23, 30), java.time.LocalDate.of(2027, 2, 14)),
+        )) assertEquals("bought $start", ends to cancelBy, PilotLightCopy.freeMonthDates(start, java.time.Period.ofMonths(1)))
+    }
+
+    /** Bought Jan 30, 2027 at 20:00 in Honolulu: the month counted in UTC ends Feb 27 there, a day before Honolulu's, so Feb 27 shows. */
+    @Test
+    fun testTheFreeMonthEndsNoLaterThanUTCsMonth() {
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(zoned("Pacific/Honolulu", 2027, 1, 30, 20, 0), java.time.Period.ofMonths(1))
+        assertEquals(Instant.parse("2027-02-28T06:00:00Z"), ends.toInstant())
+        assertEquals(java.time.LocalDate.of(2027, 2, 27), ends.toLocalDate())
+        assertEquals(java.time.LocalDate.of(2027, 2, 26), cancelBy)
+        assertEquals(
+            "First payment on Feb 27, then renews until you cancel in Google Play. Cancel by Feb 26 to pay nothing.",
+            PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy),
+        )
+    }
+
+    /** Bought early on Mar 1, 2027 east of US Pacific time, where it's still Feb 28: the month counted in Los Angeles ends Mar 28 there, so Mar 29 shows in Tokyo and New York, not Apr 1. */
+    @Test
+    fun testTheFreeMonthEndsNoLaterThanPacificTimesMonth() {
+        for ((start, ends) in listOf(
+            zoned("Asia/Tokyo", 2027, 3, 1, 1, 0) to Instant.parse("2027-03-28T15:00:00Z"),
+            zoned("America/New_York", 2027, 3, 1, 1, 0) to Instant.parse("2027-03-29T05:00:00Z"),
+        )) {
+            val (end, cancelBy) = PilotLightCopy.freeMonthDates(start, java.time.Period.ofMonths(1))
+            assertEquals("bought $start", ends, end.toInstant())
+            assertEquals("bought $start", java.time.LocalDate.of(2027, 3, 29), end.toLocalDate())
+            assertEquals("bought $start", java.time.LocalDate.of(2027, 3, 28), cancelBy)
+        }
+    }
+
+    /**
+     * Adelaide's clocks go back an hour at 3:00 on Apr 4, 2027. A free month begun at
+     * 00:30 on Mar 10 ends at 00:30 on Apr 10 by Adelaide's month, an hour after UTC's and two
+     * after Los Angeles', which ends it at 22:30 on Apr 9: that day shows, and the reminders come
+     * at 10:00 on Mar 23 and Apr 6, the free month over only once Adelaide's own month is. One begun
+     * at 2:30 on Mar 5 ends at 00:30 on Apr 5 by Los Angeles' month, and cancelling at any of the
+     * 25 hours of Apr 4 is before it.
+     */
+    @Test
+    fun testTheFreeMonthAcrossAdelaidesClockChange() {
+        val adelaide = java.time.ZoneId.of("Australia/Adelaide")
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(zoned("Australia/Adelaide", 2027, 3, 10, 0, 30), java.time.Period.ofMonths(1))
+        assertEquals(zoned("Australia/Adelaide", 2027, 4, 9, 22, 30), ends)
+        assertEquals(java.time.LocalDate.of(2027, 4, 8), cancelBy)
+        val record = PilotLightReminder.Record(Instant.parse("2027-03-09T14:00:00Z").toEpochMilli(), "monthly")
+        assertEquals(Instant.parse("2027-04-09T13:00:00Z"), record.ends(adelaide).toInstant())
+        assertEquals(listOf(Instant.parse("2027-03-22T23:30:00Z"), Instant.parse("2027-04-06T00:30:00Z")), record.due(adelaide))
+        assertEquals(Instant.parse("2027-04-09T15:00:00Z"), record.over(adelaide))
+
+        val (end, day) = PilotLightCopy.freeMonthDates(zoned("Australia/Adelaide", 2027, 3, 5, 2, 30), java.time.Period.ofMonths(1))
+        assertEquals(zoned("Australia/Adelaide", 2027, 4, 5, 0, 30), end)
+        assertEquals(java.time.LocalDate.of(2027, 4, 4), day)
+        var hour = day.atStartOfDay(adelaide)
+        var hours = 0
+        while (hour.toLocalDate() == day) {
+            assertTrue("$hour is before $end", hour.toInstant() < end.toInstant())
+            hour = hour.plusHours(1)
+            hours++
+        }
+        assertEquals(25, hours)
+        assertTrue("its last moment too", Instant.parse("2027-04-04T14:29:59Z") < end.toInstant())
     }
 
     /** How it works's answers that aren't stated elsewhere, as the iPhone's. */
