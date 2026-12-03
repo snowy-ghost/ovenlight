@@ -2696,6 +2696,10 @@ struct PilotLightControls: SubscriptionStoreControlStyle {
                 .tint(Color.ember)
             CompactPickerSubscriptionStoreControlStyle().makeBody(configuration: configuration)
         }
+        // The bar at its own height, whatever the page offers it: offered room, it has the
+        // whole page measured again under it each time the scroll meets its end, a stall of a
+        // few frames (`testThePlansScrollToTheirEndWithoutAStall`).
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
