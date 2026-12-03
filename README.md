@@ -380,6 +380,8 @@ argument is `mcp`. An agent with a shell can also run `ovenlight doctor --json` 
 `ovenlight check <slug> --json`. [docs/connector.md](docs/connector.md#the-mcp-tools)
 lists each MCP tool and its arguments.
 
+[![snowy-ghost/ovenlight MCP server](https://glama.ai/mcp/servers/snowy-ghost/ovenlight/badges/score.svg)](https://glama.ai/mcp/servers/snowy-ghost/ovenlight)
+
 ## Share an app
 
 Your friend only installs Ovenlight on their phone. You need an API access token from the
