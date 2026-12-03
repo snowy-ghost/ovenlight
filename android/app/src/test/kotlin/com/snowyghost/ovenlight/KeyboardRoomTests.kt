@@ -28,10 +28,9 @@ class KeyboardRoomTests {
     }
 
     /**
-     * Android only: Android 10's compat animation brings the keyboard up on an interpolator that
-     * passes its end, so a frame can read the keyboard a pixel past where its move ends, two from
-     * 1,057 px, after one that read it there (as on the API 29 emulator, the second series a taller
-     * keyboard's). The page keeps its room through it.
+     * Android only: a show that passes its end on Android 10 ([keyboardLanded]), as the API 29
+     * emulator logged it, and a 1,200 px rise computed from the same curve. The page keeps its room
+     * through both.
      */
     @Test
     fun testAKeyboardThatRisesPastWhereItsMoveEndsKeepsItsRoom() {
