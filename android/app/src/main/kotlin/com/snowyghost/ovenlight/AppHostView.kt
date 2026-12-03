@@ -548,18 +548,25 @@ private class OnceKeyboard(private val source: WindowInsets, private val target:
 
 /**
  * The room a page keeps for the keyboard, from where its move started ([source]) and ends
- * ([target]) and where it is ([ime]). The keyboard, once it is where its move ends. Until then, the
- * smaller of where the move started and the larger of where it ends and where the keyboard is: for
- * a show, where it started, until it arrives, and as the keyboard goes down or dips, the keyboard
- * where it is.
+ * ([target]) and where it is ([ime]). Where the move ends, once the keyboard has landed
+ * ([keyboardLanded]). Until then, the smaller of where the move started and the larger of where it
+ * ends and where the keyboard is: for a show, where it started, until it arrives, and as the
+ * keyboard goes down or dips, the keyboard where it is.
  *
  * A dispatch that reports the keyboard hidden partway through a show, as a page that drops its
  * focus and takes it again can cause, leaves the start and end at 0 while the keyboard keeps
- * rising, and the page stays where it was until a show ends. Room at rest needs the keyboard and
- * where its move ends to agree, as every move seen here leaves them: a keyboard anywhere else gets
- * at most where its move started.
+ * rising, and the page stays where it was until a show ends: a keyboard that hasn't landed gets at
+ * most where its move started.
  */
-internal fun keyboardRoom(source: Int, target: Int, ime: Int) = if (ime == target) target else minOf(source, maxOf(target, ime))
+internal fun keyboardRoom(source: Int, target: Int, ime: Int) = if (keyboardLanded(source, target, ime)) target else minOf(source, maxOf(target, ime))
+
+/**
+ * Whether the keyboard has come to where its move from [source] ends ([target]): there, or past it
+ * the way it moved. Android 10's compat animation brings the keyboard up on an interpolator that
+ * passes its end by 0.24% of the rise, so a frame can read it a pixel past where its move ends, two
+ * on a 1,057 px rise, after one that read it there.
+ */
+internal fun keyboardLanded(source: Int, target: Int, ime: Int) = if (target >= source) ime >= target else ime <= target
 
 /**
  * Brings the page's focused field into view once the keyboard has come up and the page has made
@@ -586,6 +593,7 @@ private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Bo
     val root = LocalView.current
     val density = LocalDensity.current
     val padding = keyboard
+    val source = WindowInsets.imeAnimationSource
     val target = WindowInsets.imeAnimationTarget
     val ime = WindowInsets.ime
     val scope = rememberCoroutineScope()
@@ -596,7 +604,7 @@ private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Bo
         // The padding has landed on the keyboard's height, and the view has taken its size.
         fun landed(): Boolean {
             val bottom = target.getBottom(density)
-            if (bottom == 0 || padding.getBottom(density) != bottom || ime.getBottom(density) != bottom) return false
+            if (bottom == 0 || padding.getBottom(density) != bottom || !keyboardLanded(source.getBottom(density), bottom, ime.getBottom(density))) return false
             val at = IntArray(2).also(view::getLocationInWindow)
             return view.rootView.height - at[1] - view.height == bottom
         }
