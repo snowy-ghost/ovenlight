@@ -5271,6 +5271,83 @@ final class PilotLightStoreKitTests: XCTestCase {
         }
     }
 
+    private func instant(_ text: String) throws -> Date { try XCTUnwrap(ISO8601DateFormatter().date(from: text)) }
+
+    private func gregorian(_ zone: String) throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+        return calendar
+    }
+
+    /// Bought on Jan 30, 2027 at 20:00 in Honolulu: the month counted in UTC ends Feb 27 there,
+    /// a day before Honolulu's own month, so Feb 27 is shown.
+    func testTheFreeMonthEndsNoLaterThanUTCsMonth() throws {
+        let honolulu = try gregorian("Pacific/Honolulu")
+        let ends = try XCTUnwrap(PilotLightStore.freeMonthEnds(adding: 1, .month, to: instant("2027-01-31T06:00:00Z"), in: honolulu))
+        XCTAssertEqual(ends, try instant("2027-02-28T06:00:00Z"), "UTC's Feb 28, 06:00")
+        XCTAssertEqual(PilotLightCopy.day(ends, in: honolulu.timeZone), "Feb 27")
+        XCTAssertEqual(PilotLightCopy.day(PilotLightCopy.cancelBy(ends, in: honolulu), in: honolulu.timeZone), "Feb 25")
+    }
+
+    /// Bought early on Mar 1, 2027 east of US Pacific time, where it's still Feb 28: the month
+    /// counted in Los Angeles ends Mar 28 there, so Mar 29 is shown in Tokyo and New York, not Apr 1.
+    func testTheFreeMonthEndsNoLaterThanPacificTimesMonth() throws {
+        for (zone, start, ends) in [("Asia/Tokyo", "2027-02-28T16:00:00Z", "2027-03-28T15:00:00Z"),
+                                    ("America/New_York", "2027-03-01T06:00:00Z", "2027-03-29T05:00:00Z")] {
+            let calendar = try gregorian(zone)
+            let end = try XCTUnwrap(PilotLightStore.freeMonthEnds(adding: 1, .month, to: instant(start), in: calendar))
+            XCTAssertEqual(end, try instant(ends), zone)
+            XCTAssertEqual(PilotLightCopy.day(end, in: calendar.timeZone), "Mar 29", zone)
+            XCTAssertEqual(PilotLightCopy.day(PilotLightCopy.cancelBy(end, in: calendar), in: calendar.timeZone), "Mar 27", zone)
+        }
+    }
+
+    /// Adelaide's clocks go back an hour at 3:00 on Apr 4, 2027. A free month begun at 00:30 on
+    /// Mar 10 ends at 00:30 on Apr 10 by Adelaide's month, an hour after UTC's and two after Los
+    /// Angeles', which ends it at 22:30 on Apr 9, and that day shows.
+    /// A free month ending at 00:30 on Apr 5 is cancelled by Apr 3, every hour of which leaves
+    /// Apple its 24 hours across the change.
+    func testTheFreeMonthAcrossAdelaidesClockChange() throws {
+        let adelaide = try gregorian("Australia/Adelaide")
+        let ends = try XCTUnwrap(PilotLightStore.freeMonthEnds(adding: 1, .month, to: instant("2027-03-09T14:00:00Z"), in: adelaide))
+        XCTAssertEqual(ends, try instant("2027-04-09T13:00:00Z"))
+        XCTAssertEqual(PilotLightCopy.day(ends, in: adelaide.timeZone), "Apr 9")
+        XCTAssertEqual(PilotLightCopy.day(PilotLightCopy.cancelBy(ends, in: adelaide), in: adelaide.timeZone), "Apr 7")
+
+        let early = try instant("2027-04-04T15:00:00Z")
+        let start = PilotLightCopy.cancelBy(early, in: adelaide)
+        XCTAssertEqual(start, try instant("2027-04-02T13:30:00Z"), "the start of Apr 3")
+        XCTAssertEqual(PilotLightCopy.day(start, in: adelaide.timeZone), "Apr 3")
+        let next = try instant("2027-04-03T13:30:00Z")
+        for hour in stride(from: 0, to: next.timeIntervalSince(start), by: 3600).map({ start + $0 }) + [next - 1] {
+            XCTAssertGreaterThanOrEqual(early.timeIntervalSince(hour), 24 * 3600, "\(hour)")
+        }
+    }
+
+    /// Fourteen hours east of UTC, a reminder comes at 10:00 on its day there, a day before
+    /// the same day in UTC.
+    func testTheTrialRemindersEastOfUTC() throws {
+        let kiritimati = try gregorian("Pacific/Kiritimati")
+        let due = TrialReminder.due(ends: try instant("2027-02-19T19:00:00Z"), now: try instant("2027-01-20T00:00:00Z"), calendar: kiritimati)
+        XCTAssertEqual(due.map(\.id), TrialReminder.ids)
+        XCTAssertEqual(due.map { [$0.at.year, $0.at.month, $0.at.day, $0.at.hour] }, [[2027, 2, 4, 10], [2027, 2, 17, 10]])
+        XCTAssertEqual(due.map(\.at.timeZone), [nil, nil], "the phone's own zone")
+        XCTAssertEqual(try due.map { try XCTUnwrap(kiritimati.date(from: $0.at)) },
+                       [try instant("2027-02-03T20:00:00Z"), try instant("2027-02-16T20:00:00Z")])
+    }
+
+    /// A free month ending at 09:00 on Feb 20 in Kiritimati, still Feb 19 in UTC, shows Feb 20
+    /// there, and the day to cancel by is Feb 18 there.
+    func testTheFreeMonthsDaysAreThePhones() throws {
+        let kiritimati = try gregorian("Pacific/Kiritimati")
+        let ends = try instant("2027-02-19T19:00:00Z")
+        XCTAssertEqual(PilotLightCopy.day(ends, in: kiritimati.timeZone), "Feb 20")
+        XCTAssertEqual(PilotLightCopy.day(ends, in: .gmt), "Feb 19", "the zone tells them apart")
+        let cancelBy = PilotLightCopy.cancelBy(ends, in: kiritimati)
+        XCTAssertEqual(cancelBy, try instant("2027-02-17T10:00:00Z"), "the start of Feb 18 there")
+        XCTAssertEqual(PilotLightCopy.day(cancelBy, in: kiritimati.timeZone), "Feb 18")
+    }
+
     /// The plans' free-month line shows only while this Apple Account can still take the free
     /// month: it ends the day the App Store ends the free month it sells, and once a purchase
     /// has used it there's none.
@@ -5291,10 +5368,10 @@ final class PilotLightStoreKitTests: XCTestCase {
         let transaction = try await session.buyProduct(identifier: PilotLightStore.monthly)
         await transaction.finish()
         let expires = try XCTUnwrap(transaction.expirationDate)
-        // StoreKit may add its month in UTC, a day off from the local calendar's near a month's end.
+        // The day shown is the earliest any store's month could end, so never after StoreKit's and at most 4 days before it.
         let calendar = Calendar.current
-        let days = try XCTUnwrap(calendar.dateComponents([.day], from: calendar.startOfDay(for: predicted), to: calendar.startOfDay(for: expires)).day)
-        XCTAssertLessThanOrEqual(abs(days), 1, "the day the free month ends")
+        let early = try XCTUnwrap(calendar.dateComponents([.day], from: calendar.startOfDay(for: predicted), to: calendar.startOfDay(for: expires)).day)
+        XCTAssertTrue((0...4).contains(early), "shown \(predicted), StoreKit's \(expires)")
         // StoreKit takes a moment to count the purchase against the offer.
         var used = await PilotLightStore.freeMonth()
         for _ in 0..<50 where used != nil {

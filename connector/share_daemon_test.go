@@ -1608,6 +1608,9 @@ func TestMCPServer(t *testing.T) {
 		if title, _ := a["title"].(string); title == "" {
 			t.Errorf("%s has no title: %v", tool["name"], a)
 		}
+		if tool["title"] != a["title"] {
+			t.Errorf("%s has top-level title %v, annotations.title %v", tool["name"], tool["title"], a["title"])
+		}
 		for _, hint := range []string{"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"} {
 			if _, ok := a[hint].(bool); !ok {
 				t.Errorf("%s has no %s: %v", tool["name"], hint, a)

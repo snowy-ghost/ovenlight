@@ -124,8 +124,8 @@ func TestRenameAsideRunning(t *testing.T) {
 		held = append(held, hold(t, exec.Command(path, holdCommand)))
 	}
 	// .prev runs as an older ovenlight mcp may: with OVENLIGHT_TEST_CONNECTOR naming a
-	// connector build, as a dev daemon of it in folders of its own, which no node can log
-	// in from.
+	// connector build (with -tags "$(cat build-tags)", since run refuses one without them),
+	// as a dev daemon of it in folders of its own, which no node can log in from.
 	if connector := os.Getenv("OVENLIGHT_TEST_CONNECTOR"); connector != "" {
 		b, err := os.ReadFile(connector)
 		if err != nil {

@@ -638,11 +638,16 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// The App Store counts its month in the Gregorian calendar, whatever calendar the person
-    /// reads dates in, so the end is counted in it, in their time zone. It's shown in theirs.
+    /// reads dates in, and doesn't say which time zone it counts in. So the end is the earliest of
+    /// the month counted in their zone, in UTC and in US Pacific time, and no day shown from it is
+    /// after the store's. It's shown in their zone.
     nonisolated static func freeMonthEnds(adding value: Int, _ unit: Calendar.Component, to start: Date, in person: Calendar) -> Date? {
-        var gregorian = Calendar(identifier: .gregorian)
-        gregorian.timeZone = person.timeZone
-        return gregorian.date(byAdding: unit, value: value, to: start)
+        [person.timeZone, .gmt, TimeZone(identifier: "America/Los_Angeles")].compactMap { zone -> Date? in
+            guard let zone else { return nil }
+            var gregorian = Calendar(identifier: .gregorian)
+            gregorian.timeZone = zone
+            return gregorian.date(byAdding: unit, value: value, to: start)
+        }.min()
     }
 
     /// StoreKit's renewal state for this Apple Account's subscription, with its original transaction.
@@ -2251,7 +2256,11 @@ enum PilotLightCopy {
     static let renews = "Renews until canceled."
     static let youPay = "You pay. The people you share with never do."
     /// A day as the free month's lines give it: "Dec 26".
-    static func day(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
+    static func day(_ date: Date, in zone: TimeZone = .current) -> String {
+        var style = Date.FormatStyle.dateTime.month(.abbreviated).day()
+        style.timeZone = zone
+        return date.formatted(style)
+    }
     /// The start of the last day on which cancelling at any hour still avoids the charge at
     /// `ends`: Apple needs 24 hours, so it's the day before the day of 24 hours before the end.
     static func cancelBy(_ ends: Date, in calendar: Calendar = .current) -> Date {
@@ -2696,6 +2705,10 @@ struct PilotLightControls: SubscriptionStoreControlStyle {
                 .tint(Color.ember)
             CompactPickerSubscriptionStoreControlStyle().makeBody(configuration: configuration)
         }
+        // The bar at its own height, whatever the page offers it: offered room, it has the
+        // whole page measured again under it each time the scroll meets its end, a stall of a
+        // few frames (`testThePlansScrollToTheirEndWithoutAStall`).
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
