@@ -131,6 +131,8 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	// go. testing.Testing is set only by go test, when it links the test binary, never by
 	// the environment, so the package's own untagged tests still run a daemon.
 	// OVENLIGHT_DEV doesn't skip it.
+	// A build that keeps the peer API on purpose changes this condition in the same commit
+	// as its build-tags, or every connector it builds refuses to start.
 	if (buildfeatures.HasPeerAPIServer || buildfeatures.HasCacheNetMap) && !testing.Testing() {
 		err := errors.New(untaggedBuild)
 		serviceTrial.rollBackRefused(err, nil) // then exits, as the error does

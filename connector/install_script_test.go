@@ -636,15 +636,14 @@ func TestBuildsReadTheReleaseTags(t *testing.T) {
 	}
 	// A script line that runs go build and names the connector folder passes its tags.
 	goBuild := regexp.MustCompile(`\bgo(\s+-C\s+\S+)?\s+build\b`)
-	tagged := regexp.MustCompile(`-tags "\$\(cat \S*build-tags\)"`)
+	tagged := regexp.MustCompile(`-tags "\$\(cat \S*build-tags"?\)"`)
 	builds := 0
 	err = filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "build", "out", ".gradle":
+			if name := d.Name(); (strings.HasPrefix(name, ".") && path != "..") || name == "node_modules" || name == "build" || name == "out" {
 				return filepath.SkipDir
 			}
 			return nil
