@@ -1337,6 +1337,9 @@ final class FitTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
         try await Task.sleep(for: .seconds(1))
+        // The plans as they show once StoreKit's products are in, as `assertPlansFit` waits for
+        // them, or a page without the pinned bar would be timed.
+        _ = try await frames("Try It Free", in: window)
         let scroll = try XCTUnwrap(scrollViews(sheet.view).max { $0.contentSize.height < $1.contentSize.height })
         let top = -scroll.adjustedContentInset.top
         let end = scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
