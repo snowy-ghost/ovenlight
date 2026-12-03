@@ -84,9 +84,9 @@ class PilotLightScreenTests {
 
     private fun top(text: String) = composeRule.onNode(shows(text)).getUnclippedBoundsInRoot().top
 
-    /** The free month's line as drawn, ending a month from [before] or from now: a run can cross midnight. */
-    private fun freeMonthLine(before: java.time.LocalDate) = listOf(before, java.time.LocalDate.now()).map { day ->
-        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(day.atStartOfDay(java.time.ZoneId.systemDefault()), java.time.Period.ofMonths(1))
+    /** The free month's line as drawn, for a free month starting at [before] or now, as the screen starts it: a run can cross the moment its days change. */
+    private fun freeMonthLine(before: java.time.ZonedDateTime) = listOf(before, java.time.ZonedDateTime.now()).map { start ->
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(start, java.time.Period.ofMonths(1))
         PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy)
     }
         .let { lines -> lines.firstOrNull { composeRule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } ?: lines.first() }
@@ -145,7 +145,7 @@ class PilotLightScreenTests {
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
         val counts = mutableStateOf(PilotLightStatus.AppCounts("recipes", missing = 2))
-        val today = java.time.LocalDate.now()
+        val before = java.time.ZonedDateTime.now()
         composeRule.setContent {
             Looked(look.value) {
                 val computers = mapOf(
@@ -157,7 +157,7 @@ class PilotLightScreenTests {
             }
         }
         val fact = "recipes opened 2 times with no saved copy."
-        val freeMonth = freeMonthLine(today)
+        val freeMonth = freeMonthLine(before)
         val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
         inEveryLook {
             assertShows(*PilotLightCopy.pitch.flatMap { it.toList() }.toTypedArray(), PilotLightCopy.HEADLINE, PilotLightCopy.YOU_PAY, freeMonth, fact, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES)
@@ -194,9 +194,9 @@ class PilotLightScreenTests {
     fun testTheFreeMonthLineShowsOnlyWhileAPlanCarriesATrial() {
         val offered = PilotLightScreenState(plans = listOf(monthly, yearly))
         var state by mutableStateOf(offered)
-        val today = java.time.LocalDate.now()
+        val before = java.time.ZonedDateTime.now()
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        val freeMonth = freeMonthLine(today)
+        val freeMonth = freeMonthLine(before)
         fun charged(freeMonth: Boolean, cancelInPlay: Boolean = true) = PilotLightCopy.howItWorks(freeMonth, cancelInPlay).toMap().getValue("When am I charged?")
         val avoid = charged(freeMonth = true)
         val charged = charged(freeMonth = false)
@@ -265,8 +265,9 @@ class PilotLightScreenTests {
     @Test
     fun testTheSentenceThatStatesTheRenewalIsBold() {
         var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly)))
+        val before = java.time.ZonedDateTime.now()
         composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
-        val freeMonth = freeMonthLine(java.time.LocalDate.now())
+        val freeMonth = freeMonthLine(before)
         for (plan in listOf("Monthly", "Yearly")) {
             reach(plan).performClick()
             assertEquals(listOf(freeMonth.substringBefore(" Cancel by ")), bold(freeMonth))
@@ -1431,9 +1432,9 @@ class PilotLightScreenTests {
     @Test
     fun testWithoutPilotLightThePlansAreOffered() {
         val bought = mutableListOf<PilotLightPlan>()
-        val today = java.time.LocalDate.now()
+        val before = java.time.ZonedDateTime.now()
         show(PilotLightScreenState(plans = listOf(monthly, yearly), buy = { plan, _ -> bought += plan }))
-        val freeMonth = freeMonthLine(today)
+        val freeMonth = freeMonthLine(before)
         inEveryLook {
             assertShows("Yearly", PilotLightCopy.terms(yearly), "Monthly", PilotLightCopy.terms(monthly), PilotLightCopy.TRY_FREE, freeMonth, PilotLightCopy.RESTORE)
             assertLacks(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.MANAGED_ELSEWHERE)
