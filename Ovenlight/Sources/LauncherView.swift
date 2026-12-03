@@ -19,7 +19,7 @@ struct LauncherView: View {
     /// Where the controls go while a status bar runs down one side (`EdgeInsets.sideBarControls`),
     /// and the status with them. Nil on every other iPhone and the iPad, which keep the row
     /// across the top.
-    @State private var sideBar: CGPoint?
+    @State private var sideBar: SideBarPlace?
     @State private var mail: MailDraft?
     @State private var leaving: Membership?
     /// The Connect card's way back asks first, with apps found on the computers to remove.
