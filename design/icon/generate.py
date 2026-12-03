@@ -1,13 +1,13 @@
 # Writes Ovenlight's app icon as an Icon Composer document: an oven door with the light on,
-# and three apps resting on the rack inside. The apps and rack are Liquid Glass; the light and
-# the glow spilling through the glass are plain PNG layers with their softness baked in,
-# because actool drops any SVG shape carrying a filter from the flattened renders (TestFlight,
-# App Store, pre-iOS 26), though ictool shows it. Layers carry no painted highlights or
-# shadows; the system supplies them, and Xcode renders every appearance and the pre-iOS 26
-# images from this document. It also writes the website's icon.svg and icon-180.png, and
-# Android's adaptive icon (a gradient background, the flat light, rack and apps in front, and
-# a monochrome layer for themed icons) with the Play Store's 512 px icon, which the Claude
-# Code plugin uses too.
+# and three apps standing on a shelf inside. The apps and shelf are Liquid Glass. The window's
+# light and its hot spot are plain SVG gradients, and the glow onto the door is a plain PNG
+# layer with its blur baked in, because actool drops any SVG shape carrying a filter from the
+# flattened renders (TestFlight, App Store, pre-iOS 26), though ictool shows it. Layers carry
+# no painted highlights or shadows; the system supplies them, and Xcode renders every
+# appearance and the pre-iOS 26 images from this document. It also writes the website's
+# icon.svg and icon-180.png, and Android's adaptive icon (a gradient background, the flat
+# light, shelf and apps in front, and a monochrome layer for themed icons) with the Play
+# Store's 512 px icon, which the Claude Code plugin uses too.
 #   uv run --with pillow --with numpy python3 generate.py   # rewrites ../../Ovenlight/Resources/AppIcon.icon, the site's and Android's icons
 # Preview any rendition with ictool (Icon Composer.app/Contents/Executables):
 #   ictool AppIcon.icon --export-image --output-file icon.png --platform iOS \
@@ -28,29 +28,25 @@ SITE = os.path.join(HERE, "../../site")
 ANDROID = os.path.join(HERE, "../../android/app/src/main/res")
 N = 1024
 # The door: a warm brown, light enough to hold its edge on a dark home screen.
-FILL = ("#6b3219", "#2a1209")
-DARK_FILL = ("#3b1d10", "#100604")
+FILL = ("#5a2c17", "#1a0b05")
+DARK_FILL = ("#2e170c", "#0f0603")
 
 # The oven window, landscape like an oven door's, and the parts inside it.
 # Coordinates are on the 1024 canvas.
-WINDOW, WINDOW_RADIUS = (92, 176, 932, 860), 140
-RACK_Y, RACK_H, RACK_INSET, RACK_COLORS = 738, 30, 60, ("#ffe2a0", "#f7943c")
-# The apps stand close, so small they read as one load on the rack, never as an ellipsis.
-APP, APP_GAP, APP_RADIUS = 172, 22, 0.24
-APP_COLORS = [("#7a3412", "#43180a")] * 3
+WINDOW, WINDOW_RADIUS = (133, 180.5, 891, 843.5), 177.6
+# A solid cream shelf, inset from the window's sides.
+RACK_Y, RACK_H, RACK_INSET, RACK_COLORS = 715.5, 28, 36, ("#fff1d6", "#fff1d6")
+# Three dark apps standing on the shelf, close enough to read as one load, never as an ellipsis.
+APP, APP_GAP, APP_RADIUS, APP_LIFT = 163, 26, 0.23, 11
+APP_COLORS = [("#2a1309", "#2a1309")] * 3
 
-# The light falls from a lamp just behind the window's top edge, spreading wider than it falls.
-# Along the way (0 at the lamp, 1 at its reach) it runs from white-hot to a deep ember, and
-# thins so the door shows faintly through the ember.
+# The window is lit evenly, top to bottom from near-white to a deep orange, with a hot spot
+# just under its top edge, stretched wider than it falls. Both are clipped to the window.
 HEIGHT = WINDOW[3] - WINDOW[1]
-LAMP_X, LAMP_Y = 512, WINDOW[1] + 0.04 * HEIGHT
-REACH, SPREAD = 1.12 * HEIGHT, 1.9
-LIGHT = [(0, "#ffffff"), (0.22, "#ffe2a8"), (0.5, "#fdaa52"), (0.82, "#e8702a"), (1, "#a83c12")]
-SPILL = ("#ffa040", 0.45, 60)   # the glow through the glass onto the door: color, opacity, blur
-FADE = 0.1, 2                  # how much the light thins by its reach, and how late
-
-def fade(t):
-    return 1 - FADE[0] * t ** FADE[1]
+LIGHT = [(0, "#fffaf0"), (0.3, "#ffd99a"), (0.75, "#f7923e"), (1, "#d9621f")]
+HOT_X, HOT_Y, HOT_RX, HOT_RY = 512, WINDOW[1] + 10, 380, 250
+HOT = [(0, "#ffffff", 1), (0.4, "#fff3dc", 0.85), (1, "#ffe0a8", 0)]   # offset, color, opacity
+SPILL = ("#ffa040", 0.70, 70)   # the glow through the glass onto the door: color, opacity, blur
 
 def svg(defs, body):
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{N}" height="{N}" viewBox="0 0 {N} {N}">'
@@ -63,28 +59,49 @@ def linear(id, top, bottom):
 def rgb(h):
     return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
 
-def rounded(box, radius):
-    mask = Image.new("L", (N, N))
-    ImageDraw.Draw(mask).rounded_rectangle(box, radius=radius, fill=255)
-    return mask
+def rounded(box, radius, scale=4):
+    """A rounded box's mask, antialiased: drawn at 4x, covering what the SVG rect covers, then averaged down."""
+    mask = Image.new("L", (N * scale, N * scale))
+    x1, y1, x2, y2 = (round(v * scale) for v in box)
+    ImageDraw.Draw(mask).rounded_rectangle((x1, y1, x2 - 1, y2 - 1), radius=radius * scale, fill=255)
+    return mask.reduce(scale)
 
 # Each part is its gradient and its shapes, drawn alone as a layer and together on the site.
 x0 = 512 - (3 * APP + 2 * APP_GAP) / 2
 apps = ("".join(linear(f"a{i}", *colors) for i, colors in enumerate(APP_COLORS)), "".join(
-    f'<rect x="{x0 + i * (APP + APP_GAP)}" y="{RACK_Y + 4 - APP}" width="{APP}" height="{APP}" rx="{APP * APP_RADIUS:.0f}" fill="url(#a{i})"/>'
+    f'<rect x="{x0 + i * (APP + APP_GAP)}" y="{RACK_Y - APP_LIFT - APP}" width="{APP}" height="{APP}" rx="{APP * APP_RADIUS:g}" fill="url(#a{i})"/>'
     for i in range(3)))
 
 rack = (linear("r", *RACK_COLORS),
         f'<rect x="{WINDOW[0] + RACK_INSET}" y="{RACK_Y}" width="{WINDOW[2] - WINDOW[0] - 2 * RACK_INSET}" height="{RACK_H}" rx="{RACK_H / 2}" fill="url(#r)"/>')
 
+window = f'x="{WINDOW[0]}" y="{WINDOW[1]}" width="{WINDOW[2] - WINDOW[0]}" height="{HEIGHT}" rx="{WINDOW_RADIUS}"'
+pane = (f'<linearGradient id="w" gradientUnits="userSpaceOnUse" x1="0" y1="{WINDOW[1]}" x2="0" y2="{WINDOW[3]}">'
+        + "".join(f'<stop offset="{at}" stop-color="{color}"/>' for at, color in LIGHT) + "</linearGradient>",
+        f'<rect {window} fill="url(#w)"/>')
+
+hot = (f'<radialGradient id="h" gradientUnits="userSpaceOnUse" cx="{HOT_X}" cy="{HOT_Y:g}" r="{HOT_RY}" '
+       f'gradientTransform="translate({HOT_X} {HOT_Y:g}) scale({HOT_RX / HOT_RY:g} 1) translate({-HOT_X} {-HOT_Y:g})">'
+       + "".join(f'<stop offset="{at}" stop-color="{color}" stop-opacity="{opacity}"/>' for at, color, opacity in HOT)
+       + "</radialGradient>", f'<rect {window} fill="url(#h)"/>')
+
+def ramp(t, stops):
+    """A gradient's color at t, premultiplied by its opacity as browsers and Core Graphics blend stops,
+    and that opacity."""
+    at = [stop[0] for stop in stops]
+    opacity = np.array([stop[2] if len(stop) > 2 else 1 for stop in stops], np.float32)
+    colors = np.array([rgb(stop[1]) for stop in stops], np.float32) * opacity[:, None]
+    return (np.stack([np.interp(t, at, colors[:, c]) for c in range(3)], -1), np.interp(t, at, opacity)[..., None])
+
 def light():
+    """Android's flat light: the window's light with the hot spot laid over it, as pane and hot
+    draw them, with a crisp antialiased edge."""
     yy, xx = np.mgrid[0:N, 0:N].astype(np.float32)
-    t = np.clip(np.sqrt(((xx - LAMP_X) / SPREAD) ** 2 + (yy - LAMP_Y) ** 2) / REACH, 0, 1)
-    stops = np.array([rgb(color) for _, color in LIGHT], np.float32)
-    color = np.stack([np.interp(t, [at for at, _ in LIGHT], stops[:, c]) for c in range(3)], -1)
-    window = np.asarray(rounded(WINDOW, WINDOW_RADIUS).filter(ImageFilter.GaussianBlur(3)), np.float32) / 255
-    alpha = fade(t) * window
-    return Image.fromarray(np.dstack([color, alpha * 255]).astype(np.uint8), "RGBA")
+    color, _ = ramp(np.clip((yy - WINDOW[1]) / HEIGHT, 0, 1), LIGHT)
+    hot, opacity = ramp(np.clip(np.sqrt(((xx - HOT_X) / HOT_RX) ** 2 + ((yy - HOT_Y) / HOT_RY) ** 2), 0, 1), HOT)
+    color = hot + color * (1 - opacity)
+    edge = np.asarray(rounded(WINDOW, WINDOW_RADIUS), np.float32) / 255
+    return Image.fromarray(np.dstack([color, edge * 255]).round().astype(np.uint8), "RGBA")
 
 def spill():
     color, opacity, blur = SPILL
@@ -119,18 +136,12 @@ def mark_paths(m=MARK, at=lambda v: v):
     return ring, light
 
 def site_svg():
-    window = (f'x="{WINDOW[0]}" y="{WINDOW[1]}" width="{WINDOW[2] - WINDOW[0]}" height="{HEIGHT}" '
-              f'rx="{WINDOW_RADIUS}"')
-    glow = (f'<radialGradient id="w" gradientUnits="userSpaceOnUse" cx="{LAMP_X}" cy="{LAMP_Y:g}" r="{REACH:g}" '
-            f'gradientTransform="translate({LAMP_X} {LAMP_Y:g}) scale({SPREAD} 1) translate({-LAMP_X} {-LAMP_Y:g})">'
-            + "".join(f'<stop offset="{at}" stop-color="{color}" stop-opacity="{fade(at):.3f}"/>' for at, color in LIGHT)
-            + "</radialGradient>")
     color, opacity, blur = SPILL
     soften = f'<filter id="s" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="{blur}"/></filter>'
-    return svg(linear("bg", *FILL) + glow + soften + rack[0] + apps[0],
+    return svg(linear("bg", *FILL) + pane[0] + hot[0] + soften + rack[0] + apps[0],
                f'<rect width="{N}" height="{N}" rx="230" fill="url(#bg)"/>'
                f'<rect {window} fill="{color}" opacity="{opacity}" filter="url(#s)"/>'
-               f'<rect {window} fill="url(#w)"/>' + rack[1] + apps[1])
+               + pane[1] + hot[1] + rack[1] + apps[1])
 
 def touch_icon(size=180):
     """ictool's render on the door's color, so iOS can round the corners itself."""
@@ -154,16 +165,20 @@ def gradient(top, bottom):
     return {"linear-gradient": [top, bottom],
             "orientation": {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}}}
 
-def srgb(h):
+def srgb(h, alpha=1):
     r, g, b = (int(h[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    return f"srgb:{r:.5f},{g:.5f},{b:.5f},1.00000"
+    return f"srgb:{r:.5f},{g:.5f},{b:.5f},{alpha:.5f}"
 
-def group(name, *images, glass=True, shadow=None, tinted=None):
-    """tinted: a solid color for the layers in the tinted and clear looks, which icon.json
-    calls one appearance, "tinted"."""
-    paint = {"fill-specializations": [{"appearance": "tinted", "value": {"solid": srgb(tinted)}}]} if tinted else {}
+def tinted(image, color, alpha=1):
+    """A layer painted solid in the tinted and clear looks, which icon.json calls one
+    appearance, "tinted"."""
+    return image, {"fill-specializations": [{"appearance": "tinted", "value": {"solid": srgb(color, alpha)}}]}
+
+def group(name, *images, glass=True, shadow=None):
+    """Each image is a file name, or a file name and its paint from tinted()."""
+    images = [(image, {}) if isinstance(image, str) else image for image in images]
     return {"name": name,
-            "layers": [{"name": image.split(".")[0].title(), "glass": glass, "image-name": image, **paint} for image in images],
+            "layers": [{"name": image.split(".")[0].title(), "glass": glass, "image-name": image, **paint} for image, paint in images],
             "shadow": shadow or {"kind": "neutral", "opacity": 0.5},
             "translucency": {"enabled": False, "value": 0.5}}
 
@@ -174,21 +189,21 @@ icon = {
         {"appearance": "dark", "value": gradient(srgb(DARK_FILL[0]), srgb(DARK_FILL[1]))},
     ],
     "groups": [
-        # Tinted and clear turn the dark apps into the same pale glass as the light behind
-        # them, so they vanish. Painted solid white there, they stand out.
-        group("Apps", "apps.svg", tinted="#ffffff"),
-        group("Rack", "rack.svg"),
-        group("Light", "light.png", "spill.png", glass=False, shadow={"kind": "none", "opacity": 0}),
+        # Tinted and clear frost the dark apps and the shelf to a smeared grey. Painted solid
+        # white there, they stay crisp. The window keeps its own light in those looks, and the
+        # glow, which would draw a grey ring there, is left out.
+        group("Apps", tinted("apps.svg", "#ffffff")),
+        group("Rack", tinted("rack.svg", "#ffffff")),
+        group("Light", "hot.svg", "window.svg", tinted("spill.png", "#ffffff", 0), glass=False, shadow={"kind": "none", "opacity": 0}),
     ],
     "supported-platforms": {"squares": "shared"},
 }
 
 shutil.rmtree(os.path.join(OUT, "Assets"), ignore_errors=True)
 os.makedirs(os.path.join(OUT, "Assets"))
-for name, part in {"apps.svg": apps, "rack.svg": rack}.items():
+for name, part in {"apps.svg": apps, "rack.svg": rack, "window.svg": pane, "hot.svg": hot}.items():
     with open(os.path.join(OUT, "Assets", name), "w") as f:
         f.write(svg(*part))
-light().save(os.path.join(OUT, "Assets", "light.png"), optimize=True)
 spill().save(os.path.join(OUT, "Assets", "spill.png"), optimize=True)
 with open(os.path.join(OUT, "icon.json"), "w") as f:
     json.dump(icon, f, indent=2)
@@ -212,13 +227,13 @@ def tile(box, radius, top, bottom):
     return image
 
 def app_boxes():
-    return [(x0 + i * (APP + APP_GAP), RACK_Y + 4 - APP, x0 + i * (APP + APP_GAP) + APP, RACK_Y + 4) for i in range(3)]
+    return [(x0 + i * (APP + APP_GAP), RACK_Y - APP_LIFT - APP, x0 + i * (APP + APP_GAP) + APP, RACK_Y - APP_LIFT) for i in range(3)]
 
 def rack_box():
     return (WINDOW[0] + RACK_INSET, RACK_Y, WINDOW[2] - RACK_INSET, RACK_Y + RACK_H)
 
 def flat_front():
-    """The glow, the light, the rack and the apps, as one image on a clear canvas."""
+    """The glow, the light, the shelf and the apps, as one image on a clear canvas."""
     front = Image.new("RGBA", (N, N))
     for part in (spill(), light(), tile(rack_box(), RACK_H / 2, *RACK_COLORS),
                  *(tile(box, APP * APP_RADIUS, *colors) for box, colors in zip(app_boxes(), APP_COLORS))):

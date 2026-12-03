@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.inputmethodservice.InputMethodService;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.inputmethod.EditorInfo;
@@ -56,11 +55,8 @@ public class TestKeyboard extends InputMethodService {
     public void onCreate() {
         super.onCreate();
         IntentFilter filter = new IntentFilter(ASK);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(asked, filter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(asked, filter);
-        }
+        // Exported: the tests ask from the app's own user. Android before 13 ignores the flag.
+        registerReceiver(asked, filter, Context.RECEIVER_EXPORTED);
         handler.postDelayed(handBack, LEASE_MILLIS);
     }
 
