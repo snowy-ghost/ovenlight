@@ -149,15 +149,14 @@ a:hover { text-decoration-thickness: 2px; }
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: calc(0.3 * 1.1875rem);
+  gap: calc(0.45 * 1.1875rem);
   color: var(--ink);
   text-decoration: none;
 }
-/* The name is outlines, 1.1875rem: the mark stands on its baseline 0.3 em from the O and
-   rises 0.73 em. The outlines rise 0.767 em above the baseline to the top of the l and end
-   0.23 em below it, where the g descends, so the margins that make up the difference round
-   the mark center it on the name's line. */
-.brand img { width: calc(0.73 * 1.1875rem); height: calc(0.73 * 1.1875rem); margin: calc(0.037 * 1.1875rem) 0 calc(0.23 * 1.1875rem); }
+/* The name is outlines, 1.1875rem: they rise 0.767 em above the baseline to the top of the l
+   and end 0.23 em below it, where the g descends. The app icon, 28 px, sits 0.45 em from the O,
+   and its bottom margin lifts its center 0.083 em above the outlines' center, onto the O's. */
+.brand img { width: 1.75rem; height: 1.75rem; margin: 0 0 calc(0.166 * 1.1875rem); }
 .brand-name { display: block; font-size: 1.1875rem; width: 4.825em; height: 0.997em; }
 .brand-row { display: inline-flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
 .brand-by { color: var(--ink-soft); font-size: var(--step--1); text-decoration: none; }

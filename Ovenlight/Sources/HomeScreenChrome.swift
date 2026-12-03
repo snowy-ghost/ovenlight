@@ -14,9 +14,9 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
     let showsAddApp: Bool
     /// Edit Apps while there are apps to edit.
     let showsEditApps: Bool
-    /// Where the controls start in a status bar down one side (`EdgeInsets.sideBarControls`).
+    /// Where the controls go in a status bar down one side (`EdgeInsets.sideBarControls`).
     /// Nil on every other iPhone and the iPad, which keep the row across the top.
-    var sideBar: CGPoint?
+    var sideBar: SideBarPlace?
     let lock: () -> Void
     let addApp: () -> Void
     let settings: () -> Void
@@ -27,13 +27,12 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
     var body: some View {
         if let sideBar {
             // No row across the top: only the top iOS keeps for the status bar's taps, with the
-            // controls hung from it into the bar, under the system's clock and signal, one above
-            // the other, the first on top, as alone. Placed from the safe area's top leading
-            // corner, out into the bar.
+            // controls hung from it into the bar, one above the other with room between, the first
+            // on top. Placed from the safe area's top leading corner, out into the bar.
             Color.clear
                 .frame(height: AppChrome.statusBarTaps)
                 .overlay(alignment: .topLeading) {
-                    VStack(spacing: 8) {
+                    VStack(spacing: 16) {
                         first
                         if isEditing {
                             // The word doesn't fit the bar at the larger text sizes.
@@ -42,6 +41,7 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
                             more
                         }
                     }
+                    .alignmentGuide(.top) { sideBar.upFromFoot ? $0[.bottom] : $0[.top] }
                     .offset(x: sideBar.x, y: sideBar.y)
                 }
                 .animation(.smooth(duration: 0.25), value: isEditing)
@@ -109,35 +109,39 @@ struct HomeTopBar<Status: View, MenuItems: View>: View {
     }
 }
 
+/// Where the launcher's controls go in a status bar down one side, from the safe area's top
+/// leading corner: the left of their column at `x`, and the first one's top at `y`, or, with
+/// `upFromFoot`, the last one's foot.
+struct SideBarPlace: Equatable {
+    var x: CGFloat
+    var y: CGFloat
+    var upFromFoot = false
+}
+
 extension EdgeInsets {
-    /// Where the launcher's controls start while a status bar runs down one side
-    /// (`statusBarEdge`), from the top leading corner of a safe area `size` big: centred on the
-    /// system's glyphs, 36 pt in from the bar's inner edge, and 21 pt under them. Where iOS hides
-    /// the glyphs (`glyphsHidden`, the cover on its side), Lock is level with the grid's first row
-    /// of icons, or 21 pt under the cover's camera where that sits at the bar's top. Nil on every
-    /// other screen.
-    func sideBarControls(within size: CGSize, glyphsHidden: Bool, largeText: Bool, rightToLeft: Bool) -> CGPoint? {
+    /// Where the launcher's controls go while a status bar runs down one side (`statusBarEdge`),
+    /// in a safe area `size` big: centred on the system's glyphs, 36 pt in from the bar's inner
+    /// edge. Upright, they stand at the bar's foot, 8 pt above the bottom safe area: iOS draws the
+    /// glyphs down from the bar's top as far as its island, a location arrow, Live Activities
+    /// and the battery take them, and says nowhere where they end. Where iOS hides the glyphs
+    /// (`glyphsHidden`, the cover on its side), Lock is level with the grid's first row of icons,
+    /// or 21 pt under the cover's camera where that sits at the bar's top. Nil on every other
+    /// screen.
+    func sideBarControls(within size: CGSize, glyphsHidden: Bool, largeText: Bool, rightToLeft: Bool) -> SideBarPlace? {
         guard let edge = statusBarEdge else { return nil }
-        // Measured on the iPhone Duo simulator's captures at 3 px a point and on a photo of a
-        // Duo's cover: the glyphs end at 151 pt on the cover, taller than wide, under its
-        // camera, and at 98 pt open; on its side, the camera ends 66 pt down when the bar is on
-        // the left, and sits at the bar's foot when it's on the right.
-        let top: CGFloat
-        if glyphsHidden {
-            let firstRow = AppChrome.statusBarTaps + HomeGridLayout.topMargin
-                + HomeGridLayout.iconSize(width: size.width, largeText: largeText) / 2 - 22
-            top = (edge == .leading) != rightToLeft ? max(firstRow, 66 + 21) : firstRow
-        } else {
-            top = size.height + self.top + bottom > size.width + leading + trailing ? 172 : 119
-        }
-        let middle = edge == .trailing ? size.width + 36 : -36
-        return CGPoint(x: middle - 22, y: top)
+        let x = (edge == .trailing ? size.width + 36 : -36) - 22
+        guard glyphsHidden else { return SideBarPlace(x: x, y: size.height - 8, upFromFoot: true) }
+        // Measured on a photo of a Duo's cover on its side: the camera ends 66 pt down when the
+        // bar is on the left, and sits at the bar's foot when it's on the right.
+        let firstRow = AppChrome.statusBarTaps + HomeGridLayout.topMargin
+            + HomeGridLayout.iconSize(width: size.width, largeText: largeText) / 2 - 22
+        return SideBarPlace(x: x, y: (edge == .leading) != rightToLeft ? max(firstRow, 66 + 21) : firstRow)
     }
 }
 
 /// Keeps `sideBar` at `EdgeInsets.sideBarControls` for the view, which fills the safe area.
 private struct SideBarReader: ViewModifier {
-    @Binding var sideBar: CGPoint?
+    @Binding var sideBar: SideBarPlace?
     /// iOS hides the status bar where the height is compact.
     @Environment(\.verticalSizeClass) private var heightClass
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -148,7 +152,13 @@ private struct SideBarReader: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: Area.self) { Area(size: $0.size, insets: $0.safeAreaInsets) } action: { area = $0; place($0) }
+            // Measured as if no keyboard were up, so one (Rename's, in its alert) leaves the
+            // controls standing on the screen's own foot instead of lifting them over it.
+            .background {
+                Color.clear
+                    .onGeometryChange(for: Area.self) { Area(size: $0.size, insets: $0.safeAreaInsets) } action: { area = $0; place($0) }
+                    .ignoresSafeArea(.keyboard)
+            }
             .onChange(of: [heightClass == .compact, typeSize.isAccessibilitySize, direction == .rightToLeft]) { place(area) }
     }
 
@@ -162,7 +172,7 @@ private struct SideBarReader: ViewModifier {
 
 extension View {
     /// Keeps `sideBar` at `EdgeInsets.sideBarControls` for this view, which fills the safe area.
-    func readingSideBar(_ sideBar: Binding<CGPoint?>) -> some View { modifier(SideBarReader(sideBar: sideBar)) }
+    func readingSideBar(_ sideBar: Binding<SideBarPlace?>) -> some View { modifier(SideBarReader(sideBar: sideBar)) }
 
     /// Beside a status bar down one side, where no row crosses the top, the connection status
     /// (`TailnetStatusPill`, with its `footing`) shows centred at the foot of the screen, over

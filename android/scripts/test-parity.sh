@@ -82,12 +82,14 @@ testOnItsSideTheNameSitsAboveTheFaceIDBox      # iPhone only, as above
 testOnAShortScreenOnItsSideTheLockStillSaysItIsLocked # iPhone only, as above
 testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom # iPhone only: the handle under an island and the top iOS keeps for the status bar; Android's band holds the handle below the status bar on every phone (ChromeHandleHeight)
 testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone only: the iPhone Duo's status bar runs down a side and the launcher's controls go in it; Android's status bar is always across the top, and the launcher's controls sit below it
-testOpenTheControlsSitUnderTheShorterGlyphs   # iPhone only, as above
+testOpenTheControlsSitAtTheFootToo            # iPhone only, as above
 testABarOnTheLeftMirrorsTheControls            # iPhone only, as above
 testTheControlsInTheBarTakeTheirTaps           # iPhone only, as above
 testOnItsSideTheControlsRiseToTheFirstRow      # iPhone only, as above
 testEditingPutsAddAppAndDoneInTheBar           # iPhone only, as above
-testAControlAloneTakesTheFirstPlace            # iPhone only, as above
+testAControlAloneStandsAtTheFoot               # iPhone only, as above
+testTheControlsStayClearOfTheLongestGlyphs     # iPhone only, as above
+testAKeyboardLeavesTheControlsInPlace          # iPhone only, as above
 testTheStatusAtTheFootInsetsNothingWhileItShowsNothing # iPhone only: the status goes to the foot only beside the iPhone Duo's status bar down a side, and Android has no Duo layout
 testTheStatusAtTheFootHidesWhileEditing        # iPhone only, as above
 testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)
@@ -98,6 +100,7 @@ testATapIsAnsweredOnTheMainThread              # iPhone only: the completion han
 testAShownNotificationIsAnsweredOnTheMainThread # iPhone only, as above: the handler for a notification shown in front is answered the same way
 testWhoPaysAndTheFreeMonthShowAboveThePlans    # iPhone only: Android's pinned plans are taller, so at 360 dp only the reasons fit above them (FitTests)
 testThePlansScrollToTheirEndWithoutAStall      # iPhone only: StoreKit's SubscriptionStoreView measures the page again under a pinned bar that takes the height it's offered
+testThePlansShowTheirPaperPastEitherEndOfTheirScroll # iPhone only: StoreKit's store scrolls the page's paper with the page. Android's page scrolls over the screen's own background, and its overscroll stretches or glows instead of opening a gap
 testTheStoreKitFileOffersWhatTheAppAsksFor     # StoreKit only: Play Console holds the plans, which the phone reads from Play (testThePlansComeFromPlaysOffers)
 testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit only: Apple's refund sheet has no Play twin, and Android's row asks the relay (testARefundRequestCarriesTheOrderAndEndsThePurchaseHere)
 testThePlanLineNamesThePlanAndItsPrice         # Play Billing's Purchase names no base plan, so Android's subscriber screen has no plan line

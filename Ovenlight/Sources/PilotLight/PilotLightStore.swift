@@ -1607,6 +1607,12 @@ struct PilotLightView: View {
             .padding(.bottom, 24)
             // At the top, where the store would centre a page shorter than its room.
             .frame(maxHeight: .infinity, alignment: .top)
+            // The same paper above the page's top, edge to edge, moving with it: the paper behind
+            // the page scrolls with it too, so a pull past the top would open the store's white.
+            // 1000 pt, more than any pull or rubber band reaches on a phone.
+            .background(alignment: .top) {
+                Color.groupedBackground.frame(height: 1000).padding(.horizontal, -1000).offset(y: -1000)
+            }
             // The page's own controls keep the app's ember, which their labels are made for.
             .tint(Color.ember)
             // Warm paper behind the page, as every other sheet: the store reads it from its
