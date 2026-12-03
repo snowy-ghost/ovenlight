@@ -12,7 +12,7 @@
 - `scripts/release-connector.sh`: builds a connector release, and
   `scripts/publish-connector.sh` publishes it.
 - `design/icon/generate.py`: writes the iPhone and Android app icons, the Google Play
-  icon, and the site's `icon.svg` and `icon-180.png`.
+  icon, and the site's `icon.svg`, `favicon.svg` and `icon-180.png`.
 - `.claude-plugin/marketplace.json`, `plugins/ovenlight/`: the Claude Code plugin (the
   MCP server and a skill that points to `ovenlight guide`). Check it with
   `claude plugin validate .`. Raise `version` in its `plugin.json` with every change to
@@ -554,6 +554,13 @@ release on `android/core/go.mod`'s `go` line itself. On top of upstream it:
   `scripts/libtailscale`, which dials only the node's peers and the internet by the
   Android core's rules ([security.md](security.md#on-the-phone)), and runs its tests
   before each build;
+- edits two files of `tailscale.com` in its vendor tree, and stops unless each differs
+  from the module cache's by that edit alone: `wgengine/wgcfg/mem_ios.go` loses its cap
+  of 64 on each of wireguard-go's buffer pools (0, the default on the other systems),
+  since once queued packets hold every buffer, a connection stays dead, and
+  `wgengine/netstack`'s Close closes its link endpoint before its stack, upstream's fix
+  for tailscale#21631 (3c0508fa28). A pool witness in `scripts/libtailscale` and
+  upstream's test of that Close run before each build;
 - builds every module it links, `tailscale.com` included, at the version
   `android/core/go.mod` resolves, in place of libtailscale's own, so both phones link the
   same versions, and ship-testflight's `govulncheck` of the framework covers what only
@@ -585,6 +592,13 @@ xcodebuild test -scheme OvenlightUITests -destination "platform=iOS Simulator,na
 `Ovenlight/e2e/early-lock.zsh` checks on a simulator that nothing typed while Ovenlight
 comes back with the lock due reaches the page before Face ID. Its header says how to build
 for it and what it needs.
+
+Test notifications on a phone with an App Store or TestFlight build, or a Debug build.
+The app tells the relay whether its address is for APNs' sandbox by its build
+configuration (`PushRegistration.sandbox`, `#if DEBUG`), not by how it was signed, so a
+Release build signed for development (Xcode's Profile action, or an archive exported for
+development) sends its sandbox address as a production one: APNs refuses it, and the
+relay forgets the address.
 
 ### Debug launch arguments
 

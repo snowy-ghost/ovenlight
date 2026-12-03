@@ -80,7 +80,9 @@ extension Membership {
 /// An accepted invite waiting for its claim at the owner's connector.
 struct PendingClaim: Codable, Equatable {
     var invite: InviteLink
-    var accepted: Date
+    /// When this claim first found its computer out of reach, with a network, where a starter
+    /// copy would open (`GuestManager.openStarter`): its wait counts from here (`claimWaited`).
+    var outOfReach: Date?
     /// This invite's key registered the node, so the owner's network took the link: only
     /// then may its starter copy open (`Mailbox.openStarter`).
     var registeredNode: Bool?

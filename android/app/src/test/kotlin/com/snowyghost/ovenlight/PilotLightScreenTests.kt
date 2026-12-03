@@ -85,7 +85,10 @@ class PilotLightScreenTests {
     private fun top(text: String) = composeRule.onNode(shows(text)).getUnclippedBoundsInRoot().top
 
     /** The free month's line as drawn, ending a month from [before] or from now: a run can cross midnight. */
-    private fun freeMonthLine(before: java.time.LocalDate) = listOf(before, java.time.LocalDate.now()).map { PilotLightCopy.freeMonth(it.plusMonths(1)) }
+    private fun freeMonthLine(before: java.time.LocalDate) = listOf(before, java.time.LocalDate.now()).map { day ->
+        val (ends, cancelBy) = PilotLightCopy.freeMonthDates(day.atStartOfDay(java.time.ZoneId.systemDefault()), java.time.Period.ofMonths(1))
+        PilotLightCopy.freeMonth(ends.toLocalDate(), cancelBy)
+    }
         .let { lines -> lines.firstOrNull { composeRule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } ?: lines.first() }
 
     /**
@@ -132,11 +135,12 @@ class PilotLightScreenTests {
     }
 
     /**
-     * The offer's scroll: the headline and what Pilot Light does, who pays, the free month, the
-     * Missed this week row with its fact, How it works, then the small print. Under it, pinned,
-     * the plans, Monthly first, Try it free and the line that it renews. With nothing missed the
-     * row goes and How it works stays. A computer that stopped says so under the headline, before
-     * the reasons.
+     * The offer's scroll: the headline and what Pilot Light does, who pays, the Missed this week
+     * row with its fact, How it works, then the small print. Under it, pinned, the line that it
+     * renews, with the free month's dates, and what a cancel and a refund leave, then the plans,
+     * Monthly first, and Try it free. With nothing missed the
+     * row goes and How it works stays. A computer that stopped says so under the reasons, before
+     * who pays.
      */
     @Test
     fun testThePitchAndWhatWasMissedComeBeforeThePlans() {
@@ -161,12 +165,16 @@ class PilotLightScreenTests {
         assertLacks(PilotLightCopy.ON, "What if I don’t subscribe?")
         composeRule.onNodeWithText(PilotLightCopy.HEADLINE).assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         val order = listOf(
-            PilotLightCopy.HEADLINE, stopped, PilotLightCopy.pitch.first().first, PilotLightCopy.pitch.last().second, PilotLightCopy.YOU_PAY, freeMonth,
+            PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, PilotLightCopy.pitch.last().second, stopped, PilotLightCopy.YOU_PAY,
             PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS, PilotLightCopy.FOOTNOTE, PilotLightCopy.PHONES,
         )
         order.zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
         // Pinned under the scroll, in this order.
-        listOf("Monthly", "Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
+        listOf(freeMonth, PilotLightCopy.REFUND_TERMS, "Monthly", "Yearly", PilotLightCopy.TRY_FREE, PilotLightCopy.RESTORE).zipWithNext { above, below -> assertTrue("$above above $below", top(above) < top(below)) }
+        // The largest text, the last look, ends the scroll with the bar: pinned at the default size.
+        look.value = Look.Light
+        composeRule.waitForIdle()
+        for (pinned in listOf(freeMonth, PilotLightCopy.REFUND_TERMS)) composeRule.onNode(shows(pinned)).assert(!hasAnyAncestor(hasScrollAction()))
         counts.value = PilotLightStatus.AppCounts("recipes")
         composeRule.waitForIdle()
         assertLacks(PilotLightCopy.MISSED, PilotLightCopy.NOTHING_MISSED)
@@ -174,11 +182,13 @@ class PilotLightScreenTests {
     }
 
     /**
-     * The free month's line, with the day it would end, only while a plan Play offers carries a
-     * trial: not for a plan without one, for one only the plan picked away from Monthly carries,
+     * The free month's line under the button, with its dates, in place of the line that it renews
+     * while the plan picked carries a trial: the plain renew line shows for a plan without one,
+     * Monthly's included while only Yearly carries one, until Yearly is picked. What a cancel and
+     * a refund leave follows either, pinned. None of them shows
      * beside Play's problem, on hold, while a purchase is pending or for a subscriber. How it
-     * works says how to avoid a charge only while it shows, and that cancelling is in Google Play
-     * unless another store's purchase covers the owner.
+     * works says how to avoid a charge only while the first plan offers a trial, and that
+     * cancelling is in Google Play unless another store's purchase covers the owner.
      */
     @Test
     fun testTheFreeMonthLineShowsOnlyWhileAPlanCarriesATrial() {
@@ -190,25 +200,45 @@ class PilotLightScreenTests {
         fun charged(freeMonth: Boolean, cancelInPlay: Boolean = true) = PilotLightCopy.howItWorks(freeMonth, cancelInPlay).toMap().getValue("When am I charged?")
         val avoid = charged(freeMonth = true)
         val charged = charged(freeMonth = false)
-        inEveryLook { assertShows(freeMonth) }
+        inEveryLook { assertShows(freeMonth, PilotLightCopy.REFUND_TERMS) }
+        // The largest text, the last look, ends the scroll with the bar: pinned at the default size.
+        look.value = Look.Light
+        composeRule.waitForIdle()
+        assertLacks(PilotLightCopy.RENEWS)
         reach(PilotLightCopy.HOW_IT_WORKS).performClick()
         assertShows(avoid)
         assertLacks(charged)
         closeSheet()
-        for (other in listOf(
-            PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly.copy(trial = null))),
-            PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly)),
-            offered.copy(plansProblem = BillingProblem.Offline),
-            offered.copy(onHold = true),
-            offered.copy(pending = true),
-            offered.copy(active = true, boughtHere = true),
+        val onlyYearly = PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly))
+        for ((other, renews) in listOf(
+            PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly.copy(trial = null))) to true,
+            onlyYearly to true,
+            offered.copy(plansProblem = BillingProblem.Offline) to false,
+            offered.copy(onHold = true) to false,
+            offered.copy(pending = true) to false,
+            offered.copy(active = true, boughtHere = true) to false,
         )) {
             state = other
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Start today and your free month ends", substring = true).assertDoesNotExist()
+            composeRule.onNodeWithText("First payment on", substring = true).assertDoesNotExist()
+            if (renews) assertShows(PilotLightCopy.RENEWS, PilotLightCopy.REFUND_TERMS) else assertLacks(PilotLightCopy.RENEWS, PilotLightCopy.REFUND_TERMS)
+            if (renews) composeRule.onNode(shows(PilotLightCopy.REFUND_TERMS)).assert(!hasAnyAncestor(hasScrollAction()))
             reach(PilotLightCopy.HOW_IT_WORKS).performClick()
             assertShows(charged)
             assertLacks(avoid)
+            closeSheet()
+        }
+        state = onlyYearly
+        composeRule.waitForIdle()
+        reach("Yearly").performClick()
+        assertShows(freeMonth, PilotLightCopy.REFUND_TERMS)
+        assertLacks(PilotLightCopy.RENEWS)
+        // A subscriber hears how to avoid a charge only while the free month this phone bought still renews, not while Play merely shows a trial.
+        for ((freeMonthRenews, answer) in listOf(true to avoid, false to charged)) {
+            state = offered.copy(active = true, boughtHere = true, freeMonthRenews = freeMonthRenews)
+            composeRule.waitForIdle()
+            reach(PilotLightCopy.HOW_IT_WORKS).performClick()
+            assertShows(answer)
             closeSheet()
         }
         state = offered.copy(active = true, boughtHere = false)
@@ -224,6 +254,36 @@ class PilotLightScreenTests {
         assertShows(charged(freeMonth = false, cancelInPlay = false))
         composeRule.onNodeWithText("Google Play.", substring = true).assertDoesNotExist()
         closeSheet()
+    }
+
+    /**
+     * The sentence under the button that states the renewal is set in bold, on either plan: the
+     * free month's first sentence while the plan picked carries a trial, the whole renew line
+     * while it doesn't. The words, as TalkBack reads them, stay as they were, and the refund line
+     * after them stays in its plain weight.
+     */
+    @Test
+    fun testTheSentenceThatStatesTheRenewalIsBold() {
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        val freeMonth = freeMonthLine(java.time.LocalDate.now())
+        for (plan in listOf("Monthly", "Yearly")) {
+            reach(plan).performClick()
+            assertEquals(listOf(freeMonth.substringBefore(" Cancel by ")), bold(freeMonth))
+            assertEquals(emptyList<String>(), bold(PilotLightCopy.REFUND_TERMS))
+        }
+        state = PilotLightScreenState(plans = listOf(monthly.copy(trial = null), yearly.copy(trial = null)))
+        composeRule.waitForIdle()
+        for (plan in listOf("Monthly", "Yearly")) {
+            reach(plan).performClick()
+            assertEquals(listOf(PilotLightCopy.RENEWS), bold(PilotLightCopy.RENEWS))
+            assertEquals(emptyList<String>(), bold(PilotLightCopy.REFUND_TERMS))
+        }
+    }
+
+    /** The runs of the node that shows [text] set in bold. */
+    private fun bold(text: String) = composeRule.onNode(shows(text)).fetchSemanticsNode().config[SemanticsProperties.Text].single().let { shown ->
+        shown.spanStyles.filter { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold }.map { shown.text.substring(it.start, it.end) }
     }
 
     /**
@@ -260,8 +320,9 @@ class PilotLightScreenTests {
     /**
      * The Missed this week row says the week's first fact and opens its sheet, with Pilot Light
      * off or on: the opening line, each app that missed something by its name with each count
-     * on its own line, no app that missed nothing, no button, then who keeps the counts. With
-     * nothing missed, a subscriber's row says so and opens nothing, and the plans page has no row.
+     * on its own line, no app that missed nothing, no button, then who keeps the counts. Old
+     * copies only for a subscriber. With nothing missed, a subscriber's row says so and opens
+     * nothing, and the plans page has no row.
      */
     @Test
     fun testMissedThisWeekLeavesOutAppsThatMissedNothing() {
@@ -274,9 +335,10 @@ class PilotLightScreenTests {
                 PilotLightScreen(PilotLightScreenState(active = active.value, boughtHere = active.value, plans = listOf(monthly, yearly), computers = computers), onBack = {})
             }
         }
-        val lines = listOf("Opened 3 times with no saved copy.", "Opened once with an old copy.")
+        val old = "Opened once with a copy over a day old."
         for (on in listOf(false, true)) {
             active.value = on
+            val lines = listOfNotNull("Opened 3 times with no saved copy.", old.takeIf { on })
             apps.value = listOf(PilotLightStatus.AppCounts("recipes", missing = 3, old = 1), PilotLightStatus.AppCounts("book-club"))
             composeRule.waitForIdle()
             inEveryLook { assertShows(PilotLightCopy.MISSED, "recipes opened 3 times with no saved copy.") }
@@ -290,8 +352,8 @@ class PilotLightScreenTests {
             assertLacks("book-club", PilotLightCopy.NOTHING_MISSED)
             fun sheetTop(text: String) = inSheet(text).getUnclippedBoundsInRoot().top
             assertTrue(sheetTop(PilotLightCopy.MISSED_OPENING) < sheetTop("recipes"))
-            assertTrue("each count on its own line", sheetTop(lines[0]) < sheetTop(lines[1]))
-            assertTrue("who keeps the counts ends it", sheetTop(lines[1]) < sheetTop(PilotLightCopy.missedClosing(many = false)))
+            if (on) assertTrue("each count on its own line", sheetTop(lines[0]) < sheetTop(lines[1])) else assertLacks(old)
+            assertTrue("who keeps the counts ends it", sheetTop(lines.last()) < sheetTop(PilotLightCopy.missedClosing(many = false)))
             for (text in listOf("recipes", *lines.toTypedArray())) inSheet(text).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
             closeSheet()
             apps.value = listOf(PilotLightStatus.AppCounts("recipes"), PilotLightStatus.AppCounts("book-club"))
@@ -322,7 +384,7 @@ class PilotLightScreenTests {
         val pc = "riley-pc.tail1.ts.net"
         val gone = "old-app.tail1.ts.net"
         val counts = mapOf(
-            mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", old = 2))),
+            mac to PilotLightStatus(computer = "Riley’s MacBook", refused = true, proof = "play:earlier", apps = listOf(PilotLightStatus.AppCounts("budget", missing = 2))),
             pc to PilotLightStatus(apps = listOf(PilotLightStatus.AppCounts("chores", missing = 1))),
             // As the store keeps one no listing names: for coverage only.
             gone to PilotLightStatus(active = true, proof = "apple:other"),
@@ -374,10 +436,10 @@ class PilotLightScreenTests {
         composeRule.waitForIdle()
         val both = "Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores."
         inEveryLook { assertShows("$both ${PilotLightCopy.stoppedRest(many = true, boughtHere = false)}") }
-        composeRule.onAllNodesWithText("subscription ended.", substring = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("subscription isn’t active.", substring = true).assertCountEquals(1)
         bought.value = true
         composeRule.waitForIdle()
-        inEveryLook { assertShows("$both Their subscription ended.") }
+        inEveryLook { assertShows("$both Their subscription isn’t active.") }
         composeRule.onAllNodesWithText("another phone", substring = true).assertCountEquals(0)
     }
 
@@ -670,8 +732,8 @@ class PilotLightScreenTests {
     }
 
     /**
-     * On the plans page, what holds Pilot Light back on a computer comes right under the headline,
-     * before the reasons: the stopped line, then any other warning. A computer too old for Pilot
+     * On the plans page, what holds Pilot Light back on a computer comes under the reasons, before
+     * who pays: the stopped line, then any other warning. A computer too old for Pilot
      * Light says so at the end instead.
      */
     @Test
@@ -687,7 +749,7 @@ class PilotLightScreenTests {
         val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
         val held = composeRule.onNodeWithText("The computer with Recipes won’t send new copies", substring = true)
         inEveryLook { assertShows(stopped) }
-        val order = listOf(top(PilotLightCopy.HEADLINE), top(stopped), held.getUnclippedBoundsInRoot().top, top(PilotLightCopy.pitch.first().first), top(PilotLightCopy.YOU_PAY))
+        val order = listOf(top(PilotLightCopy.HEADLINE), top(PilotLightCopy.pitch.last().second), top(stopped), held.getUnclippedBoundsInRoot().top, top(PilotLightCopy.YOU_PAY))
         assertEquals(order.sorted(), order)
     }
 
@@ -721,7 +783,7 @@ class PilotLightScreenTests {
 
     /**
      * A computer that stopped and one that needs an update, together: the stopped line under the
-     * headline, before the reasons, and the update line under How it works, each in its own place.
+     * reasons, before who pays, and the update line under How it works, each in its own place.
      */
     @Test
     fun testAStoppedLineAndAnUpdateLineEachKeepTheirPlace() {
@@ -731,15 +793,16 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(stopped, update) }
         composeRule.onAllNodesWithText("Pilot Light is off", substring = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("Pilot Light starts", substring = true).assertCountEquals(1)
-        listOf(PilotLightCopy.HEADLINE, stopped, PilotLightCopy.pitch.first().first, PilotLightCopy.YOU_PAY, PilotLightCopy.HOW_IT_WORKS, update, PilotLightCopy.FOOTNOTE)
+        listOf(PilotLightCopy.HEADLINE, PilotLightCopy.pitch.first().first, stopped, PilotLightCopy.YOU_PAY, PilotLightCopy.HOW_IT_WORKS, update, PilotLightCopy.FOOTNOTE)
             .zipWithNext { upper, lower -> assertTrue("$upper above $lower", top(upper) < top(lower)) }
     }
 
     /**
      * A line that arrives after the page opened first makes its room, sliding what follows down
-     * over about 0.3 s, then fades in: under the headline, the reasons slide and the headline never
-     * moves; above the small print, the small print slides and the reasons stay. A line there when
-     * the page opens shows at once.
+     * over about 0.3 s, then fades in. Under the reasons, who pays slides and the reasons never
+     * move. Above the small print, the small print slides and who pays stays. A line there when
+     * the page opens shows at once. The computers are still being read throughout, so only the
+     * line arriving moves what follows.
      */
     @Test
     fun testArrivingLinesMakeRoomThenFadeIn() {
@@ -761,22 +824,25 @@ class PilotLightScreenTests {
             composeRule.mainClock.autoAdvance = true
             return after
         }
-        val reasonAt = slides(reason) { state = owning("a" to refused, apps = apps).copy(owned = setOf("a", "b")) }
+        val reasonAt = top(reason)
+        val payAt = slides(PilotLightCopy.YOU_PAY) { state = owning("a" to refused, apps = apps).copy(owned = setOf("a", "b"), looking = true) }
         assertEquals(headline, top(PilotLightCopy.HEADLINE))
-        val printAt = slides(PilotLightCopy.FOOTNOTE) { state = owning("a" to refused, "b" to tooOld(true), apps = apps) }
         assertEquals(reasonAt, top(reason))
+        // TalkBack says a line that arrives, and not one there at the open.
+        val stopped = "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}"
+        composeRule.onNode(shows(stopped)).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        val printAt = slides(PilotLightCopy.FOOTNOTE) { state = owning("a" to refused, "b" to tooOld(true), apps = apps).copy(looking = true) }
+        assertEquals(payAt, top(PilotLightCopy.YOU_PAY))
 
         // Opened again with both lines already known: in place from the first frame.
         composeRule.mainClock.autoAdvance = false
         opened++
         composeRule.mainClock.advanceTimeByFrame()
-        assertEquals(reasonAt, top(reason))
+        assertEquals(payAt, top(PilotLightCopy.YOU_PAY))
         assertEquals(printAt, top(PilotLightCopy.FOOTNOTE))
         composeRule.mainClock.autoAdvance = true
-        assertShows(
-            "${PilotLightCopy.stopped(listOf("Budget"), only = false)} ${PilotLightCopy.stoppedRest(many = false, boughtHere = false)}",
-            "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating",
-        )
+        assertShows(stopped, "On one of your computers, Pilot Light starts after Ovenlight updates there. $updating")
+        composeRule.onNode(shows(stopped)).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
     }
 
     /** The line that the computers are still being read sits under the reasons, above who pays, so nothing above it moves as it comes and goes. */
@@ -796,7 +862,7 @@ class PilotLightScreenTests {
 
     /**
      * Android: the subscriber's Manage subscription row says, as its second line, that Google Play
-     * shows the plan and its renewal date, which the phone can't. The plans page's button doesn't.
+     * shows the plan and its dates, which the phone can't. The plans page's button doesn't.
      */
     @Test
     fun testManageSubscriptionSaysPlayShowsThePlanAndDate() {
@@ -831,7 +897,10 @@ class PilotLightScreenTests {
         assertTrue(top(PilotLightCopy.MISSED) < top(PilotLightCopy.HOW_IT_WORKS))
     }
 
-    /** Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did. */
+    /**
+     * Back from Play's page, where a cancel turns renewal off, the screen asks Play again; opening it already did.
+     * On Android it asks as the app does on its own, never as the person's Restore, which may raise the notification question.
+     */
     @Test
     fun testComingBackToTheScreenAsksPlayAgain() {
         val owner = object : LifecycleOwner {
@@ -839,9 +908,12 @@ class PilotLightScreenTests {
             override val lifecycle get() = registry
         }
         var restored = 0
+        var startedByThePerson = 0
         composeRule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                Looked(look.value) { PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, restore = { restored++ }), onBack = {}) }
+                Looked(look.value) {
+                    PilotLightScreen(PilotLightScreenState(active = true, boughtHere = true, restore = { startedByThePerson++ }, askPlayAgain = { restored++ }), onBack = {})
+                }
             }
         }
         composeRule.runOnIdle { assertEquals(0, restored) }
@@ -850,6 +922,7 @@ class PilotLightScreenTests {
             owner.registry.currentState = Lifecycle.State.RESUMED
         }
         composeRule.runOnIdle { assertEquals(1, restored) }
+        composeRule.runOnIdle { assertEquals(0, startedByThePerson) }
     }
 
     /**
@@ -878,7 +951,7 @@ class PilotLightScreenTests {
 
     /**
      * Request a refund shows right under Manage subscription, with no scroll before it, for this
-     * account's purchase once Play named its order, and asks first: Keep Pilot Light changes
+     * account's purchase once Play named its order, and asks first: Keep subscription changes
      * nothing, and beside another purchase that covers, it says Pilot Light stays on. What a
      * request said comes back in a dialog, over the plans too once they show, and
      * one the relay hands to us has Contact us. Never for another store's purchase, one Play
@@ -906,17 +979,17 @@ class PilotLightScreenTests {
         inEveryLook { assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND).assertIsDisplayed()
         assertTrue(top(PilotLightCopy.MANAGE) < top(PilotLightCopy.REFUND))
-        val asks = "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_AGAIN}"
+        val asks = "${PilotLightCopy.REFUND_CONFIRM} ${PilotLightCopy.REFUND_NOTHING} ${PilotLightCopy.REFUND_AGAIN}"
         composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
         inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, asks, PilotLightCopy.REFUND_YES, PilotLightCopy.REFUND_KEEP) }
         composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
         assertLacks(asks)
         assertEquals(0, refunds)
-        // Beside another purchase that covers the owner, the question and its button say Pilot Light stays on.
+        // Beside another purchase that covers the owner, the question says Pilot Light stays on, with the same buttons.
         state = here.copy(coveredBesideThisPhone = true)
         composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
-        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, PilotLightCopy.REFUND_CONFIRM_BESIDE, PilotLightCopy.REFUND_YES_BESIDE, PilotLightCopy.REFUND_KEEP) }
-        assertLacks(asks, PilotLightCopy.REFUND_YES)
+        inEveryLook { assertShows(PilotLightCopy.REFUND_TITLE, PilotLightCopy.REFUND_CONFIRM_BESIDE, PilotLightCopy.REFUND_YES, PilotLightCopy.REFUND_KEEP) }
+        assertLacks(asks)
         composeRule.onNodeWithText(PilotLightCopy.REFUND_KEEP).performClick()
         state = here
         fun inDialog(text: String) = composeRule.onNode(hasText(text) and hasAnyAncestor(isDialog())).assertIsDisplayed()
@@ -1026,6 +1099,51 @@ class PilotLightScreenTests {
         }
     }
 
+    /**
+     * A computer the relay refused for its subscription's limit says so in the stopped line's
+     * second sentence, with no question about another phone whether this one bought or not, and
+     * "Their" for several. Support's closing says so and how to add the computers, on the plans and
+     * in a covering phone's row. Refused for different reasons, each reason follows the last computer
+     * refused for it.
+     */
+    @Test
+    fun testAComputerPastItsSubscriptionsLimitSaysSo() {
+        fun refused(reason: PilotLightStatus.RefusedFor?) = PilotLightComputer.Status(PilotLightStatus(refused = true, refusedFor = reason, proof = "play:earlier"))
+        val full = refused(PilotLightStatus.RefusedFor.TooManyConnectors)
+        val closed = refused(PilotLightStatus.RefusedFor.Closed)
+        val ended = refused(null)
+        val apps = mapOf("a.ts.net" to "Budget", "b.ts.net" to "Chores", "c.ts.net" to "Recipes", "d.ts.net" to "Todos")
+        var state by mutableStateOf(PilotLightScreenState(plans = listOf(monthly, yearly)))
+        composeRule.setContent { Looked(look.value) { PilotLightScreen(state, onBack = {}) } }
+        fun page(vararg computers: Pair<String, PilotLightComputer>, bought: Boolean = false) {
+            state = PilotLightScreenState(plans = listOf(monthly, yearly), computers = mapOf(*computers), owned = computers.map { it.first }.toSet(), appsOn = { listOfNotNull(apps[it]) }, boughtOnPlay = bought)
+            composeRule.waitForIdle()
+        }
+        val limit = "subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+        val notActive = "Its subscription isn’t active. Subscribed on another phone? Open Ovenlight there."
+        val closedOne = "Support closed its subscription to all but the computers it named. To add this one, tap Contact us in Settings and send the code that ovenlight pilot-light shows on it."
+        val closedSeveral = "Support closed their subscription to all but the computers it named. To add them, tap Contact us in Settings and send the codes that ovenlight pilot-light shows on them."
+        for (bought in listOf(false, true)) {
+            page("a.ts.net" to full, bought = bought)
+            inEveryLook { assertShows("Pilot Light is off for your computer. Its $limit") }
+            page("a.ts.net" to closed, bought = bought)
+            assertShows("Pilot Light is off for your computer. $closedOne")
+        }
+        page("a.ts.net" to ended)
+        assertShows("Pilot Light is off for your computer. $notActive")
+        page("a.ts.net" to full, "b.ts.net" to full)
+        assertShows("Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores. Their $limit")
+        page("a.ts.net" to closed, "b.ts.net" to closed, bought = true)
+        assertShows("Pilot Light is off for the computer with Budget. Pilot Light is off for the computer with Chores. $closedSeveral")
+        page("a.ts.net" to full, "b.ts.net" to closed, "c.ts.net" to ended, "d.ts.net" to full)
+        assertShows(
+            "Pilot Light is off for the computer with Recipes. $notActive Pilot Light is off for the computer with Budget. " +
+                "Pilot Light is off for the computer with Todos. Their $limit Pilot Light is off for the computer with Chores. $closedOne",
+        )
+        // A covering phone's row for the computer says the same.
+        assertEquals("Pilot Light is off for the computer with Budget. $closedOne", PilotLightCopy.warning(closed.status, listOf("Budget"), only = false, now = java.time.Instant.now(), phoneOffset = 0, is24Hour = false))
+    }
+
     /** A phone that bought on Play here keeps Manage subscription while Play no longer returns the purchase, on account hold, beside the plans. */
     @Test
     fun testManageShowsForAPhoneThatBoughtHere() {
@@ -1064,7 +1182,8 @@ class PilotLightScreenTests {
         state = held.copy(computers = mapOf("recipes.tail1.ts.net" to refused))
         val fact = "recipes had 3 notifications with no server to deliver them."
         inEveryLook { assertShows(fact) }
-        composeRule.onNodeWithText("subscription ended.", substring = true).assertDoesNotExist()
+        // The stopped line's lead, which no line of the held page shares.
+        composeRule.onNodeWithText("Pilot Light is off for", substring = true).assertDoesNotExist()
         listOf(PilotLightCopy.ON_HOLD, PilotLightCopy.MANAGE, PilotLightCopy.RESTORE, PilotLightCopy.MISSED, PilotLightCopy.HOW_IT_WORKS).zipWithNext { above, below ->
             assertTrue("$above above $below", top(above) < top(below))
         }
@@ -1210,6 +1329,50 @@ class PilotLightScreenTests {
         assertShows("Try again")
     }
 
+    /** Android only: the plans' problem is said as it shows, so what Try again found is heard. */
+    @Test
+    fun testThePlansProblemIsSaidAsItShows() {
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+        var state by mutableStateOf(PilotLightScreenState())
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        state = PilotLightScreenState(plansProblem = BillingProblem.Failed)
+        composeRule.onNode(shows(PilotLightCopy.PLANS_FAILED)).assert(polite)
+        state = PilotLightScreenState(plansProblem = BillingProblem.Offline)
+        composeRule.onNode(shows(BillingProblem.Offline.message)).assert(polite)
+    }
+
+    /**
+     * Android only, where the refund is Ovenlight's own (the iPhone's is Apple's sheet): Refund
+     * asks for the screen lock again first, as the other owner actions do, titled Request a
+     * refund. A canceled prompt requests nothing and shows nothing new.
+     */
+    @Test
+    fun testARefundAsksForTheScreenLockFirst() {
+        val asked = mutableListOf<String>()
+        var confirmed = false
+        var refunds = 0
+        composeRule.setContent {
+            PilotLightScreen(
+                PilotLightScreenState(active = true, boughtHere = true, hasOrder = true, computers = taken, refund = { refunds++ }, confirm = { asked += it; confirmed }),
+                onBack = {},
+            )
+        }
+        fun ask() {
+            composeRule.onNodeWithText(PilotLightCopy.REFUND).performClick()
+            composeRule.onNodeWithText(PilotLightCopy.REFUND_YES).performClick()
+            composeRule.waitForIdle()
+        }
+        ask()
+        assertEquals(listOf(PilotLightCopy.REFUND), asked)
+        assertEquals("canceled: no request", 0, refunds)
+        composeRule.onNode(isDialog()).assertDoesNotExist()
+        assertShows(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.REFUND)
+        confirmed = true
+        ask()
+        assertEquals(2, asked.size)
+        assertEquals(1, refunds)
+    }
+
     /** A Restore subscription they tapped says what Play found when nothing else on the screen changes, and a restore on a return says nothing. */
     @Test
     fun testARestoreTheyTappedSaysWhatPlayFound() {
@@ -1268,9 +1431,11 @@ class PilotLightScreenTests {
     @Test
     fun testWithoutPilotLightThePlansAreOffered() {
         val bought = mutableListOf<PilotLightPlan>()
+        val today = java.time.LocalDate.now()
         show(PilotLightScreenState(plans = listOf(monthly, yearly), buy = { plan, _ -> bought += plan }))
+        val freeMonth = freeMonthLine(today)
         inEveryLook {
-            assertShows("Yearly", PilotLightCopy.terms(yearly), "Monthly", PilotLightCopy.terms(monthly), PilotLightCopy.TRY_FREE, PilotLightCopy.RENEWS, PilotLightCopy.RESTORE)
+            assertShows("Yearly", PilotLightCopy.terms(yearly), "Monthly", PilotLightCopy.terms(monthly), PilotLightCopy.TRY_FREE, freeMonth, PilotLightCopy.RESTORE)
             assertLacks(PilotLightCopy.ON, PilotLightCopy.MANAGE, PilotLightCopy.MANAGED_ELSEWHERE)
         }
         assertTrue(top("Monthly") < top("Yearly"))
@@ -1416,7 +1581,10 @@ class PilotLightScreenTests {
         assertShows(PilotLightCopy.SLEEP_ALERT_BLOCKED)
     }
 
-    /** On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. */
+    /**
+     * On only while the relay is watching: the connector sends `checkedIn` only then, as `ovenlight status` reads it. A computer
+     * the relay refused shows no row, since the relay won't watch it, and its line says why.
+     */
     @Test
     fun testTheSleepAlertRowSaysWhenTheRelayIsntWatching() {
         val watched = PilotLightStatus.decode(
@@ -1434,6 +1602,34 @@ class PilotLightScreenTests {
         assertTrue("another purchase's watch covers it", elsewhere.watched)
         state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(elsewhere)))
         assertShows(PilotLightCopy.ALERT_ON)
+        val refused = PilotLightStatus(refused = true, refusedFor = PilotLightStatus.RefusedFor.Closed, proof = "play:t", sleepAlert = SleepAlert(on = true), answered = java.time.Instant.EPOCH)
+        state = state.copy(computers = mapOf(mac to PilotLightComputer.Status(refused)))
+        assertShows("Pilot Light is off for your computer. ${PilotLightCopy.closed(many = false)}")
+        assertLacks(PilotLightCopy.SLEEP_ALERT, PilotLightCopy.ALERT_NOT_WATCHED)
+    }
+
+    /**
+     * An Offline Alert row is named whenever the owner has more than one computer, so a row under
+     * another computer's line can't read as that computer's: with a refused computer, or one
+     * without an alert, the one row there is named too. With one computer, it isn't.
+     */
+    @Test
+    fun testTheAlertRowIsNamedWhenTheOwnerHasMoreThanOneComputer() {
+        val pc = "sam-pc.tail1.ts.net"
+        fun status(name: String, alert: Boolean = true, refused: Boolean = false) = PilotLightComputer.Status(PilotLightStatus(
+            active = !refused, refused = refused, refusedFor = PilotLightStatus.RefusedFor.Closed.takeIf { refused }, proof = "play:t",
+            sleepAlert = SleepAlert(on = true).takeIf { alert }, computer = name, checkedIn = java.time.Instant.EPOCH, answered = java.time.Instant.EPOCH,
+        ))
+        var state by mutableStateOf(PilotLightScreenState(active = true, computers = mapOf(mac to status("Riley’s MacBook"))))
+        composeRule.setContent { PilotLightScreen(state, onBack = {}) }
+        assertShows(PilotLightCopy.ALERT_ON)
+        assertLacks("Riley’s MacBook")
+        state = state.copy(computers = mapOf(mac to status("Riley’s MacBook", refused = true), pc to status("Sam’s PC")))
+        assertShows("Sam’s PC", PilotLightCopy.ALERT_ON)
+        assertLacks("Riley’s MacBook")
+        state = state.copy(computers = mapOf(mac to status("Riley’s MacBook"), pc to status("Sam’s PC", alert = false)))
+        assertShows("Riley’s MacBook", PilotLightCopy.ALERT_ON)
+        assertLacks("Sam’s PC")
     }
 
     /** [text] on one line, as the smallest phone draws it at the default text size. */

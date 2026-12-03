@@ -29,7 +29,6 @@ class GuestCleanupTests {
                         control = m.controlURL, key = "k$index", owner = "Riley", app = "a", invite = "i$index",
                         host = host, name = "App", to = "Sam",
                     ),
-                    Instant.now(),
                 )
             },
         )
@@ -199,17 +198,17 @@ class GuestCleanupTests {
     @Test
     fun testAGroupLinkRegistersAgainOnlyANodeWithNoAppAndNoOtherClaim() {
         val group = InviteLink(control = URI("https://c.example"), key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
-        val m = membership("m1").copy(pendingClaims = listOf(PendingClaim(group, Instant.now())))
+        val m = membership("m1").copy(pendingClaims = listOf(PendingClaim(group)))
         assertTrue(Claim.registersAgain("g", m, emptyList()))
         val starter = app(echo, "m1").copy(starterExpires = Instant.now().plusSeconds(3600))
         assertTrue("a starter copy isn't a claimed app", Claim.registersAgain("g", m, listOf(starter)))
         assertFalse("it joins as its person", Claim.registersAgain("g", m, listOf(app(echo, "m1"))))
         assertFalse("not registered yet", Claim.registersAgain("g", m.copy(joined = false), emptyList()))
-        val registered = m.copy(pendingClaims = listOf(PendingClaim(group, Instant.now(), registeredNode = true)))
+        val registered = m.copy(pendingClaims = listOf(PendingClaim(group, registeredNode = true)))
         assertFalse("this link registered it", Claim.registersAgain("g", registered, emptyList()))
-        val behind = membership("m1", claiming = listOf(echo)).let { it.copy(pendingClaims = it.pendingClaims + PendingClaim(group, Instant.now())) }
+        val behind = membership("m1", claiming = listOf(echo)).let { it.copy(pendingClaims = it.pendingClaims + PendingClaim(group)) }
         assertFalse("another claim waits", Claim.registersAgain("g", behind, emptyList()))
-        assertFalse(Claim.registersAgain("g", m.copy(pendingClaims = listOf(PendingClaim(group.copy(group = null), Instant.now()))), emptyList()))
+        assertFalse(Claim.registersAgain("g", m.copy(pendingClaims = listOf(PendingClaim(group.copy(group = null)))), emptyList()))
     }
 
     /**
@@ -220,11 +219,11 @@ class GuestCleanupTests {
     fun testAGroupClaimWaitsForTheClaimsBeforeIt() {
         val head = membership("m1", claiming = listOf(echo)).pendingClaims.single()
         val group = InviteLink(control = URI("https://c.example"), key = "kg", owner = "Riley", app = "notes", invite = "g", host = notes, name = "Notes", to = "", group = true)
-        val m = membership("m1").copy(pendingClaims = listOf(head, PendingClaim(group, Instant.now())))
+        val m = membership("m1").copy(pendingClaims = listOf(head, PendingClaim(group)))
         assertTrue(Claim.waits("g", m, emptyList()))
         assertFalse("the claim before it goes first", Claim.waits("i0", m, emptyList()))
         assertFalse("nothing before it now", Claim.waits("g", m.copy(pendingClaims = m.pendingClaims.drop(1)), emptyList()))
-        assertFalse("a person's invite doesn't wait", Claim.waits("g", m.copy(pendingClaims = listOf(head, PendingClaim(group.copy(group = null), Instant.now()))), emptyList()))
+        assertFalse("a person's invite doesn't wait", Claim.waits("g", m.copy(pendingClaims = listOf(head, PendingClaim(group.copy(group = null)))), emptyList()))
         assertFalse(Claim.waits("g", null, emptyList()))
         assertFalse("a claim again for an app already here, which the node holds", Claim.waits("g", m, listOf(app(echo, "m1"))))
         assertTrue("another membership's", Claim.waits("g", m, listOf(app(echo, "m2"))))
@@ -619,6 +618,22 @@ class GuestCleanupTests {
         assertEquals("Couldn’t connect", ConnectionCopy.couldNotConnect)
         assertEquals("Check that your phone is online, then try again.", ConnectionCopy.couldNotConnectDetail)
         CopyRules.assertNeutral(ConnectionCopy.couldNotConnectDetail)
+    }
+
+    /**
+     * A starter past its expiry that can't reach its computer, with no copy to open, says the
+     * invite no longer works, in joining's words, and not that the computer may be asleep. One
+     * still within its expiry says Can't reach.
+     */
+    @Test
+    fun testAnExpiredStarterSaysItsInviteNoLongerWorks() {
+        val starter = app("coach.other.ts.net", "m1").copy(name = "Coach", sharedBy = "Sam", starterExpires = Instant.now().plusSeconds(3600))
+        fun cover(app: WebApp) = Cover.of(null, loaded = false, copyShown = false, AppLoadGate.Unreachable, null, app, ownerEnabled = true) { "asleep" }
+        assertEquals(Cover.CantReach("asleep"), cover(starter))
+        assertEquals(
+            Cover.CantReach("Invites expire, and each works only once. Ask Sam for a new one.", "This invite no longer works", inviteEnded = true),
+            cover(starter.copy(starterExpires = Instant.now().minusSeconds(1))),
+        )
     }
 
     /** Back goes back in the page only while nothing covers it: under the node's screen, Can't reach or a load error, it closes the app, as the cover's Back to Apps does, and leaves the page as the cover keeps it. */

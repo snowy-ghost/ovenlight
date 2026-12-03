@@ -434,8 +434,16 @@ final class PushRegistration: NSObject, ObservableObject {
     /// the registration on its way at its slot if there is one, or is the removal on its way
     /// there, all at once and all within `removalsWait`, which a node still coming up (as one
     /// started for a Sign Out finished at launch) spends waiting for it. One still owed then
-    /// stays owed for a later sign-in to the same tailnet.
+    /// stays owed for a later sign-in to the same tailnet. The owner's Offline Alerts, all-clears
+    /// and Pilot Light's test leave Notification Center. The free month's reminders stay, since
+    /// the subscription they warn about outlives Sign Out and they name no computer.
     func forgetOwnersApps(in apps: [WebApp]) async {
+        let center = UNUserNotificationCenter.current()
+        let owners: Set = [PushPresentation.computers, PushPresentation.pilotLight]
+        let shown = await center.deliveredNotifications().filter {
+            owners.contains($0.request.content.threadIdentifier) && !TrialReminder.ids.contains($0.request.identifier)
+        }
+        center.removeDeliveredNotifications(withIdentifiers: shown.map(\.request.identifier))
         // A key is the host's: an app that stays at the host keeps it (see `AppRegistry.remove`).
         let staying = Set(apps.filter { !$0.discovered || $0.isShared }.map { PushKeys.normalized($0.host) })
         for app in apps where app.discovered && !app.isShared && !staying.contains(PushKeys.normalized(app.host)) {
@@ -793,6 +801,9 @@ final class PushRegistration: NSObject, ObservableObject {
         var challenged: Date?
         /// Earlier addresses whose DELETE hasn't got through.
         var retired: [Retired] = []
+        /// The relay's ticket for `secret`, from its last 200, sent back beside it: the relay
+        /// counts a PUT that carries it on limits of its own, and one without it as before.
+        var ticket: String?
     }
 
     /// An earlier address and the secret that unbinds it.
@@ -892,6 +903,8 @@ final class PushRegistration: NSObject, ObservableObject {
     private(set) var relayWork: Task<Void, Never>?
     /// A `syncRelay` not yet started, which any other asked for meanwhile joins.
     private var queuedSync: Task<Void, Never>?
+    /// The PUT a challenge brought while bound (`answer`), which another challenge joins.
+    private var healing: Task<Void, Never>?
     /// Whether the queued sync was asked for only by looks (`due`).
     private var queuedAtLook = false
     /// The grants of the last PUT the relay refused, which a look doesn't send again.
@@ -989,7 +1002,7 @@ final class PushRegistration: NSObject, ObservableObject {
             for old in binding?.retired ?? [] {
                 // Done only at the relay's 204: any other answer, as a 403 from the edge in front of
                 // it, could hide one that never reached it.
-                guard let (status, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
+                guard let (status, _, _) = await relay("DELETE", ["to": Self.address(token: old.token), "secret": old.secret], session: session),
                       status == 204, var held = binding else { continue }
                 held.retired.removeAll { $0 == old }
                 binding = held.secret == nil && held.challenge == nil && held.retired.isEmpty && grantKeys?.isEmpty == true ? nil : held
@@ -1008,7 +1021,8 @@ final class PushRegistration: NSObject, ObservableObject {
         claimDue = false
         var held = binding ?? Binding(token: token)
         if let challenge = held.challenge, let at = held.challenged, Date.now.timeIntervalSince(at) < Self.challengeFor {
-            return await sendAnswer(challenge, session: session)
+            await sendAnswer(challenge, session: session)
+            return
         }
         held.challenge = nil
         held.challenged = nil
@@ -1017,13 +1031,25 @@ final class PushRegistration: NSObject, ObservableObject {
     }
 
     /// Answers the relay's challenge to a claim on its way, with a new secret and the grants.
-    /// The challenge is kept, for another try should this one not get through.
+    /// The challenge is kept, for another try should this one not get through. One that comes
+    /// while bound says the relay found the address unbound, as when it lost the row: a PUT
+    /// goes at once, and a 401 answers the challenge, held only in memory until then.
     @discardableResult
     func answer(_ challenge: String) -> Task<Void, Never> {
         if !untrusted, var held = binding, held.secret == nil {
             held.challenge = challenge
             held.challenged = .now
             binding = held
+        } else if !untrusted, binding?.secret != nil, grantKeys?.isEmpty == false {
+            if let healing { return healing }
+            let task = onRelay { [self] in
+                defer { healing = nil }
+                guard let session = relaySession() else { return }
+                defer { session.finishTasksAndInvalidate() }
+                await put(session, atLook: false, holding: challenge)
+            }
+            healing = task
+            return task
         }
         return onRelay { [self] in
             guard let session = relaySession() else { return }
@@ -1032,23 +1058,29 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    private func sendAnswer(_ challenge: String, session: URLSession) async {
+    /// `rebinding`: for the bound address whose PUT the relay refused (`put`), which a failure
+    /// leaves to it. True once bound.
+    @discardableResult
+    private func sendAnswer(_ challenge: String, session: URLSession, rebinding: Bool = false) async -> Bool {
         let keys = grantKeys
-        guard !untrusted, let held = binding, held.secret == nil, let keys, !keys.isEmpty else { return }
+        guard !untrusted, let held = binding, (held.secret == nil) != rebinding, let keys, !keys.isEmpty else { return false }
         let bytes = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let secret = MailboxSeal.name(bytes), grants = Self.grants(of: keys, secret: bytes)
         let fields: [String: Any] = ["to": Self.address(token: held.token), "c": challenge, "newSecret": secret,
                                      "seq": held.seq + 1, "grants": grants]
         switch await relay("PUT", fields, session: session) {
-        case let (200, seq)?:
-            binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired)
+        case let (200, seq, ticket)?:
+            binding = Binding(token: held.token, secret: secret, seq: seq ?? held.seq + 1, grants: grants, confirmed: .now, retired: held.retired, ticket: ticket)
+            // Rebound, each registration is as it was: the address and grants are the same.
+            guard !rebinding else { return true }
             // Each app registers again: a connector may have dropped the address when the relay
             // lost the row, and the registration is the same as before.
             sent = [:]
             outOfDate()
             NodeManager.shared.registerForNotifications()
             onBound()
-        case (401, _)?:
+            return true
+        case (401, _, _)? where !rebinding:
             // Too old a challenge: the claim goes again.
             claimDue = true
             if var now = binding, now.challenge == challenge {
@@ -1060,13 +1092,16 @@ final class PushRegistration: NSObject, ObservableObject {
         default:
             break
         }
+        return false
     }
 
     /// A PUT of the grants. A stale seq (409) goes again above the relay's, and an unknown
     /// secret (401) means the relay holds no binding: connectors lose the address, and it's
     /// claimed again. One not reached goes at the next change or return to the front, and so
     /// does one refused otherwise, as at a 429 or 400, but never again at a look (`due`).
-    private func put(_ session: URLSession, atLook look: Bool) async {
+    /// `holding`: the relay's challenge, which makes one PUT due and a 401 answers (`answer`).
+    private func put(_ session: URLSession, atLook look: Bool, holding: String? = nil) async {
+        var challenge = holding
         for _ in 0..<4 {
             guard var held = binding, let secret = held.secret, let bytes = MailboxSeal.decodeBase64URL(secret), let keys = grantKeys else { return }
             // No grants left since the sync started: the next one unbinds the address instead.
@@ -1075,21 +1110,26 @@ final class PushRegistration: NSObject, ObservableObject {
                 return
             }
             let grants = Self.grants(of: keys, secret: bytes)
-            let due = held.confirmed.map { Date.now.timeIntervalSince($0) > Self.putAgainAfter } ?? true
+            let due = challenge != nil || held.confirmed.map { Date.now.timeIntervalSince($0) > Self.putAgainAfter } ?? true
             guard grants != held.grants || due, !look || grants != refused else { return }
-            let fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
+            var fields: [String: Any] = ["to": Self.address(token: held.token), "secret": secret, "seq": held.seq + 1, "grants": grants]
+            if let ticket = held.ticket { fields["ticket"] = ticket }
             switch await relay("PUT", fields, session: session) {
-            case let (200, seq)?:
+            case let (200, seq, ticket)?:
                 held.seq = seq ?? held.seq + 1
+                held.ticket = ticket
                 held.grants = grants
                 held.confirmed = .now
                 binding = held
                 refused = nil
+                challenge = nil
                 NodeManager.shared.registerForNotifications()
-            case let (409, seq?)?:
+            case let (409, seq?, _)?:
                 held.seq = seq
                 binding = held
-            case (401, _)?:
+            case (401, _, _)?:
+                // The relay's challenge binds the address again before any computer hears it went.
+                if let challenge, await sendAnswer(challenge, session: session, rebinding: true) { return }
                 binding = Binding(token: held.token, seq: held.seq, retired: held.retired)
                 claimDue = true
                 NodeManager.shared.registerForNotifications()
@@ -1103,9 +1143,10 @@ final class PushRegistration: NSObject, ObservableObject {
         }
     }
 
-    /// A request to the relay's /v1/phone routes: its status and the seq its answer carries,
-    /// taken only as the relay takes one (`seqs`). Nil when the relay couldn't be reached.
-    private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?)? {
+    /// A request to the relay's /v1/phone routes: its status, and the seq and ticket its answer
+    /// carries, each taken only in the relay's own shape (`seqs`, and 16 bytes in base64url for a
+    /// ticket). Nil when the relay couldn't be reached.
+    private func relay(_ method: String, path: String = "v1/phone", _ fields: [String: Any], session: URLSession) async -> (Int, Int?, String?)? {
         guard let url = URL(string: path, relativeTo: PilotLightRelay.url) else { return nil }
         var request = URLRequest(url: url)
         request.httpMethod = method
@@ -1113,8 +1154,9 @@ final class PushRegistration: NSObject, ObservableObject {
         request.httpBody = try? JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
         guard let (data, response) = try? await session.cappedData(for: request, within: .seconds(10)),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
-        let seq = ((try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any])?["seq"] as? Int
-        return (status, seq.flatMap { Self.seqs.contains($0) ? $0 : nil })
+        let answer = (try? JSONSerialization.jsonObject(with: data.shallowJSON())) as? [String: Any]
+        let seq = answer?["seq"] as? Int, ticket = answer?["ticket"] as? String
+        return (status, seq.flatMap { Self.seqs.contains($0) ? $0 : nil }, ticket.flatMap { MailboxSeal.isName($0) ? $0 : nil })
     }
 
     enum Outcome: Equatable {
@@ -1347,8 +1389,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if let challenge = userInfo[PushRegistration.claimField] as? String {
             Task { @MainActor in
                 let registration = PushRegistration.shared
-                // Once bound, a challenge is to someone else's claim on this address.
-                guard registration.binding.map({ $0.secret == nil }) == true else { return done(.noData) }
+                // Bound, it says the relay found the address unbound (`answer`).
+                guard registration.binding != nil else { return done(.noData) }
                 // Within iOS's time, as the relay's other steps may be ahead of it.
                 _ = await FirstResult<Bool>.ended(registration.answer(challenge)) {
                     try? await Task.sleep(for: MailboxRefresh.backgroundLimit, clock: .suspending)

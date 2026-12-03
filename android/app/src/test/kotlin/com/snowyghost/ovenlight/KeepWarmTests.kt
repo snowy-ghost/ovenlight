@@ -2111,6 +2111,21 @@ class KeepWarmTests {
     }
 
     /**
+     * A starter copy past the expiry its connector signed into it doesn't open, though the sweep
+     * that removes it (GuestManager.resumePending) hasn't run, as with Ovenlight in front all
+     * along. One before its expiry opens.
+     */
+    @Test
+    fun testAStarterPastItsExpiryDoesntOpen() = runTest {
+        val app = sessionApp.copy(starterExpires = Instant.now().minusSeconds(1))
+        saveCopy(recipeBox, shared, app.dataStoreID)
+        assertNull("a starter past its expiry opened", KeepWarmSession(app, { null }, this).open(app.name))
+        val session = KeepWarmSession(app.copy(starterExpires = Instant.now().plusSeconds(3600)), { null }, this)
+        assertNotNull("a starter before its expiry didn't open", session.open(app.name))
+        session.close()
+    }
+
+    /**
      * A look's own whoami answers, through the node: one with Annie's ID takes the phone for her.
      * A look whose answers name no one, as one cut short or from a 1.0.x connector, changes
      * nothing, though it ends after hers.

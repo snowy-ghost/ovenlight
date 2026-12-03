@@ -385,9 +385,9 @@ func TestMailboxNeedsAPurchase(t *testing.T) {
 }
 
 // A purchase support closed to all but the computers it named refuses this one 403 closed.
-// Unlike a 402 it leaves the purchase standing: the view stays active and says why, notify
-// says what the owner does, the mailbox holds for an hour as for any refusal of this
-// computer, and once support names it everything goes again with no phone handing anything on.
+// As for a 402 the view is refused, and says why, but requests still go: notify says what
+// the owner does, the mailbox holds for an hour as for any refusal of this computer, and
+// once support names it everything goes again with no phone handing anything on.
 func TestMailboxThroughAClosedPurchase(t *testing.T) {
 	d, relay, clock, _ := mailboxDaemon(t)
 	n := d.nodes["coach"]
@@ -401,7 +401,7 @@ func TestMailboxThroughAClosedPurchase(t *testing.T) {
 	if ne := (*notifyError)(nil); !errors.As(err, &ne) || !strings.HasPrefix(ne.Error(), "Support closed this Pilot Light purchase") {
 		t.Fatalf("notify: %v", err)
 	}
-	if v := d.pilotView(); !v.Active || v.Refused || v.LastRefusal != push.CodeClosed || v.MailboxHeldFor != push.CodeClosed {
+	if v := d.pilotView(); v.Active || !v.Refused || v.RefusedFor != push.CodeClosed || v.LastRefusal != push.CodeClosed || v.MailboxHeldFor != push.CodeClosed {
 		t.Fatalf("the view: %+v", v)
 	}
 	clock.add(59 * time.Minute)
@@ -416,8 +416,46 @@ func TestMailboxThroughAClosedPurchase(t *testing.T) {
 	if relay.object(slotOf(t, phone)) == nil {
 		t.Fatal("nothing went up an hour on, once support named this computer")
 	}
-	if v := d.pilotView(); !v.Active || v.MailboxHeldUntil != nil {
+	if v := d.pilotView(); !v.Active || v.Refused || v.RefusedFor != "" || v.MailboxHeldUntil != nil {
 		t.Errorf("the view once the relay took it again: %+v", v)
+	}
+}
+
+// A box request that fails leaves the object's name out of the log: the name reads the
+// copy's ciphertext.
+func TestABoxFailureLogsNoName(t *testing.T) {
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	s := newScene(t, keepWarmEveryone)
+	s.phone("coach", ownerID, "Alex", "a1", true)
+	sam := s.guest("coach", "Sam", samDev)
+	s.phone("coach", samDev, "Sam", "b2", true)
+	s.round(0)
+	s.round(mailboxPace)
+	var names []string
+	s.refuseFor(func(path string) *push.Error {
+		if kind, name, ok := strings.Cut(strings.TrimPrefix(path, "/v1/box/"), "/"); ok && kind != "index" {
+			names = append(names, name)
+			return errCut
+		}
+		return nil
+	})
+	s.write("coach")
+	s.round(mailboxPace)
+	s.remove(sam) // whose removal is a record
+	s.round(time.Minute)
+	s.refuseFor(nil)
+	s.relay.mu.Lock()
+	defer s.relay.mu.Unlock()
+	if len(names) == 0 || !strings.Contains(logs.String(), "Pilot Light: uploading a copy") || !strings.Contains(logs.String(), "Pilot Light: sending the removed record") {
+		t.Fatalf("no box request failed: %q", logs.String())
+	}
+	for _, name := range names {
+		if strings.Contains(logs.String(), name) {
+			t.Errorf("the log names %s: %s", name, logs.String())
+			break
+		}
 	}
 }
 
@@ -442,8 +480,8 @@ func TestConnectorIDOnlyWithTheRelay(t *testing.T) {
 	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeClosed})
 	d.mailboxRound()
 	_, notified := d.notify(t.Context(), "coach", nil, true, "Closed", "", "")
-	if sends := relay.calls("/v1/send"); len(sends) == 0 || sends[0].Body["connector"] != id {
-		t.Fatalf("the relay wasn't asked as %s: %+v", id, sends)
+	if indexes := relay.calls("/v1/box/index"); len(indexes) == 0 || indexes[0].Connector != id {
+		t.Fatalf("the relay wasn't asked as %s: %+v", id, indexes)
 	}
 
 	// The commands read the saved state where they reach the connector, as one folder
@@ -540,14 +578,15 @@ func TestPilotViewSaysWhatTheRelaySaid(t *testing.T) {
 
 	// Past the purchase's 10 connectors, the relay refuses everything, the mailbox holds
 	// for an hour by the relay's clock, which its Date gives to the second, and the view
-	// stays active.
+	// is refused, says why, and shows no check-in: the relay watches nothing for it.
 	clock.add(heartbeatEvery)
 	refused := clock.now()
 	relay.setRefuse(&push.Error{Status: http.StatusForbidden, Code: push.CodeTooManyConnectors})
 	d.heartbeat()
 	d.mailboxRound()
 	v := view()
-	if v["active"] != true || !at(v, "checkedIn").Equal(took) || v["lastRefusal"] != push.CodeTooManyConnectors || !at(v, "lastRefusalAt").Equal(refused) ||
+	if v["active"] != false || v["refused"] != true || v["refusedFor"] != push.CodeTooManyConnectors || v["checkedIn"] != nil ||
+		v["lastRefusal"] != push.CodeTooManyConnectors || !at(v, "lastRefusalAt").Equal(refused) ||
 		!at(v, "mailboxHeldUntil").Equal(refused.Truncate(time.Second).Add(time.Hour)) || v["mailboxHeldFor"] != push.CodeTooManyConnectors || v["mailboxCopiesOnly"] != nil {
 		t.Fatalf("refused: %v", v)
 	}
@@ -9264,6 +9303,36 @@ func TestPilotCounts(t *testing.T) {
 	}
 }
 
+// A claim that retags its device doesn't count its wait: its phone opens a starter only for
+// a host it lists, which, for a guest who already has another of the owner's apps, waits for
+// the retag, so Pilot Light wouldn't have shortened it.
+func TestPilotCountsNoWaitForARetaggedDevice(t *testing.T) {
+	d, _, _, _ := mailboxDaemon(t)
+	lee := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("notes")}, DeviceID: "nLee", DeviceName: "lee-iphone"}
+	claimers := []struct {
+		to  string
+		who Identity
+	}{{"Lee", lee}, {"Kim", kimDev}}
+	proof := d.pilot.st.Proof
+	d.pilot.forgetProof()
+	var keys []string
+	for _, c := range claimers {
+		res, err := d.createInvite(guestRef{To: c.to}, "coach", "terminal", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, _ := parseInviteLink(res.Link)
+		keys = append(keys, link.Key)
+	}
+	d.pilot.setProof(proof)
+	for i, c := range claimers {
+		claimWaited(t, d, c.who, keys[i], int64(2*minWait/time.Second))
+	}
+	if apps := d.pilotView().Apps; len(apps) != 1 || len(apps[0].Waits) != 1 || apps[0].Waits[0].Name != "Kim" {
+		t.Errorf("counts: %+v", apps)
+	}
+}
+
 // A save that fires after shutdown, as the first count's does when it wins the race to
 // the lock, writes nothing and waits for nothing: it must not recreate a state folder
 // that is going or gone, nor leave a midnight save running past the daemon.
@@ -10385,6 +10454,57 @@ func TestMailboxKeepWarmChangedMidRound(t *testing.T) {
 	s.round(0)
 	if s.starterOf(lee) != nil {
 		t.Error("Lee's starter went up after Keep Warm turned off")
+	}
+}
+
+// An app left out of the mailbox for its size that then turns Keep Warm off, or is
+// unpublished, isn't left out from the next round on, with no restart.
+func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
+	for name, stop := range map[string]func(s *scene){
+		"Keep Warm off": func(s *scene) { s.keepWarm("coach", keepWarmOff) },
+		"unpublished": func(s *scene) {
+			s.d.mu.Lock()
+			s.d.cfg.Apps = nil
+			delete(s.d.nodes, "coach")
+			s.d.mu.Unlock()
+			s.d.sweepPush(nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScene(t, keepWarmEveryone)
+			s.phone("coach", ownerID, "Alex", "a1", true)
+			s.round(0)
+			box := s.d.pilot.box
+			box.mu.Lock()
+			box.tooLarge = map[string]bool{"coach": true} // as a round that found it past maxBoxApp leaves it
+			box.mu.Unlock()
+			stop(s)
+			s.round(mailboxPace)
+			if box.tooLargeApps()["coach"] {
+				t.Error("coach is still left out for its size")
+			}
+		})
+	}
+}
+
+// Status gives an app left out for its size the mailbox's own limits.
+func TestMailboxATooLargeAppSaysTheLimits(t *testing.T) {
+	was := maxBoxObjects
+	t.Cleanup(func() { maxBoxObjects = was })
+	maxBoxObjects = 1_234
+	v := pilotView{Apps: []appCounts{{Slug: "coach", TooLarge: true}}}
+	lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: appInfo{Slug: "coach"}}}})
+	if len(lines) != 1 || !strings.Contains(lines[0], "pass 64 MiB or would fill the mailbox past the 1,234 files") {
+		t.Errorf("status: %q", lines)
+	}
+}
+
+// The status tool's description gives the mailbox's limits in the words it always had, as
+// TestPilotRelayLines does the relay's over-quota reason.
+func TestMailboxTheStatusToolSaysTheLimits(t *testing.T) {
+	status := mcpTools[slices.IndexFunc(mcpTools, func(t mcpTool) bool { return t.Name == "status" })]
+	if want := "and tooLarge, an app whose copies pass 64 MiB or would take the mailbox past the 155,000 files it can hold, which Pilot Light's mailbox leaves out)."; !strings.Contains(status.Description, want) {
+		t.Errorf("the status tool doesn't say %q: %q", want, status.Description)
 	}
 }
 

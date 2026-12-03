@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -268,7 +269,7 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, r.Base+path, bytes.NewReader(data))
 	if err != nil {
-		return err
+		return bare(err)
 	}
 	for name, values := range header {
 		req.Header[name] = values
@@ -276,7 +277,7 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 	req.Header.Set("User-Agent", "ovenlight-connector") // no version: the relay needs none
 	resp, err := relayClient.Do(req)
 	if err != nil {
-		return err
+		return bare(err)
 	}
 	defer resp.Body.Close()
 	if r.Dated != nil {
@@ -330,4 +331,14 @@ func (r *Relay) do(ctx context.Context, method, path, proof string, data []byte,
 		return fmt.Errorf("the relay's answer: %w", err)
 	}
 	return nil
+}
+
+// bare is a request's error without the URL net/http puts in it, which for the mailbox
+// names a box object, whose name reads its ciphertext. What callers test stays: a timeout
+// (net.Error) and a cancellation (errors.Is with the context's error).
+func bare(err error) error {
+	if e, ok := err.(*url.Error); ok {
+		return e.Err
+	}
+	return err
 }

@@ -81,12 +81,19 @@ testOnlyAnIPhoneOnItsSideIsOnItsSide           # iPhone only: it moves the lock'
 testOnItsSideTheNameSitsAboveTheFaceIDBox      # iPhone only, as above
 testOnAShortScreenOnItsSideTheLockStillSaysItIsLocked # iPhone only, as above
 testTheBandHoldsTheHandleOnlyWhereTheStatusBarLeavesNoRoom # iPhone only: the handle under an island and the top iOS keeps for the status bar; Android's band holds the handle below the status bar on every phone (ChromeHandleHeight)
-testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone Duo cover only: its status bar runs down a side, yet iOS takes the taps in the top 20 points; Android's status bar is always across the top, and the launcher's controls sit below it
+testTheCornerControlsStartBelowTheTopTheStatusBarKeeps # iPhone only: the iPhone Duo's status bar runs down a side and the launcher's controls go in it; Android's status bar is always across the top, and the launcher's controls sit below it
+testOpenTheControlsSitUnderTheShorterGlyphs   # iPhone only, as above
+testABarOnTheLeftMirrorsTheControls            # iPhone only, as above
+testTheControlsInTheBarTakeTheirTaps           # iPhone only, as above
+testOnItsSideTheControlsRiseToTheFirstRow      # iPhone only, as above
+testEditingPutsAddAppAndDoneInTheBar           # iPhone only, as above
+testAControlAloneTakesTheFirstPlace            # iPhone only, as above
+testTheStatusAtTheFootInsetsNothingWhileItShowsNothing # iPhone only: the status goes to the foot only beside the iPhone Duo's status bar down a side, and Android has no Duo layout
+testTheStatusAtTheFootHidesWhileEditing        # iPhone only, as above
 testTheBandTakesThePagesBackgroundWithoutAThemeColor # iPhone only: WKWebView's under-page color, which a transparent view reports as WebKit's default. Android's band reads the page's background through script (AppChrome.kt)
 testOpensWhatTheConnectorSealed                # Android seals with the Go core, whose library loads only on a phone: android/core's TestOpensTheMailboxVectors and TestOpensThePushVectors open the same vectors through the same functions
-testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Android has no trial reminder, since Google emails its own before a trial ends, and Play gives a restored purchase no expiry or offer to time one by
-testTheTrialRemindersTapOpensPilotLight        # StoreKit only, as above: Android has no trial reminder to tap
-testTheTrialRemindersTapWaitsForAHold          # StoreKit only, as above
+testTheTrialReminderAutoRenewAndExpiry         # StoreKit only: Play gives a purchase no expiry, so Android times its reminders from the free month this phone bought (testTheTrialRemindersComeSeventeenAndThreeDaysBefore)
+testTheTrialRemindersTapWaitsForAHold          # iPhone only: Android's reminder tap opens Pilot Light through the hold an Offline Alert's tap waits for (AppModel.openReminder)
 testATapIsAnsweredOnTheMainThread              # iPhone only: the completion handler is UIKit's, which stops the app when it comes off the main thread for a tap that launched or resumed it
 testAShownNotificationIsAnsweredOnTheMainThread # iPhone only, as above: the handler for a notification shown in front is answered the same way
 testWhoPaysAndTheFreeMonthShowAboveThePlans    # iPhone only: Android's pinned plans are taller, so at 360 dp only the reasons fit above them (FitTests)
@@ -95,6 +102,7 @@ testOnlyAPaidPurchaseOffersARefundAndAGrantedOneTurnsPilotLightOff # StoreKit on
 testThePlanLineNamesThePlanAndItsPrice         # Play Billing's Purchase names no base plan, so Android's subscriber screen has no plan line
 testAPlanThatWontRenewSaysTheDayItEnds         # iPhone only, as above: no plan line on Android
 testAPaidPlanThatWontRenewPublishesItsEnd      # StoreKit only, as above: the end the plan line gives
+testARenewalThatFailsReadsAsLapsing            # StoreKit only: SKTestSession's billing grace and retry. Android reads Play's hold from the purchase's state (testAHeldSubscriptionCanBeFixedFromTheApp), and its row and page say On while another purchase covers, as the iPhone's do in retry (testSettingsPilotLightRowSaysWhatIsWrong, testAHeldSubscriptionReadsAsOnWhileAnotherStoreCovers). Play gives the phone no grace state, so Android says nothing in grace. A computer holding the purchase in retry covers nothing, as a held one doesn't (testAHeldSubscriptionAComputerStillCountsReadsAsOff)
 testAGuestNodeGoesOnceNothingHoldsIt           # iPhone only: ARC's retain cycle. The JVM's collector frees a node its own handlers capture (GuestManager.wire)
 testAPurchaseTheScreenNeverHearsEndGoesWithIt  # iPhone only: StoreKit's store view holds its plans up until the purchase it began ends. Play's sheet is its own, and a purchase it took is found at the next return (PilotLight.cameToFront)
 testOnlyARevokedLatestTransactionEndsAPurchase  # Android has no on-device revocation signal: Play Billing drops a refunded purchase as it drops another account's, so only the computer's 402 uncovers (offer design, Refund residual)
@@ -133,9 +141,10 @@ testAPageUnderThePrivacyCoverIsNotOnTop        # iPhone only: on Android an inac
 testTheCoverComesDownWhenOvenlightIsActiveAgain  # iPhone only: the privacy cover is an iPhone window that UIKit's scene notices raise and lower; Android keeps Recents' screenshot off instead (MainActivity)
 testReloadingAFormsResultDoesNotResendTheForm  # iPhone only: WebView's reload of a form's result never resends it, since WebViewClient.onFormResubmission, which Ovenlight leaves alone, answers dontResend
 testWhatArrivedShowsQuietlyAndOpensNothingWhenTheExtensionIsOutOfTime  # iPhone only: the notification service extension's time limit. Android's FCM data message is drawn by the app itself, with no fallback text to deliver
-testARefreshThatReadsNoSubscriptionLeavesTheTrialReminder  # StoreKit only, as above: Android has no trial reminder to leave
-testAnOlderRefreshFinishingLastLeavesTheNewerRenewalRead  # StoreKit only: Android reads no renewal apart from the purchase Play hands over, and has no trial reminder to leave
+testAnOlderRefreshFinishingLastLeavesTheNewerRenewalRead  # StoreKit only: Android reads no renewal apart from the purchase Play hands over, and its questions to Play take turns under one lock (PilotLightStore.restore)
 testACancelledRefreshLetsTheNextOneRun  # StoreKit only, as above
+testAStoreKitAnswerThatNeverComesLeavesEverythingAsItWas  # StoreKit only: Android bounds each answer from Play the same way in PlayBilling, as testAnAnswerPlayNeverGivesEndsAsAFailure shows
+testAProductTheStoreDoesntGiveInTimeLeavesTheRestOfTheRead  # StoreKit only: Android reads Play's plans apart from the purchase (PilotLightStore.opened), and one Play doesn't give in time fails alone in PlayBilling (testAnAnswerPlayNeverGivesEndsAsAFailure)
 testAPagesSafariViewWaitsForTheSignInToBeCleared  # iPhone only: Android's Custom Tabs have no Safari data to clear, since a page's tabs are ephemeral where the browser offers it (testOnlyTheSignInsTabsShareTheBrowsersSession)
 testASignInTakenAwayWithItsAppStillGoes  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
 testAPagesSafariViewAskedForDuringTheSignInsWaitWaitsForAClear  # iPhone only, since SFSafariViewController shares one data store, while Android's page tabs are ephemeral Custom Tabs
@@ -163,6 +172,7 @@ testAnEndOutOfItsWindowGivesTheAppsScreenANewView  # iPhone only: WebKit's end o
 testAStoppedCopyStaysStoppedAsItsComputerComesBack  # iPhone only: one gate for every load into a page. Android's stop is the page itself: the pool makes the page after the third end stopped (WebViewPool.page, AppPage.failRenderer), and it never opens its gate, the only way to its copy or a load, until Try Again (testAPageWhoseRendererKeepsEndingStaysStoppedUntilTryAgain)
 testAStoppedPageStaysStoppedThroughItsCopyAndItsComputer  # iPhone only, as above
 testEveryPageLoadGoesThroughTheGate  # iPhone only: a source guard on WebCoordinator.start. Android's page loads sit in AppPage, PageEdges and the app's Back (AppHostView), and its stop is the stopped page above, not a gate on each load
+testTryAgainOverAStoppedCopyGoesLiveThoughItsPageFailsAsItClears  # iPhone only: WebKit can report a navigation's start after Ovenlight's next load began, and Android has no navigation to lose. Its main-frame error during a clearing only ends the clearing, and a copy stays (AppPage.onReceivedError)
 testARestartDuringTheLogoutStartsNoNode  # iPhone only: its forget hold. Android's restart during a logout waits its turn behind it, so its node starts once the old login is gone (testARestartDuringTheLogoutStartsItsNodeOnlyOnceTheOldLoginIsGone)
 testAChangeAnsweredAfterASignOutShowsNothing  # iPhone only by name: Android's late answer after ownerForgotten shows nothing in testForgettingTheOwnerForgetsTheirSleepAlerts
 testWaitsForUpOnANodeThatStaysOpenShareOneUp  # iPhone only: TailscaleKit's up() holds a thread until the node runs. Android's core hands tsnet's Up the wait's own deadline (Node.WaitUp), so no wait outlives its timeout
@@ -182,7 +192,15 @@ testFirstResultEndsAtTheWorkAndCancelsTheWait  # iPhone only: Swift's FirstResul
 testNoSectionTakesABareTitle  # SwiftUI only: a title handed to Section takes the system's color. Android's group headers are SettingsGroup's own, in the theme's primary
 testNoTextTakesTheSystemsSecondaryStyle  # SwiftUI only: a source guard on the system's .secondary style, which fails 4.5:1 on the rows. Android's Compose has no such style: its text takes the theme's colors
 testFreeMonthEndsIsGregorian  # iPhone only: Calendar.current may be Hijri or Buddhist. Android's free month adds its Period to a LocalDate, which is always ISO (PilotLightScreen)
-testTrialReminderCarriesInstant  # iPhone only: a UNCalendarNotificationTrigger's time zone. Android schedules no trial reminder of its own
+testTheCancelByDayLeavesApple24Hours  # iPhone only: Apple needs 24 hours, and Play takes a cancel until the end, so Android's day is the one before the end day
+testThePlansTermsStateTheRenewalInBold  # iPhone only: the bold comes from Markdown in the terms' Text, which Android doesn't use
+testThePilotLightPageMovesNothingWithReduceMotion  # iPhone only: each SwiftUI view reads Reduce Motion itself. Android's Compose animations follow the system's animation scale, which Remove animations sets to none
+testThePilotLightPagesAnimationsAllGoThroughMotion  # iPhone only, as above: a source guard that each SwiftUI animation on the page reads Reduce Motion
+testTheFirstReadLandsOnlyOnceRenewalIsRead  # iPhone only: StoreKit reads renewal in a second await after the purchase. Play Billing's Purchase carries isAutoRenewing, so Android's read lands in one step
+testThePlansSayOnlyTheLinesThatLand  # iPhone only: the plans page posts VoiceOver an announcement for a line that lands late. Android's late lines (Arriving in PilotLightScreen.kt) are live regions, which TalkBack reads by itself, so no announcement is posted to twin
+testTheRemindersPriceThePlanTheFreeMonthRenewsInto  # StoreKit only: the plan a free month renews into, from StoreKit's renewal info (autoRenewPreference). Android's reminder prices the base plan the free month was bought on, at Play's price when it comes, since a switch on Play replaces the purchase and takes the reminders back
+testTheSixteenDayReminderLandsFifteenToTwentyOneDaysBefore  # iPhone only by its numbers: a UNCalendarNotificationTrigger fires on its day, so the iPhone's first reminder is set 16 days before. Android's is a job that can come late, so it is armed 17 days before and its twin holds it 16 to 21 days before the end (testTheFirstReminderLandsSixteenToTwentyOneDaysBeforeTheEnd)
+testTheTrialRemindersComeSixteenAndThreeDaysBefore  # iPhone only by its numbers, as above: Android's twin is testTheTrialRemindersComeSeventeenAndThreeDaysBefore
 testNoticeStaysForItsText  # iPhone only: its download notice is Ovenlight's own capsule. Android shows a long Toast, whose time the system sets (PageDownloads)
 testThePitchRowsReadTitleFirst  # iPhone only: Android hides the pitch rows' icons (PilotLightScreen), so a row reads its title first already
 testStatusLineIsWireText  # iPhone only: the copy server writes its own status line. Android's copy answers through WebResourceResponse, which needs a reason, from a fixed table (CopyServer.reason)
@@ -218,6 +236,7 @@ testACookieWrittenAsItsAppGoesLeavesNoStore  # iPhone only: a WebKit session can
 testASubmittedFormThatCantReachTheComputerKeepsItsTextWhereALinkOpensTheCopy  # iPhone only in 1.1.0: WebView's own error page takes a failed form's page before Ovenlight acts (AppPage.failed). On the 1.2.0 list
 testAFormsAnswerThatBreaksOffOpensTheCopy  # iPhone only in 1.1.0: it pins that a form's answer which breaks off clears the iPhone's kept form, which Android doesn't have (see the line above).
 testAFormWithNoAnswerSaysWhatWasSentMayNotHaveArrived  # iPhone only in 1.1.0: the words of the iPhone's kept form's alert, which Android doesn't have (see the lines above)
+testSignOutClearsTheOwnersComputerNotifications  # iPhone only: Android deletes the Offline Alert's and Pilot Light's channels, and their notifications with them, once no owner app is left (testChannelsComeAndGoWithTheApps). Pilot Light's channel stays while this phone keeps a free month's reminders (testPilotLightsChannelStaysWhileAFreeMonthIsKept)
 EOF
 }
 

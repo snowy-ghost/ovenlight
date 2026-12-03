@@ -310,6 +310,15 @@ func upperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+// thousands writes n with a comma between each three digits, as 155,000.
+func thousands(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
 // relayReasons are what the relay's refusal codes mean for this computer, for status's
 // lines. relayRefusal words its errors from the same facts.
 var relayReasons = map[string]string{
@@ -317,7 +326,7 @@ var relayReasons = map[string]string{
 	push.CodeClosed:            "support closed this purchase to all but the computers it named",
 	push.CodeNotSubscribed:     "it didn't accept this computer's purchase",
 	push.CodeRateLimited:       "it asked for a pause",
-	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or 155,000 files)",
+	push.CodeOverQuota:         "this computer's mailbox is full (1 GiB or " + thousands(maxBoxObjects) + " files)",
 }
 
 // deliversMore is when the relay delivers notifications again after its day's are used, at
@@ -440,6 +449,9 @@ func pilotRelayLines(v *pilotView, now time.Time, stateDir string) []string {
 		if r, ok := relayReasons[v.LastRefusal]; ok {
 			why = ": " + r
 		}
+		if v.LastRefusal == v.RefusedFor {
+			why = "" // pilotLine says it
+		}
 		day := v.LastRefusalReason == push.ReasonDay && v.LastRefusalUntil != nil
 		if day {
 			why = ": your apps, on all your computers, had used the 2,000 notifications a day it delivers, counting each phone one reaches"
@@ -472,7 +484,7 @@ func pilotLine(v *pilotView, now time.Time) string {
 		return "Pilot Light: restart the connector to use it."
 	}
 	v = v.onComputer()
-	devices := plural(v.Devices, "phone") + " registered"
+	devices := plural(v.Devices, "phone") + " registered in all"
 	// Without Pilot Light, the setting is what applies once it's on.
 	alert := "the offline alert is "
 	if !v.Active {
@@ -488,33 +500,91 @@ func pilotLine(v *pilotView, now time.Time) string {
 	default:
 		alert += "off (`ovenlight pilot-light alerts on` turns it on)"
 	}
+	stale := ""
+	if v.Active && v.Alerts && v.SleepPhones > 0 && !v.SleepWatchedElsewhere && !v.SleepNoPhone {
+		var said string
+		said, stale = phonesSaid(v, now)
+		alert += said
+	}
 	switch {
 	case v.SleepWatchedElsewhere:
 		alert += " but another Pilot Light purchase is watching this computer, so the relay accepts no check-in under this one (asked again hourly)"
 	case v.SleepNoPhone:
 		alert += " but none of your phones has allowed it yet (a phone does once Ovenlight opens on it with notifications allowed and this computer reachable)"
 	case v.SleepPhoneLimit > 0:
-		alert += fmt.Sprintf(" but can't reach %s of yours, past Pilot Light's limit of %d phones", plural(v.SleepPhoneLimit, "phone"), push.SleepLinePhones)
+		alert += fmt.Sprintf(", though the relay can't reach %s of yours, past Pilot Light's limit of %d phones", plural(v.SleepPhoneLimit, "phone"), push.SleepLinePhones)
 	}
 	if v.Quiet != nil {
 		alert += fmt.Sprintf(", quiet hours %s to %s (this computer's time)", v.Quiet.From, v.Quiet.To)
 	}
 	switch {
+	case v.Refused && (v.RefusedFor == push.CodeTooManyConnectors || v.RefusedFor == push.CodeClosed):
+		return fmt.Sprintf("Pilot Light: off on this computer, since %s. %s.", relayReasons[v.RefusedFor], upperFirst(devices))
 	case v.Active && v.Expires == nil:
-		return fmt.Sprintf("Pilot Light: on, %s, %s.", alert, devices)
+		return fmt.Sprintf("Pilot Light: on, %s, %s.%s", alert, devices, stale)
 	case v.Active && v.Expires.After(now):
-		return fmt.Sprintf("Pilot Light: on (this period runs to %s), %s, %s.", v.Expires.Local().Format("2 Jan 2006"), alert, devices)
+		return fmt.Sprintf("Pilot Light: on (this period runs to %s), %s, %s.%s", v.Expires.Local().Format("2 Jan 2006"), alert, devices, stale)
 	case v.Active:
-		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.",
-			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices)
-	case v.Refused && v.Expires != nil:
-		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds, which ran to %s. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
-			v.Expires.Local().Format("2 Jan 2006"), upperFirst(devices))
+		return fmt.Sprintf("Pilot Light: on, renewing: the purchase this computer holds ran to %s, and Pilot Light's relay checks its renewal with the store that sold it. %s, %s.%s",
+			v.Expires.Local().Format("2 Jan 2006"), upperFirst(alert), devices, stale)
 	case v.Refused:
-		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Opening Ovenlight on the phone that bought it sends a renewal. %s.",
-			upperFirst(devices))
+		// A refund leaves the period's end ahead, which the purchase never ran to.
+		ran := ""
+		if v.Expires != nil && !v.Expires.After(now) {
+			ran = ", which ran to " + v.Expires.Local().Format("2 Jan 2006")
+		}
+		return fmt.Sprintf("Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds%s. "+
+			"Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. %s.", ran, upperFirst(devices))
 	}
 	return "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. " + upperFirst(alert) + "."
+}
+
+// quietPhone is how long one of the owner's phones goes without saying it takes the offline
+// alert before pilot-light asks for Ovenlight to be opened on it.
+const quietPhone = 60 * 24 * time.Hour
+
+// phonesSaid is what follows "the offline alert is on": which of the owner's phones it's
+// for, and the most days since each said so, and the sentence that ends the line when any
+// has been quiet past quietPhone. Ages are rounded up, and a phone counts as quiet only a
+// day past it, since a registration that changed nothing is written again only daily. A
+// phone with no time recorded leaves both out.
+func phonesSaid(v *pilotView, now time.Time) (clause, stale string) {
+	const day = 24 * time.Hour
+	one := v.SleepPhones == 1
+	clause = fmt.Sprintf(" for %d of your phones", v.SleepPhones)
+	if one {
+		clause = " for your phone"
+	}
+	if len(v.SleepPhonesSeen) != v.SleepPhones {
+		return clause, ""
+	}
+	who := "each"
+	if one {
+		who = "it"
+	}
+	switch days := max(1, int((now.Sub(v.SleepPhonesSeen[0])+day-1)/day)); days {
+	case 1:
+		clause += ", as " + who + " said in the last day"
+	default:
+		clause += fmt.Sprintf(", as %s said in the last %d days", who, days)
+	}
+	quiet := 0
+	for _, t := range v.SleepPhonesSeen {
+		if now.Sub(t) > quietPhone+day {
+			quiet++
+		}
+	}
+	over := fmt.Sprintf(" in over %d days: opening Ovenlight on ", quietPhone/day)
+	switch {
+	case quiet == 0:
+	case one:
+		stale = " It hasn't said so" + over + "it checks it still gets the alert."
+	case quiet == 1:
+		stale = " One hasn't said so" + over + "each checks it still gets the alert."
+	default:
+		stale = fmt.Sprintf(" %d of them haven't said so", quiet) + over + "each checks it still gets the alert."
+	}
+	return clause, stale
 }
 
 // countLines say, for each app with any, what Pilot Light's counts saw over the last
@@ -554,7 +624,8 @@ func countLines(v *pilotView, apps []appStatus) []string {
 				plural(a.CopiesOff, "time"), a.Slug))
 		}
 		if a.TooLarge {
-			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the 155,000 files it can hold", maxBoxApp>>20))
+			said = append(said, fmt.Sprintf("Pilot Light's mailbox leaves it out, since its copies pass %d MiB or would fill the mailbox past the %s files it can hold",
+				maxBoxApp>>20, thousands(maxBoxObjects)))
 		}
 		for j := 1; j < len(said); j++ {
 			said[j] = upperFirst(said[j])

@@ -7,7 +7,11 @@ import androidx.core.net.toUri
 import java.security.SecureRandom
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.Period
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Base64
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
@@ -50,8 +54,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 data class PilotLightStatus(
     val active: Boolean = false,
-    /** The relay turned the purchase there down (402 `not_subscribed`). */
+    /** The relay turned the purchase there down, the last time it was asked. */
     val refused: Boolean = false,
+    /** Why, while [refused]: none for an ended subscription, or a code this version doesn't know, which reads as one. */
+    val refusedFor: RefusedFor? = null,
     val proof: String? = null,
     val apps: List<AppCounts> = emptyList(),
     /** When the purchase stops counting, as the relay last told the connector: none before its first answer. */
@@ -79,6 +85,12 @@ data class PilotLightStatus(
 ) {
     /** Whether the relay is watching the computer for the Offline Alert, through this purchase or another. */
     val watched: Boolean get() = checkedIn != null || watchedElsewhere
+
+    /**
+     * The relay's codes for refusing a purchase that hasn't ended: the computers it already covers
+     * are as many as one subscription takes, or support closed it to the ones it names.
+     */
+    enum class RefusedFor(val code: String) { TooManyConnectors("too_many_connectors"), Closed("closed") }
 
     /** What one published app missed for want of Pilot Light, over 7 days. */
     @Serializable
@@ -111,7 +123,7 @@ data class PilotLightStatus(
         }
 
         /** Whether Pilot Light would have helped: what the card and the screen speak of. */
-        val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0 || old > 0
+        val missed: Boolean get() = refused > 0 || waits.isNotEmpty() || missing > 0
 
         companion object {
             /** The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't wrap. */
@@ -129,7 +141,8 @@ data class PilotLightStatus(
             fun bool(key: String) = (fields[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
             val apps = runCatching { EachDecoded.decode(fields.getValue("apps"), AppEntry).elements }.getOrDefault(emptyList())
             return PilotLightStatus(
-                flag("active"), flag("refused"), fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
+                flag("active"), flag("refused"), fields.string("refusedFor")?.let { code -> RefusedFor.entries.find { it.code == code } },
+                fields.string("proof")?.takeIf { it.isNotEmpty() }, apps,
                 expires = runCatching { fields.date("expires") }.getOrNull(),
                 sleepAlert = bool("alerts")?.let { on ->
                     SleepAlert(
@@ -374,6 +387,8 @@ data class PlayPurchase(
     val autoRenewing: Boolean,
     /** Play's order ID, which a refund request carries: null for a pending purchase. Held in memory only, never saved, handed to a computer or logged. */
     val order: String? = null,
+    /** When Play says it was bought, in milliseconds: what tells the free month this phone bought from another purchase ([PilotLightReminder.Record]). */
+    val time: Long? = null,
 ) {
     /** [OnHold]: Play suspended it for a payment it couldn't take (account hold) or a pause, which the relay doesn't count. */
     enum class State { Purchased, Pending, OnHold, Other }
@@ -416,7 +431,7 @@ sealed interface PlayPurchases {
 
 /**
  * Google Play's billing, behind a seam the JVM tests fake (PlayBilling is the phone's). Made only
- * when the person opens Pilot Light or Ovenlight restores (rule 6), and connected on first use.
+ * for an owner's phone or one that bought (see [PilotLightStore.cameToFront]), and connected on first use.
  */
 interface Billing {
     /** The plans for Pilot Light, monthly first. */
@@ -462,11 +477,26 @@ class PilotLightStore(
     /** Has [settle] run in the background once there's a network, with Ovenlight closed too. */
     private val settleLater: () -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
-    /** The time of day, for a remembered computer's expiry and the month after a lapse, which a reboot doesn't restart. */
+    /** The time of day, for a remembered computer's expiry and how long a purchase sheet is waited on ([buying]), which a reboot doesn't restart. */
     private val clock: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
     /** Request a refund: the relay's answer (see [PilotLightRefund.post]). */
     private val requestRefund: suspend (proof: String, order: String) -> String? = { _, _ -> null },
+    /**
+     * This phone is signed in to the owner's own computers, so each return asks Play (see
+     * [cameToFront]). A guest's phone never is: guests never pay.
+     */
+    private val signedIn: () -> Boolean = { false },
+    /** Has the free month's reminder [slot] ([PilotLightReminder.DAYS_BEFORE]) come at [at], with Ovenlight closed too: nothing changes for one already waiting for that time. */
+    private val remindAt: (slot: Int, at: Instant) -> Unit = { _, _ -> },
+    /** Takes back both of the free month's reminders. */
+    private val remindNone: () -> Unit = {},
+    /** Shows the free month's reminder where Pilot Light's notifications show, if they do. */
+    private val postReminder: (title: String, body: String) -> Unit = { _, _ -> },
+    /** Takes back the free month's reminder from the shade, if it's still there. */
+    private val takeBackReminder: () -> Unit = {},
+    /** The phone's time zone, which the free month's days are counted in. */
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
     private var billing: Billing? = null
 
@@ -589,13 +619,10 @@ class PilotLightStore(
     private var token: String?
         get() = preferences.getString(TOKEN_KEY)
         set(value) {
-            // When a purchase this phone held went, by the calendar: for a month after, a return asks Play for a resubscribe (see [cameToFront]).
-            if (value == null && preferences.getString(TOKEN_KEY) != null) preferences.putString(LAPSED_KEY, clock().toString())
-            if (value != null) preferences.remove(LAPSED_KEY)
             if (value == null) preferences.remove(TOKEN_KEY) else preferences.putString(TOKEN_KEY, value)
         }
 
-    /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for its payment: only then does a launch ask Play. */
+    /** Play last said this phone's account has Pilot Light, or a purchase of it waiting for Google Play to confirm it: only then does a launch ask Play. */
     private var holdsOne: Boolean
         get() = preferences.getBoolean(BOUGHT_KEY)
         set(value) = preferences.putBoolean(BOUGHT_KEY, value)
@@ -616,12 +643,28 @@ class PilotLightStore(
     val renewsHere: Boolean get() = mutablePurchase.value?.autoRenewing == true
 
     /**
-     * Play's purchase sheet was shown and Play hasn't been asked since: a purchase it took while
-     * Ovenlight's process ended, before its listener ran, is found at the next return.
+     * Play's purchase sheet was shown and nothing has said how it ended: a purchase it took while
+     * Ovenlight's process ended, before its listener ran, is found by the background job or the
+     * next return. It ends with the listener's answer, a purchase Play shows, or [BUYING_ENDS]
+     * after the sheet showed. An answer from Play with none doesn't end it, since the person may
+     * still be paying. Saved as the second the sheet showed.
      */
     private var buying: Boolean
-        get() = preferences.getBoolean(BUYING_KEY)
-        set(value) = if (value) preferences.putBoolean(BUYING_KEY, true) else preferences.remove(BUYING_KEY)
+        get() = preferences.getString(BUYING_KEY)?.toLongOrNull()?.takeIf { it in AdminAPI.EPOCH_SECONDS }
+            ?.let { clock().isBefore(Instant.ofEpochSecond(it).plus(BUYING_ENDS)) } == true
+        set(value) = if (value) preferences.putString(BUYING_KEY, clock().epochSecond.toString()) else preferences.remove(BUYING_KEY)
+
+    /**
+     * The free month Play's sheet offered: the second the sheet showed and the base plan, as a
+     * [PilotLightReminder.Record]. A purchase made since then and before [BUYING_ENDS] is the one
+     * this phone made with the free month, whichever process Play's answer comes to. Kept through
+     * a pending purchase, unlike [buying], and gone with a purchase, a canceled sheet or the end of
+     * that time. Null for a plan without the free month.
+     */
+    private var buyingFreeMonth: PilotLightReminder.Record?
+        get() = preferences.getString(BUYING_FREE_MONTH_KEY)?.let(PilotLightReminder.Record::decode)
+            ?.takeIf { clock().isBefore(Instant.ofEpochMilli(it.bought).plus(BUYING_ENDS)) }
+        set(value) = if (value == null) preferences.remove(BUYING_FREE_MONTH_KEY) else preferences.putString(BUYING_FREE_MONTH_KEY, value.encoded)
 
     /** The token whose acknowledgment is on its way to Play, so a second answer meanwhile doesn't send it again. */
     private var acknowledging: String? = null
@@ -636,14 +679,36 @@ class PilotLightStore(
         get() = preferences.getBoolean(HEARD_NONE_KEY)
         set(value) = if (value) preferences.putBoolean(HEARD_NONE_KEY, true) else preferences.remove(HEARD_NONE_KEY)
 
-    /** A purchase this phone made isn't settled: its payment waits, or Play didn't take its acknowledgment. */
-    val unsettled: Boolean get() = holdsOne && (token == null || acknowledged != token)
+    /**
+     * A purchase this phone made isn't settled: its payment waits, Play didn't take its
+     * acknowledgment, or Play's sheet was shown and nothing has said how it ended ([buying]).
+     */
+    val unsettled: Boolean get() = buying || holdsOne && (token == null || acknowledged != token)
+
+    /**
+     * Play's sheet is up in this process, and its listener hasn't answered: it will, a sheet
+     * closed with nothing bought included, so the background job doesn't ask Play meanwhile, and
+     * a second tap opens no second sheet. Kept in memory only, so it never outlives the sheet: in
+     * a later process, the sheet's answer can come only from Play.
+     */
+    private var sheetUp = false
+
+    /** The free month this phone bought, which its reminders are for ([PilotLightReminder.Record]). */
+    private var freeMonth: PilotLightReminder.Record?
+        get() = preferences.getString(FREE_MONTH_KEY)?.let(PilotLightReminder.Record::decode)
+        set(value) = if (value == null) preferences.remove(FREE_MONTH_KEY) else preferences.putString(FREE_MONTH_KEY, value.encoded)
+
+    init {
+        // Over by its own dates, the free month goes as Ovenlight starts, with no answer from Play needed.
+        freeMonth?.let { if (freeMonthOver(it)) forgetFreeMonth() }
+    }
 
     /**
      * The background job's turn (see [settleLater]): Play is asked again, for a purchase the
      * person made (rule 6). True once it's settled or gone, else the job goes again later.
      */
     suspend fun settle(): Boolean {
+        if (sheetUp) return false
         if (unsettled) restore(asking = false)
         return !unsettled
     }
@@ -733,6 +798,10 @@ class PilotLightStore(
         val plans = billing().plans()
         mutablePlans.value = (plans as? PlayPlans.Found)?.plans
         mutablePlansProblem.value = (plans as? PlayPlans.Failed)?.problem
+        // Play offers no plan here: the card would lead to nothing to buy, so it goes for this
+        // launch. One that hasn't shown isn't spent, so a later launch can show it, and one that
+        // has stays spent.
+        if (plans == PlayPlans.Failed(BillingProblem.NotSold)) mutableCardDue.value = false
         restore(asking = false, since = since)
         reads.join()
     }
@@ -740,15 +809,17 @@ class PilotLightStore(
     /**
      * While the purchase screen is open, after [opened]'s look: another at each change of
      * [changes] (the owner's node coming up, their computers coming online, their apps found), as
-     * the iPhone's screen looks again, and each minute while Pilot Light is on, so a refund or a
-     * lapse a computer learns of shows. While a row reads not watching yet ([awaitsWatch]), the
-     * first comes 15 s on, since a computer checks in within seconds of taking a purchase.
+     * the iPhone's screen looks again, and each minute whether Pilot Light is on or off. While on,
+     * a refund or a lapse a computer learns of shows. While off, a purchase another phone handed a
+     * computer shows, so the owner isn't offered a second. While a row reads not watching yet
+     * ([awaitsWatch]), the first comes 15 s on, since a computer checks in within seconds of
+     * taking a purchase.
      */
     suspend fun lookAgainWhileOpen(changes: Flow<Any?>, apps: () -> List<WebApp>) = coroutineScope {
         launch {
-            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() to this@PilotLightStore.isActive }.distinctUntilChanged().collectLatest { (unwatched, _) ->
+            combine(mutableComputers, mutablePurchase, changes) { _, _, _ -> awaitsWatch() }.distinctUntilChanged().collectLatest { unwatched ->
                 var wait = if (unwatched) WATCH_LOOK_FIRST else LOOK_EVERY
-                while (this@PilotLightStore.isActive) {
+                while (true) {
                     delay(wait)
                     look(apps())
                     wait = LOOK_EVERY
@@ -758,12 +829,12 @@ class PilotLightStore(
         changes.distinctUntilChanged().drop(1).collectLatest { look(apps()) }
     }
 
-    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, and the relay not watching it. */
+    /** An Offline Alert row reads not watching yet for a computer online to ask: Pilot Light on, the alert on, the relay not watching it, and no refusal, which hides the row. */
     private fun awaitsWatch(): Boolean {
         if (!isActive) return false
         val online = computers.online()
         return mutableComputers.value.any { (host, computer) ->
-            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched } == true
+            host in online && (computer as? PilotLightComputer.Status)?.status?.let { it.sleepAlert?.on == true && !it.watched && !it.refused } == true
         }
     }
 
@@ -881,11 +952,24 @@ class PilotLightStore(
     /** Play's last answer, as [take] had it. */
     private var answer = emptyList<PlayPurchase>()
 
-    /** Shows Play's purchase sheet. */
+    /**
+     * Shows Play's purchase sheet, unless it's up already, and has the background job ask Play
+     * once the sheet has answered, or once this process is gone: a payment the sheet took is
+     * acknowledged though Ovenlight isn't opened again.
+     */
     fun buy(plan: PilotLightPlan, activity: Activity?) {
+        if (sheetUp) return
         buying = true
+        buyingFreeMonth = PilotLightReminder.Record(clock().epochSecond * 1000, plan.basePlan)
+            .takeIf { plan.trial?.let { runCatching { Period.parse(it) }.getOrNull() } == PilotLightReminder.FREE_MONTH }
         val problem = billing().buy(plan, activity)
-        if (problem != null) buying = false
+        sheetUp = problem == null
+        if (problem != null) {
+            buying = false
+            buyingFreeMonth = null
+        } else {
+            settleLater()
+        }
         mutableProblem.value = problem?.message
     }
 
@@ -894,6 +978,8 @@ class PilotLightStore(
     }
 
     private suspend fun updated(update: PurchaseUpdate) {
+        sheetUp = false
+        buying = false
         when (update) {
             is PurchaseUpdate.Purchases -> {
                 updates++
@@ -903,10 +989,91 @@ class PilotLightStore(
             }
             is PurchaseUpdate.Failed -> mutableProblem.value = update.problem.message
             // Play says the account has it, yet shows no purchase of ours that counts: on account
-            // hold, say. Play's page for it is where the payment is fixed.
-            PurchaseUpdate.Owned -> if (restore(asking = true) == null && mutablePurchase.value == null && !mutablePending.value) openManage()
-            PurchaseUpdate.Canceled -> {}
+            // hold, say. Play's page for it is where the payment is fixed. A restore Play didn't
+            // answer shows why, as the sheet's own problems do.
+            PurchaseUpdate.Owned -> when (val problem = restore(asking = true)) {
+                null -> if (mutablePurchase.value == null && !mutablePending.value) openManage()
+                else -> mutableProblem.value = problem.message
+            }
+            PurchaseUpdate.Canceled -> buyingFreeMonth = null
         }
+    }
+
+    /**
+     * [bought] came while the free month's sheet ([buyingFreeMonth]) [sheet] waited: made since the
+     * sheet showed, give or take [CLOCK_SLACK], it's the free month, and its reminders' record,
+     * which [take] then arms. One from long before the sheet, from another Google account say,
+     * one another phone made, or one from before a reinstall has no record here, so it gets no
+     * reminder.
+     */
+    private fun boughtFreeMonth(sheet: PilotLightReminder.Record, bought: PlayPurchase) {
+        bought.time?.takeIf { it >= sheet.bought - CLOCK_SLACK.toMillis() }?.let { freeMonth = PilotLightReminder.Record(it, sheet.plan) }
+    }
+
+    /**
+     * The free month's reminders, as Play's answer [purchases] leaves them. While the purchase this
+     * phone made with the free month is there and set to renew, they're armed at whichever of
+     * their times is still ahead, with fresh dates: first when it's bought. Nothing Play answers
+     * takes them back before the free month is over, since each asks Play when it comes and shows
+     * nothing unless the purchase still renews ([remind]): a resubscribe in Google Play after a
+     * cancel still gets its reminder with Ovenlight never opened. An answer that shows it not
+     * renewing (canceled, refunded or replaced) takes back only a reminder already shown.
+     */
+    private fun keepReminders(purchases: List<PlayPurchase>) {
+        val record = freeMonth ?: return
+        if (freeMonthOver(record)) return forgetFreeMonth()
+        val ours = purchases.filter { PRODUCT in it.products }
+        if (ours.any { it.token !in over && it.state == PlayPurchase.State.Purchased && it.autoRenewing && it.time == record.bought }) {
+            // In the phone's time zone now: a later change of zone moves them only when Play's next answer arms them again.
+            record.due(zone()).forEachIndexed { slot, at -> if (at.isAfter(clock())) remindAt(slot, at) }
+        } else if (ours.isNotEmpty()) {
+            takeBackReminder()
+        }
+    }
+
+    private fun freeMonthOver(record: PilotLightReminder.Record) = !clock().isBefore(record.ends(zone()).toInstant())
+
+    /**
+     * The free month this phone bought isn't over, and Play last said its purchase is here and
+     * still set to renew, as [remind] asks: only then does How it works tell its subscriber how
+     * to avoid a charge and that Ovenlight reminds them.
+     */
+    val freeMonthRenews: Boolean get() = freeMonth?.let { record ->
+        val bought = mutablePurchase.value
+        !freeMonthOver(record) && bought?.autoRenewing == true && bought.time == record.bought
+    } == true
+
+    /** The free month is over: its record, its reminders and one still shown go. */
+    private fun forgetFreeMonth() {
+        freeMonth = null
+        remindNone()
+        takeBackReminder()
+    }
+
+    /**
+     * A free month reminder is due (see [BackgroundJobs]): Play is asked first, and the reminder
+     * shows only while the purchase this phone made with the free month is still here, still set
+     * to renew and still in its free month, with its dates and the price Play gives now, and only
+     * where notifications are allowed. True once it's done with, shown or not. False while Play
+     * can't say, so the job goes again, until the day to cancel by is over.
+     */
+    suspend fun remind(): Boolean {
+        val record = freeMonth ?: return true
+        val ends = record.ends(zone()).toLocalDate()
+        // Once the day to cancel by is over, the reminder has nothing left to say.
+        val late = { !clock().isBefore(ends.atStartOfDay(zone()).toInstant()) }
+        if (late()) return true
+        if (restore(asking = false) != null) return late()
+        // Play's answer has no such purchase, or one that doesn't renew: nothing to remind of.
+        val bought = mutablePurchase.value
+        if (freeMonth != record || bought?.autoRenewing != true || bought.time != record.bought) return true
+        if (!notificationsAllowed()) return true
+        val plan = when (val plans = billing().plans()) {
+            is PlayPlans.Failed -> return plans.problem == BillingProblem.NotSold || late()
+            is PlayPlans.Found -> plans.plans.firstOrNull { it.basePlan == record.plan } ?: return true
+        }
+        postReminder(PilotLightCopy.reminderTitle(ends), PilotLightCopy.reminderBody(PilotLightCopy.price(plan), ends.minusDays(1)))
+        return true
     }
 
     /**
@@ -955,17 +1122,25 @@ class PilotLightStore(
      * Play's word on the account's subscription. A purchase is saved before anything else, so
      * it can be handed on, then acknowledged once; a pending one hands nothing over. When Play
      * has none twice in a row, or none after the token was acknowledged, the saved token goes: the
-     * subscription ended, or was bought on another account.
+     * subscription isn't active, or was bought on another account.
      */
     internal suspend fun take(purchases: List<PlayPurchase>) {
-        buying = false
         answer = purchases
         val ours = purchases.filter { PRODUCT in it.products && it.token !in over }
         val bought = ours.firstOrNull { it.state == PlayPurchase.State.Purchased }
         mutablePending.value = bought == null && ours.any { it.state == PlayPurchase.State.Pending }
+        // A free month's sheet, in this process or one that ended, waits through a pending purchase
+        // for the one it made. Once its time is over, what it saved goes.
+        val sheet = buyingFreeMonth
+        if (bought != null) sheet?.let { boughtFreeMonth(it, bought) }
+        if (bought != null || sheet == null) buyingFreeMonth = null
+        // An answer ends the sheet's wait ([buying]) only with a purchase in it: one with none may
+        // have been asked before the sheet showed, or while the person was still paying.
+        if (bought != null || mutablePending.value) buying = false
         heldPurchases = if (bought != null) emptySet() else ours.filter { it.state == PlayPurchase.State.OnHold }.map { sum("play:${it.token}") }.toSet()
         mutableOnHold.value = heldPurchases.isNotEmpty()
         mutablePurchase.value = bought
+        keepReminders(purchases)
         // Gone, it's untried: one back from a hold or a pause under the same token waits for its hand-off ([looked]).
         if (bought == null) tried = null
         lookedChanged()
@@ -974,10 +1149,8 @@ class PilotLightStore(
         // [forward]), and a restore Play didn't answer changes neither.
         if (bought != null && leftOut) sent.clear()
         leftOut = bought == null
-        // A launch asks Play only while it holds one of ours: a payment that comes through
-        // while Ovenlight is closed is found then. Once the subscription ends, or the phone is
-        // on another Play account, none does, but for the month after this phone's purchase went
-        // (see [cameToFront]).
+        // A return asks Play while this phone holds one of ours, signed in or not, so a payment
+        // that comes through while Ovenlight is closed is found then (see [cameToFront]).
         // An acknowledgment Play didn't take stays owed through one answer with no purchase: Play
         // refunds one not acknowledged in 3 days, and the job that asks again ends once it's taken.
         val owed = bought == null && token.let { it != null && acknowledged != it } && !heardNone
@@ -1000,34 +1173,29 @@ class PilotLightStore(
         if (unsettled) settleLater()
     }
 
-    /** This phone's purchase went less than a month ago. A marker that isn't a time of day reads as long gone. */
-    private fun lapsedRecently(): Boolean =
-        preferences.getString(LAPSED_KEY)?.let { runCatching { Instant.parse(it) }.getOrNull() }?.let { Duration.between(it, clock()) < LAPSED_ASKS } == true
-
     /** Bought here or found by a restore: the test, which goes once a purchase. Launched, so nothing that asked Play waits for it. */
     private fun testPurchase(asking: Boolean) {
         if (mutablePurchase.value != null) ownProof?.let { scope.launch { purchased(it, asking) } }
     }
 
     /**
-     * Ovenlight came to the front, at launch too: Play is asked again each time until this
-     * phone's purchase is acknowledged, since Play refunds one not acknowledged in 3 days. That
-     * covers an acknowledgment Play didn't take, a payment that cleared while Ovenlight was
-     * closed, and a purchase whose sheet outlived Ovenlight's process. Billing started for each
-     * already (rule 6). For a month after this phone's purchase went, Play is asked too: each
-     * launch asks once, and a return within a launch at most every four hours, since the time of
-     * the last ask is kept in memory. A resubscribe in the Play Store is acknowledged though no
-     * computer answers.
+     * Ovenlight came to the front, at launch too: Play is asked once each return, as Play's own
+     * guide says, on a phone signed in to the owner's computers ([signedIn]), and on any phone
+     * that holds a purchase, waits on one or had Play's sheet outlive its process. Nothing saved
+     * decides it, so a reinstalled buyer's phone, with nothing saved, knows its purchase from the
+     * first return. Settings and the sign-out questions then know it with no page open, and a new
+     * purchase (a payment that cleared while Ovenlight was closed, a resubscribe in the Play
+     * Store, a hold paid) is acknowledged though no computer answers: Play refunds one not
+     * acknowledged in 3 days. A guest's phone asks nothing.
      */
     suspend fun cameToFront() {
-        val settled = token != null && acknowledged == token
-        // One held or paused may have been resumed or paid in Google Play meanwhile.
-        val lapsed = token == null && lapsedRecently() && lastRestore?.let { now() - it < RESTORE_EVERY } != true
-        if (!settled && (token != null || holdsOne || buying || mutableOnHold.value) || lapsed) restore(asking = false)
+        val asks = signedIn() || token != null || holdsOne || buying || mutableOnHold.value
+        val found = asks && restore(asking = false) == null && mutablePurchase.value != null
         // Play last said this phone has no purchase: the key its test is sealed to goes.
         if (token == null) forgetTestKey()
-        // A test the relay couldn't get to this phone goes again, once a return.
-        testOwed?.let { test(it) }
+        // A test the relay couldn't get to this phone goes again, once a return: the purchase
+        // Play just found has its test asked for by that restore (see [testPurchase]).
+        testOwed?.takeUnless { found && it == ownProof }?.let { test(it) }
     }
 
     /**
@@ -1295,6 +1463,7 @@ class PilotLightStore(
         mutableAway.value = emptySet()
         mutableAlertsWanted.value = emptyMap()
         mutableAlertProblems.value = emptyMap()
+        // The free month's reminders stay: Play's subscription and its charge go on after a sign-out.
     }
 
     /**
@@ -1329,10 +1498,12 @@ class PilotLightStore(
         const val BOUGHT_KEY = "pilotLight.playBought"
         const val ACKNOWLEDGED_KEY = "pilotLight.playAcknowledged"
         const val CARD_KEY = "pilotLight.cardShown"
-        const val BUYING_KEY = "pilotLight.playBuying"
+        const val BUYING_KEY = "pilotLight.playBuyingSince"
+        const val BUYING_FREE_MONTH_KEY = "pilotLight.playBuyingFreeMonth"
+        /** [PilotLightReminder.Record]: only when the free month this phone bought began, and its base plan. */
+        const val FREE_MONTH_KEY = "pilotLight.playFreeMonth"
         const val HEARD_NONE_KEY = "pilotLight.playHeardNone"
         const val BOUGHT_HERE_KEY = "pilotLight.playBoughtHere"
-        const val LAPSED_KEY = "pilotLight.playLapsed"
         const val TEST_OWED_KEY = "pilotLight.testOwed"
 
         /** The purchase Android's notification question was asked for. */
@@ -1344,6 +1515,16 @@ class PilotLightStore(
 
         /** How long the relay keeps counting a purchase past its expiry, while the store catches up. */
         private val GRACE = Duration.ofDays(3)
+
+        /**
+         * How long after Play's sheet showed a purchase it may have taken is still looked for
+         * ([buying]): Play refunds a purchase not acknowledged within 3 days, so asking later
+         * saves nothing.
+         */
+        private val BUYING_ENDS = Duration.ofDays(3)
+
+        /** How far the phone's clock, which timed the sheet, may run ahead of Play's, which times the purchase. */
+        private val CLOCK_SLACK = Duration.ofHours(1)
 
         /**
          * The computers not heard from this launch whose Pilot Light was on when they last
@@ -1366,10 +1547,9 @@ class PilotLightStore(
         private const val LOOK_EVERY = 60_000L
         private const val WATCH_LOOK_FIRST = 15_000L
         private const val HAND_AGAIN_EVERY = 3_600_000L
+        /** The most computers one subscription covers: the relay's `MAX_CONNECTORS`. */
+        private const val COMPUTERS_PER_SUBSCRIPTION = 10
         private const val RESTORE_EVERY = 4 * 3_600_000L
-
-        /** How long after this phone's purchase went a return still asks Play (see [cameToFront]). */
-        private val LAPSED_ASKS = Duration.ofDays(30)
 
         /**
          * What covers the owner: a purchase on this phone's Play account, or one a computer holds
@@ -1395,10 +1575,12 @@ class PilotLightStore(
         /**
          * This phone's purchase renews while a computer read this launch holds another store's
          * active subscription: a remembered computer carries no proof. Two `play:` proofs say
-         * nothing, since a plan switch issues a new token that the computer takes only later.
+         * nothing, since a plan switch issues a new token that the computer takes only later. Not
+         * while the owner has more computers than one subscription covers, read or only [owned]
+         * (as their apps list them), where both are needed.
          */
-        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant): Boolean =
-            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && computers.values.any { computer ->
+        fun twoSubscriptions(purchase: PlayPurchase?, computers: Map<String, PilotLightComputer>, now: Instant, owned: Set<String> = emptySet()): Boolean =
+            purchase?.state == PlayPurchase.State.Purchased && purchase.autoRenewing && (computers.keys + owned).size <= COMPUTERS_PER_SUBSCRIPTION && computers.values.any { computer ->
                 (computer as? PilotLightComputer.Status)?.status?.let { it.active && it.expires?.isAfter(now) == true && it.proof?.startsWith("apple:") == true } == true
             }
 
@@ -1477,17 +1659,74 @@ object PilotLightTest {
     private fun newID(): String = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
 }
 
+/**
+ * The free month's reminders, the iPhone's TrialReminder's twin: two local notifications before a
+ * free month this phone bought ends, each shown only if Play says then that the purchase is still
+ * here, in its free month and set to renew ([PilotLightStore.remind]).
+ */
+object PilotLightReminder {
+    /**
+     * How many days before the free month ends each comes, the earlier first: a job each
+     * ([BackgroundJobs]). The iPhone's first comes 16 days before, at an exact time, while a job
+     * can come late, waiting out Doze or a network: from 17, one a day late still lands over 15
+     * days before the end.
+     */
+    val DAYS_BEFORE = listOf(17L, 3L)
+
+    /** Play's free month, which the record doesn't keep: only a plan offering this long a one saves a record. */
+    val FREE_MONTH: Period = Period.ofMonths(1)
+
+    /** The time of day each comes, whatever hour the free month started. */
+    val AT: LocalTime = LocalTime.of(10, 0)
+
+    /** The notification's tag, so the second replaces the first. */
+    const val ID = "pilotLight.freeMonthReminder"
+
+    /**
+     * What the phone keeps of a free month it bought ([PilotLightStore.FREE_MONTH_KEY]): when Play
+     * says it was [bought], in milliseconds, and its base [plan] ("monthly", "yearly"). Nothing
+     * else, and never logged or sent.
+     */
+    data class Record(val bought: Long, val plan: String) {
+        val encoded: String get() = "$bought $plan"
+
+        /** When the free month ends, in [zone], by the plans line's own arithmetic ([PilotLightCopy.freeMonthDates]). */
+        fun ends(zone: ZoneId): ZonedDateTime = PilotLightCopy.freeMonthDates(Instant.ofEpochMilli(bought).atZone(zone), FREE_MONTH).first
+
+        /** When each reminder is due, in [DAYS_BEFORE]'s order: [AT] in [zone] on the day that many days before the free month ends. */
+        fun due(zone: ZoneId): List<Instant> =
+            ends(zone).toLocalDate().let { ends -> DAYS_BEFORE.map { ends.minusDays(it).atTime(AT).atZone(zone).toInstant() } }
+
+        companion object {
+            private val PLAN = Regex("[a-z0-9-]{1,63}")
+
+            fun decode(saved: String): Record? {
+                val (bought, plan) = saved.split(" ").takeIf { it.size == 2 } ?: return null
+                val time = bought.toLongOrNull()?.takeIf { it / 1000 in AdminAPI.EPOCH_SECONDS } ?: return null
+                return Record(time, plan.takeIf(PLAN::matches) ?: return null)
+            }
+        }
+    }
+}
+
 /** Request a refund: the relay asks Google Play to refund the latest payment (in full within 14 days of it, the unused part after), under one rule with no person in the loop. */
 object PilotLightRefund {
     /**
      * `POST /v1/refund` to [relay] with the purchase and its order: `refunded`, `trial`, `grace`,
-     * `ended` or `support`, or null for anything else (403, 429, 503, no network, a relay with no
-     * such route).
+     * `ended` or `support`. A refusal no retry changes is `support` too, read only from the
+     * relay's own JSON error ([AdminAPI.errorBody]): 400 `bad_request` for a request it can't read,
+     * or 403 `not_yours` for an order that isn't the purchase's. Null for anything else: what a
+     * retry may fix (429, 503, no network), a relay with no such route (404), and an answer from
+     * something in front of the relay, with no such body.
      */
     suspend fun post(relay: String, session: Send, proof: String, order: String): String? {
         val body = JsonObject(sortedMapOf("order" to JsonPrimitive(order), "proof" to JsonPrimitive(proof))).toString()
         val request = Request.Builder().url("${relay}v1/refund").post(body.toRequestBody("application/json".toMediaType())).build()
-        val response = fetchOrNull { session(request) }?.takeIf { it.status == 200 } ?: return null
+        val response = fetchOrNull { session(request) } ?: return null
+        if (response.status != 200) {
+            val code = AdminAPI.errorBody(response.body)?.code
+            return "support".takeIf { response.status == 400 && code == "bad_request" || response.status == 403 && code == "not_yours" }
+        }
         val result = runCatching { parseJSON(response.body).jsonObject["result"] as? JsonPrimitive }.getOrNull()?.content
         return result?.takeIf { it in setOf("refunded", "trial", "grace", "ended", "support") }
     }
@@ -1498,6 +1737,9 @@ object PilotLightRefund {
  * while the owner has no Pilot Light ([PilotLightStore.cardDue]).
  */
 object PilotLightCard {
+    /** Once due, for an owner nothing covers. Never while this account's subscription is on hold or paused, as the iPhone's hides while its payment fails: Pilot Light's page already says how to fix it. */
+    fun shows(ownerEnabled: Boolean, due: Boolean, coverage: Coverage, onHold: Boolean) = ownerEnabled && due && coverage == Coverage.None && !onHold
+
     /** What the owner's computers counted, as one line, or null when nothing was missed. */
     fun line(computers: Map<String, PilotLightComputer>, name: (slug: String, host: String) -> String): String? {
         val found = computers.entries.sortedBy { it.key }.flatMap { (host, computer) ->
@@ -1508,7 +1750,7 @@ object PilotLightCard {
             return PilotLightCopy.cardWaited(wait.name, wait.seconds, name(counts.slug, host))
         }
         found.firstOrNull { it.second.refused > 0 }?.let { (host, counts) -> return PilotLightCopy.cardRefused(name(counts.slug, host), counts.refused) }
-        return found.firstOrNull()?.let { (host, counts) -> PilotLightCopy.cardMissed(name(counts.slug, host), counts.missing + counts.old) }
+        return found.firstOrNull()?.let { (host, counts) -> PilotLightCopy.cardMissed(name(counts.slug, host), counts.missing) }
     }
 }
 
@@ -1517,24 +1759,27 @@ object PilotLightCopy {
     const val TELL_US = "Leaving Pilot Light? Tell us why"
     const val MANAGE = "Manage subscription"
     /** [MANAGE]'s second line on the subscriber's page, where Play shows what the phone can't. */
-    const val MANAGE_DETAIL = "Your plan and renewal date, in Google Play"
+    const val MANAGE_DETAIL = "Your plan and its dates, in Google Play"
     const val REFUND = "Request a refund"
     const val REFUND_TITLE = "Request a refund?"
-    const val REFUND_CONFIRM = "Pilot Light turns off now, and Google Play refunds your last payment: all of it within 14 days of paying, or the unused part after that."
+    /** The confirm's body is [REFUND_CONFIRM], [REFUND_NOTHING], then [REFUND_AGAIN]: true in the free month and in Play's grace too, where the relay refunds nothing. */
+    const val REFUND_CONFIRM = "If Google Play can refund your last payment, your subscription ends now and Google Play refunds it: all of it within 14 days of paying, or the unused part after that."
+    /** The answer dialog that follows a refusal says why. */
+    const val REFUND_NOTHING = "If Google Play can’t, nothing changes, and you’ll see why."
     /** ", but without a free month" is true only while Play's free month is for new customers only. */
     const val REFUND_AGAIN = "You can subscribe again any time, but without a free month."
-    const val REFUND_YES = "Turn off and refund"
-    const val REFUND_KEEP = "Keep Pilot Light"
+    /** The confirm's button, beside [REFUND_CONFIRM] and [REFUND_CONFIRM_BESIDE] alike. */
+    const val REFUND_YES = "Refund"
+    const val REFUND_KEEP = "Keep subscription"
     const val REFUND_DONE = "Pilot Light is off. Google Play is sending your refund."
-    /** [REFUND_CONFIRM], [REFUND_YES] and [REFUND_DONE] while another purchase covers the owner ([PilotLightStore.coveredBesideThisPhone]). */
-    const val REFUND_CONFIRM_BESIDE = "This subscription ends now, and Google Play refunds its last payment: all of it within 14 days of paying, or the unused part after that. Pilot Light stays on through your other subscription."
-    const val REFUND_YES_BESIDE = "Refund"
+    /** [REFUND_CONFIRM]'s body and [REFUND_DONE] while another purchase covers the owner ([PilotLightStore.coveredBesideThisPhone]). */
+    const val REFUND_CONFIRM_BESIDE = "If Google Play can refund this subscription’s last payment, the subscription ends now and Google Play refunds it: all of it within 14 days of paying, or the unused part after that. $REFUND_NOTHING Pilot Light stays on through your other subscription."
     const val REFUND_DONE_BESIDE = "Google Play is sending your refund. Pilot Light stays on through your other subscription."
-    const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. To stop before the first charge, tap Manage subscription and cancel."
+    const val REFUND_TRIAL = "Nothing has been charged yet, so there’s nothing to refund. If you haven’t canceled and don’t want to be charged, tap Manage subscription and cancel there."
     const val REFUND_GRACE = "Your last payment hasn’t gone through, so there’s nothing to refund. Tap Manage subscription to fix the payment or cancel."
     const val REFUND_ENDED = "Your subscription has already ended, so there’s nothing left to refund. If you asked for a refund here before, Google Play is sending it."
     /** Shown in a dialog of its own, with Contact us. */
-    const val REFUND_SUPPORT = "Nothing has changed, and Pilot Light is still on. Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
+    const val REFUND_SUPPORT = "Nothing has changed. Ovenlight can’t do this refund from here. Contact us and we’ll take care of it."
     const val REFUND_FAILED = "Ovenlight couldn’t finish your refund request. Try again in a moment."
     const val SEE_PILOT_LIGHT = "See Pilot Light"
     const val TEST_TITLE = "Pilot Light is on"
@@ -1555,10 +1800,33 @@ object PilotLightCopy {
     /** Under the pitch, before the free month. */
     const val YOU_PAY = "You pay. The people you share with never do."
 
-    /** Under [YOU_PAY] while Play offers a free month, which [ends] today plus its period. */
-    fun freeMonth(ends: java.time.LocalDate) =
-        "Start today and your free month ends ${ends.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))}. " +
-            "Cancel at least a day before it ends and you won’t be charged."
+    /**
+     * Over the plans in place of [RENEWS] while the chosen plan offers a free month: the day it
+     * [ends], when the first payment is due ([freeMonthRenews]), and the day to [cancelBy]
+     * ([freeMonthDates] gives both).
+     */
+    fun freeMonth(ends: java.time.LocalDate, cancelBy: java.time.LocalDate) =
+        "${freeMonthRenews(ends)} Cancel by ${monthDay(cancelBy)} to pay nothing."
+
+    /** [freeMonth]'s first sentence, the one that states the renewal, which the screen sets in bold as it does [RENEWS]. */
+    fun freeMonthRenews(ends: java.time.LocalDate) = "First payment on ${monthDay(ends)}, then renews until you cancel in Google Play."
+
+    /**
+     * The free month that starts at [start], in the phone's time zone: its end, [period] later,
+     * and the day to cancel by, the calendar day before the end's. Play takes a cancel any time
+     * before the end, so cancelling at any hour of that day avoids the charge.
+     */
+    fun freeMonthDates(start: java.time.ZonedDateTime, period: java.time.Period): Pair<java.time.ZonedDateTime, java.time.LocalDate> =
+        start.plus(period).let { it to it.toLocalDate().minusDays(1) }
+
+    private fun monthDay(day: java.time.LocalDate) = day.format(java.time.format.DateTimeFormatter.ofPattern("MMM d", Locale.US))
+
+    /** The free month's reminder ([PilotLightReminder]), the same at both times: the day it [ends]. It names no app and no person. */
+    fun reminderTitle(ends: LocalDate) = "Pilot Light: free till ${monthDay(ends)}"
+
+    /** Under [reminderTitle]: what it renews at, with its term ([price]), and the day to [cancelBy], as [freeMonthDates] gives it. */
+    fun reminderBody(price: String, cancelBy: LocalDate) =
+        "Then it renews automatically at $price until you cancel. To avoid being charged, cancel in Google Play by ${monthDay(cancelBy)}: tap here, then Manage subscription. Questions: ${AppLinks.supportPage}"
 
     /** The row on both pages, and the sheet it opens. */
     const val HOW_IT_WORKS = "How it works"
@@ -1574,7 +1842,7 @@ object PilotLightCopy {
             "Either way, there’s no server to deliver your apps’ notifications or offline alerts.",
         "Can people change things while my computer sleeps?" to "Usually not, even with Pilot\u00A0Light. A copy is for looking, so a change made there isn’t saved unless the app says it will send it later.",
         "When am I charged?" to "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel." +
-            (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends." else "") +
+            (if (freeMonth) " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel." else "") +
             if (cancelInPlay) " You can cancel any time in Google Play." else "",
         HOW_NOTIFY to "An app asks Ovenlight on your computer to send one, and our servers deliver it to you and the people you share with. " +
             "Your computer sends them only while it’s awake, so a reminder for a set time needs it awake then. To add them to your apps, give your agent this line:",
@@ -1600,8 +1868,10 @@ object PilotLightCopy {
     const val SUBSCRIBE = "Subscribe"
     const val TRY_FREE = "Try it free"
     const val RESTORE = "Restore subscription"
-    /** Under Try it free, as Play's subscription terms want it by the offer. */
+    /** Over the plans, as Play's subscription terms want it by the offer: with a free month, [freeMonth] says it with the dates. */
     const val RENEWS = "Renews until you cancel in Google Play."
+    /** After [RENEWS] or [freeMonth], wherever the plans are offered: the refunds are this app's own [REFUND]. */
+    const val REFUND_TERMS = "Cancel and keep the time left. Refunds: in full within 14 days of paying, then the unused part."
     const val RESTORE_NONE = "Google Play has no Pilot Light subscription for this Google Account."
     /** Restore subscription where Google Play can't take payments ([BillingProblem.Unavailable]). */
     const val RESTORE_UNAVAILABLE = "Google Play isn’t available on your phone, so purchases can’t be restored."
@@ -1633,13 +1903,13 @@ object PilotLightCopy {
     /** This phone's purchase and another store's both cover the owner (see [PilotLightStore.twoSubscriptions]). */
     const val TWO_SUBSCRIPTIONS = "Your computers already have Pilot Light through another subscription. To pay once, cancel that one where you bought it. This one takes over when it ends."
     const val NOTIFICATIONS_OFF = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
-    const val PENDING = "Your purchase is waiting for its payment. Pilot Light starts once Google Play confirms it."
+    const val PENDING = "Your purchase is waiting for Google Play to confirm it, and starts once it does."
     /** This account's subscription is on hold or in a pause, and nothing else covers the owner (see [PilotLightStore.onHold]): above Manage subscription, in place of the plans. */
     const val ON_HOLD = "Your subscription is paused, or a payment didn’t go through, so Pilot Light is off."
     /** On hold or in a pause while another store's purchase on one of the owner's computers keeps Pilot Light on. */
     const val ON_HOLD_COVERED = "Your subscription is paused, or a payment didn’t go through. Another purchase already keeps Pilot Light on for your computers, so you can tap Manage subscription and cancel this one."
     const val UNAVAILABLE = "Google Play isn’t available on your phone, so Pilot Light can’t be bought here."
-    const val NOT_SOLD = "Google Play doesn’t sell Pilot Light to your account."
+    const val NOT_SOLD = "Google Play isn’t offering Pilot Light here right now."
     const val COULDNT_SUBSCRIBE = "Couldn’t subscribe"
     const val COPY_LINE = "Copy a line for your agent"
     const val COPIED = "Copied"
@@ -1651,11 +1921,14 @@ object PilotLightCopy {
         else -> basePlan.replaceFirstChar { it.uppercase() }
     }
 
-    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] follows under the button.) */
+    /** What a plan costs, as Play's terms say it: "$39.99 a year.", or after a trial "Free for 1 month, then $39.99 a year." ([RENEWS] or [freeMonth] sits over the plans.) */
     fun terms(plan: PilotLightPlan): String {
-        val price = "${plan.price} ${every(plan.period)}"
+        val price = price(plan)
         return plan.trial?.let { "Free for ${length(it)}, then $price." } ?: "$price."
     }
+
+    /** What a plan renews at, with its term: "$4.99 a month". */
+    fun price(plan: PilotLightPlan) = "${plan.price} ${every(plan.period)}"
 
     /** "a year", "a month", or "every 3 months", from an ISO 8601 period. */
     fun every(period: String): String {
@@ -1739,7 +2012,7 @@ object PilotLightCopy {
 
     /**
      * A computer whose purchase the relay turned down, by its apps, or as "your computer" when it
-     * is the owner's [only] one. The plans page follows it with [stoppedRest].
+     * is the owner's [only] one. The plans page follows it with [stoppedRest], or [noPlace].
      */
     fun stopped(apps: List<String>, only: Boolean) =
         "Pilot Light is off for ${if (only) "your computer" else which(apps).replaceFirstChar { it.lowercase() }}."
@@ -1750,11 +2023,35 @@ object PilotLightCopy {
      * the one that subscribed, so it isn't asked about another.
      */
     fun stoppedRest(many: Boolean, boughtHere: Boolean) =
-        "${if (many) "Their" else "Its"} subscription ended." + if (boughtHere) "" else " Subscribed again on another phone? Open Ovenlight there."
+        "${if (many) "Their" else "Its"} subscription isn’t active." + if (boughtHere) "" else " Subscribed on another phone? Open Ovenlight there."
+
+    /**
+     * Why computers the relay's limit refused stopped: the [stopped] line's second sentence in
+     * place of [stoppedRest]. A place frees 30 days after a computer's last request the relay took
+     * (relay `STALE`).
+     */
+    fun noPlace(many: Boolean) =
+        "${if (many) "Their" else "Its"} subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+
+    /** The stopped line's second sentence, in place of [stoppedRest], for computers support closed the subscription to: why, and how to add them back. The code is the one `ovenlight pilot-light` shows on each computer. */
+    fun closed(many: Boolean) =
+        if (many) "Support closed their subscription to all but the computers it named. To add them, tap Contact us in Settings and send the codes that ovenlight pilot-light shows on them."
+        else "Support closed its subscription to all but the computers it named. To add this one, tap Contact us in Settings and send the code that ovenlight pilot-light shows on it."
+
+    /**
+     * Why the stopped computers refused for one [reason] did, said after the last of them on the
+     * plans: an ended subscription's, with the question for a phone that never bought here, the
+     * subscription's limit, or support's close with how to add them.
+     */
+    fun stoppedRest(reason: PilotLightStatus.RefusedFor?, many: Boolean, boughtHere: Boolean) = when (reason) {
+        null -> stoppedRest(many, boughtHere)
+        PilotLightStatus.RefusedFor.TooManyConnectors -> noPlace(many)
+        PilotLightStatus.RefusedFor.Closed -> closed(many)
+    }
 
     /**
      * The one warning a computer shows, for what the relay holds back now: its purchase refused
-     * ([stopped], with [only] as there), then copies paused for a rate limit until more than 5
+     * ([stopped], with [only] as there, then [noPlace] or [closed] when that's why), then copies paused for a rate limit until more than 5
      * minutes from [now], then notifications past its phone line, then the offline alert past its
      * own. The lines are LinePhones and SleepLinePhones in connector/internal/push/relay.go.
      * [phoneOffset]: the phone's offset from UTC in minutes, which a pause's end is told in.
@@ -1762,7 +2059,11 @@ object PilotLightCopy {
     fun warning(status: PilotLightStatus, apps: List<String>, only: Boolean, now: Instant, phoneOffset: Int, is24Hour: Boolean): String? {
         val until = heldUntil(status, now)
         return when {
-            status.refused -> stopped(apps, only)
+            status.refused -> stopped(apps, only) + when (status.refusedFor) {
+                PilotLightStatus.RefusedFor.TooManyConnectors -> " ${noPlace(false)}"
+                PilotLightStatus.RefusedFor.Closed -> " ${closed(false)}"
+                null -> ""
+            }
             until != null -> "${which(apps)} won’t send new copies until ${time(until.atOffset(java.time.ZoneOffset.ofTotalSeconds(phoneOffset * 60)).toLocalTime(), is24Hour)}. It has sent as many as Pilot Light takes for now."
             warnsOfPhoneLimit(status, now) ->
                 "Notifications from ${computer(status.computer, apps)} reach up to 15 different phones in any 30 days. It was at 15 this week, so notifications to any more phones weren’t delivered. " +
@@ -1792,7 +2093,7 @@ object PilotLightCopy {
 
     fun cardMissed(app: String, count: Int) =
         "${if (count == 1) "Someone opened $app once" else "People opened $app $count times"} this week while your computer couldn’t be reached, " +
-            "and saw an old copy or none. With Pilot Light, they’d have seen the latest."
+            "and found no saved copy. With Pilot Light, they’d have seen the latest."
 
     /** The row on both pages, and the sheet it opens, of each app's [counts]. */
     const val MISSED = "Missed this week"
@@ -1809,10 +2110,11 @@ object PilotLightCopy {
 
     /**
      * The [MISSED] row's line, the one fact of the week, by each app's name: the longest wait, then
-     * the most opens with no saved copy, then with an old one, then the most notifications with no
-     * server. For a [subscriber], then the most past the phone line, opens by people kept no copy,
-     * and copies too large, so it is null only when [counts] has no line for any app. On the plans
-     * page those three stay off the row, since a subscription doesn't fix them.
+     * the most opens with no saved copy, then, for a [subscriber], with a copy over a day old, then
+     * the most notifications with no server. For a [subscriber], then the most past the phone line,
+     * opens by people kept no copy, and copies too large, so it is null only when [counts] has no
+     * line for any app. On the plans page the four for a subscriber stay off the row, since a
+     * subscription doesn't fix them.
      */
     fun missedFact(apps: List<Pair<String, PilotLightStatus.AppCounts>>, subscriber: Boolean): String? {
         fun most(count: (PilotLightStatus.AppCounts) -> Int) = apps.filter { count(it.second) > 0 }.maxByOrNull { count(it.second) }?.let { it.first to count(it.second) }
@@ -1820,7 +2122,7 @@ object PilotLightCopy {
         val wait = apps.flatMap { (name, counts) -> counts.waits.map { name to it } }.maxByOrNull { it.second.seconds }
         return wait?.let { (app, wait) -> "${wait.name} waited ${waited(wait.seconds)} to join $app." }
             ?: opened(most { it.missing }, "with no saved copy")
-            ?: opened(most { it.old }, "with an old copy")
+            ?: opened(most { it.old }, "with a copy over a day old").takeIf { subscriber }
             ?: most { it.refused }?.let { (name, n) -> if (n == 1) "$name had 1 notification with no server to deliver it." else "$name had $n notifications with no server to deliver them." }
             ?: if (!subscriber) null else {
                 most { it.phoneLimit }?.let { (name, n) -> if (n == 1) "$name had 1 notification that wasn’t delivered." else "$name had $n notifications that weren’t delivered." }
@@ -1829,13 +2131,16 @@ object PilotLightCopy {
             }
     }
 
-    /** What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing. */
-    fun counts(counts: PilotLightStatus.AppCounts): List<String> {
+    /**
+     * What the app missed over the week, a sentence for each count, each on its own line: none when it missed nothing.
+     * Old copies only for a [subscriber]: on the plans, a day-old copy that was the latest is nothing Pilot Light would have changed.
+     */
+    fun counts(counts: PilotLightStatus.AppCounts, subscriber: Boolean): List<String> {
         fun opened(n: Int, how: String, howOnce: String = how) = if (n == 1) "Opened once $howOnce." else "Opened $n times $how."
         fun notifications(n: Int, what: String) = if (n == 1) "1 notification wasn’t $what." else "$n notifications weren’t $what."
         return buildList {
             if (counts.missing > 0) add(opened(counts.missing, "with no saved copy"))
-            if (counts.old > 0) add(opened(counts.old, "with an old copy"))
+            if (subscriber && counts.old > 0) add(opened(counts.old, "with a copy over a day old"))
             if (counts.refused > 0) add(if (counts.refused == 1) "1 notification had no server to deliver it." else "${counts.refused} notifications had no server to deliver them.")
             if (counts.phoneLimit > 0) add(notifications(counts.phoneLimit, "delivered"))
             for (wait in counts.waits) add("${wait.name} waited ${waited(wait.seconds)} to join.")

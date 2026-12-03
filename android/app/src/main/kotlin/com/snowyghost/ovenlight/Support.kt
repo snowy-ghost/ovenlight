@@ -24,6 +24,9 @@ import kotlinx.coroutines.launch
 /** Where people reach the team behind Ovenlight. */
 object AppLinks {
     const val supportEmail = "team@snowyghost.com"
+
+    /** The support page as a line names it, where an email address can't go: the free month's reminder. */
+    const val supportPage = "ovenlight.app/support"
     val privacyPolicy = URI("https://ovenlight.app/privacy/android")
 
     /** What Tailscale's plans include, tagged devices among them. */

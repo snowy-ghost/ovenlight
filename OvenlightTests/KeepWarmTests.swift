@@ -4826,8 +4826,7 @@ final class KeepWarmSessionTests: XCTestCase {
         let nodes = NodeManager.shared
         var membership = try XCTUnwrap(nodes.memberships[try XCTUnwrap(app.membershipID)])
         var claim = PendingClaim(invite: InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-2", owner: "Riley",
-                                                    app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam"),
-                                 accepted: .now)
+                                                    app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam"))
         // Its claim, resumed by the look's answer, waits for another name rather than going out.
         claim.nameTaken = true
         membership.pendingClaims = [claim]
@@ -5188,6 +5187,35 @@ final class KeepWarmSessionTests: XCTestCase {
         for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertNil(coordinator.copyMade, "Try Again didn't go live")
         XCTAssertNil(coordinator.loadError)
+    }
+
+    /// Try Again over a stopped copy goes live at once as its computer comes back, even when
+    /// WebKit says the copy's page started only after the empty page that leaves the copy
+    /// began, and then that the empty page interrupted it: the copy leaves to its clearing.
+    func testTryAgainOverAStoppedCopyGoesLiveThoughItsPageFailsAsItClears() async throws {
+        let (coordinator, webView, node) = try await downAppsCopy()
+        let late = LateStart(for: coordinator)
+        webView.navigationDelegate = late
+        coordinator.reload()
+        for _ in 1...RendererEnds.limit {
+            for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertTrue(coordinator.hasLoadedOnce, "the copy's page didn't load again")
+            end(coordinator, in: webView)
+        }
+        XCTAssertEqual(coordinator.loadError, ConnectionCopy.pageFailed)
+        computerBack(node)
+        late.holdNext()
+        coordinator.reload()
+        for _ in 0..<50 where late.released == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let released = try XCTUnwrap(late.released, "the copy didn't leave")
+        for _ in 0..<100 where coordinator.copyMade != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(coordinator.copyMade, "Try Again didn't go live")
+        XCTAssertNil(coordinator.loadError)
+        let live = coordinator.app.startURL
+        while !late.requested.contains(live), ContinuousClock.now - released < .seconds(AppLoadGate.quietRetryInterval - 1) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(late.requested.contains(live), "the live page waited for the next look: \(late.requested)")
     }
 
     /// Random runs from fixed seeds of a guest app with a copy, as its screen holds it through
@@ -5962,6 +5990,63 @@ final class KeepWarmSessionTests: XCTestCase {
         let opened = await session.open(appName: app.name)
         XCTAssertNotNil(opened, "Sam's copy didn't open for him")
         session.close()
+    }
+
+    /// A starter copy past the expiry its connector signed into it doesn't open, though the
+    /// sweep that removes it (`GuestManager.resumePending`) hasn't run, as with Ovenlight in
+    /// front all along. One before its expiry opens.
+    func testAStarterPastItsExpiryDoesntOpen() async throws {
+        var app = WebApp(name: "Recipe Box", startURL: URL(string: "https://\(appHost)/")!, discovered: true)
+        app.starterExpires = .now - 1
+        try saveCopy(recipeBox, in: .shared, id: app.dataStoreID)
+        defer { CopyStore.shared.remove(app.dataStoreID) }
+        let node = MembershipNode(id: "keep-warm-session-test") { nil }
+        let started = await node.front.ensureRunning()
+        XCTAssertTrue(started)
+        defer { node.front.stop() }
+        let expired = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let refused = await expired.open(appName: app.name)
+        XCTAssertNil(refused, "a starter past its expiry opened")
+        app.starterExpires = .now + 3600
+        let session = try XCTUnwrap(KeepWarmSession(app: app, node: node))
+        let opened = await session.open(appName: app.name)
+        XCTAssertNotNil(opened, "a starter before its expiry didn't open")
+        session.close()
+    }
+
+    /// A starter's page the pool keeps off screen, as the person went back to the launcher, goes
+    /// once past the starter's expiry as it's brought back, and the app's screen gets a new view,
+    /// whose copy doesn't open, so a page that won't load says it couldn't. On screen as
+    /// Ovenlight comes back to the front past its expiry, the page keeps it.
+    func testAPooledStarterPastItsExpiryGoesWhenBroughtBack() async throws {
+        try await waitOutTheLaunchSweep()
+        var (app, _) = try await guestApp()
+        let expires = Date.now.addingTimeInterval(3600)
+        app.starterExpires = expires
+        let id = app.dataStoreID, appID = app.id
+        let (webView, coordinator) = WebViewPool.shared.webView(for: app)
+        addTeardownBlock { @MainActor in WebViewPool.shared.discard(appID) }
+        coordinator.gateTask?.cancel()
+        inWindow(webView)
+        try await showDownAppsCopy(coordinator, in: webView)
+        addTeardownBlock { @MainActor in KeepWarmSession.clock = { .now } }
+        KeepWarmSession.clock = { expires.addingTimeInterval(1) }
+        coordinator.pageAppeared(cameToFront: true)
+        XCTAssertNotNil(KeepWarmSession.showing[id], "the starter on screen closed as Ovenlight came to the front")
+
+        // Back to the launcher, then the app again.
+        webView.removeFromSuperview()
+        inWindow(webView)
+        coordinator.appeared()
+        XCTAssertNil(KeepWarmSession.showing[id], "the pooled starter's view stayed open past its expiry")
+        let (newView, page) = WebViewPool.shared.webView(for: app)
+        XCTAssertFalse(page === coordinator, "the pooled starter's view stayed in the pool")
+        page.gateTask?.cancel()
+        inWindow(newView)
+        for _ in 0..<3 { page.webView(newView, didFailProvisionalNavigation: nil, withError: URLError(.cannotConnectToHost)) }
+        for _ in 0..<50 where page.loadError == nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(page.loadError, ConnectionCopy.pageFailed, "the new view doesn't say the page couldn't load")
+        XCTAssertNil(page.copyMade, "the new view opened the starter past its expiry")
     }
 
     /// A look's own whoami answers, through the node: one with Annie's ID takes the phone for
@@ -7126,6 +7211,87 @@ final class NavigationStarts: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         count += 1
         coordinator?.webView(webView, didStartProvisionalNavigation: navigation)
+    }
+}
+
+/// Passes a page's navigation callbacks on to its coordinator. Once `holdNext()` arms it, the
+/// next navigation's start reaches the coordinator only as another navigation starts, followed
+/// by WebKit's "Frame load interrupted" for it, as a busy page's process can report a load the
+/// next one stopped. WebKit's own word of the held navigation goes nowhere.
+@MainActor
+final class LateStart: NSObject, WKNavigationDelegate {
+    private weak var coordinator: WebCoordinator?
+    private var armed = false
+    private var held: WKNavigation?
+    /// When the held start and its failure reached the coordinator.
+    private(set) var released: ContinuousClock.Instant?
+    /// The main frame's addresses asked for since then with no copy open, in order: the live
+    /// app's, not an empty page's.
+    private(set) var requested: [URL] = []
+
+    init(for coordinator: WebCoordinator) {
+        self.coordinator = coordinator
+    }
+
+    func holdNext() { armed = true }
+
+    private func isHeld(_ navigation: WKNavigation?) -> Bool { held != nil && navigation === held }
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || coordinator?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        coordinator?.responds(to: selector) == true ? coordinator : super.forwardingTarget(for: selector)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if released != nil, coordinator?.copyMade == nil, action.targetFrame?.isMainFrame ?? true, let url = action.request.url {
+            requested.append(url)
+        }
+        guard let coordinator else { return decisionHandler(.allow) }
+        coordinator.webView(webView, decidePolicyFor: action, decisionHandler: decisionHandler)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if armed, held == nil, let navigation {
+            held = navigation
+            return
+        }
+        guard !isHeld(navigation) else { return }
+        if let held, released == nil {
+            coordinator?.webView(webView, didStartProvisionalNavigation: held)
+            let interrupted = NSError(domain: "WebKitErrorDomain", code: WebCoordinator.frameLoadInterrupted)
+            coordinator?.webView(webView, didFailProvisionalNavigation: held, withError: interrupted)
+            released = .now
+        }
+        coordinator?.webView(webView, didStartProvisionalNavigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        guard !isHeld(navigation) else { return }
+        coordinator?.webView(webView, didReceiveServerRedirectForProvisionalNavigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard !isHeld(navigation) else { return }
+        coordinator?.webView(webView, didCommit: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !isHeld(navigation) else { return }
+        coordinator?.webView(webView, didFinish: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard !isHeld(navigation) else { return }
+        coordinator?.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard !isHeld(navigation) else { return }
+        coordinator?.webView(webView, didFail: navigation, withError: error)
     }
 }
 

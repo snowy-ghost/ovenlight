@@ -46,6 +46,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import javax.crypto.AEADBadTagException
 import javax.crypto.KeyGenerator
 import org.junit.Assert.assertArrayEquals
@@ -151,12 +152,16 @@ internal class FakeRelay {
 
     val calls = mutableListOf<Call>()
     var challenge: (String) -> Unit = {}
+    /** Each call waits for it to complete before it's answered. */
+    var hold: CompletableDeferred<Unit>? = null
     var answer: (Call) -> FetchResponse? = ::honest
     private var claims = 0
 
     val session: Send = { request ->
         val body = request.body?.let { json(okio.Buffer().also(it::writeTo).readUtf8()) } ?: JsonObject(emptyMap())
-        answer(Call(request.method, request.url.encodedPath, body).also { calls += it })
+        val call = Call(request.method, request.url.encodedPath, body).also { calls += it }
+        hold?.await()
+        answer(call)
     }
 
     /** The body of each PUT, in order. */
@@ -167,6 +172,26 @@ internal class FakeRelay {
         call.path == "/v1/phone/claim" -> FetchResponse(202, "{}".toByteArray()).also { challenge("c${++claims}") }
         call.method == "PUT" -> FetchResponse(200, """{"seq":${call.body["seq"]}}""".toByteArray())
         else -> FetchResponse(204)
+    }
+}
+
+/**
+ * A computer's connector as handlePush in connector/pilot.go answers a registration: `notifies`
+ * while it has Pilot Light, and `push` worked out from the body as the connector does with the
+ * owner's Offline Alert off: `notifies && (reg.Alerts || reg.Wakes && copies)`. [copies]: its Keep
+ * Warm keeps copies for this phone (keepsCopiesFor in connector/copies.go). Each body it took is in
+ * [bodies].
+ */
+internal class FakeConnector(var notifies: Boolean = true, private val copies: Boolean = false) {
+    val bodies = mutableListOf<JsonObject>()
+
+    val session: () -> Send = {
+        { request ->
+            val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()).also { bodies += it }
+            fun says(field: String) = body[field] == JsonPrimitive(true)
+            val push = notifies && (says("alerts") || says("wakes") && copies)
+            FetchResponse(200, """{"push":$push,"notifies":$notifies}""".toByteArray())
+        }
     }
 }
 
@@ -184,12 +209,13 @@ class PushTests {
         address: PushAddress = FakeAddress(),
         apps: () -> List<WebApp> = { emptyList() },
         readInFull: () -> Boolean = { true },
+        sdk: Int = 0,
     ): PushRegistration {
         val nodes = NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps, readInFull, io = Dispatchers.Unconfined)
+        return PushRegistration(keys, preferences, nodes, CoroutineScope(Dispatchers.Unconfined), notices, address, apps, readInFull, io = Dispatchers.Unconfined, sdk = sdk)
     }
 
     @Test
@@ -957,6 +983,196 @@ class PushTests {
     }
 
     /**
+     * Android only: on Android 13 and later, a phone Ovenlight hasn't asked yet tells a computer
+     * without Pilot Light that it takes the app's notifications, so a notification it turns away
+     * counts. Once asked, or once the computer has Pilot Light, it says what Android shows, as
+     * it does on Android 12 and earlier.
+     */
+    @Test
+    fun testAPhoneNotAskedYetTakesNotificationsUntilPilotLight() {
+        val preferences = MemoryStore()
+        val push = registration(preferences, sdk = 33)
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val key = keys.key(app.host, owner = true, create = true)!!
+        fun alerts(push: PushRegistration) = json(push.due(app)!!.first)["alerts"]
+        notices.enabled = false
+        assertFalse("Android shows them only once asked", push.alerts(app))
+        assertEquals("not asked yet, and no Pilot Light", JsonPrimitive(true), alerts(push))
+        assertEquals("Android 12 and earlier: off means the person's no", JsonPrimitive(false), alerts(registration(preferences, sdk = 32)))
+        push.setOn(false, app)
+        assertEquals("turned off in its menu", JsonPrimitive(false), alerts(push))
+        push.setOn(true, app)
+        push.replied(app.host, push = false, notifies = true)
+        assertEquals("Pilot Light: asked at once, so off until allowed", JsonPrimitive(false), alerts(push))
+        push.replied(app.host, push = false, notifies = false)
+        push.asked()
+        assertEquals("asked, and not allowed", JsonPrimitive(false), alerts(push))
+        notices.enabled = true
+        assertEquals(PushRegistration.body(keys.publicKey(key), null, alerts = true, sleep = true), push.due(app)?.first)
+    }
+
+    /** A phone on Android 13 or later that Ovenlight hasn't asked for notifications yet. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.unaskedPhone(address: FakeAddress, relay: FakeRelay): PushRegistration {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, address, { emptyList() }, io = StandardTestDispatcher(testScheduler),
+            relaySession = relay.session, sdk = 33,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        notices.enabled = false
+        return push
+    }
+
+    /**
+     * Ovenlight comes to the front and registers [app] with [connector], and again as the replies,
+     * Firebase and the relay bring: how many registrations went.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.registrations(push: PushRegistration, app: WebApp, connector: FakeConnector): Int {
+        val before = connector.bodies.size
+        push.cameToFront()
+        repeat(3) {
+            push.registerIfDue(app, connector.session)
+            runCurrent()
+        }
+        return connector.bodies.size - before
+    }
+
+    private val houseGuide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+
+    /**
+     * Android only: the registration that carries the address says off until the person allows
+     * notifications, so the one that said on while Ovenlight hadn't asked never reaches a phone.
+     * Its computer keeps copies for guests, so the address is wanted for the wakes alone, and
+     * Firebase starts once and stays.
+     */
+    @Test
+    fun testTheRegistrationWithTheAddressSaysOffUntilAllowed() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector(copies = true)
+        registrations(push, houseGuide, connector)
+        val addressed = connector.bodies.filter { "to" in it }
+        assertTrue("a registration carried the address", addressed.isNotEmpty())
+        assertEquals("off until allowed", listOf(JsonPrimitive(false)), addressed.map { it["alerts"] }.distinct())
+        assertEquals("Firebase started once, and stays", 1 to 0, address.started to address.deleted)
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        assertEquals("one claim", 1, relay.requests().count { it == "POST /v1/phone/claim" })
+    }
+
+    /**
+     * Android only: a phone Ovenlight hasn't asked yet doesn't start Firebase for a computer with
+     * Pilot Light and nothing else for it, though its first registration there says on, before
+     * the phone knows the computer has it: the registration after that says off, and its reply is
+     * the one followed.
+     */
+    @Test
+    fun testAPhoneNotAskedYetStartsNothingForAComputerWithPilotLight() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector()
+        registrations(push, houseGuide, connector)
+        assertEquals("Firebase never started", 0, address.started)
+        assertEquals("nothing reached the relay", emptyList<String>(), relay.requests())
+        assertEquals("on, then off once a reply said Pilot Light", listOf(JsonPrimitive(true), JsonPrimitive(false)), connector.bodies.map { it["alerts"] })
+        assertTrue("no address went", connector.bodies.none { "to" in it })
+        assertTrue(push.hasPilotLight(houseGuide.host))
+    }
+
+    /** Android only: the same for a computer that gets Pilot Light later, as when its owner buys it. */
+    @Test
+    fun testAPhoneNotAskedYetStartsNothingWhenItsComputerGetsPilotLight() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector(notifies = false)
+        registrations(push, houseGuide, connector)
+        assertFalse(push.hasPilotLight(houseGuide.host))
+        connector.notifies = true
+        registrations(push, houseGuide, connector)
+        assertEquals("Firebase never started", 0, address.started)
+        assertEquals("nothing reached the relay", emptyList<String>(), relay.requests())
+        assertEquals(listOf(JsonPrimitive(true), JsonPrimitive(true), JsonPrimitive(false)), connector.bodies.map { it["alerts"] })
+        assertTrue("no address went", connector.bodies.none { "to" in it })
+    }
+
+    /**
+     * Android only: a computer whose Pilot Light comes, goes and comes again costs a phone
+     * Ovenlight hasn't asked one registration more each time it comes, and no more.
+     */
+    @Test
+    fun testAPhoneNotAskedYetRegistersOnceMoreEachTimePilotLightComes() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector()
+        val sent = listOf(true, false, true).map { notifies ->
+            connector.notifies = notifies
+            registrations(push, houseGuide, connector)
+        }
+        assertEquals("the registration, and one more when Pilot Light comes", listOf(2, 1, 2), sent)
+        assertEquals("Firebase never started", 0, address.started)
+        assertEquals("nothing reached the relay", emptyList<String>(), relay.requests())
+    }
+
+    /**
+     * Android only: a registration that carries the address says off for a phone Ovenlight
+     * hasn't asked, even once its computer answered as one without Pilot Light, which takes the
+     * host out of the computers with it but leaves the address wanted.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAnAddressedRegistrationSaysOffForAPhoneNotAskedYet() = runTest {
+        val nodes = NodeManager(
+            FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
+        )
+        val relay = FakeRelay()
+        val push = PushRegistration(
+            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
+            relaySession = relay.session, sdk = 33,
+        )
+        relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
+        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val posted = Channel<JsonObject>(Channel.UNLIMITED)
+        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
+        val send: Send = { request ->
+            posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
+            answers.receive()
+        }
+        val session = { send }
+        val pushes = FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        val notFound = FetchResponse(404, """{"error":"404 page not found","code":"not_found"}""".toByteArray(), mapOf("Ovenlight-Error" to "not_found"))
+        notices.enabled = false
+        // Its computer says it has Pilot Light, and the relay comes to hold the app's grant.
+        push.registerIfDue(app, session)
+        posted.receive()
+        answers.send(pushes)
+        runCurrent()
+        var addressed = false
+        repeat(3) {
+            if (addressed) return@repeat
+            push.registerIfDue(app, session)
+            runCurrent()
+            val sent = posted.tryReceive().getOrNull() ?: return@repeat
+            addressed = sent["to"] != null
+            answers.send(if (addressed) notFound else pushes)
+            runCurrent()
+        }
+        assertTrue("a registration carried the address", addressed)
+        assertFalse(push.hasPilotLight(app.host))
+        val body = json(push.due(app)!!.first)
+        assertNotNull("the address still goes", body["to"])
+        assertEquals("not asked, and the computer could deliver to it", JsonPrimitive(false), body["alerts"])
+    }
+
+    /**
      * Android only: an app's notifications show while its menu, Android and the app's channel
      * all allow them, and the sleep alert while Android and its own channel do. The registration
      * tells its connector so.
@@ -1591,6 +1807,36 @@ class PushTests {
     }
 
     /**
+     * Android only: while this phone keeps the free month it bought, Pilot Light's channel stays
+     * with no app of the owner's own, so no sweep takes a reminder off the screen.
+     */
+    @Test
+    fun testPilotLightsChannelStaysWhileAFreeMonthIsKept() = runTest {
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val chores = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
+        val preferences = MemoryStore().apply { putString(PilotLightStore.FREE_MONTH_KEY, "1800000000000 monthly") }
+        var apps = listOf(chores, guide)
+        val push = registration(preferences, apps = { apps })
+        push.registerAll()
+        apps = listOf(guide)
+        push.registerAll()
+        assertEquals(setOf(PushChannels.app(guide.host), PushChannels.PILOT_LIGHT), notices.made.keys)
+    }
+
+    /** Android only: once the free month's record goes, with no app of the owner's own left, the next sweep takes Pilot Light's channel. */
+    @Test
+    fun testPilotLightsChannelGoesOnceTheFreeMonthIsCleared() = runTest {
+        val guide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+        val preferences = MemoryStore().apply { putString(PilotLightStore.FREE_MONTH_KEY, "1800000000000 monthly") }
+        val push = registration(preferences, apps = { listOf(guide) })
+        push.registerAll()
+        assertEquals(setOf(PushChannels.app(guide.host), PushChannels.PILOT_LIGHT), notices.made.keys)
+        preferences.remove(PilotLightStore.FREE_MONTH_KEY)
+        push.registerAll()
+        assertEquals(setOf(PushChannels.app(guide.host)), notices.made.keys)
+    }
+
+    /**
      * Android only: a settings change that starts a fresh process, before any computer has
      * answered, registers every app again without deleting their channels.
      */
@@ -1686,7 +1932,7 @@ class PushTests {
                 PushChannels.app(own.host) to PushChannel("Recipes", "Notifications from Recipes", PushChannels.APPS_GROUP),
                 PushChannels.app(riley.host) to PushChannel("Riley’s Recipes", "Notifications from Riley’s Recipes", PushChannels.APPS_GROUP),
                 PushChannels.COMPUTERS to PushChannel("Offline alerts", "When a computer you leave on can’t be reached, and when it’s back", PushChannels.OVENLIGHT_GROUP),
-                PushChannels.PILOT_LIGHT to PushChannel("Pilot Light", "Pilot Light’s test notification", PushChannels.OVENLIGHT_GROUP),
+                PushChannels.PILOT_LIGHT to PushChannel("Pilot Light", "The test notification, and reminders before your free month ends", PushChannels.OVENLIGHT_GROUP),
             ),
             PushChannels.of(listOf(own, riley)),
         )
@@ -2721,6 +2967,33 @@ class PushTests {
 
     private val FakeRelay.Call.seq get() = (body["seq"] as JsonPrimitive).content.toInt()
 
+    /** A ticket as the relay makes one, 22 base64url characters: one for each [seq] here. */
+    private fun ticket(seq: Int) = "tk" + "A".repeat(18) + (seq % 100).toString().padStart(2, '0')
+
+    /** The relay as it answers once it hands out tickets: a PUT's 200 carries [ticket] of its seq. */
+    private fun FakeRelay.ticketing() {
+        answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(it.seq)}"}""".toByteArray()) else honest(it) }
+    }
+
+    /** Chores' computer has Pilot Light, its claim goes, and the challenge it brought is answered. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.bound(relay: FakeRelay, keys: PushKeys = this@PushTests.keys): PushRegistration {
+        val push = granting(relay, keys = keys)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull("not bound", keys.binding().getOrThrow()!!.secret)
+        return push
+    }
+
+    /** The binding as if the relay last took no grants, holding [ticket], and the PUT that follows. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.putAgain(push: PushRegistration, ticket: String?) {
+        assertTrue(keys.bind(keys.binding().getOrThrow()!!.copy(grants = emptyList(), ticket = ticket)))
+        push.updateGrants()
+        runCurrent()
+    }
+
     /**
      * A connector gets the address and the grant only once the relay has confirmed a set that
      * holds the grant: before, a push it sent would only be refused.
@@ -2881,7 +3154,7 @@ class PushTests {
      * The relay's challenge comes as an FCM data message, which Firebase hands over with
      * Ovenlight in front or not, in a process the message may have started: it's answered from
      * what this phone keeps, while there's no binding for its address. Once bound, a challenge
-     * is a stranger's claim, and changes nothing.
+     * puts the set once ([testAChallengeWhileBoundPutsOnce]).
      */
     @Test
     fun testAChallengeIsAnsweredWhileUnboundInTheBackgroundToo() = runTest {
@@ -2905,7 +3178,9 @@ class PushTests {
         assertEquals(JsonPrimitive(PushRegistration.grant(key)), push.registered(chores)["grant"])
 
         delivery.receive(mapOf(PushRegistration.CLAIM_FIELD to "c2"))
-        assertEquals("a challenge answered while bound", 1, relay.calls.size)
+        assertEquals("a challenge while bound doesn't put once", 2, relay.calls.size)
+        assertEquals(JsonPrimitive(keys.binding().getOrThrow()!!.secret), relay.puts.last()["secret"])
+        assertNull("a challenge answered while bound", relay.puts.last()["c"])
     }
 
     /** A PUT the relay finds stale (409) goes again above the seq it answers, with the secret. */
@@ -2977,6 +3252,339 @@ class PushTests {
         push.replied(guide.host, push = false, notifies = true)
         runCurrent()
         assertEquals("a 200's seq of 2^53 - 1 wasn't kept", 9007199254740991L, keys.binding().getOrThrow()!!.seq)
+    }
+
+    /**
+     * Each PUT's 200, the claim's answer's and a later one's, carries the relay's ticket for the
+     * secret, and the binding keeps the latest.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheTicketIsKeptFromEach200() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.ticketing()
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals("not kept from the claim's answer", ticket(1), keys.binding().getOrThrow()!!.ticket)
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        assertEquals("not kept from the later PUT", ticket(2), keys.binding().getOrThrow()!!.ticket)
+    }
+
+    /** A PUT under the secret sends the ticket the binding holds beside it, and none while it holds none. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testTheTicketGoesBesideTheSecretOnlyWhenHeld() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        putAgain(push, null)
+        assertEquals(2, relay.puts.size)
+        assertFalse("a ticket sent with none held", "ticket" in relay.puts.last())
+        putAgain(push, ticket(7))
+        assertEquals(3, relay.puts.size)
+        assertEquals(JsonPrimitive(ticket(7)), relay.puts.last()["ticket"])
+        assertEquals(JsonPrimitive(relay.secret), relay.puts.last()["secret"])
+    }
+
+    /** Only a PUT under the secret carries the ticket: a claim, a claim's answer and a DELETE never do, even from a binding that holds one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAClaimItsAnswerAndADeleteNeverCarryTheTicket() = runTest {
+        val relay = FakeRelay()
+        assertTrue(keys.bind(PushKeys.Binding(FakeAddress.fid(1), retired = listOf(PushKeys.Retired(FakeAddress.fid(2), "s")), ticket = ticket(7))))
+        relay.answer = { if (it.method in setOf("DELETE", "PUT")) FetchResponse(503) else relay.honest(it) }
+        // Firebase's address is the binding's from the start, so the binding stands.
+        val push = granting(relay, MemoryStore().apply { putString(PushRegistration.ADDRESS_KEY, FakeAddress.fid(1)) })
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertEquals(setOf("DELETE", "POST", "PUT"), relay.calls.map { it.method }.toSet())
+        assertEquals("a ticket sent", listOf<String>(), relay.calls.filter { "ticket" in it.body }.map { it.method })
+        assertEquals(JsonPrimitive("c1"), relay.puts.last()["c"])
+        // Only a 200 sets a ticket, so one still held went with every call.
+        assertEquals("the ticket was gone before the calls", ticket(7), keys.binding().getOrThrow()!!.ticket)
+    }
+
+    /**
+     * A 200 with no ticket leaves none held, as from a relay before tickets, and so does one not in
+     * the relay's shape, 22 base64url characters: shorter, longer, with another character, or not
+     * a string.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testATicketNotInTheRelaysShapeIsNone() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        val tail = "A".repeat(20)
+        val answers = listOf(
+            "none" to "", "too short" to ""","ticket":"${tail}a"""", "too long" to ""","ticket":"${tail}abc"""",
+            "a plus" to ""","ticket":"${tail}a+"""", "padded" to ""","ticket":"${tail}a="""",
+            "a number" to ""","ticket":1234567890123456789012""",
+        )
+        val kept = answers.filter { (_, field) ->
+            relay.answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq}$field}""".toByteArray()) else relay.honest(it) }
+            putAgain(push, ticket(7))
+            keys.binding().getOrThrow()!!.ticket != null
+        }.map { it.first }
+        assertEquals(1 + answers.size, relay.puts.size)
+        assertEquals("taken as a ticket", listOf<String>(), kept)
+    }
+
+    /** A 409 keeps the ticket, and each PUT that goes again above the relay's seq carries it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAConflictKeepsTheTicket() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        relay.answer = { if (it.method == "PUT") FetchResponse(409, """{"seq":${it.seq}}""".toByteArray()) else relay.honest(it) }
+        putAgain(push, ticket(7))
+        assertEquals(List(4) { JsonPrimitive(ticket(7)) }, relay.puts.drop(1).map { it["ticket"] })
+        assertEquals("lost at a 409", ticket(7), keys.binding().getOrThrow()!!.ticket)
+    }
+
+    /** A 401 says the relay holds no binding for the secret, and the ticket goes with it. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401LosesTheTicket() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.ticketing()
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull(keys.binding().getOrThrow()!!.ticket)
+        relay.answer = { if (it.method == "PUT") FetchResponse(401, "{}".toByteArray()) else relay.honest(it) }
+        relay.challenge = {}
+        keys.key(guide.host, owner = false, create = true)!!
+        push.replied(guide.host, push = false, notifies = true)
+        runCurrent()
+        val binding = keys.binding().getOrThrow()!!
+        assertNull("the binding wasn't dropped", binding.secret)
+        assertNull("kept past a 401", binding.ticket)
+    }
+
+    /** A new address starts a new binding, and the old address's ticket goes with the old one. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testANewAddressLosesTheTicket() = runTest {
+        val relay = FakeRelay()
+        val push = granting(relay)
+        relay.ticketing()
+        keys.key(chores.host, owner = true, create = true)!!
+        push.replied(chores.host, push = true, notifies = true)
+        runCurrent()
+        assertNotNull(keys.binding().getOrThrow()!!.ticket)
+        relay.challenge = {}
+        push.addressChanged(FakeAddress.fid(2))
+        runCurrent()
+        val binding = keys.binding().getOrThrow()!!
+        assertEquals(FakeAddress.fid(2), binding.to)
+        assertNull("kept for the new address", binding.ticket)
+    }
+
+    /** A binding saved before tickets, with no ticket in it, still reads, holding none. */
+    @Test
+    fun testABindingSavedWithoutATicketStillReads() {
+        val folder = temp.newFolder()
+        val seal = KeySeal.random()
+        val keys = PushKeys(File(folder, "push-keys.json"), seal, sealing)
+        val saved = """{"to":"${FakeAddress.fid(1)}","secret":"s","seq":3,"grants":["g"],"confirmed":0,"challenged":0,"retired":[]}"""
+        File(folder, "push-binding.json").writeBytes(seal.seal(saved.toByteArray(), "relay binding"))
+        assertEquals(PushKeys.Binding(FakeAddress.fid(1), "s", seq = 3, grants = listOf("g")), keys.binding().getOrThrow())
+    }
+
+    /**
+     * A challenge while bound says the relay found the address unbound, as when it lost the row:
+     * one PUT goes at once under the secret, beside its ticket, though the set is as the relay
+     * last took it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengeWhileBoundPutsOnce() = runTest {
+        val relay = FakeRelay()
+        relay.ticketing()
+        val push = bound(relay)
+        val before = relay.calls.size
+        push.answerClaim("c5")
+        assertEquals(listOf("PUT"), relay.calls.drop(before).map { it.method })
+        val put = relay.puts.last()
+        assertEquals(JsonPrimitive(keys.binding().getOrThrow()!!.secret), put["secret"])
+        assertEquals(JsonPrimitive(ticket(1)), put["ticket"])
+        assertNull("the challenge sent with no 401", put["c"])
+    }
+
+    /** A 200 to that PUT says the relay holds the binding: it stays as it was, with its ticket, the challenge kept nowhere, and the next sync puts nothing. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengesPut200KeepsTheBinding() = runTest {
+        val relay = FakeRelay()
+        relay.ticketing()
+        val push = bound(relay)
+        val held = keys.binding().getOrThrow()!!
+        relay.answer = { if (it.method == "PUT") FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(1)}"}""".toByteArray()) else relay.honest(it) }
+        push.answerClaim("c5")
+        val after = keys.binding().getOrThrow()!!
+        assertEquals(held.seq + 1, after.seq)
+        assertEquals("the binding changed", held, after.copy(seq = held.seq, confirmed = held.confirmed))
+        val before = relay.puts.size
+        push.updateGrants()
+        runCurrent()
+        assertEquals("the challenge still held", before, relay.puts.size)
+    }
+
+    /**
+     * A 401 to that PUT says the relay lost the row: the binding resets, and the challenge held
+     * for it binds the address again with a new secret and the ticket that answer brings, with
+     * no claim of this phone's.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401ToAChallengesPutAnswersTheChallenge() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val old = keys.binding().getOrThrow()!!.secret
+        relay.challenge = {}
+        relay.answer = {
+            when {
+                it.method != "PUT" -> relay.honest(it)
+                "secret" in it.body -> FetchResponse(401, "{}".toByteArray())
+                else -> FetchResponse(200, """{"seq":${it.seq},"ticket":"${ticket(9)}"}""".toByteArray())
+            }
+        }
+        val before = relay.calls.size
+        push.answerClaim("c5")
+        val sent = relay.calls.drop(before)
+        assertEquals("a claim of its own", listOf("/v1/phone", "/v1/phone"), sent.map { it.path })
+        val answer = sent.last().body
+        assertEquals(JsonPrimitive("c5"), answer["c"])
+        val secret = (answer["newSecret"] as JsonPrimitive).content
+        assertNotEquals(old, secret)
+        val binding = keys.binding().getOrThrow()!!
+        assertEquals("not bound again", secret, binding.secret)
+        assertEquals(ticket(9), binding.ticket)
+    }
+
+    /** The 401 tells no computer before the held challenge's answer, which the relay takes: the binding stands until then, and after it each registration is as it was, so none is due. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testA401ToAChallengesPutTellsNoComputerWhenItsAnswerIsTaken() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val posted = mutableListOf<JsonObject>()
+        val send: Send = { request ->
+            posted += json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            FetchResponse(200, """{"push":true,"notifies":true}""".toByteArray())
+        }
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("sent already", 1, posted.size)
+        var bound: Boolean? = null
+        relay.challenge = {}
+        relay.answer = {
+            when {
+                it.method != "PUT" -> relay.honest(it)
+                "secret" in it.body -> FetchResponse(401, "{}".toByteArray())
+                else -> FetchResponse(200, """{"seq":${it.seq}}""".toByteArray()).also { bound = keys.binding().getOrThrow()!!.secret != null }
+            }
+        }
+        push.answerClaim("c5")
+        assertEquals("the binding went before the answer", true, bound)
+        assertNotNull("not bound again", keys.binding().getOrThrow()!!.secret)
+        push.registerIfDue(chores) { send }
+        runCurrent()
+        assertEquals("a registration though the answer was taken", 1, posted.size)
+    }
+
+    /** An answer to the held challenge that fails claims as before, once: the relay no longer took the challenge (401), or the answer didn't get through. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAFailedAnswerToTheHeldChallengeClaims() = runTest {
+        for (status in listOf(401, 503)) {
+            val relay = FakeRelay()
+            val keys = PushKeys(File(temp.newFolder(), "push-keys.json"), KeySeal.random(), sealing)
+            val push = bound(relay, keys)
+            relay.challenge = {}
+            relay.answer = { if (it.method == "PUT") FetchResponse(if ("secret" in it.body) 401 else status, "{}".toByteArray()) else relay.honest(it) }
+            val before = relay.calls.size
+            push.answerClaim("c5")
+            assertEquals("$status", listOf("/v1/phone", "/v1/phone", "/v1/phone/claim"), relay.calls.drop(before).map { it.path })
+            assertNull("$status", keys.binding().getOrThrow()!!.secret)
+        }
+    }
+
+    /** A phone that allows nothing sends nothing for a challenge while bound, as before. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengeToAPhoneThatAllowsNothingDoesNothing() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val held = keys.binding().getOrThrow()
+        assertTrue(keys.delete(chores.host))
+        val before = relay.calls.size
+        push.answerClaim("c5")
+        assertEquals("a relay step with nothing allowed", before, relay.calls.size)
+        assertEquals(held, keys.binding().getOrThrow())
+    }
+
+    /** A second challenge while the first one's PUT is on its way starts no PUT of its own. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testASecondChallengeDuringItsPutMakesNoSecondPut() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val before = relay.puts.size
+        val hold = CompletableDeferred<Unit>()
+        relay.hold = hold
+        backgroundScope.launch { push.answerClaim("c5") }
+        runCurrent()
+        assertEquals("the first challenge's PUT", before + 1, relay.puts.size)
+        backgroundScope.launch { push.answerClaim("c6") }
+        runCurrent()
+        relay.hold = null
+        hold.complete(Unit)
+        runCurrent()
+        assertEquals(before + 1, relay.puts.size)
+    }
+
+    /** A challenge that comes while a heal whose answer was refused claims again is answered, as any while unbound. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAChallengeWhileARefusedHealClaimsIsAnswered() = runTest {
+        val relay = FakeRelay()
+        val push = bound(relay)
+        val claiming = CompletableDeferred<Unit>()
+        relay.challenge = {}
+        relay.answer = {
+            when {
+                it.method != "PUT" -> relay.honest(it)
+                "secret" in it.body -> FetchResponse(401, "{}".toByteArray())
+                it.body["c"] == JsonPrimitive("c5") -> FetchResponse(401, "{}".toByteArray()).also { relay.hold = claiming }
+                else -> FetchResponse(200, """{"seq":${it.seq}}""".toByteArray())
+            }
+        }
+        backgroundScope.launch { push.answerClaim("c5") }
+        runCurrent()
+        assertEquals("not claiming", "/v1/phone/claim", relay.calls.last().path)
+        assertNull(keys.binding().getOrThrow()!!.secret)
+        backgroundScope.launch { push.answerClaim("c7") }
+        runCurrent()
+        relay.hold = null
+        claiming.complete(Unit)
+        runCurrent()
+        assertEquals("not answered", JsonPrimitive("c7"), relay.puts.last()["c"])
+        assertNotNull("not bound", keys.binding().getOrThrow()!!.secret)
     }
 
     /**
@@ -4149,6 +4757,80 @@ class NotificationTapTests {
         for (tag in tags) assertEquals("and its node", "node $tag", AndroidNotices.node(shadowOf(shown.getValue(tag)).savedIntent))
     }
 
+    /**
+     * The free month's reminder shows alone on Pilot Light's channel, one at a time, and its tap
+     * carries no message and no node: MainActivity reads it as the reminder's and opens
+     * Pilot Light ([AppModel.openReminder]), never an app.
+     */
+    @Test
+    fun testTheTrialRemindersTapOpensPilotLight() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notices = AndroidNotices(context)
+        notices.postReminder("Ends", "Renews")
+        notices.postReminder("Pilot Light: free till Feb 15", "Then it renews")
+        val shown = manager.activeNotifications.single()
+        assertEquals(PilotLightReminder.ID, shown.tag)
+        assertEquals(PushChannels.PILOT_LIGHT, shown.notification.channelId)
+        assertEquals("Pilot Light: free till Feb 15", shown.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+        val tap = shadowOf(shown.notification.contentIntent).savedIntent
+        assertEquals(AndroidNotices.OPEN_NOTIFICATION, tap.action)
+        assertTrue(AndroidNotices.reminder(tap))
+        assertNull(AndroidNotices.sealed(tap))
+        assertNull(AndroidNotices.node(tap))
+        assertFalse("an Offline Alert's tap isn't the reminder's", AndroidNotices.reminder(Intent(AndroidNotices.OPEN_NOTIFICATION).putExtra(AndroidNotices.SEALED, "sealed")))
+    }
+
+    /**
+     * Android only: once Play shows the free month's purchase no longer renews, the reminder the
+     * store showed goes from the shade, and nothing else does. The store is wired to the shade
+     * as Ovenlight wires it.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testAShownReminderIsTakenBack() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val notices = AndroidNotices(context)
+        val preferences = MemoryStore()
+        var wall = Instant.parse("2027-01-15T08:00:00Z")
+        var owned = emptyList<PlayPurchase>()
+        var billing: FakeBilling? = null
+        val store = PilotLightStore(
+            preferences, FakeComputers("a.ts.net" to PilotLightStatus()), makeBilling = { updated -> FakeBilling(preferences, { owned }, updated).also { billing = it } },
+            scope = this, clock = { wall }, zone = { java.time.ZoneOffset.UTC },
+            postReminder = notices::postReminder, takeBackReminder = notices::takeBackReminder,
+        )
+        store.opened(emptyList())
+        store.buy(store.plans.value!!.first(), activity = null)
+        val made = PlayPurchase("free", listOf(PilotLightStore.PRODUCT), PlayPurchase.State.Purchased, acknowledged = true, autoRenewing = true, time = wall.toEpochMilli())
+        owned = listOf(made)
+        billing!!.updated(PurchaseUpdate.Purchases(owned))
+        runCurrent()
+        notices.post(PushChannels.COMPUTERS, "alert", PushPresentation("Asleep", "", "Mac mini", PushChannels.COMPUTERS, quiet = false), "sealed", null)
+        wall = Instant.parse("2027-01-29T10:00:00Z")
+        assertTrue(store.remind())
+        assertEquals(setOf("alert", PilotLightReminder.ID), manager.activeNotifications.map { it.tag }.toSet())
+        owned = listOf(made.copy(autoRenewing = false))
+        store.restore(asking = false)
+        assertEquals(listOf("alert"), manager.activeNotifications.map { it.tag })
+    }
+
+    /** Android only: the free month's reminder makes Pilot Light's channel where the phone has none, as on a buyer's phone with none of the owner's own apps. */
+    @Test
+    fun testTheReminderMakesItsChannelWhereThereIsNone() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        assertNull(manager.getNotificationChannel(PushChannels.PILOT_LIGHT))
+        AndroidNotices(context).postReminder("Pilot Light: free till Feb 15", "Then it renews")
+        val channel = manager.getNotificationChannel(PushChannels.PILOT_LIGHT)
+        assertEquals(PushChannels.pilotLight, PushChannel(channel.name.toString(), channel.description, channel.group))
+        assertEquals(PilotLightReminder.ID, manager.activeNotifications.single().tag)
+    }
+
     /** Android only: a channel made again takes its new name, line and group, and a notification shows in the ember. */
     @Test
     fun testChannelsTakeTheirGroupAndNotificationsTheEmber() {
@@ -4181,6 +4863,11 @@ class NotificationTapTests {
         val summary = summaries().single().notification
         assertEquals("one, for the app and not the sleep alert", "chores.t.ts.net", summary.group)
         assertEquals("it sounds nothing itself", android.app.Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        // Where the group doesn't expand, a tap on the summary opens Ovenlight and no message.
+        assertNotNull("a tap on the summary does something", summary.contentIntent)
+        val opens = shadowOf(summary.contentIntent).savedIntent
+        assertEquals(MainActivity::class.java.name, opens.component?.className)
+        assertNull("it opens no message", opens.action)
         notices.removeShown("chores.t.ts.net")
         assertEquals("the app's go, the sleep alert stays", listOf("down 1"), manager.activeNotifications.map { it.tag })
     }
@@ -4205,6 +4892,49 @@ class PushMessageTests {
     private val downPlain = """{"v":1,"kind":"down","computer":"Riley's MacBook Pro","apps":["Chores","House Guide"],"id":"d1","at":1760300000}"""
 
     private fun message(json: String) = PushMessage.decode(json.toByteArray())!!
+
+    /**
+     * The connector's push vectors (connector/testdata/push/vectors.json) decode here as
+     * testOpensWhatTheConnectorSealed in PushTests.swift reads them, so a field the connector
+     * renames fails on Android too. Their sealed halves open through the Go core, in
+     * android/core's TestOpensThePushVectors.
+     */
+    @Test
+    fun testReadsTheConnectorsPushVectors() {
+        val vectors = Json.parseToJsonElement(File(System.getProperty("ovenlight.pushVectors")!!).readText()).jsonObject
+        val messages = vectors.getValue("vectors").jsonArray.map { message(it.jsonObject.getValue("plain").jsonPrimitive.content) }
+        val app = messages[0]
+        assertEquals("app", app.kind)
+        assertEquals("chores.tailabc123.ts.net", app.host)
+        assertEquals("Chores", app.app)
+        assertEquals("Bins tonight", app.title)
+        assertEquals("Green bin out by 8. Thanks!", app.body)
+        assertEquals("/today", app.path)
+        assertEquals(1_760_300_000L, app.at)
+        val down = messages[1]
+        assertEquals("Riley's MacBook Pro", down.computer)
+        assertEquals(listOf("Chores", "House Guide"), down.apps)
+        assertNull(down.more)
+        val more = messages[2]
+        assertEquals(listOf("A", "B", "C"), more.apps)
+        assertEquals(2, more.more)
+        assertEquals(
+            "It may be asleep or offline, or its apps may need signing in to Tailscale again. A, B, C, and 2 more aren’t live until it’s back.",
+            PushPresentation.of(more, Instant.ofEpochSecond(more.at), seenBefore = false)!!.body,
+        )
+        val held = messages[3]
+        assertEquals("down", held.kind)
+        assertEquals("MDEyMzQ1Njc4OTo7PD0-Pw", held.key)
+        assertEquals(1_760_328_000L, held.until)
+        val up = messages[4]
+        assertEquals("up", up.kind)
+        assertEquals("Studio Mac", up.computer)
+        assertEquals("the all-clear names the alert it replaces", held.key, up.key)
+        assertEquals("UFFSU1RVVldYWVpbXF1eXw", up.id)
+        assertEquals(1_760_329_200L, up.at)
+        assertNull(up.until)
+        assertEquals("Studio Mac is back", PushPresentation.of(up, Instant.ofEpochSecond(up.at), seenBefore = false)!!.title)
+    }
 
     @Test
     fun testAppMessagesShowUnderTheAppAndComeQuietlyWhenOld() {

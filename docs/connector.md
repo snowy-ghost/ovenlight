@@ -154,8 +154,9 @@ apps, node state and update settings.
 
 Checking the signature needs an `ssh-keygen` that can read the release key: macOS 14 or
 later, or OpenSSH 8.2 or later on Linux and 8.9 or later on Windows. Without one, the
-script says so. On a Mac or Linux it then installs nothing: [check a download by
-hand](#check-a-download-first) instead. On Windows it checks the download against the
+script says so. On a Mac it then installs nothing: [install by hand](#install-by-hand)
+instead. On Linux it installs nothing: [check a download by hand](#check-a-download-first)
+instead. On Windows it checks the download against the
 index alone, trusting HTTPS as installing by hand without the check does, and that Snowy
 Ghost LLC signed `ovenlight.exe`, `install.ps1` and `uninstall.ps1`.
 [What it trusts](security.md#what-it-trusts) has the rest.
@@ -565,8 +566,10 @@ ovenlight notify recipe-box --to Sam --title "Soup's on" --body "Dinner at 7" --
 ```
 
 `--to` takes a guest's name or ID, or your login, and again for each other person.
-`--everyone` is you and every guest. An app the connector runs sends its own
-([app-contract.md](app-contract.md#notifications)).
+`--everyone` is you and every guest. Right after the connector starts, a message for a
+guest can take up to half a minute to answer, and stopping the command doesn't stop the
+message, so wait for its answer rather than running it again. An app the connector runs
+sends its own ([app-contract.md](app-contract.md#notifications)).
 
 To hear from a script or an agent's hook on this computer, such as when a long build
 finishes, send it to yourself with your Tailscale login, the one `ovenlight doctor` says
@@ -618,6 +621,13 @@ that fails its trial and goes back, until a release with Pilot Light checks in a
 `ovenlight pilot-light` says when the relay turns this computer away, and
 `ovenlight doctor` warns when this computer's clock is more than a day behind the
 relay's, since the alert can then reach your phone with no sound or banner.
+`ovenlight pilot-light` also says how many of your phones take the alert, and within how
+many days each last told this computer so, which a phone does each time Ovenlight opens
+there with this computer reachable. A phone can stop showing alerts without telling it:
+Ovenlight's notifications turned off in the phone's settings, the app force stopped, or
+the phone's system pausing or offloading it. Opening Ovenlight on that phone tells the
+computer again, and once one has been quiet for over two months, `ovenlight pilot-light`
+suggests it.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
@@ -668,7 +678,13 @@ A computer takes a place the first time it uses the purchase, and the place free
 after that computer last reached the relay. Nothing frees one sooner: a computer you
 uninstall the connector from frees its place a month later. A reinstall that keeps the
 connector's data keeps its place, and one after `--purge` takes a new one. When the relay
-turns a computer away for this, `ovenlight pilot-light` says so.
+turns a computer away for this, Pilot Light is off on that computer: `ovenlight
+pilot-light` says why, and your phones show it as off. Its apps' notifications get the
+same answer. The connector keeps asking the relay, at least weekly, and at most hourly
+when one of your phones opens Ovenlight, and its first request the relay takes after a
+place frees turns Pilot Light back on. A phone
+that stopped taking its notifications, which happens about a day after the first
+refusal, takes them again once Ovenlight next opens on it.
 
 While a purchase is stored, on or turned down, `ovenlight pilot-light` shows this
 computer's code, such as `ae2a-bc68-ccda-3440-9116`, which support needs to add the

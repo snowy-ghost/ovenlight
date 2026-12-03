@@ -266,11 +266,19 @@ type pilot struct {
 	// the stored one, until it takes one: no request but the heartbeat's, and askRenewal's
 	// hourly ask within refusedWhile, goes under it (see hold) until a phone hands it on.
 	unpaid string
+	// noPlace is the purchase the relay last answered 403 too_many_connectors or closed
+	// for while it was the stored one, until it takes a request under it, and noPlaceFor
+	// that code. Unlike unpaid it holds nothing back: a place that frees is taken at the
+	// next request, with no phone handing anything on.
+	noPlace, noPlaceFor string
 	// heard is when the relay last answered about the stored purchase, or was last asked
 	// by askRenewal, and ask that a phone handed a proof on since, which the relay hasn't
 	// answered about yet: askRenewal asks at once, and hold lets requests under it go.
 	heard time.Time
 	ask   bool
+	// reask is whether askRenewal's last ask has had no answer about the stored purchase
+	// (see paid), until a request under it gets one or another purchase is stored.
+	reask bool
 	// sleepHeld is how many of the owner's phones the Offline Alert can't reach, past the
 	// relay's push.SleepLinePhones, as of the last check-in.
 	sleepHeld int
@@ -285,7 +293,9 @@ type pilot struct {
 	acked int64
 	// lastRefusal is the relay's last refusal of a request under the stored purchase, by
 	// its code (see refusalCode), lastRefusalAt when, lastReason push.Error's Reason, and
-	// lastUntil when its Retry-After ends, zero for none: the view's.
+	// lastUntil when its Retry-After ends, zero for none: the view's. A purchase stored in
+	// its place or forgotten clears them, as does a request the relay takes under it (see
+	// paid).
 	lastRefusal   string
 	lastRefusalAt time.Time
 	lastReason    string
@@ -426,8 +436,11 @@ type pilotView struct {
 	// stored and the relay didn't turn it down. Past Expires it stays on while the relay
 	// asks the store whether it renewed (see pilot.askRenewal).
 	Active bool `json:"active"`
-	// Refused is a stored purchase the relay turned down, the last time it was asked.
-	Refused bool `json:"refused,omitempty"`
+	// Refused is a stored purchase the relay turned down, the last time it was asked, and
+	// RefusedFor its code: push.CodeNotSubscribed, push.CodeTooManyConnectors or
+	// push.CodeClosed, present exactly while Refused is.
+	Refused    bool   `json:"refused,omitempty"`
+	RefusedFor string `json:"refusedFor,omitempty"`
 	// Expires is when the stored purchase stops counting, as the relay last said, for any
 	// store: none before its first answer.
 	Expires *time.Time `json:"expires,omitempty"`
@@ -452,6 +465,13 @@ type pilotView struct {
 	// the owner's phones takes it (registered for it with an address), so the relay
 	// watches nothing for it.
 	SleepNoPhone bool `json:"sleepNoPhone,omitempty"`
+	// SleepPhones is how many of the owner's phones take the Offline Alert, as the heartbeat
+	// finds them, and SleepPhonesSeen when each last registered for it, by this computer's
+	// clock, oldest first: a phone registers each time Ovenlight comes to the front with this
+	// computer reachable, and one that changed nothing is written again only daily. A phone
+	// with no time recorded counts in SleepPhones alone.
+	SleepPhones     int         `json:"sleepPhones,omitempty"`
+	SleepPhonesSeen []time.Time `json:"sleepPhonesSeen,omitempty"`
 	// CheckedIn is when the relay last took a check-in that watches this computer for the
 	// Offline Alert, while it watches.
 	CheckedIn *time.Time `json:"checkedIn,omitempty"`
@@ -503,10 +523,16 @@ func (p *pilot) view() pilotView {
 		v.Expires = &expires
 	}
 	v.Active, v.Refused = p.standing()
+	switch {
+	case v.Refused && p.unpaid == p.st.Proof:
+		v.RefusedFor = push.CodeNotSubscribed
+	case v.Refused:
+		v.RefusedFor = p.noPlaceFor
+	}
 	if v.Alerts {
 		v.SleepPhoneLimit = p.sleepHeld // an alert that's off reaches no phone, held back or not
 		v.SleepWatchedElsewhere = p.watchedElsewhere
-		if took := p.st.Took; !took.IsZero() {
+		if took := p.st.Took; !took.IsZero() && v.Active { // a refused purchase's watch isn't this computer's
 			v.CheckedIn = &took
 		}
 	}
@@ -540,7 +566,14 @@ func (d *daemon) pilotView() pilotView {
 	v.Apps, v.TwoOwners = d.pilot.counts.view(slugs), d.oneOwner().two
 	if v.Active && v.Alerts && v.TwoOwners == nil {
 		devices, known := d.ownerDevices()
-		v.SleepNoPhone = known && len(sealable(devices)) == 0 // as the heartbeat finds them
+		phones := sealable(devices) // as the heartbeat finds them
+		v.SleepNoPhone, v.SleepPhones = known && len(phones) == 0, len(phones)
+		for _, k := range phones {
+			if !k.Updated.IsZero() {
+				v.SleepPhonesSeen = append(v.SleepPhonesSeen, k.Updated)
+			}
+		}
+		slices.SortFunc(v.SleepPhonesSeen, time.Time.Compare)
 	}
 	tooLarge := d.pilot.box.tooLargeApps()
 	for i := range v.Apps {
@@ -596,15 +629,28 @@ func (p *pilot) held(proof string) bool {
 
 func (p *pilot) heldLocked(proof string) bool { return proof != "" && p.unpaid == proof && !p.ask }
 
+// noPlaceCode is the code of the relay's 403 that leaves this computer no place under
+// proof (see noPlace), or none.
+func (p *pilot) noPlaceCode(proof string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if proof == "" || p.noPlace != proof {
+		return ""
+	}
+	return p.noPlaceFor
+}
+
 // paid notes how the relay answered a request under proof: a 402 not_subscribed for the
-// stored purchase is kept, one for an older purchase leaving the stored one's standing as
-// it is, and anything it took clears one, letting the heartbeat, the mailbox and at once
-// the all-clear owed go again. Any answer about the stored purchase is the one a phone
-// handing it on asked for (ask), but for the relay's failure or its rate limit, after
-// which askRenewal asks again.
+// stored purchase is kept, as is a 403 that leaves this computer no place under it
+// (noPlace), each in place of the other, one for an older purchase leaving the stored one's standing as it is, and
+// anything it took clears either, letting the heartbeat, the mailbox and at once the
+// all-clear owed go again. Only an answer about the stored purchase, a 2xx, a 402 or the
+// relay's coded 403, is the one a phone handing it on asked for (ask) and the one
+// askRenewal waits for (reask): not a failure, a 5xx or a 429, a 4xx the relay sends
+// before it looks at the purchase, or a 403 or a redirect from in front of it.
 func (p *pilot) paid(proof string, err error) {
 	var e *push.Error
-	answered := err == nil || errors.As(err, &e) && e.Status < 500 && e.Status != http.StatusTooManyRequests
+	errors.As(err, &e)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e != nil && proof == p.st.Proof {
@@ -613,15 +659,23 @@ func (p *pilot) paid(proof string, err error) {
 			p.lastUntil = p.lastRefusalAt.Add(e.RetryAfter)
 		}
 	}
-	if answered && proof == p.st.Proof {
-		p.ask = false
+	// A request taken clears the last refusal, but for a limit whose Retry-After is still
+	// ahead: the day's notifications stay spent while the heartbeat's check-ins go on.
+	if err == nil && proof == p.st.Proof && !p.lastUntil.After(p.now()) {
+		p.forgetRefusalLocked()
+	}
+	if proof == p.st.Proof && (err == nil || e != nil && (e.Status == http.StatusPaymentRequired || e.Status == http.StatusForbidden && e.Code != "")) {
+		p.ask, p.reask = false, false
 	}
 	switch {
 	case e != nil && e.Code == push.CodeNotSubscribed && proof == p.st.Proof:
-		p.unpaid = proof
+		p.unpaid, p.noPlace, p.noPlaceFor = proof, "", ""
 		p.refuseLocked(proof)
-	case err == nil && p.unpaid == proof:
-		p.unpaid, p.upNext, p.upWait = "", time.Time{}, allClearWait
+	case e != nil && (e.Code == push.CodeTooManyConnectors || e.Code == push.CodeClosed) && proof == p.st.Proof:
+		p.unpaid, p.noPlace, p.noPlaceFor = "", proof, e.Code
+		p.refuseLocked(proof)
+	case err == nil && (p.unpaid == proof || p.noPlace == proof):
+		p.unpaid, p.noPlace, p.noPlaceFor, p.upNext, p.upWait = "", "", "", time.Time{}, allClearWait
 		if !p.mayHoldLocked(proof, p.now()) {
 			p.pokeHeartbeat() // held until now (see heartbeat)
 		}
@@ -670,8 +724,17 @@ func (p *pilot) saveLocked(change func(*pilotState)) error {
 	if err := jsonfile.Save(p.path, st); err != nil {
 		return err
 	}
+	if st.Proof != p.st.Proof {
+		p.forgetRefusalLocked() // the stored purchase's, which this one replaces
+		p.reask = false
+	}
 	p.st = st
 	return nil
+}
+
+// forgetRefusalLocked clears the last refusal. p.mu is held.
+func (p *pilot) forgetRefusalLocked() {
+	p.lastRefusal, p.lastRefusalAt, p.lastReason, p.lastUntil = "", time.Time{}, "", time.Time{}
 }
 
 // refusalCode names the relay's refusal: its code, or its HTTP status for an answer with
@@ -684,11 +747,12 @@ func refusalCode(e *push.Error) string {
 }
 
 // standing is whether the stored purchase counts, as every reader of it sees it: active,
-// one is stored and the relay didn't turn it down at its last answer; refused, it did. Only
+// one is stored and the relay didn't turn it down at its last answer; refused, it did, for
+// a 402 or for a 403 that leaves this computer no place under it. Only
 // the relay says a purchase lapsed, never the clock: past its until the relay asks the
 // store, and askRenewal makes sure it's asked. p.mu is held.
 func (p *pilot) standing() (active, refused bool) {
-	refused = p.st.Proof != "" && p.unpaid == p.st.Proof
+	refused = p.st.Proof != "" && (p.unpaid == p.st.Proof || p.noPlace == p.st.Proof)
 	return p.st.Proof != "" && !refused, refused
 }
 
@@ -706,7 +770,9 @@ const recheckEvery = 7 * 24 * time.Hour
 // passed, or while it has answered none, so a computer with no watch and no mailbox round
 // still hears of a renewal (a later until, or a newer proof) or a lapse (402). For a
 // refund it asks once as it starts too, as a restart forgets a refusal whatever its age,
-// and after recheckEvery without an answer. Any other
+// and after recheckEvery without an answer, which a purchase that leaves this computer no
+// place (noPlace) keeps however old its run of refusals, so a place that frees is taken.
+// Any other
 // answer about it moves heard on, so it asks only after askRenewalEvery without one: an
 // answer that takes the purchase with its until still past, as while the relay counts it
 // on grace, is asked about again hourly. A refused one is asked about only once a phone
@@ -714,18 +780,23 @@ const recheckEvery = 7 * 24 * time.Hour
 // token, or hourly while its run of refusals is under refusedWhile old and no check-in
 // asks, so a relay fault that's fixed lifts the hold within the hour. That is why it
 // sends with no push.Relay.Hold, which would answer a refused purchase in the relay's place.
+// An ask the relay doesn't answer about the purchase goes again each minute, once any
+// Retry-After it set has passed, so a start ask that fails leaves no refusal unheard.
 func (p *pilot) askRenewal(ctx context.Context) {
 	p.mu.Lock()
 	proof, now := p.st.Proof, p.now().Round(0) // wall time only, so a sleeping computer's days count
 	relayNow, _ := p.relayNowLocked(now)
 	lapsed := p.st.Until == nil || !relayNow.Before(*p.st.Until)
+	if p.heard.After(now) {
+		p.heard = now // a clock set back counts from now, as recentLocked does
+	}
 	since := now.Sub(p.heard)
 	retry := p.heldLocked(proof) && !p.mayHoldLocked(proof, now) && p.recentLocked(proof, now)
 	// A proof handed on is asked about at once, and while the relay can't be reached,
 	// each minute.
-	due := proof != "" && (p.ask && since >= time.Minute || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery || p.unpaid != proof && (p.heard.IsZero() || since >= recheckEvery && p.recentLocked(proof, now)))
+	due := proof != "" && (p.ask && since >= time.Minute || p.reask && since >= time.Minute && !p.lastUntil.After(now) || (retry || p.unpaid != proof && lapsed) && since >= askRenewalEvery || p.unpaid != proof && (p.heard.IsZero() || since >= recheckEvery && (p.noPlace == proof || p.recentLocked(proof, now))))
 	if due {
-		p.heard = now
+		p.heard, p.reask = now, true // until paid hears an answer
 	}
 	p.mu.Unlock()
 	if !due {
@@ -792,6 +863,10 @@ func (p *pilot) answered(sent, newer string, until time.Time) {
 		return
 	}
 	if st.Proof != p.st.Proof {
+		if !p.lastUntil.After(p.now()) {
+			p.forgetRefusalLocked() // a renewal's limits run on, as paid keeps them
+		}
+		p.reask = false // as saveLocked clears it
 		p.pokeHeartbeat()
 		p.pokeMailbox()
 	}
@@ -1065,26 +1140,64 @@ func (d *daemon) notify(ctx context.Context, slug string, to []string, everyone 
 	case !everyone && len(to) == 0:
 		return notified{}, &notifyError{http.StatusBadRequest, codeBadRequest, "say who it's for, or everyone", 0}
 	}
+	// A call waits for the first guest sync at most once: after the wait, a guest still
+	// doubted is skipped, even if the timer fired a hair before starting says syncWait is
+	// up.
+	waited := false
+again:
+	cfg := d.config()
+	reaches, known := d.pilotReaches(cfg)
+	meant := func(reg push.Registration) bool {
+		return reg.Alerts && (everyone || slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }))
+	}
+	wants := func(reg push.Registration) bool { return meant(reg) && reaches(reg) }
+	// Without Pilot Light, a notification counts only where it would have reached a phone: one
+	// that takes the app's notifications, of someone it's for. Not by `to`, which a phone sends
+	// only to a computer with Pilot Light. One the relay left no place under the purchase
+	// answers its 403 here too, uncounted, as the relay's own 403 is: the heartbeat and
+	// askRenewal find a place that frees.
 	proof, held := p.current()
-	switch {
-	case proof == "":
-		p.counts.refused(slug)
-		return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
-	case held:
-		p.counts.refused(slug)
+	noPlace := p.noPlaceCode(proof)
+	if proof == "" || held || noPlace != "" {
+		if noPlace == "" && known && len(p.reg.For(slug, wants)) > 0 {
+			p.counts.refused(slug)
+		}
+		switch {
+		case proof == "":
+			return notified{}, &notifyError{http.StatusPaymentRequired, codeNotSubscribed, errNotSubscribed.Error(), 0}
+		case noPlace != "":
+			return notified{}, relayRefusal(&push.Error{Status: http.StatusForbidden, Code: noPlace}, p.now())
+		}
 		return notified{}, relayRefusal(&push.Error{Status: http.StatusPaymentRequired, Code: push.CodeNotSubscribed}, p.now())
 	}
-	reaches, known := d.pilotReaches(d.config())
+	starting := &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
 	if !known {
-		return notified{}, &notifyError{http.StatusServiceUnavailable, codeUnavailable, "this computer's apps are still starting; try again in a moment", 0}
+		return notified{}, starting
+	}
+	// A guest it's for whose device the tailnet hasn't vouched for holds the notification
+	// while this start's first guest sync may yet vouch for it (see daemon.starting), and
+	// then it goes to everyone it reaches. Until then doubted can only mean "not vouched for
+	// since this start": lacked is set only by a list, and away only by two map reads
+	// relistAfter apart, longer than syncWait. A caller that gives up sends nothing.
+	inApp := d.reachesApp(cfg)
+	if !waited && d.starting() && len(p.reg.For(slug, func(reg push.Registration) bool {
+		return reg.To != nil && !reg.Owner && meant(reg) && inApp(reg) && d.sh.doubted(reg.App, reg.Device)
+	})) > 0 {
+		after := d.after
+		if after == nil {
+			after = time.After
+		}
+		select {
+		case <-d.synced:
+		case <-after(syncWait - p.now().Sub(d.started)):
+		case <-ctx.Done():
+			return notified{}, starting
+		}
+		waited = true
+		goto again
 	}
 	app := n.App()
-	devices := p.reg.For(slug, func(reg push.Registration) bool {
-		if !reg.Alerts || reg.To == nil || !everyone && !slices.ContainsFunc(to, func(id string) bool { return sameUser(id, d.personOf(reg)) }) {
-			return false
-		}
-		return reaches(reg)
-	})
+	devices := p.reg.For(slug, func(reg push.Registration) bool { return reg.To != nil && wants(reg) })
 	if len(devices) == 0 {
 		return notified{}, nil
 	}
@@ -1210,7 +1323,8 @@ func relayRefusal(err error, now time.Time) error {
 		return &notifyError{http.StatusServiceUnavailable, codeUnavailable, "Pilot Light's relay can't be reached right now: " + err.Error(), 0}
 	case e.Code == push.CodeNotSubscribed:
 		return &notifyError{http.StatusPaymentRequired, codeNotSubscribed,
-			"Pilot Light's relay didn't accept this computer's purchase. Opening Ovenlight on the owner's phone sends it the latest one.", 0}
+			"Pilot Light's relay didn't accept this computer's purchase. Once the subscription is active again, or the owner subscribes again, " +
+				"opening Ovenlight on the phone with the subscription sends this computer what it needs.", 0}
 	case e.Reason == push.ReasonDay:
 		return &notifyError{http.StatusTooManyRequests, codeRateLimited,
 			"Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. " + deliversMore(now.Add(e.RetryAfter), now), e.RetryAfter}
@@ -1577,13 +1691,18 @@ func (d *daemon) checkInFor(grace time.Duration) {
 	// The relay takes a beat under a renewal or a successor of the purchase that holds the
 	// watch. One under another purchase it answers not_yours while that purchase counts:
 	// the watch stops under the proof that holds it, and the beat goes again, stamped after
-	// any all-clear the stop owed.
+	// any all-clear the stop owed. One that leaves this computer no place under the stored
+	// purchase stops that watch too, which no check-in holds now, and nothing goes again.
 	if p.checkIn(ctx, proof, down, line, now, at, quietUntil, relayAt) || watched == "" || watched == proof {
 		return
 	}
 	p.mu.Lock()
-	elsewhere := p.watchedElsewhere
+	elsewhere, noPlace := p.watchedElsewhere, p.noPlace == proof
 	p.mu.Unlock()
+	if noPlace {
+		p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, mailbox.RelayTime{})
+		return
+	}
 	if elsewhere && p.checkIn(ctx, watched, nil, "", now, 0, time.Time{}, mailbox.RelayTime{}) {
 		at, _ = p.stamp(now)
 		p.checkIn(ctx, proof, seal(at), line, now, at, quietUntil, relayAt)
@@ -2089,6 +2208,21 @@ func (d *daemon) pilotReaches(cfg Config) (reaches func(push.Registration) bool,
 	return func(reg push.Registration) bool {
 		return inApp(reg) && (!reg.Owner && !d.sh.doubted(reg.App, reg.Device) || reg.Owner && owner.is(reg.UserID))
 	}, owner.known
+}
+
+// syncWait is how long after the connector starts a notify waits at most for the first
+// guest sync (see starting).
+const syncWait = 30 * time.Second
+
+// starting is whether this start's first guest sync hasn't ended (see syncLoop), up to
+// syncWait from the start, so a tailnet that never answers holds no notification longer.
+func (d *daemon) starting() bool {
+	select {
+	case <-d.synced:
+		return false
+	default:
+	}
+	return !d.started.IsZero() && d.pilot.now().Sub(d.started) < syncWait
 }
 
 // publishedNames is the names of up to max published apps, for the Offline Alert, and how

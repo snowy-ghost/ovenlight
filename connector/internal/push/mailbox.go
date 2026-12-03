@@ -71,12 +71,12 @@ func (r *Relay) Get(ctx context.Context, kind, name string) ([]byte, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.Base+"/v1/box/"+kind+"/"+name, nil)
 	if err != nil {
-		return nil, err
+		return nil, bare(err)
 	}
 	req.Header.Set("User-Agent", "Ovenlight")
 	resp, err := relayClient.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, bare(err)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {

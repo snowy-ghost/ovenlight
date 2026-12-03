@@ -353,6 +353,11 @@ fileprivate extension XCTestCase {
 final class TapAndVoiceOverTests: XCTestCase {
     private var windows: [UIWindow] = []
 
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
+
     override func tearDown() async throws {
         await MainActor.run {
             windows.forEach { $0.isHidden = true }
@@ -455,7 +460,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         }
         let riley = Membership(invite: invite("Riley", "Book Club", "book-club.tailr1.ts.net"))
         var sam = Membership(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))
-        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"), accepted: .now)]
+        sam.pendingClaims = [PendingClaim(invite: invite("Sam", "Recipe Box", "recipe-box.tails2.ts.net"))]
         let apps = [("Book Club", "book-club.tailr1.ts.net"), ("Budget", "budget.tailr1.ts.net")].map { name, host in
             var app = WebApp(name: name, startURL: URL(string: "https://\(host)/")!)
             (app.membershipID, app.sharedBy) = (riley.id, "Riley")
@@ -539,18 +544,21 @@ final class TapAndVoiceOverTests: XCTestCase {
     }
 
     /// Settings' Pilot Light row says what's wrong before it says On: a payment that didn't go
-    /// through, which turned it off once the computers have been read, or the phone's
-    /// notifications turned off while it's on. Nothing without it, as before.
+    /// through, once the computers have been read, in Apple's grace period or in billing retry
+    /// with nothing covering, or the phone's notifications turned off while it's on. In billing
+    /// retry while another purchase covers, nothing needs fixing, so On, as Android's row says.
+    /// Nothing without it, as before.
     func testSettingsPilotLightRowSaysWhatIsWrong() throws {
-        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, value: String?)
+        typealias Row = (active: Bool, lapse: PilotLightStore.Lapse?, notificationsOff: Bool, value: String?)
         let rows: [Row] = [
-            (false, false, false, nil), (false, false, true, nil),
-            (false, true, false, "Payment Problem"), (false, true, true, "Payment Problem"),
-            (true, false, false, "On"), (true, true, false, "On"),
-            (true, false, true, "Notifications Off"), (true, true, true, "Notifications Off"),
+            (false, nil, false, nil), (false, nil, true, nil),
+            (false, .retry, false, "Payment Problem"), (false, .retry, true, "Payment Problem"),
+            (true, nil, false, "On"), (true, .grace, false, "Payment Problem"),
+            (true, nil, true, "Notifications Off"), (true, .grace, true, "Payment Problem"),
+            (true, .retry, false, "On"), (true, .retry, true, "Notifications Off"),
         ]
         for row in rows {
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapse: row.lapse, notificationsOff: row.notificationsOff,
                                                       computerHasIt: true),
                            row.value, "\(row)")
         }
@@ -563,6 +571,7 @@ final class TapAndVoiceOverTests: XCTestCase {
         addTeardownBlock { @MainActor in
             store.pretend(purchase: nil, lapsing: false)
             store.pretend(awaitingApproval: false, looking: false)
+            store.ownerForgotten()
             push.authorizationRead(denied ? .denied : .authorized)
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -587,6 +596,13 @@ final class TapAndVoiceOverTests: XCTestCase {
         XCTAssertEqual(try row("payment-problem-looking"), "Pilot Light", "a computer being read may cover")
         store.pretend(awaitingApproval: false, looking: false)
         XCTAssertEqual(try row("payment-problem"), "Pilot Light, Payment Problem")
+        // Another purchase covering, as a computer answers.
+        let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        store.took(["mac.tail1.ts.net": .status(on)], proof: "play:token", asked: store.alertAnswers)
+        XCTAssertEqual(try row("retry-covered"), "Pilot Light, On", "in billing retry, another purchase covering")
+        store.ownerForgotten()
+        store.pretend(purchase: "apple:test", lapsing: true)
+        XCTAssertEqual(try row("payment-problem-covered"), "Pilot Light, Payment Problem", "in Apple's grace period")
         store.pretend(purchase: "apple:test", lapsing: false)
         push.authorizationRead(.denied)
         XCTAssertEqual(try row("notifications-off"), "Pilot Light, Notifications Off")
@@ -596,13 +612,13 @@ final class TapAndVoiceOverTests: XCTestCase {
     /// computer has Pilot Light, as the page's title one tap away does, and On once one has it.
     /// What's wrong still comes first.
     func testTheSettingsRowSaysSubscribedUntilAComputerHasThePurchase() throws {
-        typealias Row = (active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool, value: String?)
+        typealias Row = (active: Bool, lapse: PilotLightStore.Lapse?, notificationsOff: Bool, computerHasIt: Bool, value: String?)
         let rows: [Row] = [
-            (true, false, false, false, "Subscribed"), (true, false, false, true, "On"),
-            (true, false, true, false, "Notifications Off"), (false, true, false, false, "Payment Problem"),
+            (true, nil, false, false, "Subscribed"), (true, nil, false, true, "On"),
+            (true, nil, true, false, "Notifications Off"), (false, .retry, false, false, "Payment Problem"),
         ]
         for row in rows {
-            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapsing: row.lapsing, notificationsOff: row.notificationsOff,
+            XCTAssertEqual(PilotLightCopy.settingsRow(active: row.active, lapse: row.lapse, notificationsOff: row.notificationsOff,
                                                       computerHasIt: row.computerHasIt), row.value, "\(row)")
         }
 
@@ -692,28 +708,40 @@ final class TapAndVoiceOverTests: XCTestCase {
 
     /// Sign Out asks in an alert, in the middle of the screen with Cancel beside it, not in an
     /// action sheet's bubble. Every way to remove the owner's apps asks through the same modifier.
+    /// In Apple's grace period, still covered, it says the last payment failed.
     func testSigningOutAsksInAnAlert() throws {
         let node = try pretendOwner()
         node.pretend(status: Self.owen)
         node.pretend(.backend(state: "Running", authURL: nil))
-        let host = try show(OpenedComputersPage().environmentObject(NodeManager.shared).environmentObject(Router()))
-        let signOut = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == "Sign Out" }, "no Sign Out")
-        XCTAssertTrue(signOut.accessibilityActivate())
-        func asking() -> UIAlertController? {
-            var top: UIViewController = host
-            while let next = top.presentedViewController { top = next }
-            return top as? UIAlertController
+        func ask() throws -> UIAlertController {
+            let host = try show(OpenedComputersPage().environmentObject(NodeManager.shared).environmentObject(Router()))
+            let signOut = try XCTUnwrap(elements(in: host.view).first { $0.accessibilityLabel == "Sign Out" }, "no Sign Out")
+            XCTAssertTrue(signOut.accessibilityActivate())
+            func asking() -> UIAlertController? {
+                var top: UIViewController = host
+                while let next = top.presentedViewController { top = next }
+                return top as? UIAlertController
+            }
+            for _ in 0..<20 where asking() == nil { settle() }
+            let ask = try XCTUnwrap(asking(), "Sign Out asked nothing")
+            addTeardownBlock { @MainActor in ask.presentingViewController?.dismiss(animated: false) }
+            return ask
         }
-        for _ in 0..<20 where asking() == nil { settle() }
-        let ask = try XCTUnwrap(asking(), "Sign Out asked nothing")
-        addTeardownBlock { @MainActor in ask.presentingViewController?.dismiss(animated: false) }
-        let words = OwnerRemoval.words(signedIn: true, transaction: PilotLightStore.shared.transaction,
-                                       willAutoRenew: PilotLightStore.shared.willAutoRenew, paymentFailing: PilotLightStore.shared.paymentFailing)
-        XCTAssertEqual(ask.preferredStyle, .alert)
-        XCTAssertEqual(ask.title, words.title)
-        XCTAssertEqual(ask.message, words.message)
-        XCTAssertEqual(Set(ask.actions.map { "\($0.title ?? ""), \($0.style == .cancel ? "cancel" : $0.style == .destructive ? "destructive" : "default")" }),
+        let store = PilotLightStore.shared
+        let asked = try ask()
+        let words = OwnerRemoval.words(signedIn: true, transaction: store.transaction, willAutoRenew: store.willAutoRenew, lapsing: store.isLapsing)
+        XCTAssertEqual(asked.preferredStyle, .alert)
+        XCTAssertEqual(asked.title, words.title)
+        XCTAssertEqual(asked.message, words.message)
+        XCTAssertEqual(Set(asked.actions.map { "\($0.title ?? ""), \($0.style == .cancel ? "cancel" : $0.style == .destructive ? "destructive" : "default")" }),
                        ["Cancel, cancel", "Sign Out, destructive"])
+        asked.presentingViewController?.dismiss(animated: false)
+
+        try XCTSkipIf(store.transaction != nil || store.isLapsing, "this run holds a purchase")
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
+        store.pretend(purchase: "apple:test", lapsing: true)
+        let removes = OwnerRemoval.words(signedIn: true, transaction: nil, willAutoRenew: true, lapsing: false).message
+        XCTAssertEqual(try ask().message, removes + " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there.")
     }
 
     /// An ask writes its binding at once, unless one of these alerts went just now: then it
@@ -1168,6 +1196,11 @@ final class PrivacyCoverTests: XCTestCase {
 final class FitTests: XCTestCase {
     private var windows: [UIWindow] = []
 
+    override func setUp() async throws {
+        try await super.setUp()
+        await awaitStoreKitRead()
+    }
+
     override func tearDown() async throws {
         await MainActor.run {
             windows.forEach { $0.isHidden = true }
@@ -1228,6 +1261,11 @@ final class FitTests: XCTestCase {
         return []
     }
 
+    /// The scroll views in `view` and under it.
+    private func scrollViews(_ view: UIView) -> [UIScrollView] {
+        ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+
     /// `words` show inside the window's insets (`show`).
     private func assertInside(_ words: String, _ window: UIWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
         let clear = window.frame.inset(by: Self.insets)
@@ -1244,27 +1282,39 @@ final class FitTests: XCTestCase {
         _ = try await frames("Ovenlight is locked", in: lock)
     }
 
-    /// The paid screen's plans and Try It Free in view, Monthly first, the terms on one line
-    /// ending 16 above the plans. A computer's line under them shows whole too: the news is what
-    /// the owner must see first.
+    /// The paid screen's terms, plans and Try It Free in view, Monthly first, the terms in five
+    /// lines at most, with a free month's dates and the refund policy, ending 16 above the plans.
+    /// A computer's line sits after the last benefit, where the page scrolls to it.
     private func assertPlansFit(_ paid: UIWindow, computerLine: String? = nil, file: StaticString = #filePath, line: UInt = #line) async throws {
-        if let computerLine { try await assertInside(computerLine, paid, file: file, line: line) }
+        if let computerLine {
+            let benefit = try await frames(PilotLightPitch.rows[PilotLightPitch.rows.count - 1].title, in: paid, file: file, line: line).map(\.maxY).max() ?? .infinity
+            for frame in try await frames(computerLine, in: paid, file: file, line: line) {
+                XCTAssertLessThan(benefit, frame.minY, "\(computerLine) after the last benefit", file: file, line: line)
+                XCTAssertTrue(scrollViews(paid).contains { $0.convert(CGRect(origin: .zero, size: $0.contentSize), to: nil).contains(frame) },
+                              "\(computerLine) at \(frame), where no scroll reaches", file: file, line: line)
+            }
+        }
+        try await assertInside("Terms of Use", paid, file: file, line: line)
         try await assertInside("Try It Free", paid, file: file, line: line)
         try await assertInside("$39.99", paid, file: file, line: line)
         try await assertInside("$4.99", paid, file: file, line: line)
         let yearly = try await frames("$39.99", in: paid), monthly = try await frames("$4.99", in: paid)
         XCTAssertLessThan(monthly.map(\.minX).min() ?? .infinity, yearly.map(\.minX).min() ?? 0, "Monthly first", file: file, line: line)
         let picker = (yearly + monthly).map(\.minY).min() ?? 0
-        let terms = try await frames(PilotLightCopy.renews, in: paid)
-        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker, "the terms end 16 above the plans", file: file, line: line)
-        XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 1.5,
-                          "the terms on one line", file: file, line: line)
+        let terms = try await frames("Terms of Use", in: paid)
+        // To a thousandth of a point: the layout's sums land a rounding error past an exact 16.
+        XCTAssertLessThanOrEqual((terms.map(\.maxY).max() ?? .infinity) + 16, picker + 0.001, "the terms end 16 above the plans", file: file, line: line)
+        // The text's lines sit farther apart than the font's line height: five fill a little
+        // more than 5.5 of them, and six 6.8.
+        XCTAssertLessThan(terms.map(\.height).max() ?? .infinity, UIFont.preferredFont(forTextStyle: .footnote).lineHeight * 6,
+                          "the terms in five lines at most", file: file, line: line)
     }
 
-    /// Who pays and the free month's end show above the plans' hard edge, as the page opens in
-    /// its sheet: a real sheet on the test phone, and on a 390 x 844 phone a window where that
-    /// sheet would sit, the same gap under its 47-point status bar. The fit's own 62 points of
-    /// slack (`show`) would leave them no room. Ask to Buy's wait hides what the free month says.
+    /// Who pays shows above the pinned terms, and the free month's end, in those terms, above the
+    /// plans, as the page opens in its sheet: a real sheet on the test phone, and on a 390 x 844
+    /// phone a window where that sheet would sit, the same gap under its 47-point status bar. The
+    /// fit's own 62 points of slack (`show`) would leave them no room. Ask to Buy's wait hides
+    /// what the free month says.
     func testWhoPaysAndTheFreeMonthShowAboveThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1278,13 +1328,17 @@ final class FitTests: XCTestCase {
         let offered = await PilotLightStore.freeMonth()
         let period = try XCTUnwrap(offered, "the session offers a free month")
         let free = try XCTUnwrap(PilotLightStore.freeMonthEnds(period))
-        func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared) }
+        func page() -> some View { NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })) }
         func assertAbove(_ window: UIWindow, _ name: String) async throws {
-            let answers = try await frames(PilotLightCopy.youPay, in: window) + frames(PilotLightCopy.freeMonth(ends: free), in: window)
+            let dated = try await frames(PilotLightCopy.freeMonth(ends: free), in: window)
             let edge = (try await (frames("$39.99", in: window) + frames("$4.99", in: window)).map(\.minY).min() ?? 0) - 16
-            let end = answers.map(\.maxY).max() ?? .infinity
-            print("FIT \(name): the answers end \(end), the plans' edge \(edge)")
-            XCTAssertLessThanOrEqual(end, edge, "both answers above the plans at \(name)")
+            let end = dated.map(\.maxY).max() ?? .infinity
+            // The bar's hard edge sits above the terms it pins.
+            let bar = (dated.map(\.minY).min() ?? 0) - 16
+            let pays = try await frames(PilotLightCopy.youPay, in: window).map(\.maxY).max() ?? .infinity
+            print("FIT \(name): who pays ends \(pays), the terms' edge \(bar), the terms end \(end), the plans' edge \(edge)")
+            XCTAssertLessThanOrEqual(end, edge + 0.001, "the free month's end above the plans at \(name)")
+            XCTAssertLessThanOrEqual(pays, bar, "who pays above the pinned terms at \(name)")
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
@@ -1334,15 +1388,17 @@ final class FitTests: XCTestCase {
 
     /// This iPhone's subscription in billing retry, with no computer covering: the line that
     /// Pilot Light is off and how to fix the payment, beside Manage Subscription, in place of
-    /// the plans.
+    /// the plans. In Apple's grace period, the line that the payment failed. With another purchase
+    /// covering in billing retry, the line that this one can be canceled, which fits with Manage
+    /// Subscription on an iPhone SE's 375 x 667 too.
     func testAHeldSubscriptionAsksToFixThePaymentInPlaceOfThePlans() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let store = PilotLightStore.shared
         try XCTSkipIf(store.transaction != nil || store.isLapsing || store.coverage != .none, "this run holds a purchase")
-        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false) }
-        let held = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        addTeardownBlock { @MainActor in store.pretend(purchase: nil, lapsing: false); store.ownerForgotten() }
+        let held = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 390, height: 844))
         // Once the screen's own look is over, so the read doesn't put the plans back.
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1351,6 +1407,22 @@ final class FitTests: XCTestCase {
         _ = try await frames(PilotLightCopy.manage, in: held)
         let words = elements(in: held).map(\.label)
         XCTAssertFalse(words.contains { $0.contains("Try It Free") || $0.contains(PilotLightCopy.isOn) }, "\(words)")
+        store.pretend(purchase: "apple:test", lapsing: true)
+        _ = try await frames(PilotLightCopy.paymentFailed, in: held)
+        held.isHidden = true
+        store.pretend(purchase: nil, lapsing: true)
+
+        let on = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": true, "apps": []]))
+        for size in [CGSize(width: 390, height: 844), CGSize(width: 375, height: 667)] {
+            let covered = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared)
+                                       .environmentObject(LockManager(hasSavedData: { false })), size: size)
+            for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
+            store.took(["mac.tail1.ts.net": .status(on)], proof: "play:token", asked: store.alertAnswers)
+            try await assertInside(PilotLightCopy.paymentFailedCovered, covered)
+            try await assertInside(PilotLightCopy.manage, covered)
+            XCTAssertFalse(elements(in: covered).contains { $0.label.contains(PilotLightCopy.lapsing) }, "another purchase covers, at \(size)")
+            covered.isHidden = true
+        }
     }
 
     func testEachScreensActionFitsASmallPhone() async throws {
@@ -1359,30 +1431,31 @@ final class FitTests: XCTestCase {
         let registry = AppRegistry(directory: dir, session: { _ in nil })
         let phone = CGSize(width: 390, height: 844)
 
-        // The paid screen: the plans, Try It Free and the terms above them, on an iPhone SE's
-        // 375 x 667 too, the window an iPad gives Ovenlight.
+        // The paid screen: the plans, Try It Free and the terms with the free month's dates above
+        // them, on an iPhone SE's 375 x 667 too, the window an iPad gives Ovenlight.
         let session = try SKTestSession(contentsOf: XCTUnwrap(Bundle(for: Self.self).url(forResource: "PilotLight", withExtension: "storekit")))
         session.resetToDefaultState()
         session.disableDialogs = true
         session.clearTransactions()
         addTeardownBlock { session.clearTransactions() }
         XCTAssertTrue(PilotLightView.showsStore(PilotLightStore.shared.offer(), purchasing: false), "no purchase in this run")
+        let offered = await PilotLightStore.freeMonth()
+        let dated = PilotLightCopy.freeMonth(ends: try XCTUnwrap(PilotLightStore.freeMonthEnds(XCTUnwrap(offered, "the session offers a free month"))))
         for size in [phone, CGSize(width: 402, height: 874), CGSize(width: 375, height: 667)] {
-            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
+            // The terms ride in the bar with the plans, so `assertPlansFit` holds them 16 above.
             try await assertPlansFit(paid)
-            // In this fit, stricter than a real phone's, the terms end 16 above the bar's hard
-            // edge, 16 above the plans.
-            let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
-            let terms = try await frames("Terms of Use", in: paid).map(\.maxY).max() ?? .infinity
-            XCTAssertLessThanOrEqual(terms + 16, bar, "the terms end 16 above the bar at \(size)")
-            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), bar \(bar)")
+            let plans = try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0
+            let terms = try await (frames(dated, in: paid) + frames("Terms of Use", in: paid)).map(\.maxY).max() ?? .infinity
+            let tall = try await frames("Terms of Use", in: paid).map(\.height).max() ?? 0
+            print("FIT \(Int(size.width))x\(Int(size.height)): terms end \(terms), \(tall) tall, plans \(plans)")
             paid.isHidden = true
         }
 
         // The same while the computers are read, and with a purchase waiting for approval.
         let store = PilotLightStore.shared
         addTeardownBlock { @MainActor in store.pretend(awaitingApproval: false, looking: false) }
-        let looking = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        let looking = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: phone)
         _ = try await frames("Try It Free", in: looking)
         // Once the screen's own look is over, so the line stays.
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1392,7 +1465,7 @@ final class FitTests: XCTestCase {
         try await assertPlansFit(looking)
         looking.isHidden = true
         store.pretend(awaitingApproval: true, looking: true)
-        let awaiting = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: phone)
+        let awaiting = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: phone)
         _ = try await frames(PilotLightCopy.awaitingApproval, in: awaiting)
         try await Task.sleep(for: .milliseconds(300))
         try await assertPlansFit(awaiting)
@@ -1475,9 +1548,6 @@ final class FitTests: XCTestCase {
 
         let window = try open(CGSize(width: 852, height: 393))
         let clear = window.bounds.inset(by: side)
-        func scrollViews(_ view: UIView) -> [UIScrollView] {
-            ((view as? UIScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
-        }
         for frame in try await frames(words, in: window) {
             print("FIT 852x393 accessibility5: the tip's message \(frame), \(natural) with room, the screen ends \(clear.maxY)")
             XCTAssertGreaterThanOrEqual(frame.height, natural - 1, "the tip's message lost lines")
@@ -1492,9 +1562,20 @@ final class FitTests: XCTestCase {
     }
 
     /// The plans with a computer that turned the owner's purchase down and a week's misses: the
-    /// whole stopped line, the plans and Try It Free fit at both sizes (`assertPlansFit`), and
+    /// terms, the plans and Try It Free fit at both sizes, the stopped line after the last
+    /// benefit, where the page scrolls to it (`assertPlansFit`), and
     /// the Missed This Week row has its fact, which the plans pick from what Pilot Light fixes.
+    /// The stopped line, landing after the page opened, is said to VoiceOver. The lines for a
+    /// computer past its subscription's limit, and for one support closed the subscription to,
+    /// fit the same way.
     func testThePlansFitWithAStoppedComputerAndMisses() async throws {
+        var said: [String] = []
+        let post = Announcer.post
+        Announcer.post = { said.append(String($0.characters)) }
+        defer { Announcer.post = post }
+        let stoppedLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false)
+        let limitLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.noPlace(several: false)
+        let closedLine = PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.closed(several: false)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let registry = AppRegistry(directory: dir, session: { _ in nil })
@@ -1517,18 +1598,28 @@ final class FitTests: XCTestCase {
         await store.refresh(handingOff: false)
         XCTAssertEqual(store.everBought, false)
         for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
-            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
             store.took([host: .status(status)], proof: "apple:2000000123456789", asked: store.alertAnswers)
-            // Four lines at 358 points, all of them in view.
-            try await assertPlansFit(paid, computerLine: PilotLightCopy.stopped(apps: [], only: true) + " " + PilotLightCopy.stoppedRest(several: false, bought: false))
+            // Four lines at 358 points, under what Pilot Light does.
+            try await assertPlansFit(paid, computerLine: stoppedLine)
             let missed = try await frames("Sam waited 12 minutes to join Chores.", in: paid)
             let bar = (try await (frames("$39.99", in: paid) + frames("$4.99", in: paid)).map(\.minY).min() ?? 0) - 16
             print("FIT \(Int(size.width))x\(Int(size.height)) stopped: Missed row \(missed), bar \(bar)")
+            var full = status
+            full.refusedFor = .tooManyConnectors
+            store.took([host: .status(full)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+            try await assertPlansFit(paid, computerLine: limitLine)
+            print("FIT \(Int(size.width))x\(Int(size.height)) past the limit: \(try await frames(limitLine, in: paid))")
+            full.refusedFor = .closed
+            store.took([host: .status(full)], proof: "apple:2000000123456789", asked: store.alertAnswers)
+            try await assertPlansFit(paid, computerLine: closedLine)
+            print("FIT \(Int(size.width))x\(Int(size.height)) closed: \(try await frames(closedLine, in: paid))")
             paid.isHidden = true
         }
+        XCTAssertTrue(said.contains(stoppedLine), "\(said)")
     }
 
     /// The plans for computers that need an Ovenlight update: each of the eight lines, and the
@@ -1583,7 +1674,7 @@ final class FitTests: XCTestCase {
         addTeardownBlock { @MainActor in store.ownerForgotten(); sharing.forget() }
         sharing.useFixture(["riley-mac", "riley-pc", "riley-mini"].map { OwnerSharing.Machine(adminHost: $0 + ".tail1.ts.net", apps: []) })
         for size in [CGSize(width: 390, height: 844), CGSize(width: 402, height: 874)] {
-            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared), size: size)
+            let paid = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })), size: size)
             // Once the screen's own look is over, so the read doesn't replace the computer.
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1600,8 +1691,8 @@ final class FitTests: XCTestCase {
         }
     }
 
-    /// On the plans, the terms sit right under the headline, then the stopped line, above the
-    /// reasons, and the read under way stays under the terms.
+    /// On the plans, the headline, then what Pilot Light does, then the stopped line, with the
+    /// read under way after it. The terms are pinned with the plans (`assertPlansFit`).
     func testComputerLinesSitUnderTheHeadline() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1619,7 +1710,7 @@ final class FitTests: XCTestCase {
         ])])
         var refused = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
         refused.refused = true
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1629,13 +1720,12 @@ final class FitTests: XCTestCase {
         // Where the line eases in to.
         try await Task.sleep(for: .milliseconds(600))
         let headline = try await top(PilotLightPitch.headline), reason = try await top(PilotLightPitch.rows[0].title)
-        let terms = try await top("Terms of Use")
-        XCTAssertLessThan(headline, terms)
-        XCTAssertLessThan(terms, line)
-        XCTAssertLessThan(line, reason)
+        let last = try await frames(PilotLightPitch.rows[PilotLightPitch.rows.count - 1].title, in: page).map(\.maxY).max() ?? .infinity
+        XCTAssertLessThan(headline, reason)
+        XCTAssertLessThan(last, line)
         store.pretend(awaitingApproval: false, looking: true)
         let looking = try await top(ConnectionCopy.lookingFor(owner: nil))
-        XCTAssertGreaterThan(looking, terms)
+        XCTAssertGreaterThan(looking, line)
     }
 
     /// The plans for computers `computers` at 402 x 874, once the screen's own look is over and
@@ -1655,7 +1745,7 @@ final class FitTests: XCTestCase {
         addTeardownBlock { @MainActor in store.ownerForgotten(); sharing.forget() }
         await store.refresh(handingOff: false)
         sharing.useFixture(machines)
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         defer { page.isHidden = true }
         try await Task.sleep(for: .milliseconds(500))
@@ -1696,21 +1786,22 @@ final class FitTests: XCTestCase {
     }
 
     /// On the plans, a computer that stopped and one that needs an Ovenlight update: each line
-    /// keeps its own place, the stopped line under the headline and the update under the rows.
+    /// keeps its own place, the stopped line under what Pilot Light does and the update under the
+    /// rows.
     func testAStoppedLineAndAnUpdateLineEachKeepTheirPlace() async throws {
         let mac = "riley-mac.tail1.ts.net", pc = "riley-pc.tail1.ts.net"
         var refused = try AdminAPI.decoder.decode(PilotLightStatus.self, from: JSONSerialization.data(withJSONObject: ["active": false, "apps": []]))
         refused.refused = true
         let stopped = "Pilot Light is off for the computer with Budget."
         let update = String(PilotLightCopy.update(.install, computers: 1, owned: 2).prefix(40))
-        let headline = PilotLightPitch.headline, reason = PilotLightPitch.rows[0].title, rows = PilotLightHowItWorks.title, small = PilotLightPitch.footnote
+        let last = PilotLightPitch.rows[PilotLightPitch.rows.count - 1].title, rows = PilotLightHowItWorks.title, small = PilotLightPitch.footnote
         let places = try await plansPlaces([mac: .status(refused), pc: .tooOld(.install)],
                                            machines: [OwnerSharing.Machine(adminHost: mac, apps: [Self.plansApp("Budget")]),
                                                       OwnerSharing.Machine(adminHost: pc, apps: [Self.plansApp("Recipes")])],
-                                           [stopped, update, headline, reason, rows, small])
+                                           [stopped, update, last, rows, small])
         let line = try XCTUnwrap(places[stopped]), below = try XCTUnwrap(places[update])
-        XCTAssertLessThan(try XCTUnwrap(places[headline]).bottom, line.top)
-        XCTAssertLessThan(line.bottom, try XCTUnwrap(places[reason]).top)
+        XCTAssertLessThan(try XCTUnwrap(places[last]).bottom, line.top)
+        XCTAssertLessThan(line.bottom, try XCTUnwrap(places[rows]).top)
         XCTAssertLessThan(try XCTUnwrap(places[rows]).bottom, below.top)
         XCTAssertLessThan(below.bottom, try XCTUnwrap(places[small]).top)
     }
@@ -1733,7 +1824,7 @@ final class FitTests: XCTestCase {
             AdminApp(slug: name.lowercased(), name: name, url: "https://\(name.lowercased()).tail1.ts.net", online: true, shareable: true, guests: 0)
         }
         sharing.useFixture([OwnerSharing.Machine(adminHost: mac, apps: [app("Budget"), app("Chores")]), OwnerSharing.Machine(adminHost: pc, apps: [app("Recipes")])])
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1755,7 +1846,7 @@ final class FitTests: XCTestCase {
         store.took([pc: .status(off)], proof: "apple:2000000123456789", asked: store.alertAnswers)
         // A page opened afresh: the list's accessibility keeps a moved line's old frame.
         page.isHidden = true
-        let after = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let after = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                              size: CGSize(width: 402, height: 874))
         try await Task.sleep(for: .milliseconds(500))
         for _ in 0..<50 where store.looking { try await Task.sleep(for: .milliseconds(100)) }
@@ -1789,7 +1880,7 @@ final class FitTests: XCTestCase {
                 "active": active, "alerts": true, "apps": [["slug": "recipes", "missing": 2]],
             ] as [String: Any])))
         }
-        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared),
+        let page = try show(NavigationStack { PilotLightView() }.environmentObject(registry).environmentObject(NodeManager.shared).environmentObject(LockManager(hasSavedData: { false })),
                             size: CGSize(width: 402, height: 874))
         // Once the screen's own look is over, so the read doesn't replace the computer.
         try await Task.sleep(for: .milliseconds(500))
@@ -1841,39 +1932,48 @@ final class FitTests: XCTestCase {
 /// what VoiceOver finds.
 @MainActor
 final class TopBarInsetTests: XCTestCase {
-    /// Where Lock and More sit in a view whose safe insets are exactly `insets`, relative to its corner.
-    private func corners(_ insets: UIEdgeInsets) async throws -> [(label: String, frame: CGRect)] {
+    /// The iPhone Duo's screens with their safe areas, as the simulator reports them.
+    private let cover = CGSize(width: 466, height: 678)
+    private let open = CGSize(width: 951, height: 669)
+    private let barOnTheRight = UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)
+    private let island = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
+
+    /// Where the elements VoiceOver reads as `labels` sit in `content`, hosted in a view `size`
+    /// big whose safe insets are exactly `insets`, relative to its corner. A control's is its
+    /// 44 point circle.
+    private func frames(of labels: Set<String>, in content: some View, insets: UIEdgeInsets, size: CGSize,
+                        then inspect: (UIWindow, CGPoint) -> Void = { _, _ in }) async throws -> [String: CGRect] {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         let root = UIViewController()
         window.rootViewController = root
-        window.frame = CGRect(x: 0, y: 0, width: 380, height: 400)
+        window.frame = CGRect(origin: .zero, size: size)
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         window.layoutIfNeeded()
-        // A window's root view takes the screen's top inset wherever the window is: the bar goes
-        // in below it, as a child, and takes only `insets`.
-        let host = UIHostingController(rootView: VStack {
-            HomeTopBar(isEditing: .constant(false), showsLock: true, showsAddApp: false, showsEditApps: false,
-                       lock: {}, addApp: {}, settings: {}) { EmptyView() } menuItems: { EmptyView() }
-            Spacer()
-        })
+        // A window's root view takes the screen's top inset wherever the window is: the content
+        // goes in below it, as a child, and takes only `insets`.
+        let own = root.view.safeAreaInsets
+        window.frame = CGRect(x: 0, y: 0, width: size.width + own.left + own.right, height: size.height + own.top + own.bottom)
+        window.layoutIfNeeded()
+        let host = UIHostingController(rootView: content)
         root.addChild(host)
         root.view.addSubview(host.view)
         host.view.frame = root.view.bounds.inset(by: root.view.safeAreaInsets)
         host.didMove(toParent: root)
         host.additionalSafeAreaInsets = insets
         host.view.layoutIfNeeded()
+        XCTAssertEqual(host.view.bounds.size, size)
         XCTAssertEqual(host.view.safeAreaInsets, insets)
         let corner = host.view.convert(CGPoint.zero, to: nil)
-        var found: [(label: String, frame: CGRect)] = []
-        // The safe area is read after the first layout: wait for the bar to settle.
+        var found: [String: CGRect] = [:]
+        // Let the content settle.
         for _ in 0..<20 {
             try await Task.sleep(for: .milliseconds(100))
-            found = []
+            found = [:]
             func walk(_ element: NSObject) {
-                if element.isAccessibilityElement, let label = element.accessibilityLabel, ["Lock Ovenlight", "More"].contains(label) {
-                    found.append((label, element.accessibilityFrame.offsetBy(dx: -corner.x, dy: -corner.y)))
+                if element.isAccessibilityElement, let label = element.accessibilityLabel, labels.contains(label), found[label]?.width != 44 {
+                    found[label] = element.accessibilityFrame.offsetBy(dx: -corner.x, dy: -corner.y)
                 }
                 let count = element.accessibilityElementCount()
                 let children = count == NSNotFound || count == 0 ? element.accessibilityElements ?? []
@@ -1883,20 +1983,154 @@ final class TopBarInsetTests: XCTestCase {
             }
             walk(window)
         }
-        XCTAssertEqual(Set(found.map(\.label)), ["Lock Ovenlight", "More"])
+        inspect(window, corner)
         return found
     }
 
+    /// The bar's controls, and "Below" where what follows it starts, stacked and placed as the
+    /// launcher does.
+    private struct Stack: View {
+        let editing: Bool, showsLock: Bool, showsAddApp: Bool
+        @State private var sideBar: CGPoint?
+
+        var body: some View {
+            VStack(spacing: 0) {
+                HomeTopBar(isEditing: .constant(editing), showsLock: showsLock, showsAddApp: showsAddApp, showsEditApps: false,
+                           sideBar: sideBar, lock: {}, addApp: {}, settings: {}) { EmptyView() } menuItems: { EmptyView() }
+                Text("Below")
+                // As the grid's, it reaches into the bar beside it.
+                ScrollView { Color.clear.frame(height: 1) }
+            }
+            .readingSideBar($sideBar)
+        }
+    }
+
+    private func controls(_ insets: UIEdgeInsets, size: CGSize, editing: Bool = false, showsLock: Bool = true,
+                          showsAddApp: Bool = false, heightClass: UserInterfaceSizeClass = .regular,
+                          typeSize: DynamicTypeSize = .large, direction: LayoutDirection = .leftToRight) async throws -> [String: CGRect] {
+        try await frames(of: ["Lock Ovenlight", "More", "Add App", "Done", "Below"],
+                         in: Stack(editing: editing, showsLock: showsLock, showsAddApp: showsAddApp)
+                            .environment(\.verticalSizeClass, heightClass).dynamicTypeSize(typeSize).environment(\.layoutDirection, direction),
+                         insets: insets, size: size)
+    }
+
+    private func circle(x: CGFloat, y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 44, height: 44) }
+
     /// Beside a status bar down one side (the iPhone Duo's cover), with no top safe area, Lock
-    /// and More start as far from the top as from the side, below the top iOS keeps for the
-    /// status bar's taps. Under an island they stay 4 below the safe area.
+    /// and More sit in the bar, centred 36 in from its inner edge on the system's glyphs, the
+    /// first 21 under them and the second 8 below that. What follows starts below the top iOS
+    /// keeps for the status bar's taps, so the grid's first row is 40 from the top. Under an
+    /// island they stay 4 below the safe area, and what follows starts below their row.
     func testTheCornerControlsStartBelowTheTopTheStatusBarKeeps() async throws {
-        for (label, frame) in try await corners(UIEdgeInsets(top: 0, left: 0, bottom: 34, right: 84)) where frame.width == 44 {
-            XCTAssertGreaterThanOrEqual(frame.minY, AppChrome.statusBarTaps, label)
-            XCTAssertGreaterThanOrEqual(frame.minY, 16, "\(label): as far from the top as from the side")
+        let duo = try await controls(barOnTheRight, size: cover)
+        XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 396, y: 172))
+        XCTAssertEqual(duo["More"], circle(x: 396, y: 224))
+        XCTAssertEqual(try XCTUnwrap(duo["Below"]).minY + HomeGridLayout.topMargin, 40)
+        let iPhone = try await controls(island, size: CGSize(width: 380, height: 338))
+        XCTAssertEqual(iPhone["Lock Ovenlight"]?.minY, 66)
+        XCTAssertEqual(iPhone["More"]?.minY, 66)
+        XCTAssertEqual(iPhone["Below"]?.minY, 62 + 52, "below the row, as on every phone with the bar across the top")
+    }
+
+    /// Open, the glyphs end higher, and the controls with them.
+    func testOpenTheControlsSitUnderTheShorterGlyphs() async throws {
+        let duo = try await controls(barOnTheRight, size: open)
+        XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 881, y: 119))
+        XCTAssertEqual(duo["More"], circle(x: 881, y: 171))
+        XCTAssertEqual(try XCTUnwrap(duo["Below"]).minY + HomeGridLayout.topMargin, 40)
+    }
+
+    /// With the bar on the left, the controls go in it, mirrored.
+    func testABarOnTheLeftMirrorsTheControls() async throws {
+        let duo = try await controls(UIEdgeInsets(top: 0, left: 84, bottom: 34, right: 0), size: cover)
+        XCTAssertEqual(duo["Lock Ovenlight"], circle(x: 26, y: 172))
+        XCTAssertEqual(duo["More"], circle(x: 26, y: 224))
+    }
+
+    /// The cover on its side, where iOS hides the glyphs: Lock is level with the grid's first row
+    /// of icons, at their size, and with the bar on the left, where the camera sits at its top,
+    /// 21 under the camera. The camera is where the bar is in either direction of writing.
+    func testOnItsSideTheControlsRiseToTheFirstRow() async throws {
+        let sideways = CGSize(width: 678, height: 466)
+        let onTheRight = UIEdgeInsets(top: 0, left: 0, bottom: 21, right: 84), onTheLeft = UIEdgeInsets(top: 0, left: 84, bottom: 21, right: 0)
+        let right = try await controls(onTheRight, size: sideways, heightClass: .compact)
+        XCTAssertEqual(right["Lock Ovenlight"], circle(x: 608, y: 50))
+        XCTAssertEqual(right["More"], circle(x: 608, y: 102))
+        let large = try await controls(onTheRight, size: sideways, heightClass: .compact, typeSize: .accessibility1)
+        XCTAssertEqual(large["Lock Ovenlight"]?.minY, 54)
+        let left = try await controls(onTheLeft, size: sideways, heightClass: .compact)
+        XCTAssertEqual(left["Lock Ovenlight"], circle(x: 26, y: 87))
+        XCTAssertEqual(left["More"], circle(x: 26, y: 139))
+        let rightToLeft = try await controls(onTheLeft, size: sideways, heightClass: .compact, direction: .rightToLeft)
+        XCTAssertEqual(rightToLeft["Lock Ovenlight"], circle(x: 26, y: 87))
+    }
+
+    /// The scroll view under the bar's controls doesn't take their taps.
+    func testTheControlsInTheBarTakeTheirTaps() async throws {
+        var under: [String: Bool] = [:]
+        _ = try await frames(of: ["Lock Ovenlight", "More"], in: Stack(editing: false, showsLock: true, showsAddApp: false),
+                                     insets: barOnTheRight, size: cover) { window, corner in
+            // Each circle's centre.
+            for (label, y) in [("Lock Ovenlight", 194.0), ("More", 246.0)] {
+                var view = window.hitTest(CGPoint(x: 418 + corner.x, y: y + corner.y), with: nil)
+                var scrolls = false
+                while let v = view { if v is UIScrollView { scrolls = true }; view = v.superview }
+                under[label] = scrolls
+            }
         }
-        for (label, frame) in try await corners(UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)) where frame.width == 44 {
-            XCTAssertEqual(frame.minY, 66, label)
+        XCTAssertEqual(under, ["Lock Ovenlight": false, "More": false], "a tap there goes to the scroll view")
+    }
+
+    /// While editing in the bar, Add App takes Lock's place and Done, a checkmark there, takes More's.
+    func testEditingPutsAddAppAndDoneInTheBar() async throws {
+        let duo = try await controls(barOnTheRight, size: cover, editing: true, showsAddApp: true)
+        XCTAssertEqual(duo["Add App"], circle(x: 396, y: 172))
+        XCTAssertEqual(duo["Done"], circle(x: 396, y: 224))
+        XCTAssertNil(duo["Lock Ovenlight"])
+        XCTAssertNil(duo["More"])
+    }
+
+    /// One control alone takes the first place: More on the welcome, with nothing to lock, and
+    /// Done editing a guest's apps, with no Add App.
+    func testAControlAloneTakesTheFirstPlace() async throws {
+        let welcome = try await controls(barOnTheRight, size: cover, showsLock: false)
+        XCTAssertEqual(welcome["More"], circle(x: 396, y: 172))
+        XCTAssertNil(welcome["Lock Ovenlight"])
+        let guest = try await controls(barOnTheRight, size: cover, editing: true)
+        XCTAssertEqual(guest["Done"], circle(x: 396, y: 172))
+        XCTAssertNil(guest["Add App"])
+    }
+
+    /// The status at the foot of the apps hides while editing, as the row's does.
+    func testTheStatusAtTheFootHidesWhileEditing() async throws {
+        let registry = AppRegistry(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                                   session: { _ in nil })
+        func foot(editing: Bool) async throws -> CGRect? {
+            let grid = HomeScreenGrid(apps: [], ownerEnabled: false, isEditing: .constant(editing), isOffline: { _ in false },
+                                      copyMade: { _ in nil }, open: { _ in }, move: { _, _ in }, remove: { _ in }, addApp: {},
+                                      refresh: {}) { _ in EmptyView() } preview: { _ in EmptyView() } header: { EmptyView() } footer: { Text("Offline") }
+            return try await frames(of: ["Offline"], in: grid.environmentObject(registry), insets: barOnTheRight, size: cover)["Offline"]
         }
+        let shown = try await foot(editing: false), editing = try await foot(editing: true)
+        XCTAssertNotNil(shown)
+        XCTAssertNil(editing)
+    }
+
+    /// The status at the foot of the apps pads itself: it insets them by nothing while it shows
+    /// nothing, and by the pill and the 8 under it while it shows.
+    func testTheStatusAtTheFootInsetsNothingWhileItShowsNothing() async throws {
+        let size = CGSize(width: 380, height: 338)
+        func foot(_ pill: TailnetStatusPill) async throws -> CGFloat? {
+            let content = VStack {
+                Spacer()
+                Text("Foot")
+            }
+            .statusAtFoot { pill }
+            return try await frames(of: ["Foot"], in: content, insets: .zero, size: size)["Foot"]?.maxY
+        }
+        let nothing = try await foot(TailnetStatusPill(state: .ready, footing: 8) {})
+        XCTAssertEqual(nothing, size.height)
+        let offline = try await foot(TailnetStatusPill(state: .ready, offline: true, footing: 8) {})
+        XCTAssertEqual(offline, size.height - 34 - 8)
     }
 }

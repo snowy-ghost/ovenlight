@@ -442,10 +442,17 @@ of it ([security.md](security.md#pilot-light)).
   ([connector.md](connector.md#notifications)).
 - **Answers:** 200 `{"devices": n}`, the phones it went to, which is 0 while nobody it's
   for has a phone that takes the app's notifications. Each time the connector starts, a
-  guest's phone counts only once the tailnet shows it's still that app's guest. That's
-  usually about 15 seconds after the start, or sooner if the guest uses the app. A
-  message before then skips that phone and isn't sent later, as one does while the app's
-  node can't see a guest's device ([security.md](security.md#revocation)). `phoneLimit`,
+  guest's phone counts only once the tailnet shows it's still that app's guest, usually
+  about 15 seconds after the start, or sooner if the guest uses the app. A message for a
+  guest before then, in the first 30 seconds after a start, waits for that and then goes
+  to every phone it can, so its answer can take up to 30 seconds. Messages sent then can
+  reach phones out of order, since all that waited go at once when the wait ends, and
+  one only for the owner never waits. Nothing is sent if the app stops waiting first and
+  its request gave the body's length, as fetch, Python's requests and curl do for a JSON
+  body. A body sent in chunks with no length can still go after the app stops waiting,
+  so sending it again then can notify someone twice. After the wait, a phone the tailnet
+  doesn't show is skipped and the message isn't sent to it later, as while the app's node
+  can't see a guest's device ([security.md](security.md#revocation)). `phoneLimit`,
   present when any, is the phones it's for that Pilot Light's relay didn't deliver it to:
   it sends a computer's notifications to at most 15 phones in 30 days, with 5 more places
   kept for its offline alerts, and a phone's place frees up 30 days after its last one,
@@ -456,9 +463,8 @@ of it ([security.md](security.md#pilot-light)).
   500 `internal` when the connector couldn't send it, and 503 `unavailable` when it can't
   send now. That's while Pilot Light's relay can't be reached or turns the request down
   for another reason, while the owner's purchase is already in use on its 10 computers,
-  or while the computer's apps are still starting. A 503 with `Retry-After` means the
-  phones' push service failed every send just now, at least one for a reason that may
-  pass. A 503 because the relay didn't answer can come after the relay delivered the
+  or just after the connector starts, before it knows its owner. A 503 with `Retry-After`
+  means it went to none of the phones just now, at least one for a reason that may pass. A 503 because the relay didn't answer can come after the relay delivered the
   message, so an app that sends again may notify someone twice.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
   that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most

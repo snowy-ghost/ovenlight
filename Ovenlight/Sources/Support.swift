@@ -180,14 +180,15 @@ private struct MailComposeView: UIViewControllerRepresentable {
 
 /// What Sign Out, or Stop Using My Own Computers before a sign-in, asks first.
 enum OwnerRemoval {
-    /// Where Pilot Light stays after it (`SettingsView.showsPilotLight`): with Settings'
-    /// "Payment Problem" (`PilotLightStore.paymentFailing`, billing retry), the message says the
-    /// App Store keeps trying; while this phone's subscription renews, a grace period included,
-    /// that it keeps renewing. A canceled one that hasn't ended ends by itself, and gets neither.
-    static func words(signedIn: Bool, transaction: String?, willAutoRenew: Bool, paymentFailing: Bool) -> (title: String, message: String) {
+    /// Where Pilot Light stays after it (`SettingsView.showsPilotLight`): while this phone's last
+    /// payment has failed (`PilotLightStore.isLapsing`, Apple's grace period or billing retry,
+    /// whatever covers), the message says the App Store keeps trying; while its subscription
+    /// renews, that it keeps renewing. A canceled one that hasn't ended ends by itself, and gets
+    /// neither.
+    static func words(signedIn: Bool, transaction: String?, willAutoRenew: Bool, lapsing: Bool) -> (title: String, message: String) {
         let removes = "This removes the apps found on your computers and everything they stored on this \(ConnectionCopy.device). The apps stay on your computers, and signing in again with this account brings them back, without what they stored here."
         let title = signedIn ? "Sign Out of Your Computers?" : "Stop Using Your Own Computers?"
-        if paymentFailing {
+        if lapsing {
             return (title, removes + " Your last Pilot Light payment didn\u{2019}t go through. The App Store keeps trying, and your subscription renews if a try goes through. Pilot Light stays in Settings, so you can fix the payment or cancel there.")
         }
         let renewing = transaction != nil && willAutoRenew
@@ -233,7 +234,7 @@ private struct OwnerRemovalConfirmation: ViewModifier {
 
     func body(content: Content) -> some View {
         let words = OwnerRemoval.words(signedIn: signedIn, transaction: pilotLight.transaction, willAutoRenew: pilotLight.willAutoRenew,
-                                       paymentFailing: pilotLight.paymentFailing)
+                                       lapsing: pilotLight.isLapsing)
         content.alert(words.title, isPresented: Binding(get: { isPresented }, set: { shown in
             if !shown { OwnerRemoval.closed = .now }
             isPresented = shown

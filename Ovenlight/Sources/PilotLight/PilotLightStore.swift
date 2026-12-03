@@ -40,19 +40,30 @@ final class PilotLightStore: ObservableObject {
     /// The plan this iPhone's purchase is on, as the store sells it: nil until the store says,
     /// and with no purchase.
     @Published private(set) var plan: Product?
+    /// The plan it renews into, as the store sells it: `plan`, unless the person switched plans,
+    /// which takes effect at the renewal.
+    @Published private(set) var renewal: Product?
     /// When the free month this iPhone's purchase is in ends: nil outside one.
     @Published private(set) var freeUntil: Date?
     /// When the paid period this iPhone's purchase is in ends: nil in the free month and with
     /// no purchase. Kept in memory only, for the plan line.
     @Published private(set) var paidUntil: Date?
-    /// A renewal that failed and may still go through (billing grace or retry): the screen
-    /// keeps Manage Subscription and offers nothing meanwhile. Not covered: the relay takes no
-    /// purchase in billing retry, so Settings doesn't say On.
-    @Published private(set) var isLapsing = false
+    /// A renewal that failed and may still go through, as StoreKit's renewal state says: in
+    /// Apple's grace period this purchase still covers; in billing retry it doesn't, and the
+    /// relay takes no purchase, so only another purchase can.
+    enum Lapse: Equatable { case grace, retry }
+    @Published private(set) var lapse: Lapse?
+    /// The original transaction of this Apple Account's purchase in billing retry: like one
+    /// refunded (`ended`), it covers no computer that holds it, awake or remembered asleep.
+    private(set) var retrying: String? {
+        didSet { coverageChanged() }
+    }
+    /// Either lapse: the screen keeps Manage Subscription and offers nothing meanwhile.
+    var isLapsing: Bool { lapse != nil }
     #if DEBUG
-    /// For tests: a billing retry `pretend` set, kept through the store's own reads, which the
-    /// app's launch and each return to the front start whenever they like.
-    private var pretendsLapsing = false
+    /// For tests: a lapse `pretend` set, kept through the store's own reads, which the app's
+    /// launch and each return to the front start whenever they like.
+    private var pretendsLapse: Lapse?
     #endif
     /// A purchase waiting for approval, as Ask to Buy holds one: the plans say so until the App
     /// Store delivers it.
@@ -127,6 +138,8 @@ final class PilotLightStore: ObservableObject {
     /// handed it again: a Play purchase back from account hold keeps its token, and the
     /// computer's connector asks the relay about a refused one again only once it's handed.
     static let handAgainEvery: TimeInterval = 3600
+    /// The most computers one subscription covers: the relay's `MAX_CONNECTORS`.
+    static let computersPerSubscription = 10
     /// Each computer's read under way, by admin host: another look waits on it rather than ask again.
     private var reading: [String: Task<Void, Never>] = [:]
     /// Sign-outs so far: an answer to a read begun before one is dropped.
@@ -160,17 +173,15 @@ final class PilotLightStore: ObservableObject {
         case none
     }
 
-    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: ended, now: .now) }
+    var coverage: Coverage { Self.coverage(entitled: transaction != nil, computers: computers, remembered: remembered, ended: notCovering, now: .now) }
     /// Some computer has Pilot Light on, as it answered or as it's remembered: what covers
     /// besides this iPhone's purchase. The page's title and the purchase's test say Pilot Light
     /// is on only then.
-    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: ended, now: .now) != .none }
+    var computerHasIt: Bool { Self.coverage(entitled: false, computers: computers, remembered: remembered, ended: notCovering, now: .now) != .none }
+    /// This iPhone's own purchases that no computer holding them counts for: refunded, or in billing retry.
+    private var notCovering: Set<String> { retrying.map { ended.union([$0]) } ?? ended }
     /// Never offered again while covered, so nobody pays twice.
     var isActive: Bool { coverage != .none }
-    /// Settings' "Payment Problem": a renewal failing with nothing covering, once the
-    /// computers have been read.
-    var paymentFailing: Bool { Self.paymentFailing(active: isActive, lapsing: isLapsing && !looking) }
-    nonisolated static func paymentFailing(active: Bool, lapsing: Bool) -> Bool { !active && lapsing }
 
     /// What the Pilot Light screen shows: this iPhone's own purchase (one in billing retry too),
     /// with the line naming another subscription when a computer holds one; Pilot Light on, when
@@ -188,6 +199,15 @@ final class PilotLightStore: ObservableObject {
     /// Coverage as the Pilot Light screen shows it: a subscription in billing retry is still the
     /// iPhone's own, so Manage Subscription stays and no offer shows over it.
     var shownCoverage: Coverage { isLapsing ? .own : coverage }
+
+    /// This iPhone's plan and price, or in the free month when it ends and the price of the plan
+    /// it renews into, or once a paid plan won't renew the day it ends (`PilotLightCopy.planLine`).
+    var planLine: String? {
+        guard let plan else { return nil }
+        let priced = freeUntil == nil ? plan : renewal ?? plan
+        return PilotLightCopy.planLine(priced.id, price: priced.displayPrice, freeUntil: freeUntil, paidUntil: paidUntil,
+                                       renews: willAutoRenew, now: .now)
+    }
 
     /// `purchasing` while a purchase the screen began hasn't completed: the plans stay up through
     /// a covering answer meanwhile, so the purchase's completion still runs.
@@ -208,9 +228,11 @@ final class PilotLightStore: ObservableObject {
     /// This iPhone's purchase renews while a computer read this launch holds a live one from
     /// another subscription: a Google Play one, or an App Store one with another original
     /// transaction. Two of the owner's would both renew. The relay checked the computer's, so
-    /// reading its transaction is a match, not a trust check.
+    /// reading its transaction is a match, not a trust check. Not while the owner has more
+    /// computers than one subscription covers, read or not (`PilotLightComputers.owned`), where
+    /// both are needed.
     static func anotherSubscription(own: String?, willAutoRenew: Bool, computers: [String: Computer], now: Date) -> Bool {
-        guard let own, willAutoRenew else { return false }
+        guard let own, willAutoRenew, PilotLightComputers.owned(computers) <= computersPerSubscription else { return false }
         return computers.values.contains {
             guard case .status(let status) = $0, status.active, let expires = status.expires, expires > now, let proof = status.proof else { return false }
             return proof.hasPrefix("play:") || proof.hasPrefix("apple:") && purchase(of: proof) != originalTransaction(of: own)
@@ -381,7 +403,8 @@ final class PilotLightStore: ObservableObject {
     }
 
     /// Restore Subscription where a computer covers: what it found, for the screen that asked
-    /// to show for its visit, or nil when the person cancelled the sign-in.
+    /// to show for its visit, or nil when the person cancelled the sign-in. None found only
+    /// while StoreKit shows no subscription either, one in billing retry included.
     func restore(sync: () async throws -> Void = { try await AppStore.sync() }) async -> String? {
         guard !restoring else { return nil }
         restoring = true
@@ -397,7 +420,7 @@ final class PilotLightStore: ObservableObject {
         await refresh(handingOff: false)
         // As after a purchase: what was found shows at once, and the computers hear after.
         Task { await handOn() }
-        return problem ?? (coverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
+        return problem ?? (shownCoverage == .elsewhere ? PilotLightCopy.noneToRestore : nil)
     }
 
     /// The key only the test after a purchase is sealed to (`PilotLightTest`) goes once this
@@ -427,58 +450,115 @@ final class PilotLightStore: ObservableObject {
     private func handOn() async {
         await forward()
         // Owed until the relay says it reached this phone: tried at each refresh, which every
-        // return to the front brings, once the question has been asked (else after it).
-        if transaction != nil, UserDefaults.standard.bool(forKey: Self.askedKey) { await PilotLightTest.sendIfDue() }
+        // return to the front brings.
+        if transaction != nil { await PilotLightTest.sendIfDue() }
     }
 
     /// The latest refresh's reads and applies, which the next refresh waits for: reads never
     /// overlap, and an older read can't land after a newer one.
     private var refreshing: Task<Void, Never>?
 
-    /// What `refresh` reads from StoreKit, and the state it applies from it.
+    /// What `refresh` reads from StoreKit, and the state it applies from it. A read StoreKit
+    /// doesn't answer in time ends the refresh with nothing applied: the page, the computers and
+    /// the reminders stay as the last read left them, and the next refresh reads again. Only a
+    /// product (`product`) the store doesn't give in time reads as none, as when it fails.
     private func readAndApply() async {
         if remembered.isEmpty { remembered = Self.saved() }
-        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
-        var live: Set<String> = [], bought: [Bought] = []
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result, Self.productIDs.contains(transaction.productID),
-                  transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
-            live.insert(String(transaction.originalID))
-            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
-        }
-        for await result in Transaction.all {
-            let transaction = result.unsafePayloadValue
-            guard Self.productIDs.contains(transaction.productID) else { continue }
-            let verified = if case .verified = result { true } else { false }
-            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
-                                 revoked: transaction.revocationDate != nil, verified: verified))
-        }
+        guard let entitled = await answered(Self.entitled), let bought = await answered(Self.bought) else { return }
+        let (latest, live) = entitled
         let ended = Self.ended(bought, live: live)
+        guard let renews = await answered({ if let latest { await self.readsRenewal(latest.transaction) } else { true } }) else { return }
+        // Asked of the store again only as the plan changes, or until it answers.
+        let planID = latest?.transaction.productID
+        let plan = if planID == self.plan?.id { self.plan } else { await product(planID) }
+        guard let lapsed = await answered(Self.lapse) else { return }
+        // The reminders give the price of the plan the free month renews into, which a switch of
+        // plan in the free month changes. A later read that finds another replaces them.
+        guard let renewsInto = await answered({ () -> String? in if let latest { await Self.renewsInto(latest.transaction) } else { nil } }) else { return }
+        let renewal = if let renewsInto, renewsInto != plan?.id { await product(renewsInto) } else { plan }
+        // Applied together once every read is in, so no state shows half of one read.
         if ended != self.ended { self.ended = ended }
         everBought = bought.contains(where: \.verified)
         // A purchase found again, as a restore finds one, goes to every computer again.
         if latest != nil, transaction == nil { sent = [:] }
         transaction = latest?.jws
-        readOnce = true
-        refundable = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.transaction.id }
-        freeUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? $0.expires : nil }
-        paidUntil = latest.flatMap { $0.transaction.offer?.type == .introductory ? nil : $0.expires }
+        refundable = latest.flatMap { $0.transaction.isFreeMonth ? nil : $0.transaction.id }
+        // Only while the free month is ahead: in billing grace after it, its end has passed.
+        freeUntil = latest.flatMap { $0.transaction.isFreeMonth && $0.expires > .now ? $0.expires : nil }
+        paidUntil = latest.flatMap { $0.transaction.isFreeMonth ? nil : $0.expires }
         if transaction != nil { purchaseAwaitingApproval = false }
-        willAutoRenew = if let latest { await readsRenewal(latest.transaction) } else { true }
-        // Asked of the store again only as the plan changes, or until it answers.
-        let planID = latest?.transaction.productID
-        if planID != plan?.id { plan = if let planID { try? await Product.products(for: [planID]).first } else { nil } }
+        willAutoRenew = renews
+        self.plan = plan
         #if DEBUG
-        isLapsing = await Self.isLapsing() || pretendsLapsing
+        lapse = lapsed?.lapse ?? pretendsLapse
         #else
-        isLapsing = await Self.isLapsing()
+        lapse = lapsed?.lapse
         #endif
-        await TrialReminder.update(for: latest?.transaction, willAutoRenew: willAutoRenew)
+        retrying = lapsed?.lapse == .retry ? lapsed?.original : nil
+        self.renewal = renewal
+        readOnce = true
+        await TrialReminder.update(for: latest?.transaction, price: renewal.flatMap { PilotLightCopy.priced($0.displayPrice, plan: $0.id) },
+                                   willAutoRenew: renews)
     }
 
     /// Whether the subscription renews, as `renews` reads it. Tests hold a read back while a
     /// second refresh starts.
     var readsRenewal: (StoreKit.Transaction) async -> Bool = { await PilotLightStore.renews($0) }
+
+    /// The product the store sells as `id`, or nil where it can't say: one it doesn't give in
+    /// time reads as one it couldn't give, so the rest of the read still applies.
+    private func product(_ id: String?) async -> Product? {
+        guard let id else { return nil }
+        return await answered { await self.readsProduct(id) } ?? nil
+    }
+
+    /// The product the store sells as an ID, as `Product.products` reads it. Tests hold a fetch
+    /// back.
+    var readsProduct: (String) async -> Product? = { try? await Product.products(for: [$0]).first }
+
+    /// How long a refresh waits on each of StoreKit's answers: a minute, as Android waits on
+    /// Google Play's. Tests end the wait when they choose.
+    var waitsForAnswer: () async -> Void = { try? await Task.sleep(for: .seconds(60)) }
+
+    /// `read`'s answer, or nil once `waitsForAnswer` ends first. The read is left to finish on
+    /// its own, since a StoreKit query needn't stop when cancelled, so no refresh waits behind it.
+    private func answered<T: Sendable>(_ read: @escaping @MainActor () async -> T) async -> T? {
+        let first = FirstResult<T?>()
+        let timer = Task { @MainActor in
+            await self.waitsForAnswer()
+            first.offer(nil)
+        }
+        Task { @MainActor in first.offer(await read()) }
+        let answer = await first.value
+        timer.cancel()
+        return answer
+    }
+
+    /// The covering purchase StoreKit lists, the latest to expire, and every live original transaction.
+    nonisolated static func entitled() async -> (latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?, live: Set<String>) {
+        var latest: (jws: String, expires: Date, transaction: StoreKit.Transaction)?
+        var live: Set<String> = []
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result, productIDs.contains(transaction.productID),
+                  transaction.revocationDate == nil, let expires = transaction.expirationDate else { continue }
+            live.insert(String(transaction.originalID))
+            if latest.map({ expires > $0.expires }) ?? true { latest = (result.jwsRepresentation, expires, transaction) }
+        }
+        return (latest, live)
+    }
+
+    /// Every Pilot Light transaction this Apple Account made, as `ended` reads them.
+    nonisolated static func bought() async -> [Bought] {
+        var bought: [Bought] = []
+        for await result in Transaction.all {
+            let transaction = result.unsafePayloadValue
+            guard productIDs.contains(transaction.productID) else { continue }
+            let verified = if case .verified = result { true } else { false }
+            bought.append(Bought(original: String(transaction.originalID), purchased: transaction.purchaseDate,
+                                 revoked: transaction.revocationDate != nil, verified: verified))
+        }
+        return bought
+    }
 
     /// A transaction as `Transaction.all` lists it, as far as `ended` reads it.
     struct Bought {
@@ -504,6 +584,12 @@ final class PilotLightStore: ObservableObject {
         return info.willAutoRenew
     }
 
+    /// The plan the subscription renews into: its own, unless the person switched plans.
+    nonisolated static func renewsInto(_ transaction: StoreKit.Transaction) async -> String? {
+        guard case .verified(let info)? = await transaction.subscriptionStatus?.renewalInfo else { return nil }
+        return info.autoRenewPreference
+    }
+
     /// The subscription's original transaction, which the test is sent once for.
     nonisolated static func originalID() async -> String? {
         for await result in Transaction.currentEntitlements {
@@ -514,11 +600,12 @@ final class PilotLightStore: ObservableObject {
 
     #if DEBUG
     /// For tests: this iPhone's purchase, as the App Store would sign it, whether it's lapsing,
-    /// and whether it renews.
+    /// and whether it renews. A lapsing purchase is in Apple's grace period, and with none, in
+    /// billing retry, as StoreKit lists them.
     func pretend(purchase: String?, lapsing: Bool, renewing: Bool = true) {
         transaction = purchase
-        isLapsing = lapsing
-        pretendsLapsing = lapsing
+        lapse = lapsing ? purchase == nil ? .retry : .grace : nil
+        pretendsLapse = lapse
         willAutoRenew = renewing
     }
 
@@ -558,13 +645,15 @@ final class PilotLightStore: ObservableObject {
         return gregorian.date(byAdding: unit, value: value, to: start)
     }
 
-    nonisolated static func isLapsing() async -> Bool {
+    /// StoreKit's renewal state for this Apple Account's subscription, with its original transaction.
+    nonisolated static func lapse() async -> (lapse: Lapse, original: String)? {
         for id in productIDs {
             guard case .verified(let transaction)? = await Transaction.latest(for: id),
                   let state = await transaction.subscriptionStatus?.state else { continue }
-            if state == .inGracePeriod || state == .inBillingRetryPeriod { return true }
+            if state == .inGracePeriod { return (.grace, String(transaction.originalID)) }
+            if state == .inBillingRetryPeriod { return (.retry, String(transaction.originalID)) }
         }
-        return false
+        return nil
     }
 
     /// Reads each of the owner's computers' Pilot Light, then hands each what it lacks.
@@ -610,13 +699,14 @@ final class PilotLightStore: ObservableObject {
         }
     }
 
-    /// The Pilot Light screen's looks while Pilot Light is on: each `lookEvery`, so a refund or a
-    /// lapse a computer learns of shows, until it's off or the screen goes. While a row reads
+    /// The Pilot Light screen's looks while it's open: each `lookEvery`, until the screen goes.
+    /// While on, a refund or a lapse a computer learns of shows. While off, a purchase another
+    /// phone handed a computer shows, so the owner isn't offered a second. While a row reads
     /// not watching yet, the first comes sooner (`first`), since a computer checks in within
     /// seconds of taking a purchase.
     func lookWhileCovered(apps: [WebApp], first: Duration = .seconds(15), every: Duration = .seconds(lookEvery)) async {
         var wait = Self.awaitsWatch(computers, covered: isActive, online: NodeManager.shared.ownersOnlineHosts) ? first : every
-        while isActive {
+        while !Task.isCancelled {
             do { try await Task.sleep(for: wait) } catch { return }
             await look(apps: apps)
             wait = every
@@ -764,47 +854,80 @@ final class PilotLightStore: ObservableObject {
     }
 }
 
-/// The reminder the free trial promises, two days before it ends, as a local notification
-/// with a fixed ID, so each refresh replaces it. It goes once the subscription is set not
-/// to renew, since there's then nothing to be reminded of, or isn't a trial. A refresh that
-/// read no subscription at all leaves it: its own date bounds it.
+extension StoreKit.Transaction {
+    /// Bought as the free month: an introductory offer that's free. A paid introductory offer is
+    /// charged, so it offers a refund and sends no free-month reminders, like any other period.
+    var isFreeMonth: Bool { Self.isFreeMonth(offer?.type, offer?.paymentMode) }
+
+    static func isFreeMonth(_ type: OfferType?, _ mode: Offer.PaymentMode?) -> Bool {
+        type == .introductory && mode == .freeTrial
+    }
+}
+
+/// The reminders the free trial promises, 16 and 3 days before it ends, as local notifications
+/// with fixed IDs, so each refresh replaces them, their days and price as they read then. Both
+/// go once the subscription is set not to renew, since there's then nothing to be reminded of,
+/// or isn't a trial, and each goes once its time has passed. A refresh that read no
+/// subscription at all, or no price for the plan, leaves them: their own dates bound them.
 enum TrialReminder {
-    static let id = "pilotLight.trialReminder"
-    static let before: TimeInterval = 2 * 24 * 3600
-    /// In the reminder's userInfo: its tap opens the Pilot Light screen.
+    /// Each reminder's ID and how many days before the end it comes.
+    static let reminders: [(id: String, days: Int)] = [
+        ("pilotLight.trialReminder.16", 16),
+        ("pilotLight.trialReminder.3", 3),
+    ]
+    static var ids: [String] { reminders.map(\.id) }
+    /// In the reminders' userInfo: a tap opens the Pilot Light screen.
     static let marker = "pilotLightTrial"
 
-    static var content: UNNotificationContent {
+    /// `price` with its period, as `PilotLightCopy.priced` gives it.
+    static func content(ends: Date, price: String) -> UNNotificationContent {
         let content = UNMutableNotificationContent()
-        content.title = PilotLightCopy.trialEndsTitle
-        content.body = PilotLightCopy.trialEndsBody
-        content.threadIdentifier = "pilot-light"
+        content.title = PilotLightCopy.trialEndsTitle(ends)
+        content.body = PilotLightCopy.trialEndsBody(ends, price: price)
+        content.threadIdentifier = PushPresentation.pilotLight
+        content.sound = .default
         content.userInfo = [marker: true]
         return content
     }
 
-    /// Nil unless the transaction is a trial's.
-    static func date(for transaction: StoreKit.Transaction) -> Date? {
-        guard transaction.offer?.type == .introductory, let expires = transaction.expirationDate else { return nil }
-        return expires - before
+    /// The trial's end: nil unless the transaction is a trial's.
+    static func ends(_ transaction: StoreKit.Transaction) -> Date? {
+        transaction.isFreeMonth ? transaction.expirationDate : nil
     }
 
-    /// Decided and requested on the main actor, as part of `refresh`.
-    @MainActor static func update(for transaction: StoreKit.Transaction?, willAutoRenew: Bool, now: Date = .now,
+    /// The reminders still ahead of `now` for a trial that renews and ends at `ends`, and when:
+    /// 10:00 on the day that many days before the end, with no time zone, so the phone's own
+    /// applies wherever it is by then. The 16-day one then lands 15 days 14 hours to 16 days 14
+    /// hours before the end, an hour more or less across a clock change, inside the 15 to 21 days
+    /// the law asks for. The day is worked out in the time zone the phone is in when it's
+    /// scheduled: after a change of time zone, the reminder is rescheduled at the next refresh,
+    /// and until then can fire up to a few hours inside 15 days.
+    static func due(ends: Date?, now: Date, calendar: Calendar = .current) -> [(id: String, at: DateComponents)] {
+        guard let ends else { return [] }
+        return reminders.compactMap { reminder in
+            guard let day = calendar.date(byAdding: .day, value: -reminder.days, to: ends) else { return nil }
+            var at = calendar.dateComponents([.year, .month, .day], from: day)
+            at.hour = 10
+            guard let date = calendar.date(from: at), date > now else { return nil }
+            return (reminder.id, at)
+        }
+    }
+
+    /// Decided and requested on the main actor, as part of `refresh`, with `price` the renewal's
+    /// with its period, as `PilotLightCopy.priced` gives it.
+    @MainActor static func update(for transaction: StoreKit.Transaction?, price: String?, willAutoRenew: Bool, now: Date = .now,
                                   center: UNUserNotificationCenter = .current()) async {
         guard let transaction else { return }
-        guard willAutoRenew, let date = date(for: transaction), date > now else {
-            center.removePendingNotificationRequests(withIdentifiers: [id])
-            return
+        let renewing = willAutoRenew ? Self.ends(transaction) : nil
+        let due = Self.due(ends: renewing, now: now)
+        center.removePendingNotificationRequests(withIdentifiers: ids.filter { id in !due.contains { $0.id == id } })
+        // One already shown says the free month renews, which is no longer so.
+        if renewing == nil { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        guard let renewing, let price else { return }
+        for (id, at) in due {
+            try? await center.add(UNNotificationRequest(identifier: id, content: content(ends: renewing, price: price),
+                                                        trigger: UNCalendarNotificationTrigger(dateMatching: at, repeats: false)))
         }
-        try? await center.add(UNNotificationRequest(identifier: id, content: Self.content, trigger: trigger(at: date)))
-    }
-
-    /// At the instant, with its calendar and time zone: without them, the reminder would come at
-    /// the same clock time wherever the phone is, hours off the trial's end after a flight.
-    static func trigger(at date: Date) -> UNCalendarNotificationTrigger {
-        let when = Calendar.current.dateComponents([.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date)
-        return UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
     }
 }
 
@@ -858,28 +981,54 @@ enum PilotLightTest {
         !denied && !sent.contains(original)
     }
 
-    /// Sends the test once per original transaction, counted only once it reached the phone.
+    #if DEBUG
+    /// For tests: the registration the test goes through and the original transaction it's
+    /// for, in place of the app's and StoreKit's.
+    @MainActor static var pretended: (registration: PushRegistration, original: String)?
+    #endif
+
+    /// The registration the test goes through.
+    @MainActor private static var registration: PushRegistration {
+        #if DEBUG
+        if let pretended { return pretended.registration }
+        #endif
+        return .shared
+    }
+
+    /// The original transaction the test is for.
+    @MainActor private static func original() async -> String? {
+        #if DEBUG
+        if let pretended { return pretended.original }
+        #endif
+        return await PilotLightStore.originalID()
+    }
+
+    /// Sends the test once per original transaction, counted only once it reached the phone,
+    /// and only once the alerts question has been asked, so it arrives as the alerts will.
     @MainActor
     static func sendIfDue() async {
+        guard UserDefaults.standard.bool(forKey: PilotLightStore.askedKey) else { return }
+        let registration = Self.registration
         let sent = { sentFile.read().flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? [] }
         guard !sending else { return }
         sending = true
         defer { sending = false }
         // Read now rather than trusted from the last look: a return to the front reads it
         // apart from this, and the person may have just allowed them in Settings.
-        await PushRegistration.shared.readAuthorization()
-        guard let proof = PilotLightStore.shared.proof, PushRegistration.shared.token != nil,
-              let original = await PilotLightStore.originalID(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
-              owed(original, sent: sent(), denied: PushRegistration.shared.denied),
+        await registration.readAuthorization()
+        guard let proof = PilotLightStore.shared.proof, registration.token != nil,
+              let original = await Self.original(), let key = PushKeys.key(for: PushKeys.selfHost, owner: false, create: true),
+              owed(original, sent: sent(), denied: registration.denied),
               // The relay sends only to a grant it holds, so the self key's goes to it first.
-              let to = await PushRegistration.shared.confirmed(key),
+              let to = await registration.confirmed(key),
               let sealed = try? seal(message(title: title(computerHasIt: PilotLightStore.shared.computerHasIt)), to: key.publicKey),
-              let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url) else { return }
+              let url = URL(string: "v1/test", relativeTo: PilotLightRelay.url),
+              // The relay's own session, which the test host never has.
+              let session = registration.relaySession() else { return }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body(proof: proof, to: to, sealed: sealed)
-        let session = PilotLightRelay.session()
         defer { session.finishTasksAndInvalidate() }
         guard let (data, response) = try? await session.cappedData(for: request),
               reached(data, status: (response as? HTTPURLResponse)?.statusCode) else { return }
@@ -895,6 +1044,9 @@ struct PilotLightStatus: Decodable, Equatable {
     var active: Bool
     /// The relay turned down the purchase it holds, the last time it was asked.
     var refused: Bool
+    /// Why, while `refused`: none for an ended subscription, or a code this version doesn't know,
+    /// which reads as one.
+    var refusedFor: RefusedFor?
     /// That purchase, which this iPhone hands to the owner's computers that have none,
     /// whatever store sold it. Anyone holding it could send as the owner: never logged or shown.
     var proof: String?
@@ -928,6 +1080,13 @@ struct PilotLightStatus: Decodable, Equatable {
     var mailboxHeldFor: String?
     /// When it answered, which an answer with no expiry lapses from: decoded as it arrives.
     var answered: Date
+
+    /// The relay's codes for refusing a purchase that hasn't ended: the computers it already
+    /// covers are as many as one subscription takes, or support closed it to the ones it names.
+    enum RefusedFor: String, Decodable {
+        case tooManyConnectors = "too_many_connectors"
+        case closed
+    }
 
     struct AppCounts: Decodable, Equatable {
         /// The most a count reads as, with one below none as none: a ceiling for showing, so a sum can't overflow.
@@ -983,13 +1142,14 @@ struct PilotLightStatus: Decodable, Equatable {
         private enum CodingKeys: String, CodingKey { case slug, refused, phoneLimit, waits, missing, old, copiesOff, tooLarge }
 
         /// Whether Pilot Light would have helped: what the card and the screen speak of.
-        var missed: Bool { refused > 0 || !waits.isEmpty || missing > 0 || old > 0 }
+        var missed: Bool { refused > 0 || !waits.isEmpty || missing > 0 }
     }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         active = (try? c.decodeIfPresent(Bool.self, forKey: .active)) ?? false
         refused = (try? c.decodeIfPresent(Bool.self, forKey: .refused)) ?? false
+        refusedFor = (try? c.decodeIfPresent(String.self, forKey: .refusedFor)).flatMap(RefusedFor.init(rawValue:))
         proof = (try? c.decodeIfPresent(String.self, forKey: .proof)).flatMap { $0.isEmpty ? nil : $0 }
         apps = (try? c.decodeIfPresent(EachDecoded<AppCounts>.self, forKey: .apps))?.elements ?? []
         expires = try? c.decodeIfPresent(Date.self, forKey: .expires)
@@ -1007,7 +1167,7 @@ struct PilotLightStatus: Decodable, Equatable {
         answered = .now
     }
 
-    private enum CodingKeys: String, CodingKey { case active, refused, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere, sleepPhoneLimit, mailboxHeldUntil, mailboxHeldFor }
+    private enum CodingKeys: String, CodingKey { case active, refused, refusedFor, proof, apps, expires, alerts, alertsDefault, quiet, utcOffset, computer, checkedIn, sleepWatchedElsewhere, sleepPhoneLimit, mailboxHeldUntil, mailboxHeldFor }
 }
 
 /// A computer's quiet hours: one daily window, in its own local time, as "HH:MM". The
@@ -1118,6 +1278,7 @@ struct SleepAlert: Equatable {
 struct PilotLightView: View {
     @EnvironmentObject private var registry: AppRegistry
     @EnvironmentObject private var node: NodeManager
+    @EnvironmentObject private var lock: LockManager
     @ObservedObject private var store = PilotLightStore.shared
     @ObservedObject private var push = PushRegistration.shared
     /// A purchase that failed: with a completion action set, StoreKit shows no alert of its own.
@@ -1137,6 +1298,20 @@ struct PilotLightView: View {
     /// The free month the store offers this account, its date worked out as the page draws.
     @State private var offeredFreeMonth: Product.SubscriptionPeriod?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The page's motion, or none with Reduce Motion: nothing moves to make room, and what
+    /// changes simply shows.
+    static func motion(_ animation: Animation, reduceMotion: Bool) -> Animation? { reduceMotion ? nil : animation }
+
+    /// What VoiceOver hears as the plans' lines change: the lines new since `before`, by `key`,
+    /// or nothing. A line already showing isn't said again when its words change, one that
+    /// becomes another kind of line is, and nothing is said while the lock, a pushed `page` or
+    /// the Safari sheet (`policy`) covers the plans: each says its own.
+    static func landed(_ lines: [PilotLightComputers.Line], before: [String], locked: Bool, page: PilotLightPage?, policy: URL?) -> String? {
+        let new = lines.filter { !before.contains($0.key) }
+        return !locked && page == nil && policy == nil && !new.isEmpty ? new.map(\.text).joined(separator: " ") : nil
+    }
 
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
     /// Both as Markdown links, made a String first: a literal handed to LocalizedStringKey turns
@@ -1178,8 +1353,8 @@ struct PilotLightView: View {
         .task(id: [node.ownerIsConnected ? node.ownersOnlineHosts : nil, Set(node.discovered.map(\.host))]) {
             await store.look(apps: registry.apps)
         }
-        // And on a timer while Pilot Light is on (`lookWhileCovered`).
-        .task(id: [store.isActive, awaitsWatch]) {
+        // And on a timer while open, whether Pilot Light is on or off (`lookWhileCovered`).
+        .task(id: awaitsWatch) {
             await store.lookWhileCovered(apps: registry.apps)
         }
         // Asked again as a purchase comes or goes, which uses up the free month.
@@ -1192,10 +1367,12 @@ struct PilotLightView: View {
 
     private var online: Set<String>? { node.ownerIsConnected ? node.ownersOnlineHosts : nil }
 
+    private var freeMonth: Bool { Self.speaksOfFreeMonth(store, offered: offeredFreeMonth != nil) }
+
     /// Whether How It Works speaks of a free month: one the store offers, or this iPhone's
     /// purchase is in and will renew after.
-    private var freeMonth: Bool {
-        store.isActive ? store.freeUntil != nil && store.willAutoRenew : offeredFreeMonth != nil && !store.purchaseAwaitingApproval
+    static func speaksOfFreeMonth(_ store: PilotLightStore, offered: Bool) -> Bool {
+        store.isActive ? store.freeUntil != nil && store.willAutoRenew : offered && !store.purchaseAwaitingApproval
     }
 
     /// The store, with its plans and purchase controls, shows only while nothing covers the
@@ -1227,7 +1404,7 @@ struct PilotLightView: View {
         return Form {
             // A failing payment's line waits for the computers' read, with nothing above it meanwhile.
             if !failing || !store.looking {
-                Section { header(offer, failing: failing) }
+                Section { header(offer) }
                     .listRowBackground(Color.clear)
             }
             if !failing, updatesFirst {
@@ -1300,15 +1477,15 @@ struct PilotLightView: View {
         }
         // A computer taking the purchase: what comes and goes with "Pilot Light Is On" moves
         // as the page's lines do.
-        .animation(.default, value: store.computerHasIt)
+        .animation(Self.motion(.default, reduceMotion: reduceMotion), value: store.computerHasIt)
         .ovenlightGroupedBackground()
         .announcing(restored)
     }
 
     /// The flame and Pilot Light on, with the plan, or who manages it. Until a computer has
     /// Pilot Light, the title says only that the owner subscribed, under a flame not yet lit.
-    /// A failing payment, with no computer covering, says so once the computers have been read.
-    private func header(_ offer: PilotLightStore.Offer, failing: Bool) -> some View {
+    /// A failed payment says so in place of the plan (`underTitle`).
+    private func header(_ offer: PilotLightStore.Offer) -> some View {
         VStack(spacing: 0) {
             if store.coverage != .none {
                 Image(systemName: "flame.fill")
@@ -1322,9 +1499,7 @@ struct PilotLightView: View {
             Group {
                 if offer == .status {
                     Text(PilotLightCopy.managedElsewhere)
-                } else if failing {
-                    Text(PilotLightCopy.lapsing)
-                } else if let line = planLine {
+                } else if let line = Self.underTitle(lapse: store.lapse, covered: store.coverage != .none, plan: store.planLine) {
                     Text(line)
                 }
             }
@@ -1335,23 +1510,27 @@ struct PilotLightView: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: .infinity)
         // The title and the flame's colour crossfade as a computer takes the purchase.
-        .animation(.easeInOut(duration: 0.3), value: store.computerHasIt)
+        .animation(Self.motion(.easeInOut(duration: 0.3), reduceMotion: reduceMotion), value: store.computerHasIt)
     }
 
-    /// This iPhone's plan and price, or in the free month when it ends, or once a paid plan
-    /// won't renew the day it ends (`PilotLightCopy.planLine`).
-    private var planLine: String? {
-        guard let plan = store.plan else { return nil }
-        return PilotLightCopy.planLine(plan.id, price: plan.displayPrice, freeUntil: store.freeUntil, paidUntil: store.paidUntil,
-                                       renews: store.willAutoRenew, now: .now)
+    /// The header's line for this iPhone's purchase: in Apple's grace period, the payment to fix;
+    /// in billing retry, that another purchase keeps Pilot Light on, so this one can go, or with
+    /// nothing covering that Pilot Light is off; else the plan line.
+    static func underTitle(lapse: PilotLightStore.Lapse?, covered: Bool, plan: String?) -> String? {
+        switch lapse {
+        case nil: plan
+        case .grace: PilotLightCopy.paymentFailed
+        case .retry: covered ? PilotLightCopy.paymentFailedCovered : PilotLightCopy.lapsing
+        }
     }
+
 
     /// Missed This Week, with the week's one fact (`PilotLightComputers.fact`), once a computer
     /// has said. Covered, it says when nothing was missed, with nothing to open; on the plans,
     /// it shows only for something Pilot Light would have helped with.
     @ViewBuilder
     private func missedRow(covered: Bool) -> some View {
-        if PilotLightComputers.missed(store.computers) != nil {
+        if PilotLightComputers.missed(store.computers, covered: covered) != nil {
             if let fact = PilotLightComputers.fact(store.computers, covered: covered, apps: registry.apps) {
                 PilotLightRow(title: PilotLightCopy.missedHeading, detail: fact) { page = .missed }
             } else if covered {
@@ -1362,32 +1541,29 @@ struct PilotLightView: View {
 
     // MARK: Off
 
-    /// Above the plans: the headline and its terms, what's wrong on each computer, what Pilot
-    /// Light does, the read under way, who pays and the free month, the rows to Missed This Week
-    /// and How It Works, the computers' update line, then the small print. The plans, Try It
-    /// Free and Restore stay pinned below, until the largest text sizes, where they end the scroll.
+    /// Above the plans: the headline, what Pilot Light does, what's wrong on each computer, the
+    /// read under way, who pays, the rows to Missed This Week and How It Works, the computers'
+    /// update line, then the small print. The terms, dated while a free month is offered, the
+    /// plans, Try It Free and Restore stay pinned below (`PilotLightControls`), until the largest
+    /// text sizes, where they end the scroll.
     private var subscriptionStore: some View {
         SubscriptionStoreView(productIDs: PilotLightStore.productIDs) {
             // Covered only through a purchase's completion, which the list follows.
             let covered = store.shownCoverage != .none
-            // While the store offers a free month: the day it would end, and the update line's word on it.
-            let freeMonthEnds = covered || store.purchaseAwaitingApproval ? nil : offeredFreeMonth.flatMap(PilotLightStore.freeMonthEnds)
             let lines = PilotLightComputers.warnings(store.computers, bought: store.everBought, freeMonth: freeMonthEnds != nil)
-            // The stopped line stays at the top, against paying twice. An update waits under the rows.
+            // The stopped line under what Pilot Light does. An update waits under the rows.
             let top = lines.filter { !$0.isUpdate }, update = lines.filter(\.isUpdate)
             VStack(spacing: 24) {
-                // Closer together, so who pays and the free month show above the plans.
+                // Closer together, so who pays shows above the plans.
                 VStack(spacing: 14) {
                     if covered {
-                        header(store.offer(purchasing: purchasing), failing: false)
-                        PilotLightTerms()
+                        header(store.offer(purchasing: purchasing))
                         PilotLightLines(lines: top)
                     } else if store.purchaseAwaitingApproval {
                         // The wait for approval, in the pitch's place.
                         Label(PilotLightCopy.awaitingApproval, systemImage: "hourglass")
                             .font(.subheadline)
                             .foregroundStyle(Color.secondaryText)
-                        PilotLightTerms()
                         PilotLightLines(lines: top)
                     } else {
                         PilotLightPitch(lines: top)
@@ -1398,14 +1574,9 @@ struct PilotLightView: View {
                             .foregroundStyle(Color.secondaryText)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(PilotLightCopy.youPay)
-                        if let ends = freeMonthEnds {
-                            Text(PilotLightCopy.freeMonth(ends: ends))
-                        }
-                    }
-                    .font(.subheadline)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(PilotLightCopy.youPay)
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 card {
                     if !covered, PilotLightComputers.fact(store.computers, covered: false, apps: registry.apps) != nil {
@@ -1418,8 +1589,12 @@ struct PilotLightView: View {
                 smallPrint
             }
             // A computer's answer lands after the page opens: its lines ease in, and what
-            // they push down moves with them.
-            .animation(.default, value: lines)
+            // they push down moves with them. VoiceOver hears each as it lands, unless the lock,
+            // a page pushed from this one or the Safari sheet covers it.
+            .animation(Self.motion(.default, reduceMotion: reduceMotion), value: lines)
+            .onChange(of: lines.map(\.key)) { before, _ in
+                if let said = Self.landed(lines, before: before, locked: lock.isLocked, page: page, policy: policy) { Announcer.post(AttributedString(said)) }
+            }
             // Every line at its full height: the store offers its content less than the words
             // need once they span its margins, and the lines it cuts move with the words.
             .fixedSize(horizontal: false, vertical: true)
@@ -1433,7 +1608,7 @@ struct PilotLightView: View {
             // content, not from a modifier on the store view.
             .containerBackground(Color.groupedBackground, for: .subscriptionStoreFullHeight)
         }
-        .subscriptionStoreControlStyle(.compactPicker, placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
+        .subscriptionStoreControlStyle(PilotLightControls(freeMonthEnds: freeMonthEnds), placement: typeSize.isAccessibilitySize ? .scrollView : .bottomBar)
         .tint(Self.storeTint)
         // The paper under the pinned price, Try It Free and Restore where the system takes it.
         // iOS 26's bottom bar paints its own white over it, with or without the hard edge.
@@ -1457,6 +1632,12 @@ struct PilotLightView: View {
         } message: {
             Text(failure ?? "")
         }
+    }
+
+    /// While the store offers a free month and nothing covers or waits for approval: the day it
+    /// would end, for the terms and the update line's word on it.
+    private var freeMonthEnds: Date? {
+        store.shownCoverage != .none || store.purchaseAwaitingApproval ? nil : offeredFreeMonth.flatMap(PilotLightStore.freeMonthEnds)
     }
 
     /// The small print's phones sentence, left out while a computer's warning says its line is
@@ -1530,7 +1711,7 @@ struct NotificationsOff: View {
 }
 
 /// The Pilot Light list's group for each of the owner's computers: its Offline Alert's row
-/// while Pilot Light is on, a header naming the computer when more than one has a row, and
+/// while Pilot Light is on, a header naming the computer when the owner has more than one, and
 /// under it the one thing wrong with its Pilot Light now (`warning`). One too old for Pilot
 /// Light says how it gets the update, and one with a warning and no row shows the warning,
 /// alone in the same place.
@@ -1556,7 +1737,7 @@ struct PilotLightComputers: View {
                             page = .alert(host)
                         }
                     } header: {
-                        if withAlert.count > 1 {
+                        if !only {
                             FormHeader { Text(PilotLightCopy.computer(status.computer, apps: Self.names(on: host), start: true)) }
                                 .textCase(nil)
                         }
@@ -1604,13 +1785,14 @@ struct PilotLightComputers: View {
     }
 
     /// Missed This Week's rows, by computer: each app that missed something, and none that
-    /// missed nothing. Nil until a computer has said, so the row waits for an answer.
-    static func missed(_ computers: [String: PilotLightStore.Computer]) -> [Missed]? {
+    /// missed nothing, `covered` for a subscriber's (`PilotLightCopy.missedLines`). Nil until a
+    /// computer has said, so the row waits for an answer.
+    static func missed(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [Missed]? {
         let statuses = statuses(computers)
         guard !statuses.isEmpty else { return nil }
         return statuses.flatMap { host, status in
             status.apps.compactMap { counts in
-                let lines = PilotLightCopy.missedLines(counts)
+                let lines = PilotLightCopy.missedLines(counts, subscriber: covered)
                 return lines.isEmpty ? nil : Missed(host: host, counts: counts, lines: lines)
             }
         }
@@ -1669,23 +1851,38 @@ struct PilotLightComputers: View {
         let plain: Bool
         /// The computers' update line, which the plans show under their rows.
         var isUpdate: Bool { id == "update" }
+        /// The line and its kind: a computer's line keeps its host as its id whatever it says, so
+        /// its warning becoming the stopped line is a line of its own.
+        var key: String { "\(id)/\(plain)" }
     }
 
     /// The plans page's lines, the plain ones first: the computers that turned the owner's
     /// purchase down, together (the stopped line), with why and what to do said once after the
-    /// last; then the computers too old for Pilot Light, in one line however they get the
-    /// update (`isUpdate`); then each other computer's `warning`. The stopped line waits until
-    /// it's known whether this phone `bought` Pilot Light (`PilotLightStore.everBought`), so it
-    /// shows once, at its length. While a `freeMonth` is offered and no computer can take
-    /// Pilot Light yet, the update line ends by saying when the free month starts.
+    /// last of those refused for the same reason (`rest`); then the computers too old for Pilot
+    /// Light, in one line however they get the update (`isUpdate`); then each other computer's
+    /// `warning`. The stopped line waits until it's known whether this phone `bought` Pilot Light
+    /// (`PilotLightStore.everBought`), so it shows once, at its length. While a `freeMonth` is
+    /// offered and no computer can take Pilot Light yet, the update line ends by saying when the
+    /// free month starts.
     static func warnings(_ computers: [String: PilotLightStore.Computer], bought: Bool?, freeMonth: Bool = false) -> [Line] {
         let only = ownsOne(computers)
         let found = computers.keys.sorted().compactMap { host -> Line? in
-            guard case .status(let status) = computers[host], let warning = warning(status, apps: names(on: host), only: only) else { return nil }
-            return Line(id: host, text: warning, plain: status.refused)
+            guard case .status(let status) = computers[host] else { return nil }
+            // A stopped computer's first sentence alone: why follows its group.
+            if status.refused { return Line(id: host, text: PilotLightCopy.stopped(apps: names(on: host), only: only), plain: true) }
+            return warning(status, apps: names(on: host), only: only).map { Line(id: host, text: $0, plain: false) }
         }
-        var lines = bought == nil ? [] : found.filter(\.plain)
-        if let bought, !lines.isEmpty { lines[lines.count - 1].text += " " + PilotLightCopy.stoppedRest(several: lines.count > 1, bought: bought) }
+        var lines: [Line] = []
+        if let bought {
+            for reason in [nil, .tooManyConnectors, .closed] as [PilotLightStatus.RefusedFor?] {
+                var group = found.filter { line in
+                    guard line.plain, case .status(let status) = computers[line.id] else { return false }
+                    return status.refusedFor == reason
+                }
+                if !group.isEmpty { group[group.count - 1].text += " " + rest(reason, several: group.count > 1, bought: bought) }
+                lines += group
+            }
+        }
         let owned = owned(computers)
         let counts = [PilotLightStore.Update.itself, .install].map { update in (update, computers.values.filter { $0 == .tooOld(update) }.count) }
         let tooOld = counts.map(\.1).reduce(0, +)
@@ -1702,13 +1899,32 @@ struct PilotLightComputers: View {
         return lines + found.filter { !$0.plain }
     }
 
+    /// Why the stopped computers refused for one `reason` did, said after the last of them on the
+    /// plans: an ended subscription's, with the question for a phone that never `bought`, the
+    /// subscription's limit, or support's close with how to add them.
+    static func rest(_ reason: PilotLightStatus.RefusedFor?, several: Bool, bought: Bool) -> String {
+        switch reason {
+        case nil: PilotLightCopy.stoppedRest(several: several, bought: bought)
+        case .tooManyConnectors: PilotLightCopy.noPlace(several: several)
+        case .closed: PilotLightCopy.closed(several: several)
+        }
+    }
+
     /// The one thing wrong with the computer's Pilot Light now, the most important first: the
-    /// relay turned its purchase down (the stopped line's first sentence), its mailbox is
-    /// paused, its phone line is full, then its Offline Alert is past its line. `only` when it's
-    /// the owner's one computer.
+    /// relay turned its purchase down (the stopped line's first sentence, then the limit or
+    /// support's close when that's why), its mailbox is paused, its phone line is full, then its
+    /// Offline Alert is past
+    /// its line. `only` when it's the owner's one computer.
     static func warning(_ status: PilotLightStatus, apps: [String], only: Bool = false, now: Date = .now,
                         locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
-        if status.refused { return PilotLightCopy.stopped(apps: apps, only: only) }
+        if status.refused {
+            let stopped = PilotLightCopy.stopped(apps: apps, only: only)
+            return switch status.refusedFor {
+            case .tooManyConnectors: stopped + " " + PilotLightCopy.noPlace(several: false)
+            case .closed: stopped + " " + PilotLightCopy.closed(several: false)
+            case nil: stopped
+            }
+        }
         // A pause of a few minutes passes before it's worth saying.
         if let until = status.mailboxHeldUntil, until > now + 5 * 60, status.mailboxHeldFor == "rate_limited" {
             let at = Calendar.current.dateComponents(in: timeZone, from: until)
@@ -1720,9 +1936,10 @@ struct PilotLightComputers: View {
     }
 
     /// The computers that show the Offline Alert's row, by admin host: while Pilot Light is on,
-    /// each that said how it's set. With more than one, each is named.
+    /// each that said how it's set, unless the relay refused it, since the relay won't watch it.
+    /// Each is named when the owner has more than one computer.
     static func withSleepAlert(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [String] {
-        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil } else { false } }
+        computers.keys.sorted().filter { if case .status(let status) = computers[$0] { covered && status.alerts != nil && !status.refused } else { false } }
     }
 
     /// The owner's own apps whose computer this host's connector is: they share its domain
@@ -1854,8 +2071,10 @@ struct PilotLightMissedPage: View {
     @ObservedObject private var store = PilotLightStore.shared
 
     var body: some View {
-        let missed = PilotLightComputers.missed(store.computers) ?? []
-        let sections = Self.sections(store.computers)
+        // Whose page it is, as the row that opens it says (`missedRow`).
+        let covered = store.isActive
+        let missed = PilotLightComputers.missed(store.computers, covered: covered) ?? []
+        let sections = Self.sections(store.computers, covered: covered)
         let closing = Self.closing(store.computers)
         Form {
             if sections.isEmpty {
@@ -1897,8 +2116,8 @@ struct PilotLightMissedPage: View {
 
     /// Each computer that missed something, in the list's order, named over its apps only once
     /// two have.
-    static func sections(_ computers: [String: PilotLightStore.Computer]) -> [(host: String, title: String?)] {
-        let hosts = (PilotLightComputers.missed(computers) ?? []).map(\.host).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+    static func sections(_ computers: [String: PilotLightStore.Computer], covered: Bool) -> [(host: String, title: String?)] {
+        let hosts = (PilotLightComputers.missed(computers, covered: covered) ?? []).map(\.host).reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
         return hosts.map { host in
             guard hosts.count > 1 else { return (host, nil) }
             let name: String? = if case .status(let status) = computers[host] { status.computer } else { nil }
@@ -1940,7 +2159,7 @@ struct PilotLightTip: Tip {
             return PilotLightCopy.cardRefused(app: name(counts.slug, host), count: counts.refused)
         }
         if let (host, counts) = found.first {
-            return PilotLightCopy.cardMissed(app: name(counts.slug, host), count: counts.missing + counts.old)
+            return PilotLightCopy.cardMissed(app: name(counts.slug, host), count: counts.missing)
         }
         return nil
     }
@@ -2008,11 +2227,20 @@ enum PilotLightCopy {
     static let manage = "Manage Subscription"
     static let refund = "Request a Refund"
     static let lapsing = "Your last payment didn’t go through, so Pilot\u{00A0}Light is off.\nTap Manage Subscription to fix it."
-    /// Settings' Pilot Light row: what's wrong ahead of On, or nothing while it's off for no
-    /// reason to fix. Subscribed in place of On until a computer has it, as the page's title.
-    static func settingsRow(active: Bool, lapsing: Bool, notificationsOff: Bool, computerHasIt: Bool) -> String? {
+    /// In place of the plan line in Apple's grace period, while this purchase still covers.
+    static let paymentFailed = "Your last payment didn’t go through.\nTap Manage Subscription to fix it."
+    /// In place of the plan line in billing retry while another purchase covers: fixing this
+    /// one would pay twice.
+    static let paymentFailedCovered = "Your last payment didn’t go through.\nAnother purchase already keeps Pilot\u{00A0}Light on for your computers, so you can tap Manage Subscription and cancel this one."
+    /// Settings' Pilot Light row: what's wrong ahead of On, a failed payment first while this
+    /// purchase is what covers or nothing does, or nothing while it's off for no reason to fix.
+    /// In billing retry while another purchase covers, nothing needs fixing, so On, as Android's
+    /// row says for a purchase on hold. Subscribed in place of On until a computer has it, as
+    /// the page's title.
+    static func settingsRow(active: Bool, lapse: PilotLightStore.Lapse?, notificationsOff: Bool, computerHasIt: Bool) -> String? {
+        if lapse == .grace || lapse == .retry && !active { return "Payment Problem" }
         if active { return notificationsOff ? "Notifications Off" : computerHasIt ? alertOn : "Subscribed" }
-        return PilotLightStore.paymentFailing(active: active, lapsing: lapsing) ? "Payment Problem" : nil
+        return nil
     }
     static let restore = "Restore Subscription"
     static let seePilotLight = "See Pilot Light"
@@ -2024,16 +2252,33 @@ enum PilotLightCopy {
     static let youPay = "You pay. The people you share with never do."
     /// A day as the free month's lines give it: "Dec 26".
     static func day(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day()) }
-    /// On the plans, while the store offers a free month: the day one started now would end.
-    static func freeMonth(ends: Date) -> String {
-        "Start today and your free month ends \(day(ends)). Cancel at least a day before it ends and you won’t be charged."
+    /// The start of the last day on which cancelling at any hour still avoids the charge at
+    /// `ends`: Apple needs 24 hours, so it's the day before the day of 24 hours before the end.
+    static func cancelBy(_ ends: Date, in calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: calendar.startOfDay(for: ends - 24 * 3600) - 1)
+    }
+    /// The plans' terms while the store offers a free month, in the renew line's place: the day
+    /// one started now would end, which is the first payment's, and the day to cancel by.
+    static func freeMonth(ends: Date) -> String { firstPayment(ends: ends) + " " + payNothing(ends: ends) }
+    /// The free month's sentence that states the renewal.
+    static func firstPayment(ends: Date) -> String {
+        "First payment on \(day(ends)), then renews until you cancel in the Settings app."
+    }
+    static func payNothing(ends: Date) -> String { "Cancel by \(day(cancelBy(ends))) to pay nothing." }
+    /// The refund policy, with the offer.
+    static let refundPolicy = "If you cancel, you keep the time left and it won’t renew. Apple handles refund requests."
+    /// A plan's price with its period, "$4.99 a month": nil for a product that isn't one of the two.
+    static func priced(_ price: String, plan productID: String) -> String? {
+        switch productID {
+        case PilotLightStore.yearly: "\(price) a year"
+        case PilotLightStore.monthly: "\(price) a month"
+        default: nil
+        }
     }
     /// This iPhone's plan in its free month: when it ends, and the price after while it renews.
     static func freeUntil(_ ends: Date, plan productID: String, price: String?) -> String {
-        guard let price, let unit = productID == PilotLightStore.yearly ? "year" : productID == PilotLightStore.monthly ? "month" : nil else {
-            return "Free until \(day(ends))"
-        }
-        return "Free until \(day(ends)), then \(price) a \(unit)"
+        guard let priced = price.flatMap({ Self.priced($0, plan: productID) }) else { return "Free until \(day(ends))" }
+        return "Free until \(day(ends)), then \(priced)"
     }
     /// This iPhone's plan and its price, in the store's own words for the price: nil for a
     /// product that isn't one of the two.
@@ -2063,15 +2308,20 @@ enum PilotLightCopy {
     }
     static let notificationsOff = "Notifications are off for Ovenlight, so you won’t get your apps’ notifications or offline alerts."
     static let openSettings = "Open Settings"
-    static let awaitingApproval = "Your purchase is waiting for approval. Pilot Light turns on once it’s approved."
+    static let awaitingApproval = "Your purchase was sent for approval, and starts if it’s approved."
     static let noneToRestore = "No Pilot Light subscription found on this Apple Account."
     static let offInSettings = "Off in Settings"
     static let testTitle = "Pilot Light is on"
     /// The test's title when no computer has Pilot Light by the time it goes.
     static let subscribedTestTitle = "You’re subscribed to Pilot Light"
     static let testBody = "Notifications about your apps arrive like this, and so does an alert when a computer you leave on can’t be reached."
-    static let trialEndsTitle = "Your Pilot Light free month ends in 2 days"
-    static let trialEndsBody = "Unless you’ve canceled, your first payment is due then. To avoid it, cancel at least a day before your free month ends: tap here, then Manage Subscription."
+    static func trialEndsTitle(_ ends: Date) -> String { "Pilot Light: free till \(day(ends))" }
+    /// `price` with its period, as `priced` gives it. The support page typed out, never an email
+    /// address: a notification's text opens no links. It allows for a cancel since it was
+    /// scheduled, which only a later refresh would see.
+    static func trialEndsBody(_ ends: Date, price: String) -> String {
+        "If you haven’t canceled, it then renews automatically at \(price) until you do. To avoid being charged, cancel by \(day(cancelBy(ends))): tap here, then Manage Subscription. Questions: ovenlight.app/support"
+    }
 
     /// The row in Pilot Light and the title of its screen.
     static let sleepAlert = "Offline Alert"
@@ -2185,7 +2435,21 @@ enum PilotLightCopy {
     /// The rest of the stopped line, on the plans, said once after the last stopped computer. Only
     /// a phone that never `bought` Pilot Light is asked whether the owner subscribed on another.
     static func stoppedRest(several: Bool, bought: Bool) -> String {
-        "\(several ? "Their" : "Its") subscription ended." + (bought ? "" : " Subscribed again on another phone? Open Ovenlight there.")
+        "\(several ? "Their" : "Its") subscription isn’t active." + (bought ? "" : " Subscribed on another phone? Open Ovenlight there.")
+    }
+    /// Why computers the relay's limit refused stopped: the stopped line's second sentence in
+    /// place of `stoppedRest`. A place frees 30 days after a computer's last request the relay
+    /// took (relay `STALE`).
+    static func noPlace(several: Bool) -> String {
+        "\(several ? "Their" : "Its") subscription already covers 10 other computers. A place frees up 30 days after one of them stops using it."
+    }
+    /// The stopped line's second sentence, in place of `stoppedRest`, for computers support
+    /// closed the subscription to: why, and how to add them back. The code is the one
+    /// `ovenlight pilot-light` shows on each computer.
+    static func closed(several: Bool) -> String {
+        several
+            ? "Support closed their subscription to all but the computers it named. To add them, tap Contact Us in Settings and send the codes that ovenlight pilot-light shows on them."
+            : "Support closed its subscription to all but the computers it named. To add this one, tap Contact Us in Settings and send the code that ovenlight pilot-light shows on it."
     }
 
     /// A computer whose apps' notifications the relay didn't deliver this week, to phones past
@@ -2217,7 +2481,7 @@ enum PilotLightCopy {
     }
 
     static func cardMissed(app: String, count: Int) -> String {
-        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and saw an old copy or none. With Pilot Light, they’d have seen the latest."
+        "\(count == 1 ? "Someone opened \(app) once" : "People opened \(app) \(count) times") this week while your computer couldn’t be reached, and found no saved copy. With Pilot Light, they’d have seen the latest."
     }
 
     static let missedHeading = "Missed This Week"
@@ -2235,7 +2499,7 @@ enum PilotLightCopy {
     /// it never says nothing was missed over a page that lists something.
     enum MissedFact: CaseIterable {
         case wait, missing, old, refused, phoneLimit, copiesOff, tooLarge
-        static let plans: [MissedFact] = [.wait, .missing, .old, .refused]
+        static let plans: [MissedFact] = [.wait, .missing, .refused]
         static let subscriber = allCases
 
         /// How much of it the app has, none at 0: for a wait, the longest.
@@ -2258,7 +2522,7 @@ enum PilotLightCopy {
                 let wait = counts.waits.max { $0.seconds < $1.seconds }
                 return "\(wait?.name ?? "") waited \(waited(wait?.seconds ?? 0)) to join \(app)."
             case .missing: return "\(opened(counts.missing)) with no saved copy."
-            case .old: return "\(opened(counts.old)) with an old copy."
+            case .old: return "\(opened(counts.old)) with a copy over a day old."
             case .refused:
                 return counts.refused == 1 ? "\(app) had 1 notification with no server to deliver it."
                     : "\(app) had \(counts.refused) notifications with no server to deliver them."
@@ -2278,12 +2542,14 @@ enum PilotLightCopy {
     }
 
     /// What the app missed over the week, a sentence for each count: none when it missed nothing.
-    static func missedLines(_ counts: PilotLightStatus.AppCounts) -> [String] {
+    /// Old copies only for a `subscriber`: on the plans, a day-old copy that was the latest is
+    /// nothing Pilot Light would have changed.
+    static func missedLines(_ counts: PilotLightStatus.AppCounts, subscriber: Bool) -> [String] {
         func opened(_ n: Int) -> String { n == 1 ? "Opened once" : "Opened \(n) times" }
         func notifications(_ n: Int, _ one: String, _ many: String) -> String { n == 1 ? "1 notification \(one)" : "\(n) notifications \(many)" }
         var lines: [String] = []
         if counts.missing > 0 { lines.append("\(opened(counts.missing)) with no saved copy.") }
-        if counts.old > 0 { lines.append("\(opened(counts.old)) with an old copy.") }
+        if subscriber, counts.old > 0 { lines.append("\(opened(counts.old)) with a copy over a day old.") }
         if counts.refused > 0 {
             lines.append(notifications(counts.refused, "had no server to deliver it.", "had no server to deliver them."))
         }
@@ -2307,41 +2573,58 @@ enum PilotLightCopy {
 /// when there are none.
 struct PilotLightLines: View {
     let lines: [PilotLightComputers.Line]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// A line that lands late fades in once what it pushes down has made room, never over it.
-    /// One that leaves goes at once, so what moves up never passes under its words.
-    private static let arrives = AnyTransition.asymmetric(insertion: .opacity.animation(.default.delay(0.3)), removal: .identity)
+    /// One that leaves goes at once, so what moves up never passes under its words. With Reduce
+    /// Motion nothing moves to make room, and a line simply shows.
+    private var arrives: AnyTransition {
+        PilotLightView.motion(.default.delay(0.3), reduceMotion: reduceMotion)
+            .map { .asymmetric(insertion: .opacity.animation($0), removal: .identity) } ?? .identity
+    }
 
     var body: some View {
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(lines, id: \.id) { line in
                     Group { if line.plain { Text(PilotLightCopy.linkingDocs(line.text)) } else { ProblemLabel(line.text) } }
-                        .transition(Self.arrives)
+                        .transition(arrives)
                 }
             }
             .font(.subheadline)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .transition(Self.arrives)
+            .transition(arrives)
         }
     }
 }
 
-/// Terms and Privacy, as App Review asks of a subscription, where the store would show its
-/// own. Right under the page's top, so they show above the pinned plans on a short screen.
-/// They open in the page's sheet (`PilotLightView.body`).
+/// The renewal, the refund policy, then Terms and Privacy, as App Review asks of a subscription,
+/// where the store would show its own. Pinned right above the plans (`PilotLightControls`), so
+/// they show with the plans and the button on every phone. They open in the page's sheet
+/// (`PilotLightView.body`).
 struct PilotLightTerms: View {
+    /// While a free month is offered, the day it would end: its dates take the renew line's place.
+    var freeMonthEnds: Date? = nil
+
+    /// As Markdown: the sentence that states the renewal in bold, as some states ask of a
+    /// renewing plan's terms, then the free month's day to cancel by, the refund policy and the links.
+    static func markdown(freeMonthEnds ends: Date?) -> String {
+        let renewal = ends.map { PilotLightCopy.firstPayment(ends: $0) } ?? PilotLightCopy.renews
+        let payNothing = ends.map { [PilotLightCopy.payNothing(ends: $0)] } ?? []
+        return (["**\(renewal)**"] + payNothing + [PilotLightCopy.refundPolicy, PilotLightView.policies]).joined(separator: " ")
+    }
+
     var body: some View {
-        Text(LocalizedStringKey(PilotLightCopy.renews + " " + PilotLightView.policies))
+        Text(LocalizedStringKey(Self.markdown(freeMonthEnds: freeMonthEnds)))
             .font(.footnote)
             .foregroundStyle(Color.secondaryText)
             .multilineTextAlignment(.center)
     }
 }
 
-/// What Pilot Light does, above the store's prices: a headline, its terms, and a row for each
-/// thing it does, a title and a quieter line. Its small print ends the page.
+/// What Pilot Light does, above the store's prices: a headline and a row for each thing it
+/// does, a title and a quieter line. Its small print ends the page.
 struct PilotLightPitch: View {
-    /// What's wrong on the owner's computers, under the headline.
+    /// What's wrong on the owner's computers, under what Pilot Light does.
     var lines: [PilotLightComputers.Line] = []
 
     struct Row {
@@ -2376,8 +2659,6 @@ struct PilotLightPitch: View {
                 .font(.display(.title3))
                 .accessibilityAddTraits(.isHeader)
                 .multilineTextAlignment(.center)
-            PilotLightTerms()
-            PilotLightLines(lines: lines)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Self.rows, id: \.title) { row in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -2395,6 +2676,25 @@ struct PilotLightPitch: View {
                 }
             }
             .font(.subheadline)
+            PilotLightLines(lines: lines)
+        }
+    }
+}
+
+/// The store's pinned controls with the terms right above the plans: the compact picker, Try It
+/// Free and Restore as the store draws them, so the terms stay in view with the button.
+struct PilotLightControls: SubscriptionStoreControlStyle {
+    typealias Placement = CompactPickerSubscriptionStoreControlStyle.Placement
+    var freeMonthEnds: Date?
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(spacing: 16) {
+            // In from the edges as the plans are.
+            PilotLightTerms(freeMonthEnds: freeMonthEnds)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .tint(Color.ember)
+            CompactPickerSubscriptionStoreControlStyle().makeBody(configuration: configuration)
         }
     }
 }
@@ -2423,7 +2723,7 @@ struct PilotLightHowItWorks: View {
     static func answers(freeMonth: Bool, cancelInSettings: Bool) -> [Answer] {
         var charged = "When your free month ends, or right away if you’ve had one before. After that, your plan renews each month or year until you cancel."
         // `TrialReminder`: only in a free month that renews after it.
-        if freeMonth { charged += " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you 2 days before it ends." }
+        if freeMonth { charged += " To avoid a charge, cancel at least a day before the free month ends. If notifications are on, Ovenlight reminds you in time to cancel." }
         if cancelInSettings { charged += " You can cancel any time in the Settings app." }
         return [
             Answer(question: "What if I don’t subscribe?",

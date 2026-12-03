@@ -265,9 +265,7 @@ private fun AppPageView(model: AppModel, page: AppPage, app: WebApp, origin: Tra
                 Cover.None -> Unit
                 Cover.Placeholder -> LaunchPlaceholder(app, icon, coverSurface(cover, openingColor, plain))
                 // A refused app has no way in that Try again could find.
-                is Cover.CantReach -> LoadErrorView(
-                    R.drawable.ic_computer, ConnectionCopy.cantReach(app.name), cover.detail, page::reload.takeIf { appNode != null }, close,
-                )
+                is Cover.CantReach -> CantReachView(cover, app.name, page::reload.takeIf { appNode != null }, close)
                 Cover.CouldNotConnect -> LoadErrorView(
                     R.drawable.ic_wifi_off, ConnectionCopy.couldNotConnect, ConnectionCopy.couldNotConnectDetail, page::reload.takeIf { appNode != null }, close,
                 )
@@ -414,7 +412,8 @@ internal fun View.takeKeys(take: Boolean) {
 internal sealed interface Cover {
     data object None : Cover
     data object Placeholder : Cover
-    data class CantReach(val detail: String) : Cover
+    /** Can't reach, under its own [title] when it has one. [inviteEnded] when it's an expired starter's, which no retry can mend. */
+    data class CantReach(val detail: String, val title: String? = null, val inviteEnded: Boolean = false) : Cover
     /** Can't reach, when the phone's own connection never came up, so no computer was asked. */
     data object CouldNotConnect : Cover
     data object Offline : Cover
@@ -438,7 +437,9 @@ internal sealed interface Cover {
          * What covers an app's page. A load error says its own. The node's screen covers a page
          * that loaded, live or its copy, for sign-in, approval and a stuck node, which no looking
          * for the computer gets past ([NodeActionOverlay.action]). Before the page loads, it comes
-         * after You're offline and shows any action.
+         * after You're offline and shows any action. A starter past its expiry, whose copy doesn't
+         * open, says what joining says of an invite that ran out, since trying again can't help
+         * ([KeepWarmSession.starterExpired]).
          */
         fun of(
             error: String?, loaded: Boolean, copyShown: Boolean, gate: AppLoadGate, node: NodeState?, app: WebApp,
@@ -452,7 +453,10 @@ internal sealed interface Cover {
                 loaded -> Cover.None
                 gate == AppLoadGate.Offline -> Cover.Offline
                 action != null -> Cover.Node(action)
-                gate == AppLoadGate.Unreachable -> if (neverConnected) Cover.CouldNotConnect else Cover.CantReach(cantReachDetail())
+                gate == AppLoadGate.Unreachable && neverConnected -> Cover.CouldNotConnect
+                gate == AppLoadGate.Unreachable -> app.sharedBy?.takeIf { KeepWarmSession.starterExpired(app) }
+                    ?.let { owner -> Cover.CantReach(JoinError.Expired.message(owner, app.name), JoinError.Expired.title(owner, app.name), inviteEnded = true) }
+                    ?: Cover.CantReach(cantReachDetail())
                 else -> Cover.Placeholder
             }
         }
@@ -544,18 +548,25 @@ private class OnceKeyboard(private val source: WindowInsets, private val target:
 
 /**
  * The room a page keeps for the keyboard, from where its move started ([source]) and ends
- * ([target]) and where it is ([ime]). The keyboard, once it is where its move ends. Until then, the
- * smaller of where the move started and the larger of where it ends and where the keyboard is: for
- * a show, where it started, until it arrives, and as the keyboard goes down or dips, the keyboard
- * where it is.
+ * ([target]) and where it is ([ime]). Where the move ends, once the keyboard has landed
+ * ([keyboardLanded]). Until then, the smaller of where the move started and the larger of where it
+ * ends and where the keyboard is: for a show, where it started, until it arrives, and as the
+ * keyboard goes down or dips, the keyboard where it is.
  *
  * A dispatch that reports the keyboard hidden partway through a show, as a page that drops its
  * focus and takes it again can cause, leaves the start and end at 0 while the keyboard keeps
- * rising, and the page stays where it was until a show ends. Room at rest needs the keyboard and
- * where its move ends to agree, as every move seen here leaves them: a keyboard anywhere else gets
- * at most where its move started.
+ * rising, and the page stays where it was until a show ends: a keyboard that hasn't landed gets at
+ * most where its move started.
  */
-internal fun keyboardRoom(source: Int, target: Int, ime: Int) = if (ime == target) target else minOf(source, maxOf(target, ime))
+internal fun keyboardRoom(source: Int, target: Int, ime: Int) = if (keyboardLanded(source, target, ime)) target else minOf(source, maxOf(target, ime))
+
+/**
+ * Whether the keyboard has come to where its move from [source] ends ([target]): there, or past it
+ * the way it moved. Android 10's compat animation brings the keyboard up on an interpolator that
+ * passes its end by 0.24% of the rise, so a frame can read it a pixel past where its move ends, two
+ * on a 1,057 px rise, after one that read it there.
+ */
+internal fun keyboardLanded(source: Int, target: Int, ime: Int) = if (target >= source) ime >= target else ime <= target
 
 /**
  * Brings the page's focused field into view once the keyboard has come up and the page has made
@@ -582,6 +593,7 @@ private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Bo
     val root = LocalView.current
     val density = LocalDensity.current
     val padding = keyboard
+    val source = WindowInsets.imeAnimationSource
     val target = WindowInsets.imeAnimationTarget
     val ime = WindowInsets.ime
     val scope = rememberCoroutineScope()
@@ -592,7 +604,7 @@ private fun FieldInViewGuard(page: AppPage, covered: Boolean, onScreen: () -> Bo
         // The padding has landed on the keyboard's height, and the view has taken its size.
         fun landed(): Boolean {
             val bottom = target.getBottom(density)
-            if (bottom == 0 || padding.getBottom(density) != bottom || ime.getBottom(density) != bottom) return false
+            if (bottom == 0 || padding.getBottom(density) != bottom || !keyboardLanded(source.getBottom(density), bottom, ime.getBottom(density))) return false
             val at = IntArray(2).also(view::getLocationInWindow)
             return view.rootView.height - at[1] - view.height == bottom
         }
@@ -786,22 +798,38 @@ internal fun wordsOn(background: Color): Color =
 internal fun primaryOn(background: Color): Color = if (background.isLight()) Color.Black else Color.White
 
 /**
- * Can't Reach, or a page that couldn't load, on the page's background as the placeholder before
- * it: Try again, and the way back to the apps. Its title is the join screen's display title.
+ * Can't reach, with Try again unless its invite ran out, which Back to apps alone answers, as
+ * joining does.
  */
 @Composable
-internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit) {
+internal fun CantReachView(cover: Cover.CantReach, app: String, retry: (() -> Unit)?, close: () -> Unit) = LoadErrorView(
+    R.drawable.ic_computer, cover.title ?: ConnectionCopy.cantReach(app), cover.detail, retry.takeUnless { cover.inviteEnded }, close,
+    backIsPrimary = cover.inviteEnded,
+)
+
+/**
+ * Can't Reach, or a page that couldn't load, on the page's background as the placeholder before
+ * it: Try again, and the way back to the apps, as the one filled button when [backIsPrimary], as
+ * joining's Done is for an invite that ran out. Its title is the join screen's display title.
+ */
+@Composable
+internal fun LoadErrorView(icon: Int, title: String, message: String, retry: (() -> Unit)?, close: () -> Unit, backIsPrimary: Boolean = false) {
     // A pane, so TalkBack says it as it replaces the placeholder.
     CenteredScroll(Modifier.background(LocalOvenColors.current.pageBackground).semantics { paneTitle = title }, contentPadding = 24.dp) {
         Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
         Text(title, Modifier.padding(top = 16.dp).semantics { heading() }, style = OvenType.displayTitle, textAlign = TextAlign.Center)
         Text(withCommand(message, ConnectionCopy.doctor), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        retry?.let {
-            Button(onClick = it, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(stringResource(R.string.try_again), style = MaterialTheme.typography.titleMedium)
+        val primary: @Composable (Int, () -> Unit) -> Unit = { label, action ->
+            Button(onClick = action, Modifier.padding(top = 24.dp).widthIn(max = 440.dp).fillMaxWidth().heightIn(min = 56.dp)) {
+                Text(stringResource(label), style = MaterialTheme.typography.titleMedium)
             }
         }
-        TextButton(onClick = close, Modifier.padding(top = if (retry == null) 24.dp else 8.dp)) { Text(stringResource(R.string.app_back_to_apps)) }
+        retry?.let { primary(R.string.try_again, it) }
+        if (backIsPrimary) {
+            primary(R.string.app_back_to_apps, close)
+        } else {
+            TextButton(onClick = close, Modifier.padding(top = if (retry == null) 24.dp else 8.dp)) { Text(stringResource(R.string.app_back_to_apps)) }
+        }
     }
 }
 

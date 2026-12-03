@@ -594,7 +594,7 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 	var body struct {
 		Key string `json:"key"`
 		// Waited is how long, in seconds, the guest's phone has waited to claim, since it
-		// accepted the invite.
+		// first found this computer out of reach where a starter copy would have opened.
 		Waited int64 `json:"waited"`
 		// Name is who joins on a group invite, as typed on the phone.
 		Name string `json:"name"`
@@ -683,8 +683,10 @@ func (d *daemon) handleClaim(w http.ResponseWriter, r *http.Request, caller Iden
 		}
 		// A wait counts toward Pilot Light's card where a starter copy would have helped and
 		// the person had none: by the invite's app, whichever node took the claim. A signed
-		// invite's link sends its guest to a starter copy while they wait.
-		if ia, ok := cfg.Find(invCopy.App); ok && startsWarm(invCopy, ia) && !invCopy.Signed {
+		// invite's link sends its guest to a starter copy while they wait. A device this claim
+		// retags gets none either way: its phone opens a starter only for a host it lists,
+		// which, for a guest who already has another of the owner's apps, waits for the retag.
+		if ia, ok := cfg.Find(invCopy.App); ok && startsWarm(invCopy, ia) && !invCopy.Signed && !retagNeeded {
 			d.pilot.counts.waited(invCopy.App, guestCopy.Name, time.Duration(min(max(body.Waited, 0), int64(maxWait/time.Second)))*time.Second)
 		}
 		d.sweepCopies() // the invite's starter copy, once it's used up

@@ -157,7 +157,7 @@ class AppModel(context: Context) {
     val push = PushRegistration(
         pushKeys, preferences, nodes, scope, notices, PushAddressStandIn.address(context, firebase), apps = { registry.apps }, appsReadInFull = { registry.readInFull },
         log = { OvenlightLog.i(it) }, relay = relay, relaySession = relaySession, forgetPage = router::forgetPage,
-        closePages = { guests.closePages(appsAt(it)) },
+        closePages = { guests.closePages(appsAt(it)) }, sdk = Build.VERSION.SDK_INT,
     )
     private val delivery = PushDelivery({ pushKeys.all() }, Sealing.GoCore, notices, PushSeen(preferences), push::isOn, answerClaim = push::answerClaim, node = push::pinnedNode) { record ->
         mailbox.wake(record) { BackgroundJobs.fetchCopies(context) }
@@ -189,7 +189,7 @@ class AppModel(context: Context) {
     }
     val sharing = OwnerSharing(nodes, preferences, scope, SystemClock::elapsedRealtime, log = { OvenlightLog.i(it) })
 
-    /** The owner's Pilot Light: Google Play's billing starts only when they open it or it restores (see [PilotLightStore]). */
+    /** The owner's Pilot Light: Google Play's billing starts only on an owner's phone or one that bought (see [PilotLightStore.cameToFront]). */
     val pilotLight = PilotLightStore(
         preferences,
         OwnerComputers(nodes, sharing),
@@ -209,6 +209,12 @@ class AppModel(context: Context) {
         now = SystemClock::elapsedRealtime,
         log = { OvenlightLog.i(it) },
         requestRefund = { proof, order -> PilotLightRefund.post(relay, relaySession, proof, order) },
+        // Where guests are left out: owner mode on and an account signed in, which a guest's phone never has.
+        signedIn = { nodes.ownerEnabled.value && !nodes.ownerHasNoAccount },
+        remindAt = { slot, at -> BackgroundJobs.remindAt(context, slot, at) },
+        remindNone = { BackgroundJobs.remindNone(context) },
+        postReminder = notices::postReminder,
+        takeBackReminder = notices::takeBackReminder,
     // A restart forgets the job; the next process asks for it again.
     ).also { if (it.unsettled) BackgroundJobs.settle(context) }
 
@@ -307,6 +313,13 @@ class AppModel(context: Context) {
     /** Android blocked or allowed Ovenlight's notifications or a channel, or the person answered its question. */
     fun notificationsChanged() = push.registerAgain()
 
+    private val paused = MutableStateFlow(false)
+
+    /** Android would pause Ovenlight if left unopened ([UnusedAppPause]), as it said at the last return to the front. Never saved. */
+    val unusedAppPause: StateFlow<Boolean> get() = paused
+
+    private fun readUnusedAppPause(context: Context) = UnusedAppPause.read(context) { paused.value = it }
+
     /**
      * An app menu's Notifications switch. Turned on while Android blocks them, it asks Android
      * where it still can, else opens Ovenlight's notification settings there.
@@ -364,6 +377,11 @@ class AppModel(context: Context) {
         scope.launch { found(pilotLight.restoreStarted()) }
     }
 
+    /** The Pilot Light screen came back into view: Play is asked again, with no question for the person ([PilotLightStore.restore]). */
+    fun pilotLightAskAgain() {
+        scope.launch { pilotLight.restore(asking = false) }
+    }
+
     /** Request a refund, confirmed: the store holds what it said for the screen (see [PilotLightStore.refund]). */
     fun pilotLightRefund() {
         scope.launch { pilotLight.refund() }
@@ -381,6 +399,11 @@ class AppModel(context: Context) {
                 afterFeedback(router.notification(host, path, pinned))
             }
         }
+    }
+
+    /** A tapped free month reminder: Pilot Light's screen, as an Offline Alert opens it, and only if no later tap came. */
+    fun openReminder() {
+        scope.launch { push.openTap({ PushRendering.TapTarget.PilotLight }, null, pilotLight = { afterFeedback(router::openPilotLight) }) { _, _, _ -> } }
     }
 
     /** Holds each app's host to the app node it was pinned to, at a read of [node] ([NodePins]). */
@@ -611,9 +634,11 @@ class AppModel(context: Context) {
         TailnetCore.reportNetwork()
         // Before the looks that follow, whose answers register each app again.
         push.cameToFront()
+        // Back from App info, say. Apart and off the main thread, since Android asks its package manager.
+        scope.launch(Dispatchers.IO) { readUnusedAppPause(context) }
         nodes.didBecomeActive()
         scope.launch { guests.resumePending() }
-        // Starts Play's billing only while this phone's purchase isn't settled, or for the month after it went (rule 6, see PilotLightStore.cameToFront).
+        // Asks Play once a return while signed in to the owner's computers, or holding a purchase (see PilotLightStore.cameToFront).
         scope.launch { pilotLight.cameToFront() }
         askForNotifications()
         // Back from another app, the page on screen looks for its computer or brings a copy.

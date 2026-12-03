@@ -194,6 +194,12 @@ data class SettingsState(
     val pilotLightHeldHere: Boolean = false,
     /** This phone's purchase renews, which the sign-out question says. */
     val pilotLightRenews: Boolean = false,
+    /** Android would pause Ovenlight if left unopened ([UnusedAppPause]). */
+    val unusedAppPause: Boolean = false,
+    /** Some app's notifications show, which come only through Pilot Light's push ([PushRegistration.showsSwitch], [PushRegistration.alerts]). */
+    val appNotificationsShow: Boolean = false,
+    /** Opens Android's page for the pause ([UnusedAppPause.open]). */
+    val turnOffPausing: () -> Unit = {},
     /** The Pilot Light page, which Back returns from. */
     val pilotLight: @Composable (onBack: () -> Unit) -> Unit = {},
 )
@@ -225,6 +231,10 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
     val pilotLightOn = coverage != Coverage.None
     val pilotLightSubscribed = PilotLightStore.onlySubscribed(coverage, pilotLightComputers)
     val notificationsEnabled by model.notificationsEnabled.collectAsState()
+    val unusedAppPause by model.unusedAppPause.collectAsState()
+    // Read so the pause's line follows a computer's answer about Pilot Light.
+    model.push.pilotLightHosts.collectAsState().value
+    val turnOffPausing = UnusedAppPause.rememberTurnOff()
     // The store isn't observable, and only this screen changes it.
     var lockAfter by remember { mutableIntStateOf(model.lock.lockAfterSeconds) }
     val state = SettingsState(
@@ -280,6 +290,9 @@ fun SettingsView(model: AppModel, pages: SnapshotStateList<SettingsPage>, pilotL
         pilotLightSubscribed = pilotLightSubscribed,
         pilotLightHeldHere = coverage == Coverage.Own,
         pilotLightRenews = model.pilotLight.renewsHere,
+        unusedAppPause = unusedAppPause,
+        appNotificationsShow = apps.any { model.push.showsSwitch(it) && model.push.alerts(it) },
+        turnOffPausing = turnOffPausing,
         pilotLight ={ onBack -> PilotLightPage(model, pilotLightSheet, onBack) },
     )
     SettingsScreen(state, onClose, pages)
@@ -353,6 +366,8 @@ private fun SettingsList(state: SettingsState, scroll: ScrollState, versionTaps:
                         )
                     }
                 }
+                // Second, so it's in view: a paused Ovenlight misses what Pilot Light sends.
+                UnusedAppPause.line(state.unusedAppPause, state.pilotLightOn, state.notificationsOff, state.appNotificationsShow)?.let { UnusedAppPauseGroup(it.text(), state.turnOffPausing) }
                 if (state.shared.isNotEmpty()) {
                     SettingsGroup {
                         row { shape ->
