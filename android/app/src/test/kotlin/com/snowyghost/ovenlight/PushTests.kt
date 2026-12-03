@@ -175,6 +175,26 @@ internal class FakeRelay {
     }
 }
 
+/**
+ * A computer's connector as handlePush in connector/pilot.go answers a registration: `notifies`
+ * while it has Pilot Light, and `push` worked out from the body as the connector does with the
+ * owner's Offline Alert off: `notifies && (reg.Alerts || reg.Wakes && copies)`. [copies]: its Keep
+ * Warm keeps copies for this phone (keepsCopiesFor in connector/copies.go). Each body it took is in
+ * [bodies].
+ */
+internal class FakeConnector(var notifies: Boolean = true, private val copies: Boolean = false) {
+    val bodies = mutableListOf<JsonObject>()
+
+    val session: () -> Send = {
+        { request ->
+            val body = json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()).also { bodies += it }
+            fun says(field: String) = body[field] == JsonPrimitive(true)
+            val push = notifies && (says("alerts") || says("wakes") && copies)
+            FetchResponse(200, """{"push":$push,"notifies":$notifies}""".toByteArray())
+        }
+    }
+}
+
 /** Pilot Light's push keys and registrations, as `PushTests.swift` has them, with Firebase's address for the APNs token. */
 class PushTests {
     @get:Rule
@@ -991,52 +1011,114 @@ class PushTests {
         assertEquals(PushRegistration.body(keys.publicKey(key), null, alerts = true, sleep = true), push.due(app)?.first)
     }
 
-    /**
-     * Android only: the registration that carries the address once the computer has Pilot Light
-     * says off until the person allows notifications, so the one that said on while Ovenlight
-     * hadn't asked never reaches a phone.
-     */
+    /** A phone on Android 13 or later that Ovenlight hasn't asked for notifications yet. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test
-    fun testTheRegistrationWithTheAddressSaysOffUntilAllowed() = runTest {
+    private fun TestScope.unaskedPhone(address: FakeAddress, relay: FakeRelay): PushRegistration {
         val nodes = NodeManager(
             FakeClients(), MemoryStore(), MembershipStore(File(temp.root, "Ovenlight")), File(temp.root, "tailscale"),
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined, { 0L }, {},
         )
-        val relay = FakeRelay()
         val push = PushRegistration(
-            keys, MemoryStore(), nodes, backgroundScope, notices, FakeAddress(), { emptyList() }, io = StandardTestDispatcher(testScheduler),
+            keys, MemoryStore(), nodes, backgroundScope, notices, address, { emptyList() }, io = StandardTestDispatcher(testScheduler),
             relaySession = relay.session, sdk = 33,
         )
         relay.challenge = { backgroundScope.launch { push.answerClaim(it) } }
-        val app = WebApp("Chores", URI("https://chores.example.ts.net/"), discovered = true)
-        val posted = Channel<JsonObject>(Channel.UNLIMITED)
-        val answers = Channel<FetchResponse>(Channel.UNLIMITED)
-        val send: Send = { request ->
-            posted.send(json(okio.Buffer().also { request.body!!.writeTo(it) }.readUtf8()))
-            answers.receive()
-        }
-        val session = { send }
-        val pushes = """{"push":true,"notifies":true}""".toByteArray()
         notices.enabled = false
+        return push
+    }
 
-        push.registerIfDue(app, session)
-        val unasked = posted.receive()
-        assertEquals("not asked yet, and no Pilot Light", JsonPrimitive(true), unasked["alerts"])
-        assertNull(unasked["to"])
-        answers.send(FetchResponse(200, pushes))
-        runCurrent()
-        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+    /**
+     * Ovenlight comes to the front and registers [app] with [connector], and again as the replies,
+     * Firebase and the relay bring: how many registrations went.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.registrations(push: PushRegistration, app: WebApp, connector: FakeConnector): Int {
+        val before = connector.bodies.size
+        push.cameToFront()
         repeat(3) {
-            push.registerIfDue(app, session)
+            push.registerIfDue(app, connector.session)
             runCurrent()
-            val sent = posted.tryReceive().getOrNull() ?: return@repeat
-            assertEquals("off until allowed", JsonPrimitive(false), sent["alerts"])
-            answers.send(FetchResponse(200, pushes))
-            runCurrent()
-            if (sent["to"] != null) return@runTest
         }
-        fail("no registration carried the address")
+        return connector.bodies.size - before
+    }
+
+    private val houseGuide = WebApp("House Guide", URI("https://guide.other.ts.net/"), membershipID = "m1", sharedBy = "Riley")
+
+    /**
+     * Android only: the registration that carries the address says off until the person allows
+     * notifications, so the one that said on while Ovenlight hadn't asked never reaches a phone.
+     * Its computer keeps copies for guests, so the address is wanted for the wakes alone, and
+     * Firebase starts once and stays.
+     */
+    @Test
+    fun testTheRegistrationWithTheAddressSaysOffUntilAllowed() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector(copies = true)
+        registrations(push, houseGuide, connector)
+        val addressed = connector.bodies.filter { "to" in it }
+        assertTrue("a registration carried the address", addressed.isNotEmpty())
+        assertEquals("off until allowed", listOf(JsonPrimitive(false)), addressed.map { it["alerts"] }.distinct())
+        assertEquals("Firebase started once, and stays", 1 to 0, address.started to address.deleted)
+        assertEquals(FakeAddress.fid(1), push.fcmAddress)
+        assertEquals("one claim", 1, relay.requests().count { it == "POST /v1/phone/claim" })
+    }
+
+    /**
+     * Android only: a phone Ovenlight hasn't asked yet doesn't start Firebase for a computer with
+     * Pilot Light and nothing else for it, though its first registration there says on, before
+     * the phone knows the computer has it: the registration after that says off, and its reply is
+     * the one followed.
+     */
+    @Test
+    fun testAPhoneNotAskedYetStartsNothingForAComputerWithPilotLight() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector()
+        registrations(push, houseGuide, connector)
+        assertEquals("Firebase never started", 0, address.started)
+        assertEquals("nothing reached the relay", emptyList<String>(), relay.requests())
+        assertEquals("on, then off once a reply said Pilot Light", listOf(JsonPrimitive(true), JsonPrimitive(false)), connector.bodies.map { it["alerts"] })
+        assertTrue("no address went", connector.bodies.none { "to" in it })
+        assertTrue(push.hasPilotLight(houseGuide.host))
+    }
+
+    /** Android only: the same for a computer that gets Pilot Light later, as when its owner buys it. */
+    @Test
+    fun testAPhoneNotAskedYetStartsNothingWhenItsComputerGetsPilotLight() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector(notifies = false)
+        registrations(push, houseGuide, connector)
+        assertFalse(push.hasPilotLight(houseGuide.host))
+        connector.notifies = true
+        registrations(push, houseGuide, connector)
+        assertEquals("Firebase never started", 0, address.started)
+        assertEquals("nothing reached the relay", emptyList<String>(), relay.requests())
+        assertEquals(listOf(JsonPrimitive(true), JsonPrimitive(true), JsonPrimitive(false)), connector.bodies.map { it["alerts"] })
+        assertTrue("no address went", connector.bodies.none { "to" in it })
+    }
+
+    /**
+     * Android only: a computer whose Pilot Light comes, goes and comes again costs a phone
+     * Ovenlight hasn't asked one registration more each time it comes, and no more.
+     */
+    @Test
+    fun testAPhoneNotAskedYetRegistersOnceMoreEachTimePilotLightComes() = runTest {
+        val address = FakeAddress()
+        val relay = FakeRelay()
+        val push = unaskedPhone(address, relay)
+        val connector = FakeConnector()
+        val sent = listOf(true, false, true).map { notifies ->
+            connector.notifies = notifies
+            registrations(push, houseGuide, connector)
+        }
+        assertEquals("the registration, and one more when Pilot Light comes", listOf(2, 1, 2), sent)
+        assertEquals("Firebase never started", 0, address.started)
+        assertEquals("nothing reached the relay", emptyList<String>(), relay.requests())
     }
 
     /**
