@@ -7096,6 +7096,58 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(coordinator.calls.failing, "the page said it can't reach a computer that answered")
     }
 
+    /// A share that ends while the return's check probes again, after a miss that said Can't
+    /// reach: the computer answers that this iPhone isn't invited, and the check ends the calls
+    /// rather than leaving the label up with no look to clear it.
+    func testAShareThatEndsDuringTheReturnsCheckClearsCantReach() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        addTeardownBlock { StubProtocol.answers = [:] }
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        // Silent, so the first probe's miss says Can't reach and the check probes again a second on.
+        computerSilent(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        for _ in 0..<160 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "the first miss didn't say it can't reach the computer")
+        // The owner stops sharing it before the next probe.
+        StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        await check.value
+        XCTAssertFalse(coordinator.calls.failing, "Can't reach stayed up after the share ended")
+        XCTAssertNil(coordinator.calls.missedSince, "the check kept a miss after the share ended")
+    }
+
+    /// Try Again while the return's check has a probe out: that probe's miss leaves the answer to
+    /// Try Again's own look, so Can't reach isn't said again before it.
+    func testTryAgainDuringTheReturnsCheckWaitsForItsOwnLook() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        let taken = ComputerSilent.taken
+        computerSilent(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        for _ in 0..<160 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "the first miss didn't say it can't reach the computer")
+        // The check's second probe goes out a second later: Try Again comes while it's out.
+        for _ in 0..<60 where ComputerSilent.taken < taken + 2 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThanOrEqual(ComputerSilent.taken, taken + 2, "the check didn't probe again")
+        coordinator.tryCallsAgain()
+        XCTAssertTrue(coordinator.calls.looking, "Try Again isn't looking")
+        await check.value
+        XCTAssertTrue(coordinator.calls.looking, "the check's miss answered for Try Again before its own look did")
+        XCTAssertTrue(coordinator.calls.failing, "Can't reach went while the computer stayed silent")
+    }
+
     /// A touch that comes as the copy gets ready, after the check found the page untouched,
     /// keeps the live page all the same, even one that comes while the page is still answering
     /// whether the person is typing in it.
