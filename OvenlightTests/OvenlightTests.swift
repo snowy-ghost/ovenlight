@@ -2538,9 +2538,11 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertFalse(onItsSide(CGSize(width: 867, height: 635), duo), "the Duo open")
     }
 
-    /// Beside a bar down one side the light spreads from the rest of the width and fades over
-    /// its last 100 pt to nothing at the bar's inner edge. With no such bar it spreads from the
-    /// whole width, as it always has, and nothing fades.
+    /// Beside a bar down one side the light leaves from the middle of the rest of the width and
+    /// stops at the bar's inner edge. On the open Duo it spreads past both edges and fades over its
+    /// last 100 pt. On the narrower cover, upright or on its side, it lands 25 pt inside the content
+    /// on both sides, with a 1 pt cut at the bar. With no such bar it spreads from the whole width,
+    /// as it always has, and nothing fades.
     func testTheLightStopsAtABarDownOneSide() {
         func check(_ across: CGFloat, _ sideBar: EdgeInsets?, origin: CGFloat, corners: [CGFloat], fades: [[CGFloat]],
                    _ name: String) {
@@ -2551,9 +2553,11 @@ final class StatusBarSideTests: XCTestCase {
             XCTAssertEqual(spread.fades.map { [$0.from, $0.to] }, fades, name)
         }
         check(951, duo, origin: 433.5, corners: [-190.74, 1057.74], fades: [[767, 867]], "the Duo open")
-        check(466, duo, origin: 191, corners: [-84.04, 466.04], fades: [[282, 382]], "the Duo's cover")
-        check(466, EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0), origin: 275, corners: [-0.04, 550.04],
-              fades: [[184, 84]], "a bar on the left")
+        check(951, onTheLeft, origin: 517.5, corners: [-106.74, 1141.74], fades: [[184, 84]], "open, a bar on the left")
+        check(466, duo, origin: 191, corners: [25, 357], fades: [[381, 382]], "the Duo's cover")
+        check(466, onTheLeft, origin: 275, corners: [109, 441], fades: [[85, 84]], "the cover, a bar on the left")
+        check(678, sidewaysRight, origin: 297, corners: [25, 569], fades: [[593, 594]], "the cover on its side")
+        check(678, sidewaysLeft, origin: 381, corners: [109, 653], fades: [[85, 84]], "the cover on its side, the bar on the left")
         // Today's arithmetic, to the bit.
         let width: CGFloat = 402
         let plain = LightSpread(across: width, sideBar: nil)
@@ -2563,29 +2567,67 @@ final class StatusBarSideTests: XCTestCase {
         XCTAssertTrue(plain.fades.isEmpty)
     }
 
+    private let onTheLeft = EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0)
+    /// The cover on its side, 678 x 466, with the bar on either side.
+    private let sidewaysRight = EdgeInsets(top: 0, leading: 0, bottom: 21, trailing: 84)
+    private let sidewaysLeft = EdgeInsets(top: 0, leading: 84, bottom: 21, trailing: 0)
+
+    /// The light's alpha as `LampLight` draws it at full level on `screen`, at 1 px a point, read
+    /// at (x, y) from the screen's top left corner.
+    @MainActor
+    private func drawnLight(on screen: CGSize, sideBar: EdgeInsets, _ scheme: ColorScheme) throws -> (Int, Int) -> Int {
+        let side = max(screen.width, screen.height)
+        let renderer = ImageRenderer(content: LightCone(level: 1, visible: screen, raised: false, sideBar: sideBar)
+            .frame(width: side, height: side)
+            .environment(\.colorScheme, scheme))
+        renderer.scale = 1
+        let image = try XCTUnwrap(renderer.cgImage)
+        let width = image.width, height = image.height
+        XCTAssertEqual([width, height], [Int(side), Int(side)])
+        let drawn = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        drawn.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = try XCTUnwrap(drawn.data).assumingMemoryBound(to: UInt8.self)
+        let alphas = (0..<width * height).map { pixels[$0 * 4 + 3] }
+        return { x, y in Int(alphas[y * width + x]) }
+    }
+
     /// Drawn at full level on the Duo's cover, the light is gone past the bar's inner edge and
     /// still there across the content, in Dark and in Light.
     @MainActor
     func testTheDrawnLightIsGonePastTheBar() throws {
         let screen = CGSize(width: 466, height: 678)
         for scheme in [ColorScheme.dark, .light] {
-            let renderer = ImageRenderer(content: LightCone(level: 1, visible: screen, raised: false, sideBar: duo)
-                .frame(width: screen.height, height: screen.height)
-                .environment(\.colorScheme, scheme))
-            renderer.scale = 1
-            let image = try XCTUnwrap(renderer.cgImage)
-            let width = image.width, height = image.height
-            XCTAssertEqual([width, height], [678, 678])
-            let drawn = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                                space: CGColorSpaceCreateDeviceRGB(),
-                                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-            drawn.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-            let pixels = try XCTUnwrap(drawn.data).assumingMemoryBound(to: UInt8.self)
-            func alpha(_ x: Int, _ y: Int) -> UInt8 { pixels[y * drawn.bytesPerRow + x * 4 + 3] }
-            let pastTheBar = (382..<width).flatMap { x in (0..<height).map { alpha(x, $0) } }.max()
+            let alpha = try drawnLight(on: screen, sideBar: duo, scheme)
+            let pastTheBar = (382..<678).flatMap { x in (0..<678).map { alpha(x, $0) } }.max()
             XCTAssertEqual(pastTheBar, 0, "\(scheme)")
             XCTAssertGreaterThan(alpha(191, 300), 40, "\(scheme): under the light's middle")
-            XCTAssertGreaterThan(alpha(250, 300), 20, "\(scheme): toward the fade")
+            XCTAssertGreaterThan(alpha(250, 300), 20, "\(scheme): toward the bar")
+        }
+    }
+
+    /// On the Duo's cover, upright and on its side, the drawn light is the same on both sides of
+    /// the content's middle, in Dark and in Light. At 1 px a point the pixel at x mirrors the one
+    /// at lo + hi - 1 - x. The 8 levels leave room for the pixel grid and the cut at the bar, and
+    /// a light that fades on the bar side only is far outside them.
+    @MainActor
+    func testTheCoversLightIsEvenAboutTheContentsMiddle() throws {
+        let upright = CGSize(width: 466, height: 678), sideways = CGSize(width: 678, height: 466)
+        for (screen, sideBar, name) in [(upright, duo, "upright"), (sideways, sidewaysRight, "on its side"),
+                                        (sideways, sidewaysLeft, "on its side, the bar on the left")] {
+            let lo = Int(sideBar.leading), hi = Int(screen.width - sideBar.trailing)
+            for scheme in [ColorScheme.dark, .light] {
+                let alpha = try drawnLight(on: screen, sideBar: sideBar, scheme)
+                var worst = (difference: 0, x: 0, y: 0)
+                for y in 0..<Int(screen.height) {
+                    for x in lo..<(lo + hi) / 2 {
+                        let difference = abs(alpha(x, y) - alpha(lo + hi - 1 - x, y))
+                        if difference > worst.difference { worst = (difference, x, y) }
+                    }
+                }
+                XCTAssertLessThanOrEqual(worst.difference, 8, "\(name), \(scheme): \(worst.difference) apart at x \(worst.x), y \(worst.y)")
+            }
         }
     }
 
