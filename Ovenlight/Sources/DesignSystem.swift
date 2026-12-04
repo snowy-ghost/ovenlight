@@ -134,25 +134,37 @@ extension EdgeInsets {
 /// Duo, cover or open, which keeps its upright layout.
 func onItsSide(_ size: CGSize, _ insets: EdgeInsets) -> Bool { size.width > size.height && insets.statusBarEdge == nil }
 
-/// Where the light falls across a screen `across` wide. Beside a status bar that runs down
-/// one side (`sideBar`), it falls across the rest of the width and fades over its last 100 pt
-/// to nothing at the bar. With no such bar it falls across the whole width and nothing fades.
+/// Where the light falls across a screen `across` wide. With no status bar down one side it
+/// falls across the whole width and nothing fades. Beside such a bar (`sideBar`) it falls across
+/// the rest of the width and stops at the bar: on the open iPhone Duo it spreads past both edges
+/// and fades over its last 100 pt to nothing at the bar, and on the Duo's narrower cover it lands
+/// 25 pt inside both edges, so it is even, with a 1 pt cut at the bar.
 struct LightSpread {
     /// Where the light leaves.
     let origin: CGFloat
-    /// The cone's far corners, past both edges of what it falls across.
+    /// The cone's far corners.
     let corners: (left: CGFloat, right: CGFloat)
     /// Each fade, from where it starts to where the light is gone.
     let fades: [(from: CGFloat, to: CGFloat)]
 
+    /// Beside a side bar, content narrower than this is the Duo's cover: 382 pt upright and 594 on
+    /// its side, where a fade on one side and a cone past the other edge lean. The open Duo's is 867.
+    static let narrow: CGFloat = 700
+
     init(across: CGFloat, sideBar: EdgeInsets?) {
         let lo = sideBar?.leading ?? 0, hi = sideBar.map { max($0.leading, across - $0.trailing) } ?? across
-        let spread = (hi - lo) * 0.22
-        let fade = 100.0
         origin = (lo + hi) / 2
-        corners = (lo - spread, hi + spread)
-        // Each only on the side whose bar it is.
-        fades = (hi < across ? [(hi - fade, hi)] : []) + (lo > 0 ? [(lo + fade, lo)] : [])
+        if sideBar != nil, hi - lo < Self.narrow {
+            // Short of both edges, it needs no fade: the cut takes the blur's last level at the bar.
+            corners = (lo + 25, hi - 25)
+            fades = (hi < across ? [(hi - 1, hi)] : []) + (lo > 0 ? [(lo + 1, lo)] : [])
+        } else {
+            let spread = (hi - lo) * 0.22
+            let fade = 100.0
+            corners = (lo - spread, hi + spread)
+            // Each only on the side whose bar it is.
+            fades = (hi < across ? [(hi - fade, hi)] : []) + (lo > 0 ? [(lo + fade, lo)] : [])
+        }
     }
 }
 
@@ -186,7 +198,7 @@ struct LightCone: View, Animatable {
             let along = above + visible.height
             // The island's middle, which the light leaves from.
             let origin = CGPoint(x: spread.origin, y: above + (raised ? 30 - 150 : 30))
-            // The cone: about the island's width where it starts, past both edges at the far end.
+            // The cone: about the island's width where it starts, out to the corners at the far end.
             let start = 96.0
             var cone = Path()
             cone.move(to: CGPoint(x: origin.x - start / 2, y: origin.y))
@@ -209,8 +221,8 @@ struct LightCone: View, Animatable {
                                              .init(color: Color.lampGlow.opacity(0.18 * lit), location: 0.4),
                                              .init(color: Color.lampGlow.opacity(0), location: 1)]),
                             center: origin, startRadius: 0, endRadius: halo))
-            // Beside a status bar the light stops at it, eased out over its last 100 pt. A linear
-            // gradient holds its end past its end point, so each rect erases the bar's whole strip.
+            // Beside a status bar the light stops at it, eased out over each fade. A linear gradient
+            // holds its end past its end point, so each rect erases the bar's whole strip.
             let eased = Gradient(stops: zip([0, 0.156, 0.5, 0.844, 1], [0, 0.25, 0.5, 0.75, 1]).map {
                 .init(color: .black.opacity($0), location: $1)
             })
