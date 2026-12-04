@@ -4311,6 +4311,108 @@ class WebViewPoolTests {
     }
 
     /**
+     * A share that ends while the return's check probes again, after a miss that said Can't reach:
+     * the computer answers that this phone isn't invited, and the check ends the calls rather than
+     * leaving the label up with no look to clear it.
+     */
+    @Test
+    fun testAShareThatEndsDuringTheReturnsCheckClearsCantReach() {
+        // Its own registry: the app's real guests sweep a shared app that their membership store doesn't know.
+        val registry = AppRegistry(
+            File(temp.root, "guest-apps"), session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) {}
+                override suspend fun stores(): List<UUID> = emptyList()
+            },
+            iconPNG = { null }, scope = scope,
+        )
+        onMain { pool.guests = GuestManager(nodes, registry, Router(), scope, SystemClock::uptimeMillis, log = {}) }
+        val host = "laptop.tailabc123.ts.net"
+        // 0: shared, 1: the computer doesn't answer, 2: the owner stopped sharing it.
+        val answer = AtomicInteger(0)
+        clients.anyStatus = status("Running", peers = """"k1":{"HostName":"laptop","DNSName":"$host.","Online":true,"UserID":1}""")
+        clients.answering = { request ->
+            when (request.url.encodedPath) {
+                "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
+                "/__ovenlight/whoami" -> when (answer.get()) {
+                    0 -> FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
+                    // Silent, until the node's quick session would give up.
+                    1 -> {
+                        delay(SILENT_MILLIS)
+                        null
+                    }
+                    else -> FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                }
+                else -> if (request.method == "HEAD") FetchResponse(200) else null
+            }
+        }
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$host&invite=9d8c7b6a5f" +
+                    "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Sam&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        runBlocking(Dispatchers.Main) { pool.guests.accept(invite) }
+        waitFor("joined") { onMain { pool.guests.phase(invite) is JoinPhase.Joined } }
+        val app = onMain { registry.apps.single() }
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        // Silent, so the first probe's miss says Can't reach and the check probes again a second on.
+        answer.set(1)
+        onMain { pool.onScreen = app.id }
+        waitFor("the first miss", 10_000) { onMain { page.calls.value.failing } }
+        // The owner stops sharing it before the next probe.
+        answer.set(2)
+        waitFor("the check", 10_000) { onMain { !page.checksStillLive } }
+        onMain {
+            assertFalse("Can't reach stayed up after the share ended", page.calls.value.failing)
+            assertNull("the check kept a miss after the share ended", page.calls.value.missedSince)
+        }
+    }
+
+    /**
+     * Try again while the return's check has a probe out: that probe's miss leaves the answer to
+     * Try again's own look, so Can't reach isn't said again before it.
+     */
+    @Test
+    fun testTryAgainDuringTheReturnsCheckWaitsForItsOwnLook() {
+        val app = recipesWithNoCopy()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        val taken = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (reachable.get()) {
+                    answer(request)
+                } else {
+                    taken.incrementAndGet()
+                    delay(SILENT_MILLIS)
+                    null
+                }
+            }
+            pool.onScreen = app.id
+        }
+        waitFor("the first miss", 10_000) { onMain { page.calls.value.failing } }
+        // The check's second probe goes out a second later: Try again comes while it's out.
+        waitFor("the check's second probe", 3_000) { taken.get() >= 2 }
+        onMain {
+            page.tryCallsAgain()
+            assertTrue("Try again isn't looking", page.calls.value.looking)
+        }
+        waitFor("the check", 10_000) { onMain { !page.checksStillLive } }
+        onMain {
+            assertTrue("the check's miss answered for Try again before its own look did", page.calls.value.looking)
+            assertTrue("Can't reach went while the computer stayed silent", page.calls.value.failing)
+        }
+    }
+
+    /**
      * A touch that comes as the copy gets ready, after the check found the page untouched, keeps
      * the live page all the same, even one that comes while the page is still answering whether
      * the person is acting in it.
