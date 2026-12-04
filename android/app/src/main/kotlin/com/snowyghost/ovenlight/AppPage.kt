@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -1364,10 +1365,14 @@ class AppPage(
      * whatever is known, since the copy would drop the share. A page the person has touched since
      * it came back stays, and so does one they're using ([personIsUsing]): with their activation,
      * or their own text still in it, until the next return checks again.
+     * Each probe that misses counts as a call that missed ([probeMissed]), so the page says it
+     * can't reach the computer as its calls would, copy or not, before anything is decided, and a
+     * page that stays goes on looking as [watchCalls] does. A probe that reaches the computer
+     * clears that, with Live again after the label.
      */
     private fun checkStillLive() {
         val node = node ?: return
-        if (keepWarm?.hasCopy != true || mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
+        if (mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
         liveCheck?.cancel()
         val back = SystemClock.elapsedRealtime()
         liveCheck = scope.launch {
@@ -1378,12 +1383,23 @@ class AppPage(
                 delay(1_000)
                 if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
                 when (AppLoadGate.liveLook(node.state.value, TailnetCore.online.value)) {
-                    LiveLook.Stop -> return@launch
+                    // As [watchCalls] stops: the node's own screen says what's wrong.
+                    LiveLook.Stop -> return@launch endCalls()
                     LiveLook.Probe -> {
                         // Read before the first probe, whose own miss would count.
                         if (probingSince == null) knownAway = node.missedLately(app.host) || node.isListedOffline(app.host)
                         val since = probingSince ?: TimeSource.Monotonic.markNow().also { probingSince = it }
-                        if (node.canReach(app) != Reach.Unreachable) return@launch
+                        val asked = TimeSource.Monotonic.markNow()
+                        val reach = node.canReach(app)
+                        // The page may have left the screen, or Ovenlight left, while the probe was out
+                        // ([endLiveCheck]), where its miss would say nothing to anyone.
+                        ensureActive()
+                        if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
+                        when (reach) {
+                            Reach.Reached -> return@launch callsReached()
+                            Reach.NotInvited -> return@launch
+                            Reach.Unreachable -> probeMissed(asked)
+                        }
                         val carriesShare = pendingShare != null
                         val limit = if (carriesShare) AppLoadGate.reachTimeout else AppLoadGate.liveReachTimeout
                         if ((knownAway && !carriesShare) || since.elapsedNow() >= limit) break
@@ -1396,9 +1412,27 @@ class AppPage(
             }
             // Asked again as the copy would clear the page, since getting it ready takes a while.
             val untouched: suspend () -> Boolean = { !personIsUsing(since = back) }
-            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed || !untouched()) return@launch
-            if (showCopy(stillWanted = untouched)) watchForLive()
+            if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
+            if (keepWarm?.hasCopy == true && untouched() && showCopy(stillWanted = untouched)) {
+                // The copy's label says it now.
+                endCalls()
+                return@launch watchForLive()
+            }
+            // The page stays live: its looks go on while it's on screen, as after a call that missed.
+            if (mutableCalls.value.missedSince != null) watchCalls()
         }
+    }
+
+    /**
+     * A probe of the return's check that missed, asked at [asked], as a call that missed then: the
+     * label comes once nothing has reached the computer for [CallWatch.confirm], as a silent
+     * computer's probe takes longer than that to miss. One that missed sooner waits for the next.
+     * Not with the phone offline, which is the phone's to say, not the computer's.
+     */
+    private fun probeMissed(asked: TimeMark) {
+        if (!TailnetCore.online.value) return
+        mutableCalls.value.missed(asked)?.let { mutableCalls.value = it }
+        mutableCalls.value = mutableCalls.value.lookMissed()
     }
 
     /**
