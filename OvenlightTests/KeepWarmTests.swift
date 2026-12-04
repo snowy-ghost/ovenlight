@@ -5024,6 +5024,65 @@ final class KeepWarmSessionTests: XCTestCase {
         override func stopLoading() {}
     }
 
+    /// `node` is up, with `answers` from its last look, and the app's computer takes each probe
+    /// and never answers, until the node's quick session gives up on it (`ComputerSilent`).
+    private func computerSilent(_ node: MembershipNode, answering answers: [String: Bool]? = nil) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ComputerSilent.self]
+        node.pretend(readyWith: URLSession(configuration: configuration), answering: answers)
+    }
+
+    /// Fails each request as timed out after `wait`, as the node's quick session
+    /// (`MembershipNode.session`) gives up on a computer asleep or a connector paused.
+    private final class ComputerSilent: URLProtocol {
+        static let wait: TimeInterval = 4
+        private static let lock = NSLock()
+        private static var _taken = 0
+        /// The requests taken so far.
+        static var taken: Int { lock.withLock { _taken } }
+        private var timer: Timer?
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            Self.lock.withLock { Self._taken += 1 }
+            // On this thread's run loop, where the client is told.
+            timer = Timer.scheduledTimer(timeInterval: Self.wait, target: self, selector: #selector(timedOut), userInfo: nil, repeats: false)
+        }
+        override func stopLoading() { timer?.invalidate() }
+        @objc private func timedOut() { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)) }
+    }
+
+    /// When a page first said it can't reach its computer, from the start of a test's return.
+    private final class FirstSaid { var at: Duration? }
+
+    /// A live page of `app` through `node`, loaded, with its gate ready, as a return finds it.
+    private func livePage(of app: WebApp, through node: MembershipNode, body: String = "<p>Live</p>") async throws -> (WebCoordinator, WKWebView) {
+        let (coordinator, webView, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        webView.loadHTMLString(body, baseURL: app.startURL)
+        for _ in 0..<50 where !coordinator.hasLoadedOnce { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(coordinator.hasLoadedOnce, "the live page didn't load")
+        coordinator.pretend(gate: .ready)
+        return (coordinator, webView)
+    }
+
+    /// A guest's live page with no copy, back on screen with its computer gone, once its return
+    /// check has ended saying it can't reach the computer.
+    private func cantReachWithNoCopy() async throws -> (WebCoordinator, WKWebView, MembershipNode) {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        computerAway(node)
+        let (coordinator, webView) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        await (try XCTUnwrap(coordinator.liveCheck, "a page with no copy didn't check on its return")).value
+        XCTAssertTrue(coordinator.calls.failing, "a page with no copy didn't say it can't reach its computer")
+        return (coordinator, webView, node)
+    }
+
     /// Opens `app`'s page through `node`, with the phone on a network, and returns its
     /// coordinator, once its copy opens, with the probes refused before it and how long it took.
     private func openToItsCopy(_ app: WebApp, through node: MembershipNode, within limit: Duration) async throws
@@ -6641,6 +6700,22 @@ final class KeepWarmSessionTests: XCTestCase {
         for check in checks { await check.value }
         XCTAssertNil(pages[0].0.copyMade, "the touched page gave way to its copy")
         XCTAssertNotNil(pages[1].0.copyMade, "the untouched page kept its place")
+        // No probe missed, since the node wasn't up: nothing blamed the computer.
+        XCTAssertFalse(pages[0].0.calls.failing, "a node that wasn't up blamed the computer")
+
+        // The next return, with the node up and the computer gone: the touched page stays, and
+        // says it can't reach the computer.
+        computerAway(node)
+        let (coordinator, webView, _) = pages[0]
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck, "the page didn't check on its return")
+        try await Task.sleep(for: .milliseconds(300))
+        watcher.touchesBegan([], with: UIEvent())
+        await check.value
+        XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
+        XCTAssertTrue(coordinator.calls.failing, "the touched page didn't say it can't reach its computer")
+        let text = try await run("return document.body.innerText", in: webView)
+        XCTAssertEqual(text, "Live", "the label changed the page")
     }
 
     /// A live page back on screen whose computer is gone stays when text the person typed is
@@ -6759,6 +6834,320 @@ final class KeepWarmSessionTests: XCTestCase {
                 XCTAssertEqual(probes, 1, "a computer listed offline didn't get exactly one probe")
             }
         }
+    }
+
+    /// An untouched live page back on screen whose computer is gone says it can't reach the
+    /// computer once a probe has missed for `CallWatch.confirm`, then gives way to its labelled
+    /// copy as before. A silent computer's probe outlasts the confirm, so the label comes at the
+    /// first miss. A probe refused at once needs another miss `confirm` later, so a computer
+    /// known away, which gets only the one probe, goes straight to the copy, as before.
+    func testAnUntouchedPageSaysItCantReachBeforeItsCopy() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let cases: [(silent: Bool, answers: [String: Bool]?, says: Bool)] = [
+            (true, nil, true), (true, [appHost: false], true), (false, nil, true), (false, [appHost: false], false),
+        ]
+        for (silent, answers, says) in cases {
+            let named = "\(silent ? "silent" : "refused"), \(answers == nil ? "nothing known" : "known away")"
+            let (app, node) = try await guestApp()
+            if silent { computerSilent(node, answering: answers) } else { computerAway(node, answering: answers) }
+            let (coordinator, _) = try await livePage(of: app, through: node)
+            let start = ContinuousClock.now
+            coordinator.appeared()
+            let check = try XCTUnwrap(coordinator.liveCheck, named)
+            // When the label first shows with the live page under it: polled, for one that stays a
+            // while, and at each change the page publishes, the copy's own included, for one that
+            // shows only as the copy opens.
+            let said = FirstSaid()
+            let note = { @MainActor in
+                if said.at == nil, coordinator.calls.failing, coordinator.copyMade == nil { said.at = ContinuousClock.now - start }
+            }
+            let saying = coordinator.objectWillChange.sink { _ in MainActor.assumeIsolated { note() } }
+            let watching = Task { @MainActor in
+                while !Task.isCancelled {
+                    note()
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+            }
+            await check.value
+            watching.cancel()
+            saying.cancel()
+            XCTAssertNotNil(coordinator.copyMade, "\(named): the page didn't give way")
+            XCTAssertFalse(coordinator.calls.failing, "\(named): the label stayed under the copy")
+            if !says {
+                XCTAssertNil(said.at, "\(named): one quick miss said it can't reach")
+            } else if let at = said.at, silent {
+                // The first probe goes a second in and misses 4 seconds later, well before a second could.
+                XCTAssertLessThan(at, .seconds(1 + ComputerSilent.wait + 2), "\(named): the label waited past the first miss")
+            } else {
+                XCTAssertNotNil(said.at, "\(named): the page gave way without saying it can't reach")
+            }
+        }
+    }
+
+    /// A live page with no copy, as a guest's whose owner keeps none for guests, says it can't
+    /// reach its computer on its return all the same, and keeps its page.
+    func testAPageWithNoCopySaysItCantReachOnReturn() async throws {
+        let (coordinator, webView, _) = try await cantReachWithNoCopy()
+        XCTAssertNil(coordinator.copyMade, "a page with no copy changed")
+        let text = try await run("return document.body.innerText", in: webView)
+        XCTAssertEqual(text, "Live", "the label changed the page")
+    }
+
+    /// The label goes as the computer first answers, a look of its own on screen finding it,
+    /// with Live again.
+    func testCantReachClearsWithLiveAgainAtTheFirstReach() async throws {
+        let (coordinator, _, node) = try await cantReachWithNoCopy()
+        addTeardownBlock { StubProtocol.answers = [:] }
+        let back = coordinator.backLive
+        computerBack(node)
+        // Its looks come every few seconds.
+        for _ in 0..<200 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(coordinator.calls.failing, "the label stayed after the computer answered")
+        XCTAssertEqual(coordinator.backLive, back + 1, "no Live again as the label went")
+    }
+
+    /// A lock or the app switcher while the return's probe is out: the page has left the
+    /// screen, so its miss says nothing, there or over the cover, and isn't kept for later.
+    func testALockOrTheAppSwitcherDuringTheProbeSaysNothing() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        for locked in [true, false] {
+            let named = locked ? "under the lock" : "in the app switcher"
+            let (app, node) = try await guestApp()
+            computerSilent(node)
+            let (coordinator, _) = try await livePage(of: app, through: node)
+            coordinator.appeared()
+            let check = try XCTUnwrap(coordinator.liveCheck, named)
+            // The probe goes a second in, and is out for 4 seconds.
+            try await Task.sleep(for: .seconds(2))
+            overlay.update(isLocked: locked, isActive: locked)
+            await check.value
+            XCTAssertFalse(coordinator.calls.failing, "the label came \(named)")
+            XCTAssertNil(coordinator.calls.missedSince, "the miss \(named) was kept for later")
+            XCTAssertNil(coordinator.copyMade, "the copy came \(named)")
+            overlay.update(isLocked: false, isActive: true)
+        }
+    }
+
+    /// A live page back on screen with text the person typed still in it says it can't reach
+    /// its computer, and keeps its page and their text.
+    func testATypedPageSaysItCantReachAndKeepsItsText() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        computerAway(node)
+        let (coordinator, webView) = try await livePage(of: app, through: node, body: "<input id='note'>")
+        try await type("milk", into: "note", in: webView)
+        _ = try await run("document.activeElement.blur(); return ''", in: webView)
+        coordinator.appeared()
+        await (try XCTUnwrap(coordinator.liveCheck)).value
+        XCTAssertNil(coordinator.copyMade, "the page typed in gave way to its copy")
+        XCTAssertTrue(coordinator.calls.failing, "the page typed in didn't say it can't reach its computer")
+        let typed = try await run("return document.getElementById('note').value", in: webView)
+        XCTAssertEqual(typed, "milk", "the label touched what they typed")
+    }
+
+    /// The phone offline: no probe goes, so nothing blames the computer, and a probe the phone's
+    /// own network cut short doesn't either.
+    func testThePhoneOfflineBlamesNoComputer() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        NetworkPath.shared.pretend(satisfied: false)
+        let (app, node) = try await guestApp()
+        computerAway(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        let before = RefusedProtocol.refused
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        try await Task.sleep(for: .seconds(5))
+        XCTAssertEqual(RefusedProtocol.refused, before, "a probe went with the phone offline")
+        XCTAssertFalse(coordinator.calls.failing, "the phone offline blamed the computer")
+        check.cancel()
+
+        NetworkPath.shared.pretend(satisfied: true)
+        let (other, otherNode) = try await guestApp()
+        computerSilent(otherNode)
+        let (page, _) = try await livePage(of: other, through: otherNode)
+        page.appeared()
+        let probing = try XCTUnwrap(page.liveCheck)
+        // Offline while the probe is out, which misses 4 seconds after it went, a second in.
+        try await Task.sleep(for: .seconds(2))
+        NetworkPath.shared.pretend(satisfied: false)
+        try await Task.sleep(for: .seconds(ComputerSilent.wait))
+        XCTAssertFalse(page.calls.failing, "a probe cut short by the phone's own network blamed the computer")
+        XCTAssertNil(page.calls.missedSince, "a probe cut short by the phone's own network counted as a miss")
+        probing.cancel()
+    }
+
+    /// One quick miss on a return, then an answer, says nothing at all: no label and no Live
+    /// again, as `CallWatch.confirm` holds the label for a look that still misses.
+    func testAQuickMissThenAnAnswerFlashesNothing() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        addTeardownBlock { StubProtocol.answers = [:] }
+        let (app, node) = try await guestApp()
+        // Known away, so the return makes one probe, which is refused at once.
+        computerAway(node, answering: [appHost: false])
+        let (coordinator, webView) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        // Touched, so the page stays live.
+        try await Task.sleep(for: .milliseconds(300))
+        try XCTUnwrap(webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first).touchesBegan([], with: UIEvent())
+        await check.value
+        XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
+        XCTAssertNotNil(coordinator.calls.missedSince, "the miss wasn't counted")
+        XCTAssertFalse(coordinator.calls.failing, "one quick miss said it can't reach")
+        let back = coordinator.backLive
+        computerBack(node)
+        var flashed = false
+        for _ in 0..<200 where coordinator.calls.missedSince != nil {
+            flashed = flashed || coordinator.calls.failing
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(flashed || coordinator.calls.failing, "a quick miss then an answer flashed the label")
+        XCTAssertNil(coordinator.calls.missedSince, "the answer didn't clear the miss")
+        XCTAssertEqual(coordinator.backLive, back, "Live again after a label that never showed")
+    }
+
+    /// A return whose computer answers says nothing, and a page with no copy probes once.
+    func testAHealthyReturnSaysNothing() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        addTeardownBlock { StubProtocol.answers = [:] }
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        computerBack(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        StubProtocol.seen = []
+        let back = coordinator.backLive
+        coordinator.appeared()
+        await (try XCTUnwrap(coordinator.liveCheck)).value
+        XCTAssertFalse(coordinator.calls.failing, "a computer that answered was blamed")
+        XCTAssertNil(coordinator.calls.missedSince)
+        XCTAssertEqual(coordinator.backLive, back, "Live again with nothing to come back from")
+        XCTAssertEqual(StubProtocol.seen.filter { $0.url?.path == "/__ovenlight/whoami" }.count, 1, "a healthy return probed more than once")
+    }
+
+    /// The calls' look, after a return that kept the page, with its probe out as the app switcher
+    /// comes up: the page has left the screen, so its miss says nothing under the cover, and one
+    /// not yet confirmed isn't kept.
+    func testTheCallsLookSaysNothingUnderTheAppSwitcher() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        let (app, node) = try await guestApp()
+        // Known away, so the return makes one probe, refused at once: a miss not yet confirmed.
+        computerAway(node, answering: [appHost: false])
+        let (coordinator, webView) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        // Touched, so the page stays live and its calls' looks go on.
+        try await Task.sleep(for: .milliseconds(300))
+        try XCTUnwrap(webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first).touchesBegan([], with: UIEvent())
+        await check.value
+        XCTAssertNotNil(coordinator.calls.missedSince, "the miss wasn't counted")
+        // The next look goes to a computer that takes 4 seconds to miss: the app switcher comes up a second in.
+        let taken = ComputerSilent.taken
+        computerSilent(node, answering: [appHost: false])
+        for _ in 0..<100 where ComputerSilent.taken == taken { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThan(ComputerSilent.taken, taken, "no look went out")
+        try await Task.sleep(for: .seconds(1))
+        overlay.update(isLocked: false, isActive: false)
+        try await Task.sleep(for: .seconds(ComputerSilent.wait))
+        XCTAssertFalse(coordinator.calls.failing, "the label came under the app switcher")
+        XCTAssertNil(coordinator.calls.missedSince, "the miss under the app switcher was kept")
+    }
+
+    /// A call that reaches the computer while the return's probe is out: the computer isn't
+    /// gone, so the untouched page stays live, though the probe itself misses.
+    func testAReachDuringTheReturnsProbeKeepsThePageLive() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        computerSilent(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        // The probe goes a second in and is out for 4 seconds: one of the page's calls reaches the computer meanwhile.
+        try await Task.sleep(for: .seconds(2))
+        coordinator.called(reached: true)
+        await check.value
+        XCTAssertNil(coordinator.copyMade, "the page gave way to its copy though its computer answered")
+        XCTAssertFalse(coordinator.calls.failing, "the page said it can't reach a computer that answered")
+    }
+
+    /// A share that ends while the return's check probes again, after a miss that said Can't
+    /// reach: the computer answers that this iPhone isn't invited, and the check ends the calls
+    /// rather than leaving the label up with no look to clear it.
+    func testAShareThatEndsDuringTheReturnsCheckClearsCantReach() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        addTeardownBlock { StubProtocol.answers = [:] }
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        // Silent, so the first probe's miss says Can't reach and the check probes again a second on.
+        computerSilent(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        for _ in 0..<160 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "the first miss didn't say it can't reach the computer")
+        // The owner stops sharing it before the next probe.
+        StubProtocol.answers = ["/__ovenlight/whoami": (403, [ConnectorError.header: "not_invited"], Data())]
+        node.pretend(readyWith: StubProtocol.session())
+        await check.value
+        XCTAssertFalse(coordinator.calls.failing, "Can't reach stayed up after the share ended")
+        XCTAssertNil(coordinator.calls.missedSince, "the check kept a miss after the share ended")
+    }
+
+    /// Try Again while the return's check has a probe out: that probe's miss leaves the answer to
+    /// Try Again's own look, so Can't reach isn't said again before it.
+    func testTryAgainDuringTheReturnsCheckWaitsForItsOwnLook() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        CopyStore.shared.remove(app.dataStoreID)
+        let taken = ComputerSilent.taken
+        computerSilent(node)
+        let (coordinator, _) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck)
+        for _ in 0..<160 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "the first miss didn't say it can't reach the computer")
+        // The check's second probe goes out a second later: Try Again comes while it's out, late
+        // enough that its own look misses after the check has ended.
+        for _ in 0..<60 where ComputerSilent.taken < taken + 2 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThanOrEqual(ComputerSilent.taken, taken + 2, "the check didn't probe again")
+        try await Task.sleep(for: .milliseconds(1_500))
+        coordinator.tryCallsAgain()
+        XCTAssertTrue(coordinator.calls.looking, "Try Again isn't looking")
+        await check.value
+        XCTAssertTrue(coordinator.calls.looking, "the check's miss answered for Try Again before its own look did")
+        XCTAssertTrue(coordinator.calls.failing, "Can't reach went while the computer stayed silent")
     }
 
     /// A touch that comes as the copy gets ready, after the check found the page untouched,

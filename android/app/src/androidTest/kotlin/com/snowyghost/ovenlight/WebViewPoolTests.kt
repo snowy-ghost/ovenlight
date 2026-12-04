@@ -109,6 +109,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
+/** How long a silent computer takes each request before the node gives up on it (see silentWhileAway). */
+private const val SILENT_MILLIS = 4_000L
+
 /** The pool's tests from iOS, on a device: they need real web views. Nodes are faked. */
 @RunWith(AndroidJUnit4::class)
 class WebViewPoolTests {
@@ -1637,6 +1640,43 @@ class WebViewPoolTests {
     }
 
     private fun live() = WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), "<h1>Live</h1>".byteInputStream())
+
+    /** [recipes] with no copy on the phone, as a guest's whose owner keeps none for guests. */
+    private fun recipesWithNoCopy(): WebApp = recipes().also { CopyStore.shared.remove(it.dataStoreID) }
+
+    /**
+     * While [reachable] says the computer is away, it takes each request and never answers, until
+     * the node's quick session ([NodeManager.fetch]) would give up on it, as a computer asleep or a
+     * connector paused does. [open] sets the answers this wraps.
+     */
+    private fun silentWhileAway(reachable: AtomicBoolean) = onMain {
+        val answer = clients.respond!!
+        clients.answering = { request ->
+            if (reachable.get()) {
+                answer(request)
+            } else {
+                delay(SILENT_MILLIS)
+                null
+            }
+        }
+    }
+
+    /**
+     * A live page with no copy, back on screen with its computer gone, once its return check has
+     * ended saying it can't reach the computer, and the computer's [AtomicBoolean] to bring it back.
+     */
+    private fun cantReachWithNoCopy(): Pair<AppPage, AtomicBoolean> {
+        val app = recipesWithNoCopy()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        onMain { pool.onScreen = app.id }
+        assertTrue("a page with no copy didn't check on its return", onMain { page.checksStillLive })
+        waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
+        assertTrue("a page with no copy didn't say it can't reach its computer", onMain { page.calls.value.failing })
+        return page to reachable
+    }
 
     /** The connector's answer for an app that isn't running. */
     private fun appDown() = WebResourceResponse("text/plain", "utf-8", 502, "Bad Gateway", mapOf(ConnectorError.header to "unavailable", "Cache-Control" to "no-store"), "unavailable".byteInputStream())
@@ -3778,6 +3818,8 @@ class WebViewPoolTests {
         }
         waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
+        assertTrue("the touched page didn't say it can't reach its computer", onMain { page.calls.value.failing })
+        assertEquals("the label changed the page", "Live", evaluate(page.view, "document.body.innerText"))
         onMain { page.appeared() }
         waitFor("the copy, at the next return", 20_000) { onMain { page.copyMade.value != null } }
     }
@@ -3951,6 +3993,424 @@ class WebViewPoolTests {
                 clients.answering = null
                 pool.discard(app.id)
             }
+        }
+    }
+
+    /**
+     * An untouched live page back on screen whose computer is gone says it can't reach the
+     * computer once a probe has missed for [CallWatch.confirm], then gives way to its labelled copy
+     * as before. A silent computer's probe outlasts the confirm, so the label comes at the first
+     * miss. A probe refused at once needs another miss [CallWatch.confirm] later, so a computer
+     * known away, which gets only the one probe, goes straight to the copy, as before.
+     */
+    @Test
+    fun testAnUntouchedPageSaysItCantReachBeforeItsCopy() {
+        for ((silent, known, says) in listOf(Triple(true, false, true), Triple(true, true, true), Triple(false, false, true), Triple(false, true, false))) {
+            val named = "${if (silent) "silent" else "refused"}, ${if (known) "known away" else "nothing known"}"
+            // A miss from the round before is long past.
+            clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+            val app = recipes()
+            val reachable = AtomicBoolean(true)
+            val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            reachable.set(false)
+            if (known) assertEquals(named, Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+            assertEquals(named, known, onMain { nodes.owner.missedLately(app.host) })
+            if (silent) silentWhileAway(reachable)
+            // When the label first shows with the live page under it, at each change of what the calls found.
+            val said = AtomicLong(-1)
+            val back = SystemClock.elapsedRealtime()
+            val saying = onMain {
+                scope.launch { page.calls.collect { if (it.failing && page.copyMade.value == null) said.compareAndSet(-1, SystemClock.elapsedRealtime() - back) } }
+            }
+            onMain { page.appeared() }
+            waitFor("$named: the copy", 20_000) { onMain { page.copyMade.value != null } }
+            waitFor("$named: the label gone under the copy", 2_000) { onMain { !page.calls.value.failing } }
+            onMain { saying.cancel() }
+            if (!says) {
+                assertEquals("$named: one quick miss said it can't reach", -1L, said.get())
+            } else {
+                assertNotEquals("$named: the page gave way without saying it can't reach", -1L, said.get())
+                // The first probe goes a second in and misses 4 seconds later, well before a second could.
+                if (silent) assertTrue("$named: the label waited past the first miss, ${said.get()} ms", said.get() < 1_000 + SILENT_MILLIS + 2_000)
+            }
+            onMain {
+                clients.answering = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
+     * A live page with no copy, as a guest's whose owner keeps none for guests, says it can't
+     * reach its computer on its return all the same, and keeps its page.
+     */
+    @Test
+    fun testAPageWithNoCopySaysItCantReachOnReturn() {
+        val (page, _) = cantReachWithNoCopy()
+        assertNull("a page with no copy changed", onMain { page.copyMade.value })
+        assertEquals("the label changed the page", "Live", evaluate(page.view, "document.body.innerText"))
+    }
+
+    /** The label goes as the computer first answers, a look of its own on screen finding it, with Live again. */
+    @Test
+    fun testCantReachClearsWithLiveAgainAtTheFirstReach() {
+        val (page, reachable) = cantReachWithNoCopy()
+        val back = onMain { page.backLive.value }
+        reachable.set(true)
+        // Its looks come every few seconds.
+        waitFor("the label gone", 10_000) { onMain { !page.calls.value.failing } }
+        assertEquals("no Live again as the label went", back + 1, onMain { page.backLive.value })
+    }
+
+    /**
+     * A lock or the app switcher while the return's probe is out: the page has left the screen,
+     * so its miss says nothing, there or over the cover, and isn't kept for later.
+     */
+    @Test
+    fun testALockOrTheAppSwitcherDuringTheProbeSaysNothing() {
+        for (locked in listOf(true, false)) {
+            val named = if (locked) "under the lock" else "in the app switcher"
+            val app = recipes()
+            val reachable = AtomicBoolean(true)
+            val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            reachable.set(false)
+            silentWhileAway(reachable)
+            onMain { pool.onScreen = app.id }
+            assertTrue("no check on its return", onMain { page.checksStillLive })
+            // The probe goes a second in, and is out for 4 seconds.
+            Thread.sleep(2_000)
+            onMain {
+                // The lock takes the app's screen away (LockGate), and the app switcher takes Ovenlight away (AppLifecycle).
+                if (locked) pool.onScreen = null else pool.timersPaused = true
+            }
+            Thread.sleep(SILENT_MILLIS)
+            onMain {
+                assertFalse("the check went on $named", page.checksStillLive)
+                assertFalse("the label came $named", page.calls.value.failing)
+                assertNull("the miss $named was kept for later", page.calls.value.missedSince)
+                assertNull("the copy came $named", page.copyMade.value)
+                pool.timersPaused = false
+                pool.onScreen = null
+                clients.answering = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
+     * A live page back on screen with text the person typed still in it says it can't reach its
+     * computer, and keeps its page and their text.
+     */
+    @Test
+    fun testATypedPageSaysItCantReachAndKeepsItsText() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        assertEquals("true", evaluate(page.view, typeField("milk")))
+        evaluate(page.view, "document.activeElement.blur()")
+        reachable.set(false)
+        onMain { page.appeared() }
+        waitFor("the check's probes", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("the page typed in gave way to its copy", onMain { page.copyMade.value })
+        assertTrue("the page typed in didn't say it can't reach its computer", onMain { page.calls.value.failing })
+        assertEquals("the label touched what they typed", "true", evaluate(page.view, "document.querySelector('input').value === 'milk'"))
+    }
+
+    /**
+     * The phone offline: no probe goes, so nothing blames the computer, and a probe the phone's
+     * own network cut short doesn't either.
+     */
+    @Test
+    fun testThePhoneOfflineBlamesNoComputer() {
+        val online = TailnetCore.online.value
+        try {
+            val app = recipes()
+            val reachable = AtomicBoolean(true)
+            val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+            waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+            val probes = AtomicInteger()
+            onMain {
+                val answer = clients.respond!!
+                clients.answering = { request ->
+                    if (request.url.toString() == "${app.startURL}.well-known/ovenlight.json") probes.incrementAndGet()
+                    answer(request)
+                }
+                TailnetCore.pretend(online = false)
+            }
+            reachable.set(false)
+            onMain { page.appeared() }
+            Thread.sleep(5_000)
+            assertEquals("a probe went with the phone offline", 0, probes.get())
+            onMain {
+                assertFalse("the phone offline blamed the computer", page.calls.value.failing)
+                page.endLiveCheck()
+                clients.answering = null
+                pool.discard(app.id)
+                TailnetCore.pretend(online = true)
+            }
+
+            // A miss from the round before is long past.
+            clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+            val other = recipes()
+            val otherReachable = AtomicBoolean(true)
+            val probing = open(other, reachable = otherReachable::get) { if (copyMade.value != null) null else live() }
+            waitFor("the other live page") { onMain { probing.hasLoadedOnce.value } }
+            otherReachable.set(false)
+            silentWhileAway(otherReachable)
+            onMain { probing.appeared() }
+            // Offline while the probe is out, which misses 4 seconds after it went, a second in.
+            Thread.sleep(2_000)
+            onMain { TailnetCore.pretend(online = false) }
+            Thread.sleep(SILENT_MILLIS)
+            onMain {
+                assertFalse("a probe cut short by the phone's own network blamed the computer", probing.calls.value.failing)
+                assertNull("a probe cut short by the phone's own network counted as a miss", probing.calls.value.missedSince)
+                probing.endLiveCheck()
+            }
+        } finally {
+            onMain { TailnetCore.pretend(online = online) }
+        }
+    }
+
+    /**
+     * One quick miss on a return, then an answer, says nothing at all: no label and no Live again,
+     * as [CallWatch.confirm] holds the label for a look that still misses.
+     */
+    @Test
+    fun testAQuickMissThenAnAnswerFlashesNothing() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        // Known away, so the return makes one probe, which is refused at once.
+        reachable.set(false)
+        assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+        val flashed = AtomicBoolean(false)
+        onMain {
+            scope.launch { page.calls.collect { if (it.failing) flashed.set(true) } }
+            pool.onScreen = app.id
+            // Touched, so the page stays live.
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+        }
+        waitFor("the check's probe", 20_000) { onMain { !page.checksStillLive } }
+        val back = onMain {
+            assertNull("the touched page gave way to its copy", page.copyMade.value)
+            assertNotNull("the miss wasn't counted", page.calls.value.missedSince)
+            page.backLive.value
+        }
+        reachable.set(true)
+        waitFor("the answer", 10_000) { onMain { page.calls.value.missedSince == null } }
+        assertFalse("a quick miss then an answer flashed the label", flashed.get())
+        assertEquals("Live again after a label that never showed", back, onMain { page.backLive.value })
+    }
+
+    /** A return whose computer answers says nothing, and a page with no copy probes once. */
+    @Test
+    fun testAHealthyReturnSaysNothing() {
+        val app = recipesWithNoCopy()
+        val page = open(app) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        val probes = AtomicInteger()
+        val back = onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (request.url.toString() == "${app.startURL}.well-known/ovenlight.json") probes.incrementAndGet()
+                answer(request)
+            }
+            page.appeared()
+            page.backLive.value
+        }
+        assertTrue("no check on its return", onMain { page.checksStillLive })
+        waitFor("the check", 20_000) { onMain { !page.checksStillLive } }
+        onMain {
+            assertFalse("a computer that answered was blamed", page.calls.value.failing)
+            assertNull(page.calls.value.missedSince)
+            assertEquals("Live again with nothing to come back from", back, page.backLive.value)
+        }
+        assertEquals("a healthy return probed more than once", 1, probes.get())
+    }
+
+    /**
+     * The calls' look, after a return that kept the page, with its probe out as Ovenlight leaves for
+     * the app switcher: the page's look ends there, so its miss says nothing, and one not yet
+     * confirmed isn't kept.
+     */
+    @Test
+    fun testTheCallsLookSaysNothingUnderTheAppSwitcher() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        // Known away, so the return makes one probe, refused at once: a miss not yet confirmed.
+        reachable.set(false)
+        assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+        onMain {
+            pool.onScreen = app.id
+            // Touched, so the page stays live and its calls' looks go on.
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+        }
+        waitFor("the check's probe", 20_000) { onMain { !page.checksStillLive } }
+        assertNotNull("the miss wasn't counted", onMain { page.calls.value.missedSince })
+        // The next look goes to a computer that takes 4 seconds to miss: Ovenlight leaves a second in.
+        val taken = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (reachable.get()) {
+                    answer(request)
+                } else {
+                    taken.incrementAndGet()
+                    delay(SILENT_MILLIS)
+                    null
+                }
+            }
+        }
+        waitFor("a look", 5_000) { taken.get() > 0 }
+        Thread.sleep(1_000)
+        onMain { pool.timersPaused = true }
+        Thread.sleep(SILENT_MILLIS)
+        onMain {
+            assertFalse("the label came in the app switcher", page.calls.value.failing)
+            assertNull("the miss in the app switcher was kept", page.calls.value.missedSince)
+            pool.timersPaused = false
+        }
+    }
+
+    /**
+     * A call that reaches the computer while the return's probe is out: the computer isn't gone,
+     * so the untouched page stays live, though the probe itself misses.
+     */
+    @Test
+    fun testAReachDuringTheReturnsProbeKeepsThePageLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        silentWhileAway(reachable)
+        onMain { page.appeared() }
+        // The probe goes a second in and is out for 4 seconds: one of the page's calls reaches the computer meanwhile.
+        Thread.sleep(2_000)
+        onMain { page.called(reached = true) }
+        waitFor("the check", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("the page gave way to its copy though its computer answered", onMain { page.copyMade.value })
+        assertFalse("the page said it can't reach a computer that answered", onMain { page.calls.value.failing })
+    }
+
+    /**
+     * A share that ends while the return's check probes again, after a miss that said Can't reach:
+     * the computer answers that this phone isn't invited, and the check ends the calls rather than
+     * leaving the label up with no look to clear it.
+     */
+    @Test
+    fun testAShareThatEndsDuringTheReturnsCheckClearsCantReach() {
+        // Its own registry: the app's real guests sweep a shared app that their membership store doesn't know.
+        val registry = AppRegistry(
+            File(temp.root, "guest-apps"), session = { null },
+            webData = object : AppRegistry.WebData {
+                override fun discard(app: UUID) {}
+                override suspend fun clear(store: UUID) {}
+                override suspend fun delete(store: UUID) {}
+                override suspend fun stores(): List<UUID> = emptyList()
+            },
+            iconPNG = { null }, scope = scope,
+        )
+        onMain { pool.guests = GuestManager(nodes, registry, Router(), scope, SystemClock::uptimeMillis, log = {}) }
+        val host = "laptop.tailabc123.ts.net"
+        // 0: shared, 1: the computer doesn't answer, 2: the owner stopped sharing it.
+        val answer = AtomicInteger(0)
+        clients.anyStatus = status("Running", peers = """"k1":{"HostName":"laptop","DNSName":"$host.","Online":true,"UserID":1}""")
+        clients.answering = { request ->
+            when (request.url.encodedPath) {
+                "/__ovenlight/claim" -> FetchResponse(200, """{"name":"Sam"}""".toByteArray())
+                "/__ovenlight/whoami" -> when (answer.get()) {
+                    0 -> FetchResponse(200, """{"role":"guest","user":"Sam","userId":"guest:p-sam"}""".toByteArray())
+                    // Silent, until the node's quick session would give up.
+                    1 -> {
+                        delay(SILENT_MILLIS)
+                        null
+                    }
+                    else -> FetchResponse(403, headers = mapOf(ConnectorError.header to "not_invited"))
+                }
+                else -> if (request.method == "HEAD") FetchResponse(200) else null
+            }
+        }
+        val invite = InviteLink.parse(
+            URI(
+                "ovenlight://join?app=recipes&control=https%3A%2F%2Fcontrolplane.tailscale.com&host=$host&invite=9d8c7b6a5f" +
+                    "&key=" + "tskey-auth-" + "kGuest1-NotReal" + "&name=Recipe+Box&owner=Riley&to=Sam&v=1",
+            ),
+            allowLocalHTTP = false,
+        )
+        runBlocking(Dispatchers.Main) { pool.guests.accept(invite) }
+        waitFor("joined") { onMain { pool.guests.phase(invite) is JoinPhase.Joined } }
+        val app = onMain { registry.apps.single() }
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } } }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        // Silent, so the first probe's miss says Can't reach and the check probes again a second on.
+        answer.set(1)
+        onMain { pool.onScreen = app.id }
+        waitFor("the first miss", 10_000) { onMain { page.calls.value.failing } }
+        // The owner stops sharing it before the next probe.
+        answer.set(2)
+        waitFor("the check", 10_000) { onMain { !page.checksStillLive } }
+        onMain {
+            assertFalse("Can't reach stayed up after the share ended", page.calls.value.failing)
+            assertNull("the check kept a miss after the share ended", page.calls.value.missedSince)
+        }
+    }
+
+    /**
+     * Try again while the return's check has a probe out: that probe's miss leaves the answer to
+     * Try again's own look, so Can't reach isn't said again before it.
+     */
+    @Test
+    fun testTryAgainDuringTheReturnsCheckWaitsForItsOwnLook() {
+        val app = recipesWithNoCopy()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        val taken = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (reachable.get()) {
+                    answer(request)
+                } else {
+                    taken.incrementAndGet()
+                    delay(SILENT_MILLIS)
+                    null
+                }
+            }
+            pool.onScreen = app.id
+        }
+        waitFor("the first miss", 10_000) { onMain { page.calls.value.failing } }
+        // The check's second probe goes out a second later: Try again comes while it's out, late
+        // enough that its own look misses after the check has ended.
+        waitFor("the check's second probe", 3_000) { taken.get() >= 2 }
+        Thread.sleep(1_500)
+        onMain {
+            page.tryCallsAgain()
+            assertTrue("Try again isn't looking", page.calls.value.looking)
+        }
+        waitFor("the check", 10_000) { onMain { !page.checksStillLive } }
+        onMain {
+            assertTrue("the check's miss answered for Try again before its own look did", page.calls.value.looking)
+            assertTrue("Can't reach went while the computer stayed silent", page.calls.value.failing)
         }
     }
 
