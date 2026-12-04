@@ -129,9 +129,9 @@ hasn't changed after a few minutes.
    doctor again then.
 3. **The phone.** The person installs Ovenlight from the App Store or Google Play
    (https://ovenlight.app/start#phone has a code for each, to scan with the phone), taps
-   Connect My Computer (Use My Own Computers on versions before 1.1.0) and signs in with
-   the same Tailscale account (with someone's app already joined, Use My Own Computers is
-   in Settings). If their tailnet has device approval on, they approve the phone and the
+   Connect My Computer (Use My Own Computers in Ovenlight before 1.1.0) and signs in with
+   the same Tailscale account. With someone's app already joined, Use My Own Computers is
+   in Settings. If their tailnet has device approval on, they approve the phone and the
    app (listed as `family-list`) in the admin console (Machines). Family List then
    appears.
 

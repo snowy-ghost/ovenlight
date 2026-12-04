@@ -217,10 +217,10 @@ These commands help along the way, and [Commands](#commands) lists every one:
 
 ### Open it on your phone
 
-On your phone, open Ovenlight, tap Connect My Computer (Use My Own Computers on versions
+On your phone, open Ovenlight, tap Connect My Computer (Use My Own Computers in Ovenlight
 before 1.1.0), and sign in with the same Tailscale account. If you've already joined
 someone else's app, choose Use My Own Computers in Settings, under the More button, then
-sign in. If your tailnet has device approval on, approve the phone in the admin console.
+tap Connect and sign in. If your tailnet has device approval on, approve the phone in the admin console.
 An app you signed in with a login link waits there for approval too, listed by its slug.
 Ovenlight then finds your published apps by itself. Add App, under the More button, also
 takes an app's address, but only one on your own tailnet; apps on other people's
@@ -823,9 +823,8 @@ runs. If your phone hears from its other apps in between, Ovenlight takes an app
 wasn't shareable off the phone, with what it stored there, and it comes back from the new
 computer without it.
 
-On a new or restored phone, your own apps come back once you tap Connect My Computer
-(Use My Own Computers on versions before 1.1.0) and sign in again. Apps shared with you
-don't move: ask for a new invite.
+On a new or restored phone, your own apps come back once you sign in again with the same
+Tailscale account. Apps shared with you don't move: ask for a new invite.
 
 ## Uninstall
 
