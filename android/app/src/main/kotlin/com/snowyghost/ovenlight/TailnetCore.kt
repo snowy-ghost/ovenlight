@@ -80,6 +80,11 @@ object TailnetCore : Platform, TailnetClients {
     /** The phone has a default network that offers the internet, as iOS's satisfied path: not in airplane mode or with no signal. */
     val online: StateFlow<Boolean> = mutableOnline
 
+    /** For tests: as if the phone's network said so, until it next reports. Debug builds only: a release does nothing. */
+    internal fun pretend(online: Boolean) {
+        if (BuildConfig.DEBUG) mutableOnline.value = online
+    }
+
     /** Watches the phone's network; the core itself waits for its first use. */
     fun start(context: Context) {
         connectivity = context.getSystemService(ConnectivityManager::class.java)

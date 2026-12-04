@@ -1461,6 +1461,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .probe:
                     let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
                     guard !Task.isCancelled, calls.missedSince != nil else { return }
+                    // Off screen since the look went out, under the app switcher's cover say,
+                    // where its miss would say nothing to anyone.
+                    guard isOnScreen else { return pauseCalls() }
                     switch reach {
                     case .reached:
                         return callsReached()
@@ -1542,30 +1545,48 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// whatever is known, since the copy would drop the share for good (`dropShare`). A page
     /// the person has touched since it came back, or whose text they typed is still in it
     /// (`typedScript`), stays: they're using it.
+    /// Each probe that misses counts as a call that missed (`probeMissed`), so the page says it
+    /// can't reach the computer as its calls would, copy or not, before anything is decided,
+    /// and a page that stays goes on looking as `watchCalls` does. A probe that reaches the
+    /// computer clears that, with Live again after the label.
     /// The check ends as the page leaves the screen, under the lock screen and the app
     /// switcher too, where its copy would replace a page the person hasn't seen. The page's
     /// next return checks anew.
     private func checkStillLive() {
-        guard let node, keepWarm != nil, gate == .ready, copyMade == nil else { return }
+        guard let node, gate == .ready, copyMade == nil else { return }
         liveCheck?.cancel()
         let cameBack = Date.now
         liveCheck = Task { [weak self] in
-            guard await self?.keepWarm?.hasCopy == true else { return }
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
             var knownAway = false
             checking: while true {
-                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped,
-                      isOnScreen else { return }
+                guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped else { return }
+                guard isOnScreen else { return pauseCalls() }
                 switch AppLoadGate.liveLook(node.state, online: NetworkPath.shared.isSatisfied) {
                 case .stop:
-                    return
+                    // As `watchCalls` stops: the node's own screen says what's wrong.
+                    return endCalls()
                 case .probe:
                     let since = probingSince ?? .now
                     // Read before the probe, whose own miss would count.
                     if probingSince == nil { knownAway = node.missedLately(app.host) || node.isListedOffline(app.host) }
                     probingSince = since
-                    if await node.canReach(app) != .unreachable { return }
+                    let asked = Date.now
+                    let reach = await node.canReach(app)
+                    // The page may have left the screen while the probe was out, where its miss
+                    // would say nothing to anyone.
+                    guard !Task.isCancelled, copyMade == nil, gate == .ready, !stopped else { return }
+                    guard isOnScreen else { return pauseCalls() }
+                    // A call or Try Again's look reached the computer while the probe was out:
+                    // it isn't gone.
+                    if let reachedAt = calls.reachedAt, reachedAt > asked { return }
+                    switch reach {
+                    case .reached: return callsReached()
+                    // The share ended: the node's own look takes the app away.
+                    case .notInvited: return endCalls()
+                    case .unreachable: probeMissed(asked: asked)
+                    }
                     // A share on its way waits as long as the gate would for it.
                     let carriesShare = pendingShare != nil
                     let limit = carriesShare ? AppLoadGate.reachTimeout : AppLoadGate.liveReachTimeout
@@ -1580,9 +1601,29 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 guard let self, !keptSubmit else { return false }
                 return await !personIsUsing(since: cameBack)
             }
-            guard let self, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen else { return }
-            if await showCopy(stillWanted: untouched) { watchForLive() }
+            guard let self, copyMade == nil, gate == .ready, !stopped, !Task.isCancelled else { return }
+            guard isOnScreen else { return pauseCalls() }
+            if await keepWarm?.hasCopy == true, copyMade == nil, gate == .ready, !stopped, await untouched(), !Task.isCancelled, isOnScreen,
+               await showCopy(stillWanted: untouched) {
+                // The copy's label says it now.
+                endCalls()
+                return watchForLive()
+            }
+            // The page stays live: its looks go on while it's on screen, as after a call that missed.
+            if calls.missedSince != nil { watchCalls() }
         }
+    }
+
+    /// A probe of the return's check that missed, asked at `asked`, as a call that missed then:
+    /// the label comes once nothing has reached the computer for `CallWatch.confirm`, as a
+    /// silent computer's probe takes longer than that to miss. One that missed sooner waits
+    /// for the next. Not with the phone offline, which is the phone's to say, not the
+    /// computer's, nor with the node no longer ready. While Try Again looks, its own look's
+    /// answer says it.
+    private func probeMissed(asked: Date) {
+        guard NetworkPath.shared.isSatisfied, node?.state == .ready else { return }
+        _ = calls.missed(at: asked)
+        if !calls.looking { calls.lookMissed(at: .now) }
     }
 
     /// A change the copy turned down. Only one the person made says "Not saved": within a
