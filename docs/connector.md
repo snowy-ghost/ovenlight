@@ -222,8 +222,9 @@ before 1.1.0), and sign in with the same Tailscale account. If you've already jo
 someone else's app, choose Use My Own Computers in Settings, under the More button, then
 sign in. If your tailnet has device approval on, approve the phone in the admin console.
 An app you signed in with a login link waits there for approval too, listed by its slug.
-Ovenlight then finds your published apps by itself. Add App, under the More button, also takes an app's address,
-but only one on your own tailnet; apps on other people's computers come by invite.
+Ovenlight then finds your published apps by itself. Add App, under the More button, also
+takes an app's address, but only one on your own tailnet; apps on other people's
+computers come by invite.
 
 ### Keep Warm
 
