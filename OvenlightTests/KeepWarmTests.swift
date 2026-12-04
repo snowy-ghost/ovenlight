@@ -7138,9 +7138,11 @@ final class KeepWarmSessionTests: XCTestCase {
         let check = try XCTUnwrap(coordinator.liveCheck)
         for _ in 0..<160 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertTrue(coordinator.calls.failing, "the first miss didn't say it can't reach the computer")
-        // The check's second probe goes out a second later: Try Again comes while it's out.
+        // The check's second probe goes out a second later: Try Again comes while it's out, late
+        // enough that its own look misses after the check has ended.
         for _ in 0..<60 where ComputerSilent.taken < taken + 2 { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertGreaterThanOrEqual(ComputerSilent.taken, taken + 2, "the check didn't probe again")
+        try await Task.sleep(for: .milliseconds(1_500))
         coordinator.tryCallsAgain()
         XCTAssertTrue(coordinator.calls.looking, "Try Again isn't looking")
         await check.value
