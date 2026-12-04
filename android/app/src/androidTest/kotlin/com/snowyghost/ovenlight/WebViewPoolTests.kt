@@ -4399,8 +4399,10 @@ class WebViewPoolTests {
             pool.onScreen = app.id
         }
         waitFor("the first miss", 10_000) { onMain { page.calls.value.failing } }
-        // The check's second probe goes out a second later: Try again comes while it's out.
+        // The check's second probe goes out a second later: Try again comes while it's out, late
+        // enough that its own look misses after the check has ended.
         waitFor("the check's second probe", 3_000) { taken.get() >= 2 }
+        Thread.sleep(1_500)
         onMain {
             page.tryCallsAgain()
             assertTrue("Try again isn't looking", page.calls.value.looking)
