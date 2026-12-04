@@ -77,6 +77,7 @@ testAConnectionArrivingAsTheCopyServerStopsIsClosed # iPhone only, as above
 testOnlyABarDownOneSideHasAnEdge               # iPhone only: the iPhone Duo's cover runs its status bar down one side; Android's light follows the camera cutout (LightSource.of)
 testTheLightStopsAtABarDownOneSide             # iPhone only: the light stops at the iPhone Duo's status bar down one side, and Android has no Duo layout
 testTheDrawnLightIsGonePastTheBar              # iPhone only, as above
+testTheCoversLightIsEvenAboutTheContentsMiddle # iPhone only, as above
 testOnlyAnIPhoneOnItsSideIsOnItsSide           # iPhone only: it moves the lock's name clear of the Face ID box, and Android's unlock prompt has no box in the middle
 testOnItsSideTheNameSitsAboveTheFaceIDBox      # iPhone only, as above
 testOnAShortScreenOnItsSideTheLockStillSaysItIsLocked # iPhone only, as above
