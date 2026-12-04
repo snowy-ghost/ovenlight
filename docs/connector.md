@@ -7,6 +7,10 @@ version. This page has the full one, from installing to uninstalling, then
 [Troubleshooting](#troubleshooting), [every command](#commands), and for reference,
 [installing by hand](#install-by-hand) and [what it installs](#what-it-installs).
 
+This page describes connector 1.2.0, and `ovenlight version` shows yours. Before 1.2.0
+there's no `welcome`, `notify` or `pilot-light`, no Keep Warm, no `share --group` and no
+`guests --move`, and sharing starts differently ([Share an app](#share-an-app)).
+
 ## What the computer needs
 
 The computer must stay on and awake while anyone uses your apps. A laptop can keep
@@ -190,7 +194,8 @@ certificate, turn on MagicDNS and HTTPS certificates in the admin console, under
 which can take up to a minute the first time (`publish` waits for it when the node is
 already signed in), and the connector renews it before it runs out.
 
-To see it work before you build anything, run `ovenlight welcome`. It publishes Welcome,
+With connector 1.2.0 or later, run `ovenlight welcome` to see it work before you build
+anything. It publishes Welcome,
 a one-page app built into the connector, with the same login link, and on your phone it
 greets you by name. It adds one device to your tailnet.
 `ovenlight unpublish ovenlight-welcome` stops it and leaves that device in the tailnet,
@@ -476,6 +481,11 @@ to touch. Your guests' phones keep no copy of the app until you choose
 [Keep Warm](#keep-warm)'s `everyone`, and `share` names the command after the invite.
 `ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
 anyone, and asks about guests' copies as it does.
+
+Before connector 1.2.0, `share` sets nothing up and needs `--to`. Store the token with
+`ovenlight auth set`, make the app shareable with
+`ovenlight publish --slug recipe-box --shareable`, which confirms the owner and the policy
+change as above, then run `ovenlight share recipe-box --to "Sam"`.
 
 The other sharing commands:
 

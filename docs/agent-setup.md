@@ -82,9 +82,11 @@ as `ovenlight guide` says. If they asked for a new app of their own, start it wi
 new app only when it needs a stack other than Node. Either way, use the app's name and
 slug wherever Family List and `family-list` appear below.
 
-If Node can't be installed, run `ovenlight welcome` in place of `ovenlight new` and the
-`publish` line, and use Welcome and `ovenlight-welcome` wherever Family List and
-`family-list` appear below. It needs no Node.
+If Node can't be installed and `ovenlight version` prints 1.2.0 or later, run
+`ovenlight welcome` in place of `ovenlight new` and the `publish` line, and use Welcome
+and `ovenlight-welcome` wherever Family List and `family-list` appear below. It needs no
+Node. An earlier connector has no `welcome`: build the app in a stack the computer
+already has, as `ovenlight guide` says.
 
 ```sh
 ovenlight new "Family List" --dir ~/src
@@ -99,8 +101,8 @@ Run the `ovenlight publish` line it prints, and give the person the login link t
 `ovenlight doctor` gives (step 2). Then run `ovenlight doctor` and
 `ovenlight check family-list` and fix what they report, leaving each fix marked
 `(you, not an agent)` to the person. Read `ovenlight guide` before you change the app.
-The installer's last lines also offer `ovenlight welcome`. Skip it when you've published
-another app: that one shows the same.
+From connector 1.2.0, the installer's last lines also offer `ovenlight welcome`. Skip it
+when you've published another app: that one shows the same.
 
 ## Steps only the person can do
 
