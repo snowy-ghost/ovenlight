@@ -46,9 +46,9 @@ The starter app needs Node 22.13 or later. If `node --version` is older or missi
   https://nodejs.org/dist/latest-v22.x/, check it against `SHASUMS256.txt` there, unpack
   it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and
   add `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
-  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. The
-  connector puts `~/.local/bin` last on the apps' PATH, so without that line an older
-  Node elsewhere on it would come first.
+  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. From
+  connector 1.2.0, the connector puts `~/.local/bin` last on the apps' PATH, so without
+  that line an older Node elsewhere on it would come first.
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
@@ -82,11 +82,12 @@ as `ovenlight guide` says. If they asked for a new app of their own, start it wi
 new app only when it needs a stack other than Node. Either way, use the app's name and
 slug wherever Family List and `family-list` appear below.
 
-If Node can't be installed and `ovenlight version` prints 1.2.0 or later, run
-`ovenlight welcome` in place of `ovenlight new` and the `publish` line, and use Welcome
-and `ovenlight-welcome` wherever Family List and `family-list` appear below. It needs no
-Node. An earlier connector has no `welcome`: build the app in a stack the computer
-already has, as `ovenlight guide` says.
+If Node can't be installed, check `ovenlight version`. From 1.2.0, run `ovenlight welcome`
+in place of `ovenlight new` and the `publish` line, and use Welcome and
+`ovenlight-welcome` wherever Family List and `family-list` appear below. It needs no
+Node. An earlier connector has no `welcome`: build a small app in a stack the computer
+already has, publish it as `ovenlight guide` says, and use its name and slug wherever
+Family List and `family-list` appear below.
 
 ```sh
 ovenlight new "Family List" --dir ~/src
@@ -132,8 +133,8 @@ hasn't changed after a few minutes.
    approval on, they approve the phone and the app (listed as `family-list`) in the admin
    console (Machines). Family List then appears.
 
-[Steps only the person can do](building-apps.md#steps-only-the-person-can-do) has the
-ones that come later, such as sharing.
+Sharing comes later, and the person runs it in their own terminal:
+[Share an app](connector.md#share-an-app) has how the first share starts.
 
 ## When it's done
 

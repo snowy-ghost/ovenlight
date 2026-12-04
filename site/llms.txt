@@ -53,7 +53,8 @@ missing or older than 22.13, connect the MCP server and publish the starter app.
 Some steps only the person can do: opening a login link, storing a Tailscale API token (in
 their own terminal, never pasted to you), connecting the phone and sharing an app. Ask for
 each in plain words rather than working around it.
-https://ovenlight.app/docs/building-apps.md#steps-only-the-person-can-do lists them all.
+Once the connector is installed, `ovenlight guide` lists them all, and
+https://ovenlight.app/docs/connector.md#share-an-app has how the first share starts.
 
 ## Building and publishing an app
 
