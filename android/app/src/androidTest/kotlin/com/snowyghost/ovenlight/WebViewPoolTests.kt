@@ -4239,6 +4239,78 @@ class WebViewPoolTests {
     }
 
     /**
+     * The calls' look, after a return that kept the page, with its probe out as Ovenlight leaves for
+     * the app switcher: the page's look ends there, so its miss says nothing, and one not yet
+     * confirmed isn't kept.
+     */
+    @Test
+    fun testTheCallsLookSaysNothingUnderTheAppSwitcher() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        // Known away, so the return makes one probe, refused at once: a miss not yet confirmed.
+        reachable.set(false)
+        assertEquals(Reach.Unreachable, runBlocking(Dispatchers.Main) { nodes.owner.canReach(app) })
+        onMain {
+            pool.onScreen = app.id
+            // Touched, so the page stays live and its calls' looks go on.
+            val now = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val touch = MotionEvent.obtain(now, now, action, 10f, 10f, 0)
+                page.view.dispatchTouchEvent(touch)
+                touch.recycle()
+            }
+        }
+        waitFor("the check's probe", 20_000) { onMain { !page.checksStillLive } }
+        assertNotNull("the miss wasn't counted", onMain { page.calls.value.missedSince })
+        // The next look goes to a computer that takes 4 seconds to miss: Ovenlight leaves a second in.
+        val taken = AtomicInteger()
+        onMain {
+            val answer = clients.respond!!
+            clients.answering = { request ->
+                if (reachable.get()) {
+                    answer(request)
+                } else {
+                    taken.incrementAndGet()
+                    delay(SILENT_MILLIS)
+                    null
+                }
+            }
+        }
+        waitFor("a look", 5_000) { taken.get() > 0 }
+        Thread.sleep(1_000)
+        onMain { pool.timersPaused = true }
+        Thread.sleep(SILENT_MILLIS)
+        onMain {
+            assertFalse("the label came in the app switcher", page.calls.value.failing)
+            assertNull("the miss in the app switcher was kept", page.calls.value.missedSince)
+            pool.timersPaused = false
+        }
+    }
+
+    /**
+     * A call that reaches the computer while the return's probe is out: the computer isn't gone,
+     * so the untouched page stays live, though the probe itself misses.
+     */
+    @Test
+    fun testAReachDuringTheReturnsProbeKeepsThePageLive() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        silentWhileAway(reachable)
+        onMain { page.appeared() }
+        // The probe goes a second in and is out for 4 seconds: one of the page's calls reaches the computer meanwhile.
+        Thread.sleep(2_000)
+        onMain { page.called(reached = true) }
+        waitFor("the check", 20_000) { onMain { !page.checksStillLive } }
+        assertNull("the page gave way to its copy though its computer answered", onMain { page.copyMade.value })
+        assertFalse("the page said it can't reach a computer that answered", onMain { page.calls.value.failing })
+    }
+
+    /**
      * A touch that comes as the copy gets ready, after the check found the page untouched, keeps
      * the live page all the same, even one that comes while the page is still answering whether
      * the person is acting in it.

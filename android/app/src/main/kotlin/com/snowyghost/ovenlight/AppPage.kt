@@ -1395,9 +1395,12 @@ class AppPage(
                         // ([endLiveCheck]), where its miss would say nothing to anyone.
                         ensureActive()
                         if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
+                        // A call or Try again's look reached the computer while the probe was out: it isn't gone.
+                        if (mutableCalls.value.reachedAt?.let { it.elapsedNow() < asked.elapsedNow() } == true) return@launch
                         when (reach) {
                             Reach.Reached -> return@launch callsReached()
-                            Reach.NotInvited -> return@launch
+                            // The share ended: the node's own look takes the app away.
+                            Reach.NotInvited -> return@launch endCalls()
                             Reach.Unreachable -> probeMissed(asked)
                         }
                         val carriesShare = pendingShare != null
@@ -1427,12 +1430,13 @@ class AppPage(
      * A probe of the return's check that missed, asked at [asked], as a call that missed then: the
      * label comes once nothing has reached the computer for [CallWatch.confirm], as a silent
      * computer's probe takes longer than that to miss. One that missed sooner waits for the next.
-     * Not with the phone offline, which is the phone's to say, not the computer's.
+     * Not with the phone offline, which is the phone's to say, not the computer's, nor with the
+     * node no longer ready. While Try again looks, its own look's answer says it.
      */
     private fun probeMissed(asked: TimeMark) {
-        if (!TailnetCore.online.value) return
+        if (!TailnetCore.online.value || node?.state?.value != NodeState.Ready) return
         mutableCalls.value.missed(asked)?.let { mutableCalls.value = it }
-        mutableCalls.value = mutableCalls.value.lookMissed()
+        if (!mutableCalls.value.looking) mutableCalls.value = mutableCalls.value.lookMissed()
     }
 
     /**
@@ -1540,6 +1544,9 @@ class AppPage(
                     LiveLook.Stop -> return@launch endCalls()
                     LiveLook.Probe -> {
                         val reach = if (nodeMayCarry) node.canReach(app) else Reach.Unreachable
+                        // The page may have left the screen, or Ovenlight left, while the look was out
+                        // ([endLiveCheck]), where its miss would say nothing to anyone.
+                        ensureActive()
                         if (mutableCalls.value.missedSince == null) return@launch
                         when (reach) {
                             Reach.Reached -> return@launch callsReached()
