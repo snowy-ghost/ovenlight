@@ -1461,6 +1461,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 case .probe:
                     let reach = nodeMayCarry ? await node.canReach(app) : .unreachable
                     guard !Task.isCancelled, calls.missedSince != nil else { return }
+                    // Off screen since the look went out, under the app switcher's cover say,
+                    // where its miss would say nothing to anyone.
+                    guard isOnScreen else { return pauseCalls() }
                     switch reach {
                     case .reached:
                         return callsReached()
@@ -1575,9 +1578,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     // would say nothing to anyone.
                     guard !Task.isCancelled, copyMade == nil, gate == .ready, !stopped else { return }
                     guard isOnScreen else { return pauseCalls() }
+                    // A call or Try Again's look reached the computer while the probe was out:
+                    // it isn't gone.
+                    if let reachedAt = calls.reachedAt, reachedAt > asked { return }
                     switch reach {
                     case .reached: return callsReached()
-                    case .notInvited: return
+                    // The share ended: the node's own look takes the app away.
+                    case .notInvited: return endCalls()
                     case .unreachable: probeMissed(asked: asked)
                     }
                     // A share on its way waits as long as the gate would for it.
@@ -1611,11 +1618,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// the label comes once nothing has reached the computer for `CallWatch.confirm`, as a
     /// silent computer's probe takes longer than that to miss. One that missed sooner waits
     /// for the next. Not with the phone offline, which is the phone's to say, not the
-    /// computer's.
+    /// computer's, nor with the node no longer ready. While Try Again looks, its own look's
+    /// answer says it.
     private func probeMissed(asked: Date) {
-        guard NetworkPath.shared.isSatisfied else { return }
+        guard NetworkPath.shared.isSatisfied, node?.state == .ready else { return }
         _ = calls.missed(at: asked)
-        calls.lookMissed(at: .now)
+        if !calls.looking { calls.lookMissed(at: .now) }
     }
 
     /// A change the copy turned down. Only one the person made says "Not saved": within a
