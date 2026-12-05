@@ -13,7 +13,7 @@
   --ink-soft: #6b5a4e;
   --line: #e7dacb;
   --pill: #ffffff;
-  --pill-line: #d6c4b0;
+  --pill-line: #9c8471;
   --ember: #a8400c;
   --link: #a8400c;
   --light-core: 255, 187, 119;
@@ -49,7 +49,7 @@
     --ink-soft: #b9a596;
     --line: #3b2b21;
     --pill: #241913;
-    --pill-line: #4d392b;
+    --pill-line: #7a6250;
     --ember: #dc6c28;
     --link: #ec9256;
     --light-core: 255, 227, 181;
@@ -310,7 +310,7 @@ a:hover { text-decoration-thickness: 2px; }
 .gh { margin-top: 0.625rem; }
 .gh + .store-note { margin-top: 1.25rem; }
 .gh-button {
-  display: inline-flex; align-items: center; gap: 0.5rem; height: 2.75rem; padding: 0 1.125rem 0 0.875rem;
+  display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 1.125rem 0.5rem 0.875rem;
   border: 1px solid var(--pill-line); border-radius: 999px; background: var(--pill);
   color: var(--ink); font: 600 0.9375rem/1 var(--sans); text-decoration: none;
 }
