@@ -503,8 +503,9 @@ class AppPage(
             if (copyLooksForLive || !cameToFront) watchForLive()
         } else if (loaded.value) {
             keepWarm?.refreshIfDue()
-            checkStillLive()
-            if (mutableCalls.value.missedSince != null) watchCalls()
+            // A check that starts looks for the computer itself, and leaves the calls' look to its
+            // end: one started now would say Can't reach over a copy the check could still take.
+            if (!checkStillLive() && mutableCalls.value.missedSince != null) watchCalls()
         }
     }
 
@@ -1373,11 +1374,12 @@ class AppPage(
      * would: once a look of its fails while the check watches, the phone online at every step, that
      * decides as the probes do, and otherwise the 30 seconds do (the gate's 10 at least for a page
      * carrying a share). A probe that reaches the computer clears the label, with Live again, and a
-     * call or a look that reached it since the return keeps the page live.
+     * call or a look that reached it since the return keeps the page live. Returns whether it
+     * started.
      */
-    private fun checkStillLive() {
-        val node = node ?: return
-        if (mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return
+    private fun checkStillLive(): Boolean {
+        val node = node ?: return false
+        if (mutableGate.value != AppLoadGate.Ready || copyMade.value != null) return false
         liveCheck?.cancel()
         val back = SystemClock.elapsedRealtime()
         liveCheck = scope.launch {
@@ -1454,6 +1456,7 @@ class AppPage(
             heldMiss?.let { if (mutableCalls.value.reachedAt?.let { r -> r.elapsedNow() < start.elapsedNow() } != true) probeMissed(it) }
             if (mutableCalls.value.missedSince != null) watchCalls()
         }
+        return true
     }
 
     /**

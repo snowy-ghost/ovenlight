@@ -4470,6 +4470,105 @@ class WebViewPoolTests {
     }
 
     /**
+     * A page that says it can't reach its computer, back on screen untouched with its copy, gives
+     * way to the copy with no label first: the return's check holds the miss, and nothing else
+     * looks meanwhile.
+     */
+    @Test
+    fun testALabelledPageBackUntouchedGoesToItsCopyWithNoLabelFirst() {
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        // Touched as it came back, it says it can't reach the computer, and stays.
+        onMain { pool.onScreen = app.id }
+        assertTrue("no check on its return", onMain { page.checksStillLive })
+        touch(page)
+        waitFor("the check's end", 15_000) { onMain { !page.checksStillLive } }
+        assertTrue("the touched page didn't say it can't reach its computer", onMain { page.calls.value.failing })
+        assertNull("the touched page gave way to its copy", onMain { page.copyMade.value })
+        onMain { pool.onScreen = null }
+        waitFor("the label gone off screen", 2_000) { onMain { !page.calls.value.failing } }
+        assertNotNull("off screen, it forgot the computer didn't answer", onMain { page.calls.value.missedSince })
+        // Back, untouched.
+        val said = AtomicBoolean()
+        val saying = onMain {
+            scope.launch { page.calls.collect { if (it.failing && page.copyMade.value == null) said.set(true) } }
+        }
+        onMain { pool.onScreen = app.id }
+        assertTrue("no check on its second return", onMain { page.checksStillLive })
+        waitFor("the copy", 20_000) { onMain { page.copyMade.value != null } }
+        onMain { saying.cancel() }
+        assertFalse("the label showed before the copy", said.get())
+        onMain {
+            pool.onScreen = null
+            clients.answering = null
+            pool.discard(app.id)
+        }
+    }
+
+    /**
+     * A page that says it can't reach its computer leaves the looking to its return's check, and
+     * still has a look for the computer however that check ends early: back from the lock (which on
+     * Android is the page leaving the screen) or the app switcher, under a newer return's check, and
+     * after a call that reached the computer as a probe was out, then one that missed. Each time it
+     * says Can't reach again, and the label goes once the computer answers.
+     */
+    @Test
+    fun testALabelledPageBackStillLooksHoweverItsCheckEnds() {
+        for (way in listOf("the lock", "the app switcher", "a newer check", "a reach")) {
+            val app = recipesWithNoCopy()
+            val reachable = AtomicBoolean(true)
+            val page = open(app, reachable = reachable::get) { live() }
+            waitFor("$way: the live page") { onMain { page.hasLoadedOnce.value } }
+            reachable.set(false)
+            onMain { pool.onScreen = app.id }
+            waitFor("$way: the label", 20_000) { onMain { !page.checksStillLive && page.calls.value.failing } }
+            silentWhileAway(reachable)
+            onMain { pool.onScreen = null }
+            waitFor("$way: the label gone off screen", 2_000) { onMain { !page.calls.value.failing } }
+            onMain { pool.onScreen = app.id }
+            assertTrue("$way: no check on its return", onMain { page.checksStillLive })
+            when (way) {
+                "the lock" -> {
+                    onMain { pool.onScreen = null }
+                    waitFor("$way: the check's end", 3_000) { onMain { !page.checksStillLive } }
+                    onMain { pool.onScreen = app.id }
+                }
+                "the app switcher" -> {
+                    onMain { pool.timersPaused = true }
+                    waitFor("$way: the check's end", 3_000) { onMain { !page.checksStillLive } }
+                    onMain {
+                        pool.timersPaused = false
+                        page.appeared(cameToFront = true)
+                    }
+                }
+                "a newer check" -> onMain { page.appeared(cameToFront = true) }
+                else -> {
+                    // The probe goes a second in, and is out for 4 seconds.
+                    Thread.sleep(2_000)
+                    onMain { page.called(reached = true) }
+                    val reached = SystemClock.elapsedRealtime()
+                    waitFor("$way: the check's end", 6_000) { onMain { !page.checksStillLive } }
+                    assertNull("$way: a computer that answered kept its miss", onMain { page.calls.value.missedSince })
+                    // A miss within [CallWatch.confirm] of a reach doesn't count.
+                    Thread.sleep(maxOf(0, reached + CallWatch.confirm.inWholeMilliseconds + 200 - SystemClock.elapsedRealtime()))
+                    onMain { page.called(reached = false) }
+                }
+            }
+            waitFor("$way: Can't reach again", 12_000) { onMain { page.calls.value.failing } }
+            reachable.set(true)
+            waitFor("$way: the label gone once the computer answered", 12_000) { onMain { !page.calls.value.failing } }
+            onMain {
+                pool.onScreen = null
+                clients.answering = null
+                pool.discard(app.id)
+            }
+        }
+    }
+
+    /**
      * A live page back on screen with text the person typed still in it says it can't reach its
      * computer, and keeps its page and their text.
      */
