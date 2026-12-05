@@ -91,15 +91,25 @@ struct CopyLabelButton: View {
     }
 
     private var content: some View {
-        // In full when the capsule has room, else as the handle says it.
-        ViewThatFits(in: .horizontal) {
-            Label(label.text, systemImage: label.symbol)
-            Label(label.tag, systemImage: label.symbol)
+        HStack(spacing: 6) {
+            // In full when the capsule has room, else as the handle says it.
+            ViewThatFits(in: .horizontal) {
+                Label(label.text, systemImage: label.symbol)
+                Label(label.tag, systemImage: label.symbol)
+            }
+            .font(.footnote.weight(.semibold))
+            .lineLimit(1)
+            // A button's label shows it opens more, as the app's chevron beside it does. Outside
+            // the fit, so the words give way and the chevron stays.
+            if label.isButton {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
         }
-        .font(.footnote.weight(.semibold))
-        .lineLimit(1)
         .padding(.leading, 10)
-        .padding(.trailing, 14)
+        .padding(.trailing, label.isButton ? 12 : 14)
         .frame(minHeight: 44)
     }
 }
