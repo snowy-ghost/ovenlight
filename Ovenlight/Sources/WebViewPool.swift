@@ -1420,8 +1420,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
-            checkStillLive()
-            if calls.missedSince != nil { watchCalls() }
+            // A check that starts looks for the computer itself, and leaves the calls' look to its
+            // end: one started now would say Can't reach over a copy the check could still take.
+            if !checkStillLive(), calls.missedSince != nil { watchCalls() }
         }
     }
 
@@ -1446,10 +1447,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     /// Looks for the computer every few seconds while the page is on screen, until a look or
     /// a call reaches it. A node that isn't ready gets `nodeTimeout` before its looks count
-    /// (see `AppLoadGate.liveLook`). Off screen it stops, and the page's return looks again.
+    /// (see `AppLoadGate.liveLook`), except that Try Again's look takes a look of the node's that
+    /// failed since the tap, once it has asked the computer (`nodeAsked`), as its answer. Off
+    /// screen it stops, and the page's return looks again.
     private func watchCalls() {
         guard let node else { return }
         callLook?.cancel()
+        let tapped = nodeLook
         callLook = Task { [weak self] in
             let start = Date.now
             while true {
@@ -1478,7 +1482,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                         calls.lookMissed(at: .now)
                     }
                 case .wait:
-                    if Date.now.timeIntervalSince(start) >= AppLoadGate.nodeTimeout { calls.lookMissed(at: .now) }
+                    if Date.now.timeIntervalSince(start) >= AppLoadGate.nodeTimeout || calls.looking && nodeAsked && nodeLook > tapped {
+                        calls.lookMissed(at: .now)
+                    }
                 }
                 guard (try? await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval))) != nil else { return }
             }
@@ -1546,24 +1552,31 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// the person has touched since it came back, or whose text they typed is still in it
     /// (`typedScript`), stays: they're using it.
     /// Each probe that misses counts as a call that missed (`probeMissed`), so the page says it
-    /// can't reach the computer as its calls would, copy or not, before anything is decided,
-    /// and a page that stays goes on looking as `watchCalls` does. A node still retrying past its
-    /// first look as its 30 seconds end has asked the computer all along: that counts the same,
-    /// but only once the copy is turned down, so no label shows as a copy takes over. A probe that
-    /// reaches the computer clears that, with Live again after the label, and a call or a look that
-    /// reached it since the return keeps the page live.
+    /// can't reach the computer as its calls would, and a page that stays goes on looking as
+    /// `watchCalls` does. A page that can still take its copy (it has one, and no touch or held
+    /// form since it came back) says nothing before it: its miss counts only once the copy is
+    /// turned down, from that probe's own question. A node retrying past its first look has asked
+    /// the computer itself, as two probes would: once a look of its fails while the check watches,
+    /// the phone online at every step, that decides as the probes do, and otherwise the 30 seconds
+    /// do (the gate's 10 at least for a page carrying a share). A probe that reaches the computer
+    /// clears the label, with Live again, and a call or a look that reached it since the return
+    /// keeps the page live.
     /// The check ends as the page leaves the screen, under the lock screen and the app
     /// switcher too, where its copy would replace a page the person hasn't seen. The page's
-    /// next return checks anew.
-    private func checkStillLive() {
-        guard let node, gate == .ready, copyMade == nil else { return }
+    /// next return checks anew. Returns whether it started.
+    private func checkStillLive() -> Bool {
+        guard let node, gate == .ready, copyMade == nil else { return false }
         liveCheck?.cancel()
         let cameBack = Date.now
         liveCheck = Task { [weak self] in
             let start = ContinuousClock.now
             var probingSince: ContinuousClock.Instant?
             var knownAway = false
-            var nodeWaited = false
+            // A miss that counts once the copy is turned down: none shows as a copy takes over.
+            var heldMiss: Date?
+            // The node's look as the check first waited, and the phone online at every step since.
+            var firstLook: Int?
+            var online = true
             checking: while true {
                 guard (try? await Task.sleep(for: .seconds(1))) != nil, let self, copyMade == nil, gate == .ready, !stopped else { return }
                 guard isOnScreen else { return pauseCalls() }
@@ -1589,7 +1602,16 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     case .reached: return callsReached()
                     // The share ended: the node's own look takes the app away.
                     case .notInvited: return endCalls()
-                    case .unreachable: probeMissed(asked: asked)
+                    case .unreachable:
+                        let hasCopy = await keepWarm?.hasCopy == true
+                        guard !Task.isCancelled, copyMade == nil, gate == .ready, !stopped else { return }
+                        guard isOnScreen else { return pauseCalls() }
+                        if hasCopy, !keptSubmit, lastTouch < cameBack {
+                            heldMiss = heldMiss ?? asked
+                        } else {
+                            probeMissed(asked: heldMiss ?? asked)
+                            heldMiss = nil
+                        }
                     }
                     // A share on its way waits as long as the gate would for it.
                     let carriesShare = pendingShare != nil
@@ -1597,10 +1619,17 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if (knownAway && !carriesShare) || ContinuousClock.now - since >= .seconds(limit) { break checking }
                 case .wait:
                     probingSince = nil
-                    if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) {
+                    online = online && NetworkPath.shared.isSatisfied
+                    let look = nodeLook, first = firstLook ?? look
+                    firstLook = first
+                    let waited = ContinuousClock.now - start
+                    if waited >= .seconds(AppLoadGate.nodeTimeout)
+                        || online && look > first && nodeAsked && (pendingShare == nil || waited >= .seconds(AppLoadGate.reachTimeout)) {
                         // A call or Try Again's look reached the computer since the return: it isn't gone.
                         if let reachedAt = calls.reachedAt, reachedAt > cameBack { return }
-                        nodeWaited = true
+                        // Said at once, as at 30 seconds: the node's two failed looks are the second
+                        // miss a probe's would wait `CallWatch.confirm` for.
+                        heldMiss = min(cameBack, .now - CallWatch.confirm)
                         break checking
                     }
                 }
@@ -1619,27 +1648,40 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 return watchForLive()
             }
             // The page stays live: its looks go on while it's on screen, as after a call that missed.
-            if nodeWaited, !Task.isCancelled, isOnScreen, !(calls.reachedAt.map { $0 > cameBack } ?? false) { probeMissed(asked: cameBack) }
+            if let heldMiss, !Task.isCancelled, isOnScreen, !(calls.reachedAt.map { $0 > cameBack } ?? false) { probeMissed(asked: heldMiss) }
             if calls.missedSince != nil { watchCalls() }
         }
+        return true
     }
 
     /// A probe of the return's check that missed, asked at `asked`, as a call that missed then:
     /// the label comes once nothing has reached the computer for `CallWatch.confirm`, as a
     /// silent computer's probe takes longer than that to miss. One that missed sooner waits
-    /// for the next. Not with the phone offline, which is the phone's to say, not the
-    /// computer's, nor with the node down: only one ready, or retrying past its first look (up,
-    /// with no computer answering it, and not a first handshake lost), has asked the computer.
-    /// While Try Again looks, its own look's answer says it.
+    /// for the next. Only with a node that has asked the computer (`nodeAsked`): an offline phone
+    /// is the phone's to say, not the computer's. While Try Again looks, its own look's answer
+    /// says it.
     private func probeMissed(asked: Date) {
-        guard NetworkPath.shared.isSatisfied, let state = node?.state else { return }
-        switch state {
-        case .ready: break
-        case .retrying(let attempt) where attempt >= 2: break
-        default: return
-        }
+        guard nodeAsked else { return }
         _ = calls.missed(at: asked)
         if !calls.looking { calls.lookMissed(at: .now) }
+    }
+
+    /// Whether the node has asked the computer, which the phone being offline or the node being
+    /// down can't: ready, or retrying past its first look (up, with no computer answering it, and
+    /// not a first handshake lost), with the phone online.
+    private var nodeAsked: Bool {
+        guard NetworkPath.shared.isSatisfied, let state = node?.state else { return false }
+        switch state {
+        case .ready: return true
+        case .retrying(let attempt): return attempt >= 2
+        default: return false
+        }
+    }
+
+    /// The node's look that failed last as it comes up (`NodeState.retrying`), or 0.
+    private var nodeLook: Int {
+        if case .retrying(let attempt) = node?.state { return attempt }
+        return 0
     }
 
     /// A change the copy turned down. Only one the person made says "Not saved": within a
