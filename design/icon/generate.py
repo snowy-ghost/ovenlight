@@ -186,9 +186,10 @@ icon = {
     ],
     "groups": [
         # Tinted and clear frost the dark apps and the shelf to a smeared grey. Painted solid
-        # white there, they stay crisp. The window keeps its own light in those looks, and the
-        # glow, which would draw a grey ring there, is left out.
-        group("Apps", tinted("apps.svg", "#ffffff")),
+        # there, they stay crisp: the apps black and the shelf white, so the looks keep the
+        # default's dark apps and light shelf on the lit window. The window keeps its own light
+        # in those looks, and the glow, which would draw a grey ring there, is left out.
+        group("Apps", tinted("apps.svg", "#000000")),
         group("Rack", tinted("rack.svg", "#ffffff")),
         group("Light", "hot.svg", "window.svg", tinted("spill.png", "#ffffff", 0), glass=False, shadow={"kind": "none", "opacity": 0}),
     ],
