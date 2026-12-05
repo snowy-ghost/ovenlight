@@ -27,8 +27,9 @@ send from their phones.
 
 The plugin works in Claude Code. In claude.ai chat, the skill loads but the MCP server
 doesn't. In Codex, the plugin adds the skill alone, which runs the connector's commands in
-the shell. Another agent that supports local MCP servers can use the connector's MCP server
-directly. The [README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows
+the shell. Another agent that supports local MCP servers can use the connector's MCP
+server directly. The
+[README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows how to set up
 both.
 
 ## Install
@@ -146,11 +147,13 @@ The MCP server can't set the command an app runs, share an app or let anyone in.
   `https://downloads.ovenlight.app/connector/latest.json` once a day and installs a signed
   update on its own, unless you run `ovenlight update off`. The plugin adds nothing to that.
 
-Your apps and their data never pass through our servers, except what an app's owner sends
-through Pilot Light, which is encrypted on their computer so only the phones it's meant
-for can open it (or, for the starter copy a personal invite leaves, anyone with its invite
-link). Pilot Light's relay is the one server of ours the connector reaches besides the
-downloads. The [privacy policy](https://ovenlight.app/privacy) has the details, and [Pilot
+Your apps and their data never pass through our servers. The one exception is what an
+app's owner sends through Pilot Light, which is encrypted on their computer so only the
+phones it's meant for can open it. With Pilot Light, a personal invite comes with a copy
+of the app, which anyone with the invite link can open until someone joins with it, or
+until an hour after the invite expires. Pilot Light's relay is the one server of ours the
+connector reaches besides the downloads. The [privacy
+policy](https://ovenlight.app/privacy) has the details, and [Pilot
 Light](https://ovenlight.app/privacy#pilot-light) says what its relay keeps.
 
 ## Help
