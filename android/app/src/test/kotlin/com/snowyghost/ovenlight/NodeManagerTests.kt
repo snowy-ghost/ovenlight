@@ -128,11 +128,12 @@ class NodeManagerTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
 
         io.holding = true
-        nodes.owner.restartIfUnheard()
-        nodes.owner.restartIfUnheard()
+        val host = "recipes.e2e.ts.net"
+        nodes.owner.restartIfUnheard(host)
+        nodes.owner.restartIfUnheard(host)
         advanceTimeBy(20_100)
         assertEquals(NodeState.Failed(ConnectionCopy.stuck), nodes.owner.state.value)
-        nodes.owner.restartIfUnheard()
+        nodes.owner.restartIfUnheard(host)
         advanceTimeBy(1_000)
         assertFalse(clients.nodes.single().closed)
 
@@ -140,6 +141,27 @@ class NodeManagerTests {
         advanceTimeBy(100)
         assertTrue(clients.nodes.first().closed)
         assertEquals("one restart, and nothing queued over it", 2, clients.nodes.size)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
+    /** A stop forgets which computers answered: Try again restarts the node after it, though its app's computer answered the one before. */
+    @Test
+    fun testAStopForgetsWhichComputersAnswered() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val host = "recipes.e2e.ts.net"
+        nodes.owner.answered(host)
+        assertFalse("Try again restarted a node its app's computer had answered", nodes.owner.restartIfUnheard(host))
+        nodes.owner.stop()
+        nodes.owner.start()
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertTrue("the node after a stop kept the computers that answered the one before", nodes.owner.restartIfUnheard(host))
+        advanceTimeBy(1_000)
         assertEquals(NodeState.Ready, nodes.owner.state.value)
     }
 

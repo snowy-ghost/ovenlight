@@ -4456,13 +4456,30 @@ class WebViewPoolTests {
 
     /**
      * Try again on Can't Reach, for an app with no copy whose page never loaded, restarts a ready
-     * node that no computer has answered since it started, once for two quick taps.
+     * node that no computer has answered since it started once its look through the node misses,
+     * once for two quick taps.
      */
     @Test
     fun testTryAgainOnCantReachRestartsANodeNoComputerHasAnswered() {
         val page = cantReachBeforeItsFirstPage()
         assertEquals("two quick taps didn't restart the node once", 1, restartsOfTheOwnersNode { page.reload() })
         assertFalse(onMain { page.hasLoadedOnce.value })
+    }
+
+    /**
+     * Try again on Can't Reach looks through the node first: a computer that answers it, awake
+     * again with its path working, loads the app with no restart.
+     */
+    @Test
+    fun testTryAgainOnCantReachLoadsWithNoRestartWhenTheComputerAnswers() {
+        val reachable = AtomicBoolean(false)
+        val page = cantReachBeforeItsFirstPage(reachable)
+        val restarted = restartsOfTheOwnersNode {
+            reachable.set(true)
+            page.reload()
+        }
+        assertEquals("Try again restarted a node its computer answered", 0, restarted)
+        waitFor("the app loaded") { onMain { page.hasLoadedOnce.value } }
     }
 
     /**
@@ -4477,9 +4494,9 @@ class WebViewPoolTests {
     }
 
     /** Can't Reach for an app with no copy whose page never loaded, through a ready node that no computer has answered since it started. */
-    private fun cantReachBeforeItsFirstPage(): AppPage {
+    private fun cantReachBeforeItsFirstPage(reachable: AtomicBoolean = AtomicBoolean(false)): AppPage {
         val app = recipesWithNoCopy()
-        connect(app, reachable = { false })
+        connect(app, reachable = reachable::get)
         waitFor("the node ready after its looks", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
         val page = onMain { pool.page(app).apply { testAnswers = { live() } }.also { pool.onScreen = app.id } }
         waitFor("Can't Reach at the limit", 30_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
@@ -4505,17 +4522,46 @@ class WebViewPoolTests {
     }
 
     /**
-     * Try again keeps a ready node that a computer has answered since it started, here by a page's
-     * call: its path works, and a restart would only cut the page's connections.
+     * Try again keeps a ready node that the app's computer has answered since it started, here by a
+     * page's call before the calls missed again: its path works, and a restart would only cut the
+     * page's connections.
      */
     @Test
     fun testTryAgainKeepsANodeAComputerHasAnswered() {
         val page = cantReachThroughARestartedNode()
-        // Another computer, so the page's own miss stands.
-        onMain { pool.called(page.routeKey, "another.e2e.ts.net", reached = true) }
-        assertTrue(onMain { page.calls.value.failing })
-        assertEquals("Try again restarted a node a computer had answered", 0, restartsOfTheOwnersNode { page.tryCallsAgain() })
+        val host = Discovery.normalizedHost(page.app.host)
+        onMain { pool.called(page.routeKey, host, reached = true) }
+        waitFor("Can't reach gone with the call that reached") { onMain { !page.calls.value.failing } }
+        // A miss within [CallWatch.confirm] of a reach doesn't count.
+        Thread.sleep(CallWatch.confirm.inWholeMilliseconds + 200)
+        onMain { pool.called(page.routeKey, host, reached = false) }
+        waitFor("Can't reach again", 20_000) { onMain { page.calls.value.failing } }
+        assertEquals("Try again restarted a node its app's computer had answered", 0, restartsOfTheOwnersNode { page.tryCallsAgain() })
         assertEquals(NodeState.Ready, onMain { nodes.owner.state.value })
+    }
+
+    /**
+     * A call from a page that reached a host on the public internet, a web font say, isn't the
+     * app's computer answering: Try again still restarts the node.
+     */
+    @Test
+    fun testTryAgainRestartsANodeOnlyThePublicInternetAnswered() {
+        val page = cantReachThroughARestartedNode()
+        onMain { pool.called(page.routeKey, "fonts.example.com", reached = true) }
+        assertTrue(onMain { page.calls.value.failing })
+        assertEquals("a public host's answer kept the node", 1, restartsOfTheOwnersNode { page.tryCallsAgain() })
+    }
+
+    /** Offline, Try again restarts nothing: no computer could have answered the node. */
+    @Test
+    fun testTryAgainOfflineRestartsNoNode() {
+        val page = cantReachThroughARestartedNode()
+        try {
+            onMain { TailnetCore.pretend(online = false) }
+            assertEquals("Try again restarted the node with the phone offline", 0, restartsOfTheOwnersNode { page.tryCallsAgain() })
+        } finally {
+            onMain { TailnetCore.pretend(online = true) }
+        }
     }
 
     /**

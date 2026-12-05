@@ -127,12 +127,12 @@ class WebViewPool(
 
     /**
      * One of [routeKey]'s page's calls reached [host] or didn't. One that reached tells the page's
-     * node a computer answered ([MembershipNode.answered]), and calls to the app's own host go to
+     * node that host answered ([MembershipNode.answered]), and calls to the app's own host go to
      * the page ([AppPage.called]).
      */
     fun called(routeKey: String, host: String, reached: Boolean) {
         val page = pages.values.firstOrNull { it.routeKey == routeKey } ?: return
-        if (reached) page.node?.answered()
+        if (reached) page.node?.answered(host)
         if (host == Discovery.normalizedHost(page.app.host)) page.called(reached)
     }
 
