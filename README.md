@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Cooking up apps with AI? Serve them to the people you made them for, and no one else.</strong><br>
-  Your web apps run on your own computer, stay off the public internet and open on your phone, behind Face&nbsp;ID or your fingerprint.
+  Share the web apps on your computer with family and friends, and keep the apps off the public internet. Each person you invite can open only the apps you send them and can't reach anything else on your computer or your other devices.
 </p>
 
 <p align="center">
