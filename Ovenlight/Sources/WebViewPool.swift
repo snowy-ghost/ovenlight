@@ -1420,8 +1420,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if copyLooksForLive || !cameToFront || lookingForLive { watchForLive() }
         } else if hasLoadedOnce {
             keepWarm?.refreshIfDue()
-            checkStillLive()
-            if calls.missedSince != nil { watchCalls() }
+            // A check that starts looks for the computer itself, and leaves the calls' look to its
+            // end: one started now would say Can't reach over a copy the check could still take.
+            if !checkStillLive(), calls.missedSince != nil { watchCalls() }
         }
     }
 
@@ -1562,9 +1563,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// keeps the page live.
     /// The check ends as the page leaves the screen, under the lock screen and the app
     /// switcher too, where its copy would replace a page the person hasn't seen. The page's
-    /// next return checks anew.
-    private func checkStillLive() {
-        guard let node, gate == .ready, copyMade == nil else { return }
+    /// next return checks anew. Returns whether it started.
+    private func checkStillLive() -> Bool {
+        guard let node, gate == .ready, copyMade == nil else { return false }
         liveCheck?.cancel()
         let cameBack = Date.now
         liveCheck = Task { [weak self] in
@@ -1650,6 +1651,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             if let heldMiss, !Task.isCancelled, isOnScreen, !(calls.reachedAt.map { $0 > cameBack } ?? false) { probeMissed(asked: heldMiss) }
             if calls.missedSince != nil { watchCalls() }
         }
+        return true
     }
 
     /// A probe of the return's check that missed, asked at `asked`, as a call that missed then:

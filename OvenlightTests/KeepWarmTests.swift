@@ -7185,6 +7185,106 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
     }
 
+    /// A page that says it can't reach its computer, back on screen untouched with its copy,
+    /// gives way to the copy with no label first: the return's check holds the miss, and nothing
+    /// else looks meanwhile.
+    func testALabelledPageBackUntouchedGoesToItsCopyWithNoLabelFirst() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        computerAway(node)
+        let (coordinator, webView) = try await livePage(of: app, through: node)
+        let holder = try XCTUnwrap(webView.superview)
+        // Touched as it came back, it says it can't reach the computer, and stays.
+        coordinator.appeared()
+        let first = try XCTUnwrap(coordinator.liveCheck, "the page didn't check on its return")
+        try await Task.sleep(for: .milliseconds(300))
+        let watcher = try XCTUnwrap(webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first)
+        watcher.touchesBegan([], with: UIEvent())
+        await first.value
+        XCTAssertTrue(coordinator.calls.failing, "the touched page didn't say it can't reach its computer")
+        XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
+        webView.removeFromSuperview()
+        for _ in 0..<50 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNotNil(coordinator.calls.missedSince, "off screen, it forgot the computer didn't answer")
+        // Back, untouched.
+        holder.addSubview(webView)
+        let said = FirstSaid()
+        let note = { @MainActor in
+            if said.at == nil, coordinator.calls.failing, coordinator.copyMade == nil { said.at = .zero }
+        }
+        let saying = coordinator.objectWillChange.sink { _ in MainActor.assumeIsolated { note() } }
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck, "the page didn't check on its second return")
+        let watching = Task { @MainActor in
+            while !Task.isCancelled {
+                note()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        await check.value
+        watching.cancel()
+        saying.cancel()
+        XCTAssertNotNil(coordinator.copyMade, "the untouched page didn't give way")
+        XCTAssertNil(said.at, "the label showed before the copy")
+    }
+
+    /// A page that says it can't reach its computer leaves the looking to its return's check,
+    /// and still has a look for the computer however that check ends early: back from the lock
+    /// or the app switcher, back on screen, under a newer return's check, and after a call that
+    /// reached the computer as a probe was out, then one that missed. Each time it says Can't
+    /// reach again, and the label goes once the computer answers.
+    func testALabelledPageBackStillLooksHoweverItsCheckEnds() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        addTeardownBlock { StubProtocol.answers = [:] }
+        for way in ["the lock", "the app switcher", "off screen", "a newer check", "a reach"] {
+            let (coordinator, webView, node) = try await cantReachWithNoCopy()
+            let holder = try XCTUnwrap(webView.superview)
+            computerSilent(node)
+            webView.removeFromSuperview()
+            for _ in 0..<50 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(100)) }
+            holder.addSubview(webView)
+            let taken = ComputerSilent.taken
+            coordinator.appeared()
+            let check = try XCTUnwrap(coordinator.liveCheck, "\(way): the page didn't check on its return")
+            switch way {
+            case "the lock", "the app switcher":
+                let locked = way == "the lock"
+                overlay.update(isLocked: locked, isActive: locked)
+                await check.value
+                overlay.update(isLocked: false, isActive: true)
+                coordinator.appeared()
+            case "off screen":
+                webView.removeFromSuperview()
+                await check.value
+                holder.addSubview(webView)
+                coordinator.appeared()
+            case "a newer check":
+                coordinator.appeared()
+                await check.value
+            default:
+                for _ in 0..<60 where ComputerSilent.taken == taken { try await Task.sleep(for: .milliseconds(50)) }
+                XCTAssertGreaterThan(ComputerSilent.taken, taken, "the check didn't probe")
+                coordinator.called(reached: true)
+                let reached = ContinuousClock.now
+                await check.value
+                XCTAssertNil(coordinator.calls.missedSince, "a computer that answered kept its miss")
+                // A miss within `CallWatch.confirm` of a reach doesn't count.
+                try await Task.sleep(until: reached + .seconds(CallWatch.confirm + 0.2))
+                coordinator.called(reached: false)
+            }
+            for _ in 0..<240 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertTrue(coordinator.calls.failing, "\(way): nothing looked for the computer")
+            computerBack(node)
+            for _ in 0..<240 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertFalse(coordinator.calls.failing, "\(way): the label stayed after the computer answered")
+            coordinator.stop()
+        }
+    }
+
     /// A live page back on screen with text the person typed still in it says it can't reach
     /// its computer, and keeps its page and their text.
     func testATypedPageSaysItCantReachAndKeepsItsText() async throws {
