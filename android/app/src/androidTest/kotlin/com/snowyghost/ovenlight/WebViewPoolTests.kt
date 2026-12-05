@@ -2333,11 +2333,12 @@ class WebViewPoolTests {
      * before a look confirms its miss drops it, so its return doesn't start on a miss from before.
      * One that leaves while it says Can't reach comes back saying nothing until a look, which says
      * it again while the computer is still away, and clears it quietly once the computer answers,
-     * since that visit never heard it fail.
+     * since that visit never heard it fail. It has no copy, as on iPhone: an untouched page with one
+     * goes to it on return instead ([testALabelledPageBackUntouchedGoesToItsCopyWithNoLabelFirst]).
      */
     @Test
     fun testACallThatMissedAwayFromThePageWaitsForItsReturn() {
-        val app = recipes()
+        val app = recipesWithNoCopy()
         val reachable = AtomicBoolean(true)
         val host = Discovery.normalizedHost(app.host)
         val page = open(app, reachable = reachable::get) { live() }
@@ -2346,7 +2347,7 @@ class WebViewPoolTests {
         try {
             onMain {
                 pool.onScreen = app.id
-                // Only the calls' look: the live check would swap the page for its copy.
+                // Only the calls' look: the live check would probe as well.
                 page.endLiveCheck()
                 pool.timersPaused = true
                 pool.called(page.routeKey, host, reached = false)
