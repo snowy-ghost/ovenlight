@@ -85,7 +85,7 @@ Once your computer is [set up](#get-started) and your agent
   such as Home Assistant, still asks them to sign in to it.
 - **Share one app, not your computer.** A friend's phone reaches only the apps you shared
   with it, and none of your other devices. When you stop sharing, their access to the live
-  app ends at once. The next time their phone goes online, Ovenlight deletes the app
+  app ends at once. The next time Ovenlight on their phone goes online, it deletes the app
   there, along with any saved copy and everything the app stored.
 - **There's nothing to deploy and no login to build.** The app stays on your computer and
   off the public internet. Ovenlight's connector, a program that runs beside the app, gives
@@ -426,11 +426,12 @@ ovenlight share recipe-box --to "Sam"
 
 The first share sets sharing up. It asks for an API access token, which you create in the
 Tailscale admin console under [Settings,
-Keys](https://console.tailscale.com/admin/settings/keys) and paste with input hidden. Only
-your tailnet's Owner or an Admin can create one that works, since sharing uses it to edit
-your access rules and delete guests' devices, and it lasts at most 90 days. Then it asks
-you to confirm the owner, shows the exact change it will make to your tailnet policy, and
-changes nothing until you type `yes`.
+Keys](https://console.tailscale.com/admin/settings/keys) and paste with input hidden.
+Create it as your tailnet's Owner or an Admin. A token like that can change your whole
+tailnet policy and delete any device, and it's stored on this computer, where your apps
+and agents can read it. It lasts at most 90 days. Then it asks you to confirm the owner,
+shows the exact change it will make to your tailnet policy, and changes nothing until you
+type `yes`.
 
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
@@ -451,8 +452,8 @@ removing someone from one app and unpublishing a shareable app, and
 Ovenlight can serve a team's internal apps. Put them on one computer the team controls,
 which stays on and awake, and share each with the colleagues who need it. Each app is told
 who's calling, so it doesn't need a login of its own. Removing someone ends their access
-to the live app at once, and their phone deletes any saved copy the next time it goes
-online. Know the limits first:
+to the live app at once, and the next time Ovenlight on their phone goes online, it
+deletes the app there, along with any saved copy. Know the limits first:
 
 - **It's for phones.** Colleagues open shared apps in Ovenlight on their phone, not in a
   laptop browser. Each phone joins your tailnet as a guest device that reaches only its
