@@ -531,11 +531,14 @@ class AppPage(
 
     /**
      * Try Again, and Reload. A page that already loaded stays on screen while the path is checked
-     * again, and so does a copy (see [lookAgain]).
+     * again, and so does a copy (see [lookAgain]). A ready node its app's computer hasn't answered
+     * since it started starts again ([MembershipNode.restartIfUnheard]): under a copy at once, since
+     * its looks were already missing, and otherwise if the gate's first look through it misses. Not
+     * at a reopen ([reopened]), which would restart it at every open while the computer sleeps.
      */
     fun reload() {
         pool.rendererEnds.startOver(app.id)
-        restart()
+        restart(tapped = true)
     }
 
     /**
@@ -543,7 +546,7 @@ class AppPage(
      * empty page that came late. Only the first two start the renderer count and the person's
      * stop over.
      */
-    private fun restart() {
+    private fun restart(tapped: Boolean = false) {
         failedLoads = 0
         appDownLoads = 0
         lostLoads = 0
@@ -551,12 +554,13 @@ class AppPage(
         error.value = null
         mutableNeverConnected.value = false
         endCalls()
+        if (tapped && (copyMade.value != null || copyOpening != null)) node?.restartIfUnheard(app.host)
         if (copyMade.value != null) return lookAgain()
         // A copy opening shows in a moment, and whoever opened it looks for the computer: a new
         // gate meanwhile wouldn't know the copy is there.
         if (copyOpening != null) return
         mutableGate.value = mutableGate.value.next(AppLoadGate.Event.Retry)
-        openGate()
+        openGate(restartingOnMiss = tapped)
     }
 
     /**
@@ -578,9 +582,10 @@ class AppPage(
         error.value = ConnectionCopy.pageFailed
     }
 
-    private fun openGate() {
+    /** Opens the gate. With [restartingOnMiss], a first probe that misses restarts a node its app's computer hasn't answered since it started (see [reload]). */
+    private fun openGate(restartingOnMiss: Boolean = false) {
         gateJob?.cancel()
-        gateJob = scope.launch { runGate() }
+        gateJob = scope.launch { runGate(restartingOnMiss) }
     }
 
     private fun advance(event: AppLoadGate.Event) {
@@ -683,7 +688,7 @@ class AppPage(
     }
 
     /** Waits for the node, then probes this app's host until it answers or time runs out. */
-    private suspend fun runGate() {
+    private suspend fun runGate(restartingOnMiss: Boolean) {
         // Nothing loads from a new app node while the old one's data is kept.
         pool.afterNodeChange(app)
         // A refused route has no way in; a shared app's always has its owner's node.
@@ -712,6 +717,7 @@ class AppPage(
         val deadline = NodeDeadline()
         var probingSince: TimeMark? = null
         var copyTried = false
+        var restartOnMiss = restartingOnMiss
         while (mutableGate.value == AppLoadGate.Waiting || mutableGate.value == AppLoadGate.Probing) {
             // Not even a probe goes through a node the app's route no longer names.
             if (!routeIsCurrent()) return
@@ -760,8 +766,14 @@ class AppPage(
                         giveUp()
                         return retryQuietly()
                     }
-                    Reach.Unreachable -> Unit
+                    // The node starts again, and the gate waits for it as for any node.
+                    Reach.Unreachable -> if (restartOnMiss && node.restartIfUnheard(app.host)) {
+                        restartOnMiss = false
+                        probingSince = null
+                        continue
+                    }
                 }
+                restartOnMiss = false
                 if (since.elapsedNow() >= AppLoadGate.reachTimeout) return giveUpForCopy()
                 // One missed probe and a copy on hand: the copy shows, and goes live as soon as the
                 // computer answers. A copy that fails to open leaves the probes to their limit. Not
@@ -1565,12 +1577,14 @@ class AppPage(
     /**
      * The chrome's Try again: looks at once, and the label says so until the look's answer. The
      * page stays as it is, so nothing typed in it is lost. A node that failed starts again from
-     * here, as under a copy (see [lookAgain]).
+     * here, as under a copy (see [lookAgain]), and so does one its app's computer hasn't answered
+     * since it started ([MembershipNode.restartIfUnheard]).
      */
     fun tryCallsAgain() {
         val node = node ?: return
         if (!mutableCalls.value.failing) return
         if (node.state.value is NodeState.Failed) scope.launch { node.restart() }
+        node.restartIfUnheard(app.host)
         mutableCalls.value = mutableCalls.value.copy(looking = true)
         watchCalls()
     }

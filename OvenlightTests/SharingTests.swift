@@ -586,6 +586,43 @@ final class MembershipTests: XCTestCase {
         await node.stop()
     }
 
+    /// Try Again's restart of a node no computer has answered, over a close that never returns:
+    /// the node says it's stuck after the step limit, as Reconnect's restart does, and a tap after
+    /// queues nothing over it. The restart's start runs if the close ever ends.
+    @MainActor
+    func testTryAgainOverAWedgedCloseSaysStuckAndQueuesNothing() async throws {
+        let id = "wedged-close-test-\(UUID().uuidString)"
+        let directory = try NodeManager.makeStateDirectory(for: id)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let node = MembershipNode(id: id) { .init(controlURL: "http://127.0.0.1:9", authKey: nil, hostName: "wedged-close-test") }
+        await node.start()
+        XCTAssertTrue(node.isRunning)
+        final class Closes: @unchecked Sendable { var count = 0 }
+        let closes = Closes()
+        let released = FirstResult<Void>()
+        node.closeNode = { closes.count += 1; await released.value; try await $0.close() }
+        node.stepLimit = .milliseconds(100)
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        defer { NetworkPath.shared.pretend(satisfied: satisfied) }
+        let host = "recipes.wedged-close-test.ts.net"
+        node.pretend(readyWith: URLSession(configuration: .ephemeral), heardNothing: true)
+        node.restartIfUnheard(host)
+        node.restartIfUnheard(host)
+        let stuck = await returns { while !node.state.isStuck { try? await Task.sleep(for: .milliseconds(20)) } }
+        XCTAssertTrue(stuck, "it doesn't say it's stuck")
+        node.restartIfUnheard(host)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(closes.count, 1, "a second restart piled onto the wedged close")
+        XCTAssertTrue(node.state.isStuck)
+
+        released.offer(())
+        node.stepLimit = .seconds(30)
+        let ran = await returns { while !node.isRunning || node.state.isStuck { try? await Task.sleep(for: .milliseconds(50)) } }
+        XCTAssertTrue(ran, "the restart's start didn't run once the close ended")
+        await node.stop()
+    }
+
     /// Closing a node ends the wait for it with an error about its handle, which isn't the
     /// invite's failure: a join goes on to the next node.
     @MainActor
