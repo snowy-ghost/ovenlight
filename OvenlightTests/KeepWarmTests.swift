@@ -7052,6 +7052,8 @@ final class KeepWarmSessionTests: XCTestCase {
     /// approval, which has its own screen, nor with a node that's off, starting, connecting or
     /// failed (not stuck), which isn't up to ask.
     func testAReturnWhoseNodeCantSayBlamesNothing() async throws {
+        // Five of its six cases wait out the node's 30 seconds: about 157 s, past the default 2 minutes.
+        executionTimeAllowance = 300
         for named in ["offline", "approval", "off", "starting", "connecting", "failed"] {
             let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: false)
             switch named {
