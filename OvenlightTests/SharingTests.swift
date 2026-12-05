@@ -602,12 +602,16 @@ final class MembershipTests: XCTestCase {
         let released = FirstResult<Void>()
         node.closeNode = { closes.count += 1; await released.value; try await $0.close() }
         node.stepLimit = .milliseconds(100)
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        defer { NetworkPath.shared.pretend(satisfied: satisfied) }
+        let host = "recipes.wedged-close-test.ts.net"
         node.pretend(readyWith: URLSession(configuration: .ephemeral), heardNothing: true)
-        node.restartIfUnheard()
-        node.restartIfUnheard()
+        node.restartIfUnheard(host)
+        node.restartIfUnheard(host)
         let stuck = await returns { while !node.state.isStuck { try? await Task.sleep(for: .milliseconds(20)) } }
         XCTAssertTrue(stuck, "it doesn't say it's stuck")
-        node.restartIfUnheard()
+        node.restartIfUnheard(host)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(closes.count, 1, "a second restart piled onto the wedged close")
         XCTAssertTrue(node.state.isStuck)

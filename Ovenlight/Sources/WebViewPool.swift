@@ -628,27 +628,29 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Try Again, and Reload from the app menu. A page that already loaded stays on screen
-    /// while the path is checked again, and so does a copy (see `lookAgain`). A ready node that no
-    /// computer has answered since it started starts again first (`MembershipNode.restartIfUnheard`),
-    /// except at a reopen, which would restart it at every open while the computer sleeps.
+    /// while the path is checked again, and so does a copy (see `lookAgain`). A ready node its app's
+    /// computer hasn't answered since it started starts again (`MembershipNode.restartIfUnheard`):
+    /// under a copy at once, since its looks were already missing, and otherwise if the gate's first
+    /// look through it misses. Not at a reopen, which would restart it at every open while the
+    /// computer sleeps.
     func reload(reopening: Bool = false) {
         keptSubmit = false
         rendererEnds.startOver()
         // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
         dialogs.stopped = false
-        if !reopening { node?.restartIfUnheard() }
-        restart()
+        restart(tapped: !reopening)
     }
 
     /// Loads the page again, from Try Again or after its process ended. Not one its renderer
     /// ends stopped (see `start`).
-    private func restart() {
+    private func restart(tapped: Bool = false) {
         guard !rendererEnds.stopped else { return }
         failedLoads = 0
         appDownLoads = 0
         loadError = nil
         // The gate checks the path again, and says so if it can't reach the computer.
         endCalls()
+        if tapped, copyMade != nil || copyOpening != nil { node?.restartIfUnheard(app.host) }
         if copyMade != nil {
             // A copy's page that hasn't loaded, as one a refused step stopped, loads again.
             if !hasLoadedOnce, clearing == nil { Task { _ = await showCopy() } }
@@ -658,12 +660,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // a new gate meanwhile wouldn't know the copy is there.
         if copyOpening != nil { return }
         advance(.retry)
-        openGate()
+        openGate(restartingOnMiss: tapped)
     }
 
     /// Opens the gate. `checkingFront` first checks the front proxy, which the page's loads go
-    /// through and the gate's probe doesn't, and replaces one that stopped answering.
-    func openGate(checkingFront: Bool = false) {
+    /// through and the gate's probe doesn't, and replaces one that stopped answering. With
+    /// `restartingOnMiss`, a first probe that misses restarts a node its app's computer hasn't
+    /// answered since it started (see `reload`).
+    func openGate(checkingFront: Bool = false, restartingOnMiss: Bool = false) {
         // A page its renderer ends stopped, in a view the pool made anew, stays stopped.
         guard !rendererEnds.stopped else { return fail(ConnectionCopy.pageFailed, "page process ended") }
         gateTask?.cancel()
@@ -671,12 +675,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         gateTask = Task { [weak self] in
             await front?.ensureFront()
             guard !Task.isCancelled else { return }
-            await self?.runGate()
+            await self?.runGate(restartingOnMiss: restartingOnMiss)
         }
     }
 
     /// Waits for the node, then probes this app's host until it answers or time runs out.
-    private func runGate() async {
+    private func runGate(restartingOnMiss: Bool) async {
         // Nothing from the host's new node while what the phone kept from the old one is still there.
         await PushRegistration.shared.afterNodeChange(of: app.host)
         guard !Task.isCancelled else { return }
@@ -697,6 +701,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         let opened = Date.now
         var busySince: Date? = .now
         var probingSince: Date?
+        var restartOnMiss = restartingOnMiss
         while !Task.isCancelled, gate == .waiting || gate == .probing {
             // Not even a probe goes through a node the app's route no longer names.
             guard routeIsCurrent() else { return }
@@ -715,7 +720,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                 continue
             }
             // An app at localhost in a debug build has no node to wait for.
-            if node == nil || (node?.state == .ready && nodeMayCarry) {
+            if node == nil || (node?.state == .ready && node?.restarting == false && nodeMayCarry) {
                 advance(.nodeReady)
                 // Its computer is listed offline, asleep most likely: its copy or Can't Reach
                 // shows at once, and the app opens as soon as the computer answers.
@@ -748,8 +753,14 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     await giveUp()
                     return await retryQuietly(through: node)
                 case .unreachable:
-                    break
+                    // The node starts again, and the gate waits for it as for any node.
+                    if restartOnMiss, let node, node.restartIfUnheard(app.host) {
+                        restartOnMiss = false
+                        probingSince = nil
+                        continue
+                    }
                 }
+                restartOnMiss = false
                 if Date.now.timeIntervalSince(since) >= AppLoadGate.reachTimeout { return await giveUpForCopy() }
                 // Its first probe missed: its copy, when it has one. Without one, carrying a share,
                 // after a live load failed (which counts to `maxFailedLoads` this way), or if it
@@ -817,7 +828,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         // A copy looks only on screen, where the person sees it go live, and again as the page
         // comes back (see `pageAppeared`).
         while !Task.isCancelled, gate == .unreachable || gate == .copy, copyMade == nil || isOnScreen, routeIsCurrent() {
-            if node.state == .ready, nodeMayCarry {
+            if node.state == .ready, !node.restarting, nodeMayCarry {
                 switch await node.canReach(app) {
                 case .reached:
                     // A copy whose computer answers goes live only once the app does too: the
@@ -1440,12 +1451,12 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Try Again from the chrome's label: looks for the computer at once, through a node started
-    /// again if it failed or no computer has answered it since it started
+    /// again if it failed or its app's computer hasn't answered it since it started
     /// (`MembershipNode.restartIfUnheard`). The page stays as it is, with whatever the person entered.
     func tryCallsAgain() {
         guard calls.failing, let node else { return }
         if case .failed = node.state { Task { await node.restart() } }
-        node.restartIfUnheard()
+        node.restartIfUnheard(app.host)
         calls.looking = true
         watchCalls()
     }
@@ -1464,7 +1475,7 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
             while true {
                 guard let self, calls.missedSince != nil, !stopped, !Task.isCancelled else { return }
                 guard isOnScreen else { return pauseCalls() }
-                switch AppLoadGate.liveLook(node.state, online: NetworkPath.shared.isSatisfied) {
+                switch node.restarting ? .wait : AppLoadGate.liveLook(node.state, online: NetworkPath.shared.isSatisfied) {
                 case .stop:
                     return endCalls()
                 case .probe:

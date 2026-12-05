@@ -377,9 +377,10 @@ final class MembershipNode: ObservableObject {
     /// A look came back with the node ready since it last started, whatever it found: one whose
     /// computers never answer (Tailscale, no connector yet) still counts.
     @Published private(set) var hasLooked = false
-    /// A computer answered since the node last started: a look, an app's check, or a call from an
-    /// app's page. Until one does, Try Again restarts a ready node (`restartIfUnheard`).
-    private var heardAComputer = false
+    /// The hosts that answered since the node last started, at a look, an app's check or a call
+    /// from a page. Try Again restarts a ready node its app's host hasn't answered (`restartIfUnheard`),
+    /// so a host on the public internet here changes nothing.
+    private var heardHosts: Set<String> = []
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -447,7 +448,9 @@ final class MembershipNode: ObservableObject {
     /// The node's `up()` under way, which every wait for it shares: each call holds a thread
     /// until the node runs, the key is refused or the node closes.
     private var pendingUp: (node: TailscaleNode, task: Task<Void, Error>)?
-    private var restarting = false
+    /// A restart is under way, from the moment it's decided: a page's looks wait for the new node
+    /// meanwhile, since one through the node being closed would only miss.
+    private(set) var restarting = false
     /// How long a start or stop holds up its caller, and goes on before the state says it's stuck.
     var stepLimit: Duration = .seconds(20)
     /// The last start or stop. Each one waits for the one before, so two nodes never
@@ -482,7 +485,7 @@ final class MembershipNode: ObservableObject {
         }
         front.calls = { [weak self] store, host, reached in
             Task { @MainActor in
-                if reached { self?.heardAComputer = true }
+                if reached { self?.heardHosts.insert(Discovery.normalizedHost(host)) }
                 WebViewPool.shared.called(store: store, host: host, reached: reached)
             }
         }
@@ -555,28 +558,47 @@ final class MembershipNode: ObservableObject {
     /// A login that landed waits again instead (`loginLanded`).
     @discardableResult
     func restart() async -> Bool {
-        guard !state.isStuck, !restarting, !forgetting,
-              !(isOwner && NodeManager.signingOut) else { return false }
+        guard mayRestart else { return false }
         if loginLanded {
             waitForMap()
             return true
         }
         restarting = true
-        defer { restarting = false }
-        await stop()
-        await start()
+        await restartNow()
         return true
     }
 
+    private var mayRestart: Bool {
+        !state.isStuck && !restarting && !forgetting && !(isOwner && NodeManager.signingOut)
+    }
+
+    /// A restart, once `restarting` is set.
+    private func restartNow() async {
+        defer { restarting = false }
+        await stop()
+        await start()
+    }
+
     /// Try Again or Reload on a page (`WebCoordinator.reload`, `tryCallsAgain`): restarts a ready
-    /// node that no computer has answered since it started. One that came up while its computer
-    /// slept can keep a path that stays dead after the computer wakes, and only a fresh start
-    /// clears it. A second tap during the restart adds nothing (`restart`).
-    func restartIfUnheard() {
-        Task {
-            guard state == .ready, !heardAComputer, await restart() else { return }
-            log.notice("\(self.id, privacy: .private(mask: .hash)): Try Again restarted the node, which no computer had answered since it started")
-        }
+    /// node that `host`, the page's app, hasn't answered since it started, with the phone online.
+    /// One that came up while its computer slept can keep a path that stays dead after the
+    /// computer wakes, and only a fresh start clears it. Decided at once, so the page's looks wait
+    /// for the new node (`restarting`). True if it restarts. A second tap during the restart adds
+    /// nothing.
+    @discardableResult
+    func restartIfUnheard(_ host: String) -> Bool {
+        guard state == .ready, NetworkPath.shared.isSatisfied, !hasHeard(host), mayRestart, !loginLanded else { return false }
+        restarting = true
+        log.notice("\(self.id, privacy: .private(mask: .hash)): Try Again restarted the node, which its app's computer hadn't answered since it started")
+        Task { await restartNow() }
+        return true
+    }
+
+    private func hasHeard(_ host: String) -> Bool {
+        #if DEBUG
+        if pretendsAllHeard { return true }
+        #endif
+        return heardHosts.contains(Discovery.normalizedHost(host))
     }
 
     /// Starts the node unless it is running, after any start or stop under way, waiting for
@@ -1056,8 +1078,10 @@ final class MembershipNode: ObservableObject {
 
     private func heard(_ answers: [String: Bool]) {
         let at = now()
-        for (host, answered) in answers { lastWord[host] = (!answered, at) }
-        if answers.values.contains(true) { heardAComputer = true }
+        for (host, answered) in answers {
+            lastWord[host] = (!answered, at)
+            if answered { heardHosts.insert(host) }
+        }
     }
 
     /// The host's last word, from a look or a check, was a miss under `freshMiss` ago.
@@ -1129,14 +1153,14 @@ final class MembershipNode: ObservableObject {
 
     #if DEBUG
     /// For tests: as if the node were up, checking apps through `session`, with `answers`
-    /// from its last look and the next one on its usual schedule, and a computer heard since it
-    /// started unless `heardNothing`. Its other sessions go nowhere.
+    /// from its last look and the next one on its usual schedule. Every host counts as heard since
+    /// it started, unless `heardNothing`, when only those that did. Its other sessions go nowhere.
     func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil, heardNothing: Bool = false) {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
         lastWord = [:]
-        heardAComputer = !heardNothing
+        pretendsAllHeard = !heardNothing
         heard(answers ?? [:])
         lastProbeMissed = false
         state = .ready
@@ -1178,13 +1202,18 @@ final class MembershipNode: ObservableObject {
     }
 
     private var pretended: [AnyClass]?
+    /// For tests: every host has answered (`pretend(readyWith:)`), until the node next starts or stops.
+    private var pretendsAllHeard = false
     #endif
 
     private func send(_ event: NodeEvent) {
         switch event {
         case .start, .stop:
             hasLooked = false
-            heardAComputer = false
+            heardHosts = []
+            #if DEBUG
+            pretendsAllHeard = false
+            #endif
             // A probe the stop cut off isn't a miss of the next node's.
             lastWord = [:]
             offeredPage = false
