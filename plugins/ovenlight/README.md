@@ -1,10 +1,13 @@
 # Ovenlight plugin
 
-Your web apps run on your own computer, and Ovenlight opens them on your phone, iPhone or
-Android. You can share one with a friend without sharing the computer it runs on. This
-plugin lets Claude Code build apps that feel at home in Ovenlight, publish them from your
-computer, check how they'll work on a phone, and read the notes and screenshots people send
-from their phones.
+Bring the web apps on your computer to your phone, and share them with family and
+friends. Send someone an invite link, and they install Ovenlight, tap Join and open your
+app on their phone. Your app stays off the public internet and reaches them over a
+private connection built into Ovenlight.
+
+This plugin lets Claude Code build apps that feel at home in Ovenlight, put them on your
+phone and check how they'll work there. It can also read the notes and screenshots people
+send from their phones.
 
 ## What you need
 
@@ -78,7 +81,6 @@ your server over `ssh`.
 
 - "Make a recipe box for my family and put it on my phone."
 - "Check whether Recipe Box is ready for my phone, and fix what isn't."
-- "Read the feedback on Recipe Box and fix what it reports."
 - "Recipe Box won't open on my phone. Find out why."
 
 New apps start from Ovenlight's starter app, which needs Node 22.13 or later. When Claude
