@@ -13,6 +13,14 @@ or apps, and give us reasonable time to fix a problem before you make it public.
 work in good faith within those limits, we won't bring or support legal action against
 you. We can't speak for Tailscale, Apple or Google, whose services have their own rules.
 
+## Scope
+
+In scope: the Ovenlight apps for iPhone and Android, the connector, the install scripts,
+ovenlight.app, the downloads at downloads.ovenlight.app, and Pilot Light's relay. Test the
+relay only with a subscription, computers and phones of your own. Never send it another
+person's codes, tokens or push addresses, never try to read or change what isn't yours,
+and keep your calls few. Problems in Tailscale's own software go to Tailscale.
+
 ## Supported versions
 
 The latest connector release and the current versions of the Ovenlight apps for iPhone
