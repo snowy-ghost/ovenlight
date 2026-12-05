@@ -685,6 +685,8 @@ ovenlight pilot-light alerts quiet 23:00-07:00
 `ovenlight pilot-light alerts quiet off` ends them. Both settings change only while the
 connector runs, and from your phone only while the computer is online.
 
+### Computers a purchase covers
+
 One Pilot Light purchase covers 10 computers. A phone with your purchase hands it to the
 computers on the Tailscale account it's signed in to. Sign that phone in to another
 account, and that account's computers get it too, for as long as your subscription lasts.

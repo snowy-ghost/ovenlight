@@ -35,9 +35,9 @@ stored on its disk, in its data center, under its terms, and it stays up while y
 paying. Ovenlight still reaches it over your tailnet, and your apps and their data never
 pass through our servers. The one exception is what you send through Pilot Light, which
 is encrypted on your server so only the phones it's meant for can open it (or, for the
-starter copy a personal invite leaves, anyone with its invite link). Since this computer
-is meant to stay on, Pilot Light's [offline alert](connector.md#the-offline-alert) can tell
-your phone when it stops answering.
+starter copy a personal invite leaves, anyone with its invite link). Since a server is
+meant to stay on, Pilot Light's [offline alert](connector.md#the-offline-alert) can tell
+your phone when yours stops answering.
 
 Either way, your laptop needs [Tailscale](https://tailscale.com/download), signed in with
 the account you use for Ovenlight, with MagicDNS on (in the admin console, under

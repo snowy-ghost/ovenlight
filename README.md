@@ -51,13 +51,13 @@ Your computer is the server. The app and its data stay on it and off the public 
 The one exception is what you send through [Pilot
 Light](https://ovenlight.app/support#pilot-light), which is encrypted on your computer
 before it leaves, so the relay can't read it. Your apps open live while the computer is
-on and awake. Even while it's asleep or off, your phone opens a read-only copy of each
-app, and your guests' phones can too once you allow it (connector 1.2.0 or later). It can
-be your laptop or a computer at home that stays on. If you can't keep one at home, [a
-cloud server you rent](#where-your-apps-run) works too. You install Ovenlight's connector
-on it and sign up for a Tailscale account, which is free for personal use. The people you
-share with only install Ovenlight on their phone. They don't need a computer, the
-connector or a Tailscale account.
+on and awake. Even while it's asleep or off, your phone opens a read-only copy of each app
+(connector 1.2.0 or later), and your guests' phones can too once you allow it. It can be
+your laptop or a computer at home that stays on. If you can't keep one at home, [a cloud
+server you rent](#where-your-apps-run) works too. You install Ovenlight's connector on it
+and sign up for a Tailscale account, which is free for personal use. The people you share
+with only install Ovenlight on their phone. They don't need a computer, the connector or a
+Tailscale account.
 
 Once your computer is [set up](#get-started) and your agent
 [connected](#with-a-coding-agent), ask it to put the app on your phone:
@@ -102,8 +102,7 @@ Once your computer is [set up](#get-started) and your agent
   License 2.0. Pilot Light is a subscription for the one service your apps use on our
   servers: a relay that delivers their notifications, keeps copies of your apps for while
   your computer sleeps, and can tell your phone when your computer stops answering. The
-  people you share with don't need it. Your computer
-  encrypts what it sends before it leaves, so the relay can't read it, and only the
+  people you share with don't need it. Your computer encrypts what it sends so only the
   phones it's meant for can open it (or, for the starter copy a personal invite leaves,
   anyone with its invite link) ([how](docs/security.md#pilot-light)). It's made by
   [Dimitri Cole Restaino](https://www.dimitricole.com) at
