@@ -2,8 +2,8 @@
 
 These steps are for a coding agent (Claude Code, Codex or another) that a person has
 asked to set up Ovenlight. Ovenlight opens web apps that run on the person's own
-computer, full screen on their phone, through their own Tailscale network. Do only what
-the person's message agreed to, and ask before any step that goes past it.
+computer, in the Ovenlight app on their phone, through their own Tailscale network. Do
+only what the person's message agreed to, and ask before any step that goes past it.
 
 ## 1. Install the connector
 
