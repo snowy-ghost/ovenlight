@@ -1587,8 +1587,11 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     # Noted only: the spec says the next launch holds no mark, so with Play still returning the
     # purchase it reads on, the row is back, and a computer that heard the refusal warns beside them.
     say "refundrow: Play Billing holds the purchase again, and Ovenlight starts afresh"
+    since_fresh=$(phone_now)
     launch --es playPurchase $(sed 's/^play://' $D/proof.txt) --es playOrder $PLAY_ORDER
     await_text 30 More || fail "no launcher after starting afresh: $(screen_text | tr '\n' '|')"
+    # More gains People sharing above Settings once the owner's node is ready, so it opens after that.
+    until_ok 60 logged "$since_fresh" " -> ready" || fail "the owner's node never got ready after starting afresh"
     pilot_light_screen refundrow-next-settings
     within 60 settled || true
     within 20 warned || true
