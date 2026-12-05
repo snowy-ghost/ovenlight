@@ -6936,6 +6936,144 @@ final class KeepWarmSessionTests: XCTestCase {
         }
     }
 
+    /// A guest's live page back on screen whose node was started again while its computer is
+    /// listed online but silent, as one whose connector is paused: the node is up and retrying
+    /// with no computer answering it all through the return's check (`nodeRetrying`). `copy`
+    /// keeps the app's copy, and `touched` touches the page as it comes back. With its check,
+    /// and when it came back.
+    private func backWithItsNodeRetrying(copy: Bool = true, touched: Bool = false) async throws
+        -> (coordinator: WebCoordinator, webView: WKWebView, node: MembershipNode, check: Task<Void, Never>, back: ContinuousClock.Instant) {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        if !copy { CopyStore.shared.remove(app.dataStoreID) }
+        computerSilent(node)
+        let (coordinator, webView) = try await livePage(of: app, through: node)
+        nodeRetrying(node)
+        let back = ContinuousClock.now
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck, "the page didn't check on its return")
+        if touched {
+            try await Task.sleep(for: .milliseconds(300))
+            let watcher = try XCTUnwrap(webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first)
+            watcher.touchesBegan([], with: UIEvent())
+        }
+        return (coordinator, webView, node, check, back)
+    }
+
+    /// `node` started again and up, retrying with no computer answering it, until a test moves it.
+    private func nodeRetrying(_ node: MembershipNode) {
+        node.pretend(.start)
+        node.pretend(.backend(state: "Running", authURL: nil))
+        node.pretend(.unreachable)
+        XCTAssertTrue(node.state.isRetrying, "the node isn't retrying")
+    }
+
+    /// A touched page back on screen whose node is still retrying as the check's
+    /// `AppLoadGate.nodeTimeout` ends says it can't reach its computer then, as a probe that
+    /// missed would, and keeps its page. Once the computer answers the node, the label goes
+    /// with Live again.
+    func testATouchedReturnWhoseNodeIsStillRetryingSaysItCantReach() async throws {
+        let (coordinator, webView, node, check, back) = try await backWithItsNodeRetrying(touched: true)
+        addTeardownBlock { StubProtocol.answers = [:] }
+        var at: Duration?
+        for _ in 0..<700 where at == nil {
+            if coordinator.calls.failing { at = ContinuousClock.now - back } else { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        await check.value
+        XCTAssertTrue(node.state.isRetrying, "the node wasn't retrying still")
+        XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
+        let said = try XCTUnwrap(at, "a node retrying past its wait didn't say it can't reach the computer")
+        XCTAssertGreaterThanOrEqual(said, .seconds(AppLoadGate.nodeTimeout), "the label came before the node's wait was up")
+        XCTAssertLessThan(said, .seconds(AppLoadGate.nodeTimeout + 3), "the label waited past the node's wait")
+        let text = try await run("return document.body.innerText", in: webView)
+        XCTAssertEqual(text, "Live", "the label changed the page")
+        let live = coordinator.backLive
+        computerBack(node)
+        for _ in 0..<200 where coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(coordinator.calls.failing, "the label stayed after the computer answered")
+        XCTAssertEqual(coordinator.backLive, live + 1, "no Live again as the label went")
+    }
+
+    /// The same with no copy, as a guest's whose owner keeps none for guests: the page says it
+    /// can't reach its computer as the node's wait ends, and keeps its page. A node that then
+    /// waits for approval takes the label away without Live again: approval has its own screen.
+    func testAReturnWithNoCopyWhoseNodeIsStillRetryingSaysItCantReach() async throws {
+        let (coordinator, webView, node, check, _) = try await backWithItsNodeRetrying(copy: false)
+        await check.value
+        XCTAssertTrue(node.state.isRetrying, "the node wasn't retrying still")
+        XCTAssertTrue(coordinator.calls.failing, "a page with no copy didn't say it can't reach its computer")
+        XCTAssertNil(coordinator.copyMade, "a page with no copy changed")
+        let text = try await run("return document.body.innerText", in: webView)
+        XCTAssertEqual(text, "Live", "the label changed the page")
+        let live = coordinator.backLive
+        node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
+        for _ in 0..<120 where coordinator.calls != CallWatch() { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(coordinator.calls, CallWatch(), "approval was called the computer's fault")
+        XCTAssertEqual(coordinator.backLive, live, "approval said Live again")
+    }
+
+    /// Untouched, with a copy, the page gives way to it as the node's wait ends, as before, with
+    /// no label left under the copy.
+    func testAnUntouchedReturnWhoseNodeIsStillRetryingGivesWayToItsCopy() async throws {
+        let (coordinator, _, _, check, back) = try await backWithItsNodeRetrying()
+        await check.value
+        XCTAssertNotNil(coordinator.copyMade, "the untouched page didn't give way")
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - back, .seconds(AppLoadGate.nodeTimeout), "the page gave way before the node's wait was up")
+        XCTAssertFalse(coordinator.calls.failing, "the label stayed under the copy")
+    }
+
+    /// A return whose node can't tell whether the computer answers blames nothing as its wait
+    /// ends: not with the phone offline, which is the phone's to say, nor with a node waiting for
+    /// approval, which has its own screen, nor with a node that's off, which isn't up to ask.
+    func testAReturnWhoseNodeCantSayBlamesNothing() async throws {
+        for named in ["offline", "approval", "off"] {
+            let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: false)
+            switch named {
+            case "offline": NetworkPath.shared.pretend(satisfied: false)
+            case "approval": node.pretend(.backend(state: "NeedsMachineAuth", authURL: nil))
+            default: node.pretend(.stop)
+            }
+            await check.value
+            XCTAssertFalse(coordinator.calls.failing, "\(named): blamed the computer")
+            XCTAssertNil(coordinator.calls.missedSince, "\(named): counted a miss")
+            NetworkPath.shared.pretend(satisfied: true)
+        }
+    }
+
+    /// A call that reaches the computer during the node's wait means it isn't gone: the wait's
+    /// end blames nothing.
+    func testACallThatReachesTheComputerDuringTheNodesWaitBlamesNothing() async throws {
+        let (coordinator, _, _, check, _) = try await backWithItsNodeRetrying(copy: false)
+        try await Task.sleep(for: .seconds(2))
+        coordinator.called(reached: true)
+        await check.value
+        XCTAssertFalse(coordinator.calls.failing, "the page said it can't reach a computer that answered")
+        XCTAssertNil(coordinator.calls.missedSince, "a computer that answered counted a miss")
+    }
+
+    /// A lock or the app switcher during the node's wait ends the check with nothing said: the
+    /// page has left the screen, and the wait would count the time away against the computer.
+    func testALockOrTheAppSwitcherDuringTheNodesWaitSaysNothing() async throws {
+        let overlay = try XCTUnwrap(OverlayPresenter.installed, "no lock window")
+        defer { overlay.update(isLocked: false, isActive: true) }
+        for locked in [true, false] {
+            let named = locked ? "under the lock" : "in the app switcher"
+            let (coordinator, _, _, check, _) = try await backWithItsNodeRetrying(copy: false)
+            try await Task.sleep(for: .seconds(2))
+            overlay.update(isLocked: locked, isActive: locked)
+            let left = ContinuousClock.now
+            await check.value
+            XCTAssertLessThan(ContinuousClock.now - left, .seconds(3), "the check went on \(named)")
+            XCTAssertFalse(coordinator.calls.failing, "the label came \(named)")
+            XCTAssertNil(coordinator.calls.missedSince, "a miss came \(named)")
+            XCTAssertNil(coordinator.copyMade, "the copy came \(named)")
+            overlay.update(isLocked: false, isActive: true)
+        }
+    }
+
     /// A live page back on screen with text the person typed still in it says it can't reach
     /// its computer, and keeps its page and their text.
     func testATypedPageSaysItCantReachAndKeepsItsText() async throws {

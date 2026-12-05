@@ -1545,9 +1545,10 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// whatever is known, since the copy would drop the share for good (`dropShare`). A page
     /// the person has touched since it came back, or whose text they typed is still in it
     /// (`typedScript`), stays: they're using it.
-    /// Each probe that misses counts as a call that missed (`probeMissed`), so the page says it
-    /// can't reach the computer as its calls would, copy or not, before anything is decided,
-    /// and a page that stays goes on looking as `watchCalls` does. A probe that reaches the
+    /// Each probe that misses counts as a call that missed (`probeMissed`), and so does a node
+    /// still retrying as its 30 seconds end, which has asked the computer all along, so the page
+    /// says it can't reach the computer as its calls would, copy or not, before anything is
+    /// decided, and a page that stays goes on looking as `watchCalls` does. A probe that reaches the
     /// computer clears that, with Live again after the label.
     /// The check ends as the page leaves the screen, under the lock screen and the app
     /// switcher too, where its copy would replace a page the person hasn't seen. The page's
@@ -1593,7 +1594,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     if (knownAway && !carriesShare) || ContinuousClock.now - since >= .seconds(limit) { break checking }
                 case .wait:
                     probingSince = nil
-                    if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) { break checking }
+                    if ContinuousClock.now - start >= .seconds(AppLoadGate.nodeTimeout) {
+                        // Unless a call reached the computer meanwhile: it isn't gone.
+                        if !(calls.reachedAt.map { $0 > cameBack } ?? false) { probeMissed(asked: cameBack) }
+                        break checking
+                    }
                 }
             }
             // Asked again as the copy would clear the page, since getting it ready takes a while.
@@ -1618,10 +1623,11 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     /// the label comes once nothing has reached the computer for `CallWatch.confirm`, as a
     /// silent computer's probe takes longer than that to miss. One that missed sooner waits
     /// for the next. Not with the phone offline, which is the phone's to say, not the
-    /// computer's, nor with the node no longer ready. While Try Again looks, its own look's
-    /// answer says it.
+    /// computer's, nor with the node down: only one ready, or retrying (up, with no computer
+    /// answering it), has asked the computer. While Try Again looks, its own look's answer
+    /// says it.
     private func probeMissed(asked: Date) {
-        guard NetworkPath.shared.isSatisfied, node?.state == .ready else { return }
+        guard NetworkPath.shared.isSatisfied, node?.state == .ready || node?.state.isRetrying == true else { return }
         _ = calls.missed(at: asked)
         if !calls.looking { calls.lookMissed(at: .now) }
     }
