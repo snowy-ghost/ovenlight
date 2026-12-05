@@ -483,7 +483,7 @@ func TestUpstreamCheckHostAllowlist(t *testing.T) {
 		}
 	})
 	c := upstreamCheck(app, testHost, plain)
-	if c.Status != statusFail || !strings.Contains(c.Fix, `ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]`) || !strings.Contains(c.Message, "200 OK for 127.0.0.1") {
+	if c.Status != statusFail || !strings.Contains(c.Fix, `ALLOWED_HOSTS = [".ts.net", "127.0.0.1", "localhost"]`) || !strings.Contains(c.Message, "200 OK for 127.0.0.1") {
 		t.Errorf("check = %+v", c)
 	}
 	// An app that fails whatever the Host gets the plain fix.
@@ -1482,7 +1482,7 @@ func TestDebugCheck(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		w.Write([]byte("<p>You\u2019re seeing this error because you have <code>DEBUG = True</code> in your Django settings file.</p>"))
 	})
-	if c := debugCheck(django, testHost, plain); c.Status != statusFail || !strings.Contains(c.Message, "GET /ovenlight-check-missing shows Django's debug page") || !strings.Contains(c.Fix, `set DEBUG = False and ALLOWED_HOSTS = [".ts.net", "127.0.0.1"]`) {
+	if c := debugCheck(django, testHost, plain); c.Status != statusFail || !strings.Contains(c.Message, "GET /ovenlight-check-missing shows Django's debug page") || !strings.Contains(c.Fix, `set DEBUG = False and ALLOWED_HOSTS = [".ts.net", "127.0.0.1", "localhost"]`) {
 		t.Errorf("Django: %+v", c)
 	}
 	// Werkzeug's console answers 127.0.0.1, and a 400 to other names.
