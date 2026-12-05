@@ -431,9 +431,9 @@ Tailscale admin console under [Settings,
 Keys](https://console.tailscale.com/admin/settings/keys) and paste with input hidden.
 Create it as your tailnet's Owner or an Admin. A token like that can change your whole
 tailnet policy and delete any device, and it's stored on this computer, where your apps
-and agents can read it. It lasts at most 90 days. Then it asks you to confirm the owner,
-shows the exact change it will make to your tailnet policy, and changes nothing until you
-type `yes`.
+and agents can read it. It lasts at most 90 days. Then `share` asks you to confirm the
+owner, shows the exact change it will make to your tailnet policy, and changes nothing
+until you type `yes`.
 
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
