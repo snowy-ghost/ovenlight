@@ -332,8 +332,9 @@ within 30 days.
   but the connector refuses one that hasn't claimed, and `guests` lists it for you to
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
-- A group link, for a group chat (`share --group "Family chat"`, or from Ovenlight),
-  has a reusable key too, valid for 3 days, and up to 10 devices can claim it. A group
+- A group link (connector 1.2.0 or later), for a group chat
+  (`share --group "Family chat"`, or from Ovenlight), has a reusable key too, valid for 3
+  days, and up to 10 devices can claim it. A group
   link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
   chat, or a message forwarded from it, can join until it's full, expires or you cancel
   it. A phone that already belongs to someone joins as that person, and any other as
