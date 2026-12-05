@@ -33,6 +33,8 @@ body:
         - The connector on Windows
         - Ovenlight on an iPhone
         - Ovenlight on an Android phone
+        - Notifications or Pilot Light
+        - A saved copy while the computer is asleep or off (Keep Warm)
         - A coding agent, through the plugin or the MCP server
         - The docs or ovenlight.app
     validations:

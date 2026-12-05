@@ -536,6 +536,8 @@ what an app must do to stay safe.
 - [docs/connector.md](docs/connector.md): installing and updating the connector,
   publishing apps, connecting a coding agent, sharing apps, moving to a new computer,
   uninstalling, troubleshooting and every command.
+- [docs/agent-setup.md](docs/agent-setup.md): setting up Ovenlight with a coding agent,
+  the steps it runs and the ones only you can do.
 - [docs/always-on.md](docs/always-on.md): your own server for your apps, at home (a Mac
   mini, a Raspberry Pi or a spare PC) or rented.
 - [docs/apps-you-run.md](docs/apps-you-run.md): apps you already self-host, such as
