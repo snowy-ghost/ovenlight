@@ -109,12 +109,8 @@ def spill():
     image.putalpha(rounded(WINDOW, WINDOW_RADIUS).filter(ImageFilter.GaussianBlur(blur)).point(lambda v: int(v * opacity)))
     return image
 
-# The one-color mark: round one's mark, refitted so every edge lands on a whole pixel. A door
-# ring, a gap, the lit window, and the three apps cut out of the light. On a 32 grid the ring
-# and the window land on whole pixels at 32 px and everything does at 64.
-MARK = {"grid": 32, "door": (0, 0, 32, 32), "radius": 8, "ring": (3, 3, 29, 29), "ring_radius": 5.5,
-        "window": (5, 5, 27, 27), "window_radius": 3.5, "app": 6, "app_gap": 1, "app_foot": 24, "app_radius": 1.25}
-# The status bar's 24 px gets its own drawing, on a 24 grid, so every edge lands on a whole pixel.
+# Pilot Light's status bar icon: a one-colour door ring, a gap, the lit window and the three apps cut
+# out of the light, on a 24 grid so every edge lands on a whole pixel.
 MARK_24 = {"grid": 24, "door": (0, 0, 24, 24), "radius": 6, "ring": (2, 2, 22, 22), "ring_radius": 4,
            "window": (4, 4, 20, 20), "window_radius": 2, "app": 4, "app_gap": 1, "app_foot": 18, "app_radius": 0.5}
 
@@ -125,7 +121,7 @@ def box_path(box, radius, at=lambda v: v):
             f"V{y2 - r:.2f}A{r:.2f},{r:.2f} 0,0 1 {x2 - r:.2f},{y2:.2f}H{x1 + r:.2f}"
             f"A{r:.2f},{r:.2f} 0,0 1 {x1:.2f},{y2 - r:.2f}V{y1 + r:.2f}A{r:.2f},{r:.2f} 0,0 1 {x1 + r:.2f},{y1:.2f}Z")
 
-def mark_paths(m=MARK, at=lambda v: v):
+def mark_paths(m, at=lambda v: v):
     """The door ring, then the lit window with the apps cut out, each drawn even-odd."""
     ring = box_path(m["door"], m["radius"], at) + box_path(m["ring"], m["ring_radius"], at)
     light = box_path(m["window"], m["window_radius"], at)
@@ -274,10 +270,14 @@ def android_icons():
             f'                android:startColor="{FILL[0]}" android:endColor="{FILL[1]}" />\n'
             '        </aapt:attr>\n'
             '    </path>\n'))
-    # Themed icons and the status bar: the mark, 46 dp across, well inside the 66 dp safe zone.
+    # Themed icons: the colour icon's own window, shelf and apps, at the foreground's size and
+    # place. The launcher's tint fills the door, so there is no ring, and the shelf and apps are
+    # cut out of the light, as the tinted iPhone look draws them.
+    themed = rounded_path(WINDOW, WINDOW_RADIUS) + rounded_path(rack_box(), RACK_H / 2) + "".join(
+        rounded_path(box, APP * APP_RADIUS) for box in app_boxes())
     with open(os.path.join(ANDROID, "drawable", "ic_launcher_monochrome.xml"), "w") as f:
-        f.write(vector("".join(f'    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"\n'
-                               f'        android:pathData="{d}" />\n' for d in mark_paths(MARK, lambda v: 31 + v * 46 / 32))))
+        f.write(vector(f'    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF"\n'
+                       f'        android:pathData="{themed}" />\n'))
     # Pilot Light's status bar icon: the 24 px drawing, filling a 24 dp vector.
     with open(os.path.join(ANDROID, "drawable", "ic_notification.xml"), "w") as f:
         f.write('<?xml version="1.0" encoding="utf-8"?>\n'
