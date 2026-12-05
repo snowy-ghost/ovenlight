@@ -965,19 +965,17 @@ found, or neither finds the problem, look here.
   when the app's node can't see their device, and says what to check.
 - **A friend can't open an app you shared.** See
   [Support](https://ovenlight.app/support#friend-cant-open).
+- **A notification or the offline alert never arrived.** Run `ovenlight pilot-light` on
+  the computer. It says whether Pilot Light covers this computer, why the relay turns it
+  away if it does, and how many of your phones take the alert. On the phone, Ovenlight's
+  notifications must be allowed in its settings, and opening Ovenlight there while this
+  computer is reachable tells the computer again. The alert is off on a computer that runs
+  on a battery and sleeps when its lid closes, and it waits out quiet hours ([The offline
+  alert](#the-offline-alert)). Each computer's notifications reach up to 15 different
+  phones in any 30 days.
 
 For apps on your own server, [Your own server](always-on.md#troubleshooting) has more,
 for `ssh` and reaching the server.
-
-### A notification or the offline alert never arrived
-
-Run `ovenlight pilot-light` on the computer. It says whether Pilot Light covers this
-computer, why the relay turns it away if it does, and how many of your phones take the
-alert. On the phone, Ovenlight's notifications must be allowed in its settings, and
-opening Ovenlight there while this computer is reachable tells the computer again. The
-alert is off on a computer that runs on a battery and sleeps when its lid closes, and it
-waits out quiet hours ([The offline alert](#the-offline-alert)). Each computer's
-notifications reach up to 15 different phones in any 30 days.
 
 ## Commands
 
