@@ -180,18 +180,6 @@ a:hover { text-decoration-thickness: 2px; }
 .site-nav a:hover { color: var(--ink); background: var(--bg-band); }
 .site-nav a[aria-current] { color: var(--ink); }
 .brand { flex-shrink: 0; }
-/* The GitHub button's header copy, on desktop only, from the width where the header row still
-   holds it on one line. Phones keep the hero's. */
-.site-nav .gh-head { display: none; }
-@media (min-width: 48em) {
-  .site-nav { align-items: center; }
-  .site-nav .gh-head {
-    display: inline-flex; min-height: 2.25rem; margin-left: 1.25rem; padding: 0.25rem 0.875rem 0.25rem 0.75rem;
-    color: var(--ink); font-size: 0.875rem;
-  }
-  .site-nav .gh-head:hover { background: var(--pill); border-color: var(--ink-soft); }
-  .site-nav .gh-head img { width: 1rem; height: 1rem; }
-}
 /* The narrowest phones: a tighter nav, and the wordmark only for screen readers. */
 @media (max-width: 24em) {
   .site-header .container { gap: 0.5rem; }
