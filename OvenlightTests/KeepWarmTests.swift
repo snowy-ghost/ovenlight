@@ -6836,20 +6836,16 @@ final class KeepWarmSessionTests: XCTestCase {
         }
     }
 
-    /// An untouched live page back on screen whose computer is gone says it can't reach the
-    /// computer once a probe has missed for `CallWatch.confirm`, then gives way to its labelled
-    /// copy as before. A silent computer's probe outlasts the confirm, so the label comes at the
-    /// first miss. A probe refused at once needs another miss `confirm` later, so a computer
-    /// known away, which gets only the one probe, goes straight to the copy, as before.
-    func testAnUntouchedPageSaysItCantReachBeforeItsCopy() async throws {
+    /// An untouched live page back on screen whose computer is gone gives way to its labelled copy
+    /// with no Can't reach at any moment before it, whether its computer is silent or refuses at
+    /// once, known away (one probe) or not (5 seconds of probes): one event, one message.
+    func testAnUntouchedPageGoesToItsCopyWithNoLabelFirst() async throws {
         try await waitOutTheLaunchSweep()
         let satisfied = NetworkPath.shared.isSatisfied
         NetworkPath.shared.pretend(satisfied: true)
         addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
-        let cases: [(silent: Bool, answers: [String: Bool]?, says: Bool)] = [
-            (true, nil, true), (true, [appHost: false], true), (false, nil, true), (false, [appHost: false], false),
-        ]
-        for (silent, answers, says) in cases {
+        let cases: [(silent: Bool, answers: [String: Bool]?)] = [(true, nil), (true, [appHost: false]), (false, nil), (false, [appHost: false])]
+        for (silent, answers) in cases {
             let named = "\(silent ? "silent" : "refused"), \(answers == nil ? "nothing known" : "known away")"
             let (app, node) = try await guestApp()
             if silent { computerSilent(node, answering: answers) } else { computerAway(node, answering: answers) }
@@ -6876,14 +6872,7 @@ final class KeepWarmSessionTests: XCTestCase {
             saying.cancel()
             XCTAssertNotNil(coordinator.copyMade, "\(named): the page didn't give way")
             XCTAssertFalse(coordinator.calls.failing, "\(named): the label stayed under the copy")
-            if !says {
-                XCTAssertNil(said.at, "\(named): one quick miss said it can't reach")
-            } else if let at = said.at, silent {
-                // The first probe goes a second in and misses 4 seconds later, well before a second could.
-                XCTAssertLessThan(at, .seconds(1 + ComputerSilent.wait + 2), "\(named): the label waited past the first miss")
-            } else {
-                XCTAssertNotNil(said.at, "\(named): the page gave way without saying it can't reach")
-            }
+            XCTAssertNil(said.at, "\(named): the label showed before the copy")
         }
     }
 
@@ -6972,23 +6961,20 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(node.state, .retrying(attempt: attempt), "the node isn't at its look \(attempt)")
     }
 
-    /// A touched page back on screen whose node is still retrying as the check's
-    /// `AppLoadGate.nodeTimeout` ends says it can't reach its computer then, as a probe that
-    /// missed would, and keeps its page. Once the computer answers the node, the label goes
-    /// with Live again. Its node is at its fourth look, as a paused computer's is by then.
-    func testATouchedReturnWhoseNodeIsStillRetryingSaysItCantReach() async throws {
-        let (coordinator, webView, node, check, back) = try await backWithItsNodeRetrying(touched: true)
+    /// A touched page back on screen whose node's second look fails while the check watches
+    /// says it can't reach its computer then, well before the node's `AppLoadGate.nodeTimeout`,
+    /// as two probes that missed would, and keeps its page. Its first look said nothing. Once
+    /// the computer answers the node, the label goes with Live again.
+    func testATouchedReturnSaysItCantReachAsTheNodesSecondLookFails() async throws {
+        let (coordinator, webView, node, check, _) = try await backWithItsNodeRetrying(touched: true, attempt: 1)
         addTeardownBlock { StubProtocol.answers = [:] }
-        var at: Duration?
-        for _ in 0..<700 where at == nil {
-            if coordinator.calls.failing { at = ContinuousClock.now - back } else { try await Task.sleep(for: .milliseconds(50)) }
-        }
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertFalse(coordinator.calls.failing, "the first look said it can't reach")
+        let said = try await secondLookFails(node, coordinator)
         await check.value
-        XCTAssertEqual(node.state, .retrying(attempt: 4), "the node wasn't retrying still")
+        XCTAssertLessThan(said, .seconds(2), "the label waited past the check's next step")
+        XCTAssertEqual(node.state, .retrying(attempt: 2), "the node moved on")
         XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
-        let said = try XCTUnwrap(at, "a node retrying past its wait didn't say it can't reach the computer")
-        XCTAssertGreaterThanOrEqual(said, .seconds(AppLoadGate.nodeTimeout), "the label came before the node's wait was up")
-        XCTAssertLessThan(said, .seconds(AppLoadGate.nodeTimeout + 3), "the label waited past the node's wait")
         let text = try await run("return document.body.innerText", in: webView)
         XCTAssertEqual(text, "Live", "the label changed the page")
         let live = coordinator.backLive
@@ -6998,15 +6984,26 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.backLive, live + 1, "no Live again as the label went")
     }
 
+    /// The node's look after `nodeRetrying`'s fails: how long from then the page took to say it
+    /// can't reach the computer, within 5 seconds.
+    private func secondLookFails(_ node: MembershipNode, _ coordinator: WebCoordinator) async throws -> Duration {
+        let failed = ContinuousClock.now
+        node.pretend(.unreachable)
+        for _ in 0..<100 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "the node's failed look didn't say it can't reach the computer")
+        return ContinuousClock.now - failed
+    }
+
     /// The same with no copy, as a guest's whose owner keeps none for guests: the page says it
-    /// can't reach its computer as the node's wait ends, and keeps its page. A node that then
-    /// waits for approval takes the label away without Live again: approval has its own screen.
-    /// Its node is at its fifth and last look.
+    /// can't reach its computer as the node's second look fails, and keeps its page. A node that
+    /// then waits for approval takes the label away without Live again: approval has its own
+    /// screen.
     func testAReturnWithNoCopyWhoseNodeIsStillRetryingSaysItCantReach() async throws {
-        let (coordinator, webView, node, check, _) = try await backWithItsNodeRetrying(copy: false, attempt: 5)
+        let (coordinator, webView, node, check, _) = try await backWithItsNodeRetrying(copy: false, attempt: 1)
+        try await Task.sleep(for: .seconds(2))
+        let said = try await secondLookFails(node, coordinator)
         await check.value
-        XCTAssertEqual(node.state, .retrying(attempt: 5), "the node wasn't retrying still")
-        XCTAssertTrue(coordinator.calls.failing, "a page with no copy didn't say it can't reach its computer")
+        XCTAssertLessThan(said, .seconds(2), "the label waited past the check's next step")
         XCTAssertNil(coordinator.copyMade, "a page with no copy changed")
         let text = try await run("return document.body.innerText", in: webView)
         XCTAssertEqual(text, "Live", "the label changed the page")
@@ -7017,19 +7014,23 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertEqual(coordinator.backLive, live, "approval said Live again")
     }
 
-    /// Untouched, with a copy, the page gives way to it as the node's wait ends, as before, with
-    /// no label at any point: none shows or is announced as the copy takes over.
+    /// Untouched, with a copy, the page gives way to it as the node's second look fails, with no
+    /// label at any point: none shows or is announced as the copy takes over.
     func testAnUntouchedReturnWhoseNodeIsStillRetryingGivesWayToItsCopy() async throws {
-        let (coordinator, _, _, check, back) = try await backWithItsNodeRetrying()
+        let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(attempt: 1)
+        try await Task.sleep(for: .seconds(2))
+        let failed = ContinuousClock.now
+        node.pretend(.unreachable)
         var labeled = false
-        for _ in 0..<4500 where coordinator.copyMade == nil {
+        for _ in 0..<1000 where coordinator.copyMade == nil {
             labeled = labeled || coordinator.calls.failing
             try await Task.sleep(for: .milliseconds(10))
         }
+        let took = ContinuousClock.now - failed
         await check.value
         XCTAssertFalse(labeled, "the label showed as the copy took over")
         XCTAssertNotNil(coordinator.copyMade, "the untouched page didn't give way")
-        XCTAssertGreaterThanOrEqual(ContinuousClock.now - back, .seconds(AppLoadGate.nodeTimeout), "the page gave way before the node's wait was up")
+        XCTAssertLessThan(took, .seconds(5), "the copy waited past the second look")
         XCTAssertFalse(coordinator.calls.failing, "the label stayed under the copy")
     }
 
@@ -7068,13 +7069,15 @@ final class KeepWarmSessionTests: XCTestCase {
         }
     }
 
-    /// A call that reaches the computer during the node's wait means it isn't gone: the wait's
-    /// end blames nothing, and with a copy the page stays live.
+    /// A call that reaches the computer during the node's wait means it isn't gone: the node's
+    /// next failed look blames nothing, and with a copy the page stays live.
     func testACallThatReachesTheComputerDuringTheNodesWaitBlamesNothing() async throws {
         for copy in [false, true] {
-            let (coordinator, _, _, check, _) = try await backWithItsNodeRetrying(copy: copy)
+            let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: copy, attempt: 1)
             try await Task.sleep(for: .seconds(2))
             coordinator.called(reached: true)
+            // The node's second look fails after the call reached the computer.
+            node.pretend(.unreachable)
             await check.value
             XCTAssertFalse(coordinator.calls.failing, "the page said it can't reach a computer that answered")
             XCTAssertNil(coordinator.calls.missedSince, "a computer that answered counted a miss")
@@ -7100,6 +7103,83 @@ final class KeepWarmSessionTests: XCTestCase {
             XCTAssertNil(coordinator.copyMade, "the copy came \(named)")
             overlay.update(isLocked: false, isActive: true)
         }
+    }
+
+    /// A node whose second look failed before the page showed, as under the lock after a slow
+    /// unlock, decides nothing on looks the check didn't watch: the page says it can't reach the
+    /// computer once a look fails while it watches.
+    func testAReturnWhoseNodeFailedItsLooksBeforeThePageShowedWaitsForTheNext() async throws {
+        let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: false, attempt: 2)
+        try await Task.sleep(for: .seconds(4))
+        XCTAssertFalse(coordinator.calls.failing, "looks before the page showed said it can't reach")
+        node.pretend(.unreachable)
+        for _ in 0..<40 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "a look that failed while the check watched said nothing")
+        await check.value
+    }
+
+    /// A phone offline at any step since the page came back decides nothing early, since its
+    /// node's looks may have failed on the phone's own network: the node's 30 seconds decide, as
+    /// before.
+    func testAReturnOfflineAtAStepWaitsForTheNodesThirtySeconds() async throws {
+        let (coordinator, _, node, check, back) = try await backWithItsNodeRetrying(copy: false, attempt: 1)
+        NetworkPath.shared.pretend(satisfied: false)
+        try await Task.sleep(for: .milliseconds(1_500))
+        NetworkPath.shared.pretend(satisfied: true)
+        node.pretend(.unreachable)
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertFalse(coordinator.calls.failing, "a phone offline at a step decided early")
+        await check.value
+        XCTAssertTrue(coordinator.calls.failing, "the node's 30 seconds said nothing")
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - back, .seconds(AppLoadGate.nodeTimeout), "the label came before the node's wait was up")
+    }
+
+    /// Try Again after the label a node's second look brought takes the node's next failed look
+    /// as its answer, rather than the node's 30 seconds. The look that brought the label doesn't
+    /// answer it.
+    func testTryAgainAfterTheNodesSecondLookTakesItsNextLook() async throws {
+        let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: false, attempt: 1)
+        try await Task.sleep(for: .seconds(2))
+        node.pretend(.unreachable)
+        await check.value
+        XCTAssertTrue(coordinator.calls.failing, "the second look said nothing")
+        coordinator.tryCallsAgain()
+        XCTAssertTrue(coordinator.calls.looking, "Try Again isn't looking")
+        try await Task.sleep(for: .seconds(AppLoadGate.quietRetryInterval + 1))
+        XCTAssertTrue(coordinator.calls.looking, "a look that failed before the tap answered Try Again")
+        let failed = ContinuousClock.now
+        node.pretend(.unreachable)
+        for _ in 0..<160 where coordinator.calls.looking { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(coordinator.calls.looking, "Try Again waited past the node's next look")
+        XCTAssertLessThan(ContinuousClock.now - failed, .seconds(AppLoadGate.quietRetryInterval + 1), "Try Again waited past its next step")
+        XCTAssertTrue(coordinator.calls.failing, "Can't reach went while the computer stayed silent")
+    }
+
+    /// A page touched between two probes that missed, while its copy could still take its place,
+    /// says it can't reach the computer at the next miss, and keeps its page.
+    func testAPageTouchedBetweenMissesSaysItAtTheNext() async throws {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp()
+        computerSilent(node)
+        let taken = ComputerSilent.taken
+        let (coordinator, webView) = try await livePage(of: app, through: node)
+        coordinator.appeared()
+        let check = try XCTUnwrap(coordinator.liveCheck, "the page didn't check on its return")
+        // The first probe goes a second in and misses 4 seconds later, and the second goes out.
+        for _ in 0..<160 where ComputerSilent.taken < taken + 2 { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertGreaterThanOrEqual(ComputerSilent.taken, taken + 2, "the check didn't probe again")
+        XCTAssertFalse(coordinator.calls.failing, "the first miss said it before a copy that could still come")
+        let watcher = try XCTUnwrap(webView.gestureRecognizers?.compactMap { $0 as? TouchWatcher }.first)
+        watcher.touchesBegan([], with: UIEvent())
+        let touched = ContinuousClock.now
+        for _ in 0..<160 where !coordinator.calls.failing { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertTrue(coordinator.calls.failing, "the touched page didn't say it at the next miss")
+        XCTAssertLessThan(ContinuousClock.now - touched, .seconds(ComputerSilent.wait + 1.5), "the label waited past the next miss")
+        await check.value
+        XCTAssertNil(coordinator.copyMade, "the touched page gave way to its copy")
     }
 
     /// A live page back on screen with text the person typed still in it says it can't reach
