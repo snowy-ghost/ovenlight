@@ -2667,9 +2667,10 @@ class WebViewPoolTests {
         waitFor("the blob document") { onMain { page.view.url }?.startsWith("blob:") == true }
         Thread.sleep(500)
         reachable.set(true)
-        // Try again, so the look starts now.
+        // Try again, so the look starts now. Over a copy it first restarts the node, which hasn't
+        // heard the computer since it started, and the look goes through the new one.
         onMain { page.reload() }
-        waitFor("the live app at the first look", 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        waitFor("the live app at the first look", 20_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         Thread.sleep(1_000)
         assertEquals("reached the computer", emptyList<String>(), reached.toList())
     }
@@ -4434,6 +4435,199 @@ class WebViewPoolTests {
         }
         paused.set(false)
         waitFor("the node up again", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+    }
+
+    /**
+     * Try again over a copy restarts a ready node that no computer has answered since it started,
+     * as one that came up while its computer slept, once for two quick taps. The copy stays on
+     * screen, looking, while the node starts again.
+     */
+    @Test
+    fun testTryAgainOverACopyRestartsANodeNoComputerHasAnswered() {
+        val app = recipes()
+        connect(app, reachable = { false })
+        waitFor("the node ready after its looks", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+        val page = onMain { pool.page(app).apply { testAnswers = { if (copyMade.value == null) live() else null } }.also { pool.onScreen = app.id } }
+        waitFor("the copy", 10_000) { onMain { page.copyMade.value != null && page.hasLoadedOnce.value } }
+        assertEquals("two quick taps didn't restart the node once", 1, restartsOfTheOwnersNode { page.reload() })
+        assertNotNull("the copy went as the node started again", onMain { page.copyMade.value })
+        assertEquals(AppLoadGate.Copy, onMain { page.gate.value })
+        assertTrue("the copy doesn't say it's looking", onMain { page.lookingForLive.value })
+    }
+
+    /**
+     * Try again on Can't Reach, for an app with no copy whose page never loaded, restarts a ready
+     * node that no computer has answered since it started once its look through the node misses,
+     * once for two quick taps.
+     */
+    @Test
+    fun testTryAgainOnCantReachRestartsANodeNoComputerHasAnswered() {
+        val page = cantReachBeforeItsFirstPage()
+        assertEquals("two quick taps didn't restart the node once", 1, restartsOfTheOwnersNode { page.reload() })
+        assertFalse(onMain { page.hasLoadedOnce.value })
+    }
+
+    /**
+     * Try again on Can't Reach looks through the node first: a computer that answers it, awake
+     * again with its path working, loads the app with no restart.
+     */
+    @Test
+    fun testTryAgainOnCantReachLoadsWithNoRestartWhenTheComputerAnswers() {
+        val reachable = AtomicBoolean(false)
+        val page = cantReachBeforeItsFirstPage(reachable)
+        val restarted = restartsOfTheOwnersNode {
+            reachable.set(true)
+            page.reload()
+        }
+        assertEquals("Try again restarted a node its computer answered", 0, restarted)
+        waitFor("the app loaded") { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A second Try again on Can't Reach while the first one's look is still out cuts that look
+     * short, which restarts nothing: with the computer answering by then, the app loads with no
+     * restart.
+     */
+    @Test
+    fun testASecondTryAgainOverALookStillOutRestartsNothingForIt() {
+        val reachable = AtomicBoolean(false)
+        val page = cantReachBeforeItsFirstPage(reachable)
+        silentWhileAway(reachable)
+        val before = onMain { clients.nodes.size }
+        onMain { page.reload() }
+        Thread.sleep(1_000)
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the app loaded") { onMain { page.hasLoadedOnce.value } }
+        Thread.sleep(1_000)
+        assertEquals("the look the second tap cut short restarted the node", 0, onMain { clients.nodes.size } - before)
+    }
+
+    /** A page dropped while Try again's look on Can't Reach is out, as the pool drops one, restarts no node. */
+    @Test
+    fun testAPageDroppedDuringTryAgainsLookRestartsNoNode() {
+        val reachable = AtomicBoolean(false)
+        val page = cantReachBeforeItsFirstPage(reachable)
+        silentWhileAway(reachable)
+        val before = onMain { clients.nodes.size }
+        onMain { page.reload() }
+        Thread.sleep(1_000)
+        onMain { pool.discard(page.app.id) }
+        Thread.sleep(SILENT_MILLIS)
+        assertEquals("the dropped page's look restarted the node", 0, onMain { clients.nodes.size } - before)
+    }
+
+    /**
+     * Reopening an app that shows Can't Reach tries again with its node as it is: a restart at
+     * every open would never let the node settle while its computer sleeps.
+     */
+    @Test
+    fun testReopeningCantReachRestartsNoNode() {
+        val page = cantReachBeforeItsFirstPage()
+        assertEquals("a reopen restarted the node", 0, restartsOfTheOwnersNode { page.reopened(fromLauncher = true) })
+        assertEquals(NodeState.Ready, onMain { nodes.owner.state.value })
+    }
+
+    /** Can't Reach for an app with no copy whose page never loaded, through a ready node that no computer has answered since it started. */
+    private fun cantReachBeforeItsFirstPage(reachable: AtomicBoolean = AtomicBoolean(false)): AppPage {
+        val app = recipesWithNoCopy()
+        connect(app, reachable = reachable::get)
+        waitFor("the node ready after its looks", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+        val page = onMain { pool.page(app).apply { testAnswers = { live() } }.also { pool.onScreen = app.id } }
+        waitFor("Can't Reach at the limit", 30_000) { onMain { page.gate.value == AppLoadGate.Unreachable } }
+        return page
+    }
+
+    /**
+     * Try again under a live page's Can't reach restarts a ready node that no computer has answered
+     * since it started, once for two quick taps. The page stays as it is, looking.
+     */
+    @Test
+    fun testTryAgainUnderCantReachRestartsANodeNoComputerHasAnswered() {
+        val page = cantReachThroughARestartedNode()
+        var looking = false
+        val restarted = restartsOfTheOwnersNode {
+            page.tryCallsAgain()
+            looking = page.calls.value.looking
+        }
+        assertEquals("two quick taps didn't restart the node once", 1, restarted)
+        assertTrue("the label didn't say it's looking", looking)
+        assertTrue(onMain { page.hasLoadedOnce.value })
+        assertNull(onMain { page.copyMade.value })
+    }
+
+    /**
+     * Try again keeps a ready node that the app's computer has answered since it started, here by a
+     * page's call before the calls missed again: its path works, and a restart would only cut the
+     * page's connections.
+     */
+    @Test
+    fun testTryAgainKeepsANodeAComputerHasAnswered() {
+        val page = cantReachThroughARestartedNode()
+        val host = Discovery.normalizedHost(page.app.host)
+        onMain { pool.called(page.routeKey, host, reached = true) }
+        waitFor("Can't reach gone with the call that reached") { onMain { !page.calls.value.failing } }
+        // A miss within [CallWatch.confirm] of a reach doesn't count.
+        Thread.sleep(CallWatch.confirm.inWholeMilliseconds + 200)
+        onMain { pool.called(page.routeKey, host, reached = false) }
+        waitFor("Can't reach again", 20_000) { onMain { page.calls.value.failing } }
+        assertEquals("Try again restarted a node its app's computer had answered", 0, restartsOfTheOwnersNode { page.tryCallsAgain() })
+        assertEquals(NodeState.Ready, onMain { nodes.owner.state.value })
+    }
+
+    /**
+     * A call from a page that reached a host on the public internet, a web font say, isn't the
+     * app's computer answering: Try again still restarts the node.
+     */
+    @Test
+    fun testTryAgainRestartsANodeOnlyThePublicInternetAnswered() {
+        val page = cantReachThroughARestartedNode()
+        onMain { pool.called(page.routeKey, "fonts.example.com", reached = true) }
+        assertTrue(onMain { page.calls.value.failing })
+        assertEquals("a public host's answer kept the node", 1, restartsOfTheOwnersNode { page.tryCallsAgain() })
+    }
+
+    /** Offline, Try again restarts nothing: no computer could have answered the node. */
+    @Test
+    fun testTryAgainOfflineRestartsNoNode() {
+        val page = cantReachThroughARestartedNode()
+        try {
+            onMain { TailnetCore.pretend(online = false) }
+            assertEquals("Try again restarted the node with the phone offline", 0, restartsOfTheOwnersNode { page.tryCallsAgain() })
+        } finally {
+            onMain { TailnetCore.pretend(online = true) }
+        }
+    }
+
+    /**
+     * A live page with no copy, on screen saying it can't reach its computer, whose node restarted
+     * while the computer was gone, as a long trip restarts it: no computer has answered the new node.
+     */
+    private fun cantReachThroughARestartedNode(): AppPage {
+        val app = recipesWithNoCopy()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        runBlocking(Dispatchers.Main) { nodes.owner.restart() }
+        waitFor("the restarted node ready after its looks", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+        onMain { pool.onScreen = app.id }
+        // The return's check probes once, since the node's looks already missed, and the calls' look says it.
+        waitFor("the page saying it can't reach its computer", 20_000) { onMain { page.calls.value.failing } }
+        return page
+    }
+
+    /** Taps [tap] twice in quick succession, and returns how many times the owner's node restarted in the next few seconds, by the nodes made. */
+    private fun restartsOfTheOwnersNode(tap: () -> Unit): Int {
+        val before = onMain { clients.nodes.size }
+        onMain {
+            tap()
+            tap()
+        }
+        val end = SystemClock.elapsedRealtime() + 2_000
+        while (onMain { clients.nodes.size } == before && SystemClock.elapsedRealtime() < end) Thread.sleep(50)
+        Thread.sleep(2_000)
+        return onMain { clients.nodes.size } - before
     }
 
     /**

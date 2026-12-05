@@ -336,7 +336,7 @@ private struct AppPage: View {
         .leaveConfirmation($leaving, before: onLeave)
         .onAppear {
             // Reopening an app that couldn't reach its computer, or couldn't load, tries again.
-            if coordinator.retriesOnReopen { coordinator.reload() }
+            if coordinator.retriesOnReopen { coordinator.reload(reopening: true) }
         }
         // Closed to the launcher, the page keeps running in the pool, but records nothing.
         .onDisappear { WebViewPool.stopCapture(in: webView) }
