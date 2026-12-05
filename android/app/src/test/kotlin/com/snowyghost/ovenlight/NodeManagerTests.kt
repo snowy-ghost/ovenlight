@@ -112,6 +112,37 @@ class NodeManagerTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
     }
 
+    /**
+     * Try again's restart of a node no computer has answered, over a close that never returns: the
+     * node says it's stuck after the step limit, as Reconnect's restart does, and a tap after queues
+     * nothing over it. The restart's start runs if the close ever ends.
+     */
+    @Test
+    fun testTryAgainOverAWedgedCloseSaysStuckAndQueuesNothing() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        io.holding = true
+        nodes.owner.restartIfUnheard()
+        nodes.owner.restartIfUnheard()
+        advanceTimeBy(20_100)
+        assertEquals(NodeState.Failed(ConnectionCopy.stuck), nodes.owner.state.value)
+        nodes.owner.restartIfUnheard()
+        advanceTimeBy(1_000)
+        assertFalse(clients.nodes.single().closed)
+
+        io.release()
+        advanceTimeBy(100)
+        assertTrue(clients.nodes.first().closed)
+        assertEquals("one restart, and nothing queued over it", 2, clients.nodes.size)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
     /** A start past the usual limit keeps its caller as long as that caller said, as a join does, and leaves no word that it was stuck once it ends. */
     @Test
     fun testACallerWithItsOwnLimitWaitsOutASlowStep() = runTest {

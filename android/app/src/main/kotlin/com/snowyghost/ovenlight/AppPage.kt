@@ -531,10 +531,13 @@ class AppPage(
 
     /**
      * Try Again, and Reload. A page that already loaded stays on screen while the path is checked
-     * again, and so does a copy (see [lookAgain]).
+     * again, and so does a copy (see [lookAgain]). A ready node that no computer has answered
+     * since it started starts again first ([MembershipNode.restartIfUnheard]). Not at a reopen
+     * ([reopened]), which would restart it at every open while the computer sleeps.
      */
     fun reload() {
         pool.rendererEnds.startOver(app.id)
+        node?.restartIfUnheard()
         restart()
     }
 
@@ -1565,12 +1568,14 @@ class AppPage(
     /**
      * The chrome's Try again: looks at once, and the label says so until the look's answer. The
      * page stays as it is, so nothing typed in it is lost. A node that failed starts again from
-     * here, as under a copy (see [lookAgain]).
+     * here, as under a copy (see [lookAgain]), and so does one no computer has answered since it
+     * started ([MembershipNode.restartIfUnheard]).
      */
     fun tryCallsAgain() {
         val node = node ?: return
         if (!mutableCalls.value.failing) return
         if (node.state.value is NodeState.Failed) scope.launch { node.restart() }
+        node.restartIfUnheard()
         mutableCalls.value = mutableCalls.value.copy(looking = true)
         watchCalls()
     }

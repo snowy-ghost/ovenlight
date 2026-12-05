@@ -379,6 +379,12 @@ class MembershipNode(
 
     private class Heard(val at: Long, val answered: Boolean)
 
+    /**
+     * A computer answered since the node last started: a look, an app's check, or a call from an
+     * app's page ([answered]). Until one does, Try again restarts a ready node ([restartIfUnheard]).
+     */
+    private var heardAComputer = false
+
     /** Whether [host]'s last word, from a look or an app's check, was a miss under [MISSED_LATELY_MILLIS] ago. */
     fun missedLately(host: String): Boolean =
         heard[Discovery.normalizedHost(host)]?.let { !it.answered && now() - it.at < MISSED_LATELY_MILLIS } == true
@@ -507,6 +513,25 @@ class MembershipNode(
     }
 
     /**
+     * Try again or Reload on a page ([AppPage.reload], [AppPage.tryCallsAgain]): restarts a ready
+     * node that no computer has answered since it started. One that came up while its computer
+     * slept can keep a path that stays dead after the computer wakes, and only a fresh start
+     * clears it. A second tap during the restart adds nothing ([restart]).
+     */
+    fun restartIfUnheard() {
+        scope.launch {
+            if (mutableState.value == NodeState.Ready && !heardAComputer && restart()) {
+                log("$id: Try again restarted the node, which no computer had answered since it started")
+            }
+        }
+    }
+
+    /** A call from an app's page reached its computer through the node (see [heardAComputer]). */
+    fun answered() {
+        heardAComputer = true
+    }
+
+    /**
      * Starts the node unless it is running, after any start or stop under way. Starts and stops
      * finish even when their caller is canceled (a screen leaving, say), as iOS runs each in a
      * task of its own: one cut short would leave a node open in the core that nothing holds.
@@ -528,6 +553,7 @@ class MembershipNode(
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
     mutableLooked.value = false // the node started again counts once it has looked
     heard.clear()
+    heardAComputer = false
     inOrder(STEP_LIMIT_MILLIS) { close(forget = false) }
     }
 
@@ -715,6 +741,7 @@ class MembershipNode(
             preferences.remove(onlineReportedKey)
             mutableAnswers.value = null
             heard.clear()
+            heardAComputer = false
             mutableLooked.value = false
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
@@ -935,6 +962,7 @@ class MembershipNode(
     private fun keep(answers: Map<String, Boolean>) {
         val at = now()
         for ((host, answered) in answers) heard[host] = Heard(at, answered)
+        if (true in answers.values) heardAComputer = true
         if (answers != mutableAnswers.value) mutableAnswers.value = answers
     }
 
@@ -957,6 +985,7 @@ class MembershipNode(
         // A check that outlived its node, by a stop or a restart, or that ended once it was no longer ready, writes nothing.
         if (current != generation || mutableState.value != NodeState.Ready) return reach
         heard[host] = Heard(now(), reach != Reach.Unreachable)
+        if (reach != Reach.Unreachable) heardAComputer = true
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lookSoon()
