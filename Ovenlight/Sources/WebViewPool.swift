@@ -753,8 +753,9 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
                     await giveUp()
                     return await retryQuietly(through: node)
                 case .unreachable:
-                    // The node starts again, and the gate waits for it as for any node.
-                    if restartOnMiss, let node, node.restartIfUnheard(app.host) {
+                    // The node starts again, and the gate waits for it as for any node. Not for a
+                    // probe cut short, by a second tap or the page going, which says nothing.
+                    if restartOnMiss, !Task.isCancelled, let node, node.restartIfUnheard(app.host) {
                         restartOnMiss = false
                         probingSince = nil
                         continue

@@ -7209,6 +7209,54 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertNotEqual(coordinator.gate, .unreachable, "the app didn't go on to load")
     }
 
+    /// A second Try Again on Can't Reach while the first one's look is still out cuts that look
+    /// short, which restarts nothing: with the computer answering by then, the app loads with no
+    /// restart.
+    func testASecondTryAgainOverALookStillOutRestartsNothingForIt() async throws {
+        let (coordinator, node) = try await cantReachBeforeItsFirstPage()
+        node.pretend(readyWith: Self.silentSession(), heardNothing: true)
+        let stops = stopsCounted(of: node)
+        coordinator.reload()
+        try await Task.sleep(for: .seconds(1))
+        StubProtocol.answers = ["/__ovenlight/whoami": (200, [:], Data("{}".utf8))]
+        node.pretend(readyWith: StubProtocol.session(), heardNothing: true)
+        coordinator.reload()
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(stops.count, 0, "the look the second tap cut short restarted the node")
+        XCTAssertNotEqual(coordinator.gate, .unreachable, "the app didn't go on to load")
+    }
+
+    /// A page dropped while Try Again's look on Can't Reach is out, as the pool drops one, restarts
+    /// no node.
+    func testAPageDroppedDuringTryAgainsLookRestartsNoNode() async throws {
+        let (coordinator, node) = try await cantReachBeforeItsFirstPage()
+        node.pretend(readyWith: Self.silentSession(), heardNothing: true)
+        let stops = stopsCounted(of: node)
+        coordinator.reload()
+        try await Task.sleep(for: .seconds(1))
+        coordinator.stop()
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(stops.count, 0, "the dropped page's look restarted the node")
+    }
+
+    /// A session whose requests never answer, as a node's to a computer that takes the connection
+    /// and says nothing.
+    private static func silentSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [SilentProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    /// Counts `node`'s stops from now until the test ends.
+    private func stopsCounted(of node: MembershipNode) -> Counter {
+        let counter = Counter()
+        let watch = node.$state.dropFirst().sink { if $0 == .idle { counter.count += 1 } }
+        addTeardownBlock { watch.cancel() }
+        return counter
+    }
+
+    private final class Counter { var count = 0 }
+
     /// Reopening an app that shows Can't Reach tries again with its node as it is: a restart at
     /// every open would never let the node settle while its computer sleeps.
     func testReopeningCantReachRestartsNoNode() async throws {
