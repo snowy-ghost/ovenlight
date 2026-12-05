@@ -36,9 +36,9 @@ tested with the connector's own proxy code and the app in Docker Engine on Linux
   every request.
 - **Sign in as you do now.** You open the app in Ovenlight and use its own login. Guests
   need accounts in the app too, unless it can sign them in by header (below).
-- **Share it like any app.** Invite people with `ovenlight share <slug>`, which makes
-  the app shareable first, and after that from your phone too
-  ([Share an app](connector.md#share-an-app)).
+- **Share it like any app.** Invite people with `ovenlight share <slug> --to "<Name>"`,
+  and after that from your phone too ([Share an app](connector.md#share-an-app) has how
+  the first share starts).
 - **Set the app up before you share it.** On a fresh install, whoever gets in first
   becomes its admin: Open WebUI makes its first account the admin, Grafana starts with
   `admin` as both login and password, and Home Assistant's first visitor to onboarding

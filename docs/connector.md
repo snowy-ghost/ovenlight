@@ -7,6 +7,11 @@ version. This page has the full one, from installing to uninstalling, then
 [Troubleshooting](#troubleshooting), [every command](#commands), and for reference,
 [installing by hand](#install-by-hand) and [what it installs](#what-it-installs).
 
+This page describes connector 1.2.0, and `ovenlight version` shows yours. Before 1.2.0
+there's no `welcome`, `notify` or `pilot-light`, no Keep Warm, no `share --group`,
+`guests --move` or `new --slug`, and sharing starts differently
+([Share an app](#share-an-app)).
+
 ## What the computer needs
 
 The computer must stay on and awake while anyone uses your apps. A laptop can keep
@@ -190,7 +195,8 @@ certificate, turn on MagicDNS and HTTPS certificates in the admin console, under
 which can take up to a minute the first time (`publish` waits for it when the node is
 already signed in), and the connector renews it before it runs out.
 
-To see it work before you build anything, run `ovenlight welcome`. It publishes Welcome,
+With connector 1.2.0 or later, run `ovenlight welcome` to see it work before you build
+anything. It publishes Welcome,
 a one-page app built into the connector, with the same login link, and on your phone it
 greets you by name. It adds one device to your tailnet.
 `ovenlight unpublish ovenlight-welcome` stops it and leaves that device in the tailnet,
@@ -211,13 +217,14 @@ These commands help along the way, and [Commands](#commands) lists every one:
 
 ### Open it on your phone
 
-On your phone, open Ovenlight, tap Connect My Computer, and sign in with the same
-Tailscale account. If you've already joined someone else's app, choose Use My Own
-Computers in Settings, under the More button, then tap Connect. If your tailnet has
-device approval on, approve the phone in the admin console. An app you signed in with a
-login link waits there for approval too, listed by its slug. Ovenlight then finds your
-published apps by itself. Add App, under the More button, also takes an app's address,
-but only one on your own tailnet; apps on other people's computers come by invite.
+On your phone, open Ovenlight, tap Connect My Computer (Use My Own Computers in Ovenlight
+before 1.1.0), and sign in with the same Tailscale account. If you've already joined
+someone else's app, choose Use My Own Computers in Settings, under the More button, then
+tap Connect and sign in. If your tailnet has device approval on, approve the phone in the
+admin console. An app you signed in with a login link waits there for approval too,
+listed by its slug. Ovenlight then finds your published apps by itself. Add App, under
+the More button, also takes an app's address, but only one on your own tailnet; apps on
+other people's computers come by invite.
 
 ### Keep Warm
 
@@ -476,6 +483,11 @@ to touch. Your guests' phones keep no copy of the app until you choose
 [Keep Warm](#keep-warm)'s `everyone`, and `share` names the command after the invite.
 `ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
 anyone, and asks about guests' copies as it does.
+
+Before connector 1.2.0, `share` sets nothing up and needs `--to`. Store the token with
+`ovenlight auth set`, make the app shareable with
+`ovenlight publish --slug recipe-box --shareable`, which confirms the owner and the policy
+change as above, then run `ovenlight share recipe-box --to "Sam"`.
 
 The other sharing commands:
 
@@ -811,8 +823,8 @@ runs. If your phone hears from its other apps in between, Ovenlight takes an app
 wasn't shareable off the phone, with what it stored there, and it comes back from the new
 computer without it.
 
-On a new or restored phone, your own apps come back once you tap Connect My Computer and
-sign in again. Apps shared with you don't move: ask for a new invite.
+On a new or restored phone, your own apps come back once you sign in again with the same
+Tailscale account. Apps shared with you don't move: ask for a new invite.
 
 ## Uninstall
 
