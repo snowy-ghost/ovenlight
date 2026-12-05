@@ -332,6 +332,14 @@ a:hover { text-decoration-thickness: 2px; }
 .store-code { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; }
 .store-code img { width: 9rem; height: 9rem; padding: 0.5rem; border-radius: 0.5rem; background: #fff; }
 
+/* Phones: a shorter top, a slightly smaller subline and a tighter gap above the badges, so
+   the badges stay on the first screen with the browser's bars showing. */
+@media (max-width: 47.99em) {
+  .hero { padding-top: 2.25rem; }
+  .lead-more { font-size: 1rem; line-height: 1.55; }
+  .stores { margin-top: 1.75rem; }
+}
+
 /* The launch clip: dark in either theme, since it plays in the oven's own light. Its
    controls let a visitor pause it, since the page runs no script. */
 .hero-clip {
