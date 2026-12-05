@@ -84,8 +84,9 @@ Each of these takes a few minutes and needs nothing from us.
   more, `doctor` warns and the connector stops inviting ([below](#later-changes)).
 - **Pilot Light can't read what it delivers.** [connector/seal](../connector/seal/seal.go)
   encrypts each message and copy on your computer, so only the phones it's meant for can
-  open it (or, for the starter copy a personal invite leaves, anyone with its invite
-  link).
+  open it. A personal invite's starter copy opens for anyone with the invite link, until
+  someone joins with it, or until an hour after the invite expires ([Starter
+  copies](#in-the-mailbox)).
 
 ## Questions people ask
 

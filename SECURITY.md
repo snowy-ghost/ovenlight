@@ -16,10 +16,16 @@ you. We can't speak for Tailscale, Apple or Google, whose services have their ow
 ## Scope
 
 In scope: the Ovenlight apps for iPhone and Android, the connector, the install scripts,
-ovenlight.app, the downloads at downloads.ovenlight.app, and Pilot Light's relay. Test the
-relay only with a subscription, computers and phones of your own. Never send it another
-person's codes, tokens or push addresses, never try to read or change what isn't yours,
-and keep your calls few. Problems in Tailscale's own software go to Tailscale.
+the Claude Code and Codex plugins and their skill, ovenlight.app, the downloads at
+downloads.ovenlight.app, and Pilot Light's relay. Test the relay only with a subscription,
+computers and phones of your own. There's no test account, so that means a subscription
+you start yourself, and its free month is enough. Never send it another person's codes,
+tokens or push addresses, never try to read or change what isn't yours, and keep your
+calls near what one person's computers and phones would make. Problems in Tailscale's own
+software go to Tailscale.
+
+Out of scope: denial of service and load testing, social engineering, and findings from
+automated scanners without a working attack.
 
 ## Supported versions
 
