@@ -6953,12 +6953,12 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// `node` started again and up, retrying at its look `attempt` with no computer answering
-    /// it, until a test moves it.
+    /// it, or at 0 still connecting, until a test moves it.
     private func nodeRetrying(_ node: MembershipNode, attempt: Int) {
         node.pretend(.start)
         node.pretend(.backend(state: "Running", authURL: nil))
         for _ in 0..<attempt { node.pretend(.unreachable) }
-        XCTAssertEqual(node.state, .retrying(attempt: attempt), "the node isn't at its look \(attempt)")
+        XCTAssertEqual(node.state, attempt == 0 ? .connecting : .retrying(attempt: attempt), "the node isn't at its look \(attempt)")
     }
 
     /// A touched page back on screen whose node's second look fails while the check watches
@@ -7035,9 +7035,12 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// A return whose node is still at its first look as its wait ends blames nothing: the node
-    /// came up late, and the first handshake it lost is what the retries are for.
+    /// came up late, and the first handshake it lost is what the retries are for. Its first look
+    /// fails while the check watches.
     func testAReturnWhoseNodeIsAtItsFirstLookBlamesNothing() async throws {
-        let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: false, attempt: 1)
+        let (coordinator, _, node, check, _) = try await backWithItsNodeRetrying(copy: false, attempt: 0)
+        try await Task.sleep(for: .seconds(2))
+        node.pretend(.unreachable)
         await check.value
         XCTAssertEqual(node.state, .retrying(attempt: 1), "the node wasn't at its first look still")
         XCTAssertFalse(coordinator.calls.failing, "a first look blamed the computer")
