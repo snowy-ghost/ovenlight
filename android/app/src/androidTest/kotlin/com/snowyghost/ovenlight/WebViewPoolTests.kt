@@ -4358,7 +4358,8 @@ class WebViewPoolTests {
         waitFor("the node's second failed look", 30_000) { onMain { nodes.owner.state.value == NodeState.Retrying(2) } }
         onMain { pool.onScreen = app.id }
         assertTrue("no check on its return", onMain { page.checksStillLive })
-        Thread.sleep(4_000)
+        // Look 3 fails no sooner than 5 seconds after Retrying(2): a pause of a second, then the look.
+        Thread.sleep(3_000)
         assertFalse("looks before the page showed said it can't reach", onMain { page.calls.value.failing })
         waitFor("the label", 20_000) { onMain { page.calls.value.failing } }
         assertEquals("the label didn't wait for a look the check watched", NodeState.Retrying(3), onMain { nodes.owner.state.value })
