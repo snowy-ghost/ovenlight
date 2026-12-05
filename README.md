@@ -329,10 +329,9 @@ ovenlight publish --port 4317 --name "Recipe Box" --run 'npm start'
 ```
 
 No app yet? `ovenlight new "Family List" --dir ~/src` writes a starter app (a shared list
-everyone can add to) and says how to run and publish it. With connector 1.2.0 or later
-(`ovenlight version` shows yours), you can see it work first: `ovenlight welcome`
-publishes a ready-made app that greets you by name on your phone. It adds one device to
-your tailnet, and `ovenlight unpublish ovenlight-welcome` stops it.
+everyone can add to) and says how to run and publish it. To see it work first,
+`ovenlight welcome` publishes a ready-made app that greets you by name on your phone. It
+adds one device to your tailnet, and `ovenlight unpublish ovenlight-welcome` stops it.
 
 ### 3. Open it on your phone
 
@@ -428,15 +427,10 @@ Tailscale admin console under
 hidden. Then it asks you to confirm the owner, shows the exact change it will make to your
 tailnet policy, and changes nothing until you type `yes`.
 
-Before connector 1.2.0 (`ovenlight version` shows yours), `share` sets nothing up. Store
-the token with `ovenlight auth set`, make the app shareable with
-`ovenlight publish --slug recipe-box --shareable`, then run the command above.
-
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
-days, and a group link (connector 1.2.0 or later) works for up to 10 phones for 3 days.
-Once an app is shareable, you can also share it from your phone: touch and hold it, then
-choose Share.
+days, and a group link works for up to 10 phones for 3 days. Once an app is shareable,
+you can also share it from your phone: touch and hold it, then choose Share.
 
 `ovenlight guests` lists who has access, when each guest last opened your apps, and the
 open invites. `ovenlight revoke Sam` removes Sam from every app at once. From inside the app, Sam can send you a note and a
