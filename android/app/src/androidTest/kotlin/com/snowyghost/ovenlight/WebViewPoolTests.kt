@@ -2667,9 +2667,10 @@ class WebViewPoolTests {
         waitFor("the blob document") { onMain { page.view.url }?.startsWith("blob:") == true }
         Thread.sleep(500)
         reachable.set(true)
-        // Try again, so the look starts now.
+        // Try again, so the look starts now. Over a copy it first restarts the node, which hasn't
+        // heard the computer since it started, and the look goes through the new one.
         onMain { page.reload() }
-        waitFor("the live app at the first look", 5_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
+        waitFor("the live app at the first look", 20_000) { onMain { page.copyMade.value == null && page.hasLoadedOnce.value } }
         Thread.sleep(1_000)
         assertEquals("reached the computer", emptyList<String>(), reached.toList())
     }
@@ -4480,6 +4481,40 @@ class WebViewPoolTests {
         }
         assertEquals("Try again restarted a node its computer answered", 0, restarted)
         waitFor("the app loaded") { onMain { page.hasLoadedOnce.value } }
+    }
+
+    /**
+     * A second Try again on Can't Reach while the first one's look is still out cuts that look
+     * short, which restarts nothing: with the computer answering by then, the app loads with no
+     * restart.
+     */
+    @Test
+    fun testASecondTryAgainOverALookStillOutRestartsNothingForIt() {
+        val reachable = AtomicBoolean(false)
+        val page = cantReachBeforeItsFirstPage(reachable)
+        silentWhileAway(reachable)
+        val before = onMain { clients.nodes.size }
+        onMain { page.reload() }
+        Thread.sleep(1_000)
+        reachable.set(true)
+        onMain { page.reload() }
+        waitFor("the app loaded") { onMain { page.hasLoadedOnce.value } }
+        Thread.sleep(1_000)
+        assertEquals("the look the second tap cut short restarted the node", 0, onMain { clients.nodes.size } - before)
+    }
+
+    /** A page dropped while Try again's look on Can't Reach is out, as the pool drops one, restarts no node. */
+    @Test
+    fun testAPageDroppedDuringTryAgainsLookRestartsNoNode() {
+        val reachable = AtomicBoolean(false)
+        val page = cantReachBeforeItsFirstPage(reachable)
+        silentWhileAway(reachable)
+        val before = onMain { clients.nodes.size }
+        onMain { page.reload() }
+        Thread.sleep(1_000)
+        onMain { pool.discard(page.app.id) }
+        Thread.sleep(SILENT_MILLIS)
+        assertEquals("the dropped page's look restarted the node", 0, onMain { clients.nodes.size } - before)
     }
 
     /**
