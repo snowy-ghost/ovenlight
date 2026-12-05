@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Cooking up apps with AI? Serve them to the people you made them for, and no one else.</strong><br>
-  Share the web apps on your computer with family and friends, and keep the apps off the public internet. Each person you invite can open only the apps you send them and can't reach anything else on your computer or your other devices.
+  Bring the web apps on your computer to your phone, and share them with family and friends. Send someone an invite link, and they install Ovenlight, tap Join and open your app on their phone. Your app stays off the public internet and reaches them over a private connection built into Ovenlight.
 </p>
 
 <p align="center">

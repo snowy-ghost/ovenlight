@@ -1,6 +1,6 @@
 {
   "name": "snowy-ghost",
-  "description": "Ovenlight: your own web apps on your phone, from your own computer",
+  "description": "Bring the web apps on your computer to your phone, and share them with family and friends.",
   "owner": {
     "name": "Snowy Ghost",
     "email": "team@snowyghost.com"
@@ -9,7 +9,7 @@
     {
       "name": "ovenlight",
       "source": "./plugins/ovenlight",
-      "description": "Put the web apps you build with Claude Code on your phone, served from your own computer, and share them with family and friends, who only install the Ovenlight app. Claude publishes and checks each app and reads the feedback people send from their phones. It needs a Tailscale account and the Ovenlight connector on your computer."
+      "description": "Bring the web apps on your computer to your phone, and share them with family and friends. Send someone an invite link, and they install Ovenlight, tap Join and open your app on their phone. Your app stays off the public internet and reaches them over a private connection built into Ovenlight. Claude Code can build each app and put it on your phone for you. It needs a Tailscale account and the Ovenlight connector on your computer."
     }
   ]
 }
