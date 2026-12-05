@@ -32,11 +32,11 @@
   </picture>&nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/images/join-house-guide-dark-480.jpg">
-    <img src="site/images/join-house-guide-480.jpg" width="30%" alt="An invite in Ovenlight asking: Join Dimitri's House Guide? It says Dimitri invited you as Sam, that House Guide runs on Dimitri's computer and that you don't need an account, and offers Join and Not Now buttons.">
+    <img src="site/images/join-house-guide-480.jpg" width="30%" alt="An invite in Ovenlight asking: Join Riley's House Guide? It says Riley invited you as Sam, that House Guide runs on Riley's computer and that you don't need an account, and offers Join and Not Now buttons.">
   </picture>&nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/images/house-guide-dark-480.jpg">
-    <img src="site/images/house-guide-480.jpg" width="30%" alt="House Guide on Sam's iPhone, open in Ovenlight: a greeting to Sam, a search field, a drawing of the house at dusk, a welcome note from Dimitri, what's next for Biscuit the dog and the Wi-Fi password.">
+    <img src="site/images/house-guide-480.jpg" width="30%" alt="House Guide on Sam's iPhone, open in Ovenlight: a greeting to Sam, a search field, a drawing of the house at dusk, a welcome note from Riley, what's next for Biscuit the dog and the Wi-Fi password.">
   </picture><br>
   <a href="https://ovenlight.app">Watch how it works in 85 seconds on ovenlight.app</a>
 </p>
