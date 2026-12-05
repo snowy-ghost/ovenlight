@@ -1365,11 +1365,13 @@ class AppPage(
      * whatever is known, since the copy would drop the share. A page the person has touched since
      * it came back stays, and so does one they're using ([personIsUsing]): with their activation,
      * or their own text still in it, until the next return checks again.
-     * Each probe that misses counts as a call that missed ([probeMissed]), and so does a node still
-     * retrying as its 30 seconds end, which has asked the computer all along, so the page says it
-     * can't reach the computer as its calls would, copy or not, before anything is decided, and a
-     * page that stays goes on looking as [watchCalls] does. A probe that reaches the computer
-     * clears that, with Live again after the label.
+     * Each probe that misses counts as a call that missed ([probeMissed]), so the page says it can't
+     * reach the computer as its calls would, copy or not, before anything is decided, and a page that
+     * stays goes on looking as [watchCalls] does. A node still retrying past its first look as its 30
+     * seconds end has asked the computer all along: that counts the same, but only once the copy is
+     * turned down, so no label shows as a copy takes over. A probe that reaches the computer clears
+     * that, with Live again after the label, and a call or a look that reached it since the return
+     * keeps the page live.
      */
     private fun checkStillLive() {
         val node = node ?: return
@@ -1380,6 +1382,7 @@ class AppPage(
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
             var knownAway = false
+            var nodeWaited = false
             while (true) {
                 delay(1_000)
                 if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
@@ -1411,8 +1414,9 @@ class AppPage(
                     LiveLook.Wait -> {
                         probingSince = null
                         if (start.elapsedNow() >= AppLoadGate.nodeTimeout) {
-                            // Unless a call reached the computer meanwhile: it isn't gone.
-                            if (mutableCalls.value.reachedAt?.let { it.elapsedNow() < start.elapsedNow() } != true) probeMissed(start)
+                            // A call or Try again's look reached the computer since the return: it isn't gone.
+                            if (mutableCalls.value.reachedAt?.let { it.elapsedNow() < start.elapsedNow() } == true) return@launch
+                            nodeWaited = true
                             break
                         }
                     }
@@ -1427,6 +1431,8 @@ class AppPage(
                 return@launch watchForLive()
             }
             // The page stays live: its looks go on while it's on screen, as after a call that missed.
+            ensureActive()
+            if (nodeWaited && mutableCalls.value.reachedAt?.let { it.elapsedNow() < start.elapsedNow() } != true) probeMissed(start)
             if (mutableCalls.value.missedSince != null) watchCalls()
         }
     }
@@ -1436,12 +1442,13 @@ class AppPage(
      * label comes once nothing has reached the computer for [CallWatch.confirm], as a silent
      * computer's probe takes longer than that to miss. One that missed sooner waits for the next.
      * Not with the phone offline, which is the phone's to say, not the computer's, nor with the
-     * node down: only one ready, or retrying (up, with no computer answering it), has asked the
-     * computer. While Try again looks, its own look's answer says it.
+     * node down: only one ready, or retrying past its first look (up, with no computer answering
+     * it, and not a first handshake lost), has asked the computer. While Try again looks, its own
+     * look's answer says it.
      */
     private fun probeMissed(asked: TimeMark) {
         val state = node?.state?.value
-        if (!TailnetCore.online.value || (state != NodeState.Ready && state !is NodeState.Retrying)) return
+        if (!TailnetCore.online.value || (state != NodeState.Ready && (state !is NodeState.Retrying || state.attempt < 2))) return
         mutableCalls.value.missed(asked)?.let { mutableCalls.value = it }
         if (!mutableCalls.value.looking) mutableCalls.value = mutableCalls.value.lookMissed()
     }
