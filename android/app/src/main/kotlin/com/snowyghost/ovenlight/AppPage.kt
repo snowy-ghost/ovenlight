@@ -1366,12 +1366,14 @@ class AppPage(
      * it came back stays, and so does one they're using ([personIsUsing]): with their activation,
      * or their own text still in it, until the next return checks again.
      * Each probe that misses counts as a call that missed ([probeMissed]), so the page says it can't
-     * reach the computer as its calls would, copy or not, before anything is decided, and a page that
-     * stays goes on looking as [watchCalls] does. A node still retrying past its first look as its 30
-     * seconds end has asked the computer all along: that counts the same, but only once the copy is
-     * turned down, so no label shows as a copy takes over. A probe that reaches the computer clears
-     * that, with Live again after the label, and a call or a look that reached it since the return
-     * keeps the page live.
+     * reach the computer as its calls would, and a page that stays goes on looking as [watchCalls]
+     * does. A page that can still take its copy (it has one, and no touch since it came back) says
+     * nothing before it: its miss counts only once the copy is turned down, from that probe's own
+     * question. A node retrying past its first look has asked the computer itself, as two probes
+     * would: once a look of its fails while the check watches, the phone online at every step, that
+     * decides as the probes do, and otherwise the 30 seconds do (the gate's 10 at least for a page
+     * carrying a share). A probe that reaches the computer clears the label, with Live again, and a
+     * call or a look that reached it since the return keeps the page live.
      */
     private fun checkStillLive() {
         val node = node ?: return
@@ -1382,7 +1384,11 @@ class AppPage(
             val start = TimeSource.Monotonic.markNow()
             var probingSince: TimeMark? = null
             var knownAway = false
-            var nodeWaited = false
+            // A miss that counts once the copy is turned down: none shows as a copy takes over.
+            var heldMiss: TimeMark? = null
+            // The node's look as the check first waited, and the phone online at every step since.
+            var firstLook: Int? = null
+            var online = true
             while (true) {
                 delay(1_000)
                 if (copyMade.value != null || mutableGate.value != AppLoadGate.Ready || destroyed) return@launch
@@ -1405,7 +1411,12 @@ class AppPage(
                             Reach.Reached -> return@launch callsReached()
                             // The share ended: the node's own look takes the app away.
                             Reach.NotInvited -> return@launch endCalls()
-                            Reach.Unreachable -> probeMissed(asked)
+                            Reach.Unreachable -> if (keepWarm?.hasCopy == true && view.lastTouch?.let { it >= back } != true) {
+                                heldMiss = heldMiss ?: asked
+                            } else {
+                                probeMissed(heldMiss ?: asked)
+                                heldMiss = null
+                            }
                         }
                         val carriesShare = pendingShare != null
                         val limit = if (carriesShare) AppLoadGate.reachTimeout else AppLoadGate.liveReachTimeout
@@ -1413,10 +1424,18 @@ class AppPage(
                     }
                     LiveLook.Wait -> {
                         probingSince = null
-                        if (start.elapsedNow() >= AppLoadGate.nodeTimeout) {
+                        online = online && TailnetCore.online.value
+                        val look = nodeLook()
+                        val first = firstLook ?: look.also { firstLook = it }
+                        val waited = start.elapsedNow()
+                        if (waited >= AppLoadGate.nodeTimeout ||
+                            online && look > first && nodeAsked() && (pendingShare == null || waited >= AppLoadGate.reachTimeout)
+                        ) {
                             // A call or Try again's look reached the computer since the return: it isn't gone.
                             if (mutableCalls.value.reachedAt?.let { it.elapsedNow() < start.elapsedNow() } == true) return@launch
-                            nodeWaited = true
+                            // Said at once, as at 30 seconds: the node's two failed looks are the second
+                            // miss a probe's would wait [CallWatch.confirm] for.
+                            heldMiss = if (waited >= CallWatch.confirm) start else TimeSource.Monotonic.markNow() - CallWatch.confirm
                             break
                         }
                     }
@@ -1432,7 +1451,7 @@ class AppPage(
             }
             // The page stays live: its looks go on while it's on screen, as after a call that missed.
             ensureActive()
-            if (nodeWaited && mutableCalls.value.reachedAt?.let { it.elapsedNow() < start.elapsedNow() } != true) probeMissed(start)
+            heldMiss?.let { if (mutableCalls.value.reachedAt?.let { r -> r.elapsedNow() < start.elapsedNow() } != true) probeMissed(it) }
             if (mutableCalls.value.missedSince != null) watchCalls()
         }
     }
@@ -1441,17 +1460,27 @@ class AppPage(
      * A probe of the return's check that missed, asked at [asked], as a call that missed then: the
      * label comes once nothing has reached the computer for [CallWatch.confirm], as a silent
      * computer's probe takes longer than that to miss. One that missed sooner waits for the next.
-     * Not with the phone offline, which is the phone's to say, not the computer's, nor with the
-     * node down: only one ready, or retrying past its first look (up, with no computer answering
-     * it, and not a first handshake lost), has asked the computer. While Try again looks, its own
-     * look's answer says it.
+     * Only with a node that has asked the computer ([nodeAsked]): an offline phone is the phone's to
+     * say, not the computer's. While Try again looks, its own look's answer says it.
      */
     private fun probeMissed(asked: TimeMark) {
-        val state = node?.state?.value
-        if (!TailnetCore.online.value || (state != NodeState.Ready && (state !is NodeState.Retrying || state.attempt < 2))) return
+        if (!nodeAsked()) return
         mutableCalls.value.missed(asked)?.let { mutableCalls.value = it }
         if (!mutableCalls.value.looking) mutableCalls.value = mutableCalls.value.lookMissed()
     }
+
+    /**
+     * Whether the node has asked the computer, which the phone being offline or the node being down
+     * can't: ready, or retrying past its first look (up, with no computer answering it, and not a
+     * first handshake lost), with the phone online.
+     */
+    private fun nodeAsked(): Boolean {
+        val state = node?.state?.value
+        return TailnetCore.online.value && (state == NodeState.Ready || state is NodeState.Retrying && state.attempt >= 2)
+    }
+
+    /** The node's look that failed last as it comes up ([NodeState.Retrying]), or 0. */
+    private fun nodeLook() = (node?.state?.value as? NodeState.Retrying)?.attempt ?: 0
 
     /**
      * The page left the screen, or Ovenlight left: the check ends, since off screen it would
@@ -1546,11 +1575,13 @@ class AppPage(
     /**
      * Looks for the computer every few seconds while a call's miss stands and the page is on
      * screen. A node that isn't ready gets [AppLoadGate.nodeTimeout] before its looks count (see
-     * [AppLoadGate.liveLook]).
+     * [AppLoadGate.liveLook]), except that Try again's look takes a look of the node's that failed
+     * since the tap, once it has asked the computer ([nodeAsked]), as its answer.
      */
     private fun watchCalls() {
         val node = node ?: return
         callLook?.cancel()
+        val tapped = nodeLook()
         callLook = scope.launch {
             val start = TimeSource.Monotonic.markNow()
             while (mutableCalls.value.missedSince != null && shown && !destroyed) {
@@ -1574,7 +1605,9 @@ class AppPage(
                             Reach.Unreachable -> mutableCalls.value = mutableCalls.value.lookMissed()
                         }
                     }
-                    LiveLook.Wait -> if (start.elapsedNow() >= AppLoadGate.nodeTimeout) mutableCalls.value = mutableCalls.value.lookMissed()
+                    LiveLook.Wait -> if (start.elapsedNow() >= AppLoadGate.nodeTimeout || mutableCalls.value.looking && nodeAsked() && nodeLook() > tapped) {
+                        mutableCalls.value = mutableCalls.value.lookMissed()
+                    }
                 }
                 delay(AppLoadGate.quietRetryInterval)
             }

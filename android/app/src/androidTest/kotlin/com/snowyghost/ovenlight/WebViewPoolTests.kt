@@ -4000,15 +4000,13 @@ class WebViewPoolTests {
     }
 
     /**
-     * An untouched live page back on screen whose computer is gone says it can't reach the
-     * computer once a probe has missed for [CallWatch.confirm], then gives way to its labelled copy
-     * as before. A silent computer's probe outlasts the confirm, so the label comes at the first
-     * miss. A probe refused at once needs another miss [CallWatch.confirm] later, so a computer
-     * known away, which gets only the one probe, goes straight to the copy, as before.
+     * An untouched live page back on screen whose computer is gone gives way to its labelled copy
+     * with no Can't reach at any moment before it, whether its computer is silent or refuses at
+     * once, known away (one probe) or not (5 seconds of probes): one event, one message.
      */
     @Test
-    fun testAnUntouchedPageSaysItCantReachBeforeItsCopy() {
-        for ((silent, known, says) in listOf(Triple(true, false, true), Triple(true, true, true), Triple(false, false, true), Triple(false, true, false))) {
+    fun testAnUntouchedPageGoesToItsCopyWithNoLabelFirst() {
+        for ((silent, known) in listOf(true to false, true to true, false to false, false to true)) {
             val named = "${if (silent) "silent" else "refused"}, ${if (known) "known away" else "nothing known"}"
             // A miss from the round before is long past.
             clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
@@ -4030,13 +4028,7 @@ class WebViewPoolTests {
             waitFor("$named: the copy", 20_000) { onMain { page.copyMade.value != null } }
             waitFor("$named: the label gone under the copy", 2_000) { onMain { !page.calls.value.failing } }
             onMain { saying.cancel() }
-            if (!says) {
-                assertEquals("$named: one quick miss said it can't reach", -1L, said.get())
-            } else {
-                assertNotEquals("$named: the page gave way without saying it can't reach", -1L, said.get())
-                // The first probe goes a second in and misses 4 seconds later, well before a second could.
-                if (silent) assertTrue("$named: the label waited past the first miss, ${said.get()} ms", said.get() < 1_000 + SILENT_MILLIS + 2_000)
-            }
+            assertEquals("$named: the label showed before the copy, at ${said.get()} ms", -1L, said.get())
             onMain {
                 clients.answering = null
                 pool.discard(app.id)
@@ -4140,23 +4132,22 @@ class WebViewPoolTests {
     }
 
     /**
-     * A touched page back on screen whose node is still retrying as the check's
-     * [AppLoadGate.nodeTimeout] ends says it can't reach its computer then, as a probe that missed
-     * would, and keeps its page. Once the computer answers the node, the label goes with Live again.
-     * Its node is past its first look by then, as a paused computer's is.
+     * A touched page back on screen whose node's second look fails while the check watches says it
+     * can't reach its computer then, well before the node's [AppLoadGate.nodeTimeout], as two probes
+     * that missed would, and keeps its page. Its first look said nothing. Once the computer answers
+     * the node, the label goes with Live again.
      */
     @Test
-    fun testATouchedReturnWhoseNodeIsStillRetryingSaysItCantReach() {
+    fun testATouchedReturnSaysItCantReachAsTheNodesSecondLookFails() {
         val paused = AtomicBoolean()
         val (page, back) = backWithItsNodeRetrying(recipes(), paused, touched = true)
         waitFor("the label", 35_000) { onMain { page.calls.value.failing } }
         val said = SystemClock.elapsedRealtime() - back
         val state = onMain { nodes.owner.state.value }
         waitFor("the check's end", 2_000) { onMain { !page.checksStillLive } }
-        assertTrue("the node wasn't retrying past its first look still: $state", state is NodeState.Retrying && state.attempt >= 2)
+        assertEquals("the label didn't come with the node's second failed look", NodeState.Retrying(2), state)
         assertNull("gave way to the copy under the person's touch", onMain { page.copyMade.value })
-        assertTrue("the label came before the node's wait was up, $said ms", said >= AppLoadGate.nodeTimeout.inWholeMilliseconds)
-        assertTrue("the label waited past the node's wait, $said ms", said < AppLoadGate.nodeTimeout.inWholeMilliseconds + 3_000)
+        assertTrue("the label waited for the node's 30 seconds, $said ms", said < AppLoadGate.nodeTimeout.inWholeMilliseconds)
         assertEquals("the label changed the page", "Live", evaluate(page.view, "document.body.innerText"))
         val live = onMain { page.backLive.value }
         paused.set(false)
@@ -4166,14 +4157,16 @@ class WebViewPoolTests {
 
     /**
      * The same with no copy, as a guest's whose owner keeps none for guests: the page says it can't
-     * reach its computer as the node's wait ends, and keeps its page. A node that then waits for
+     * reach its computer as the node's second look fails, and keeps its page. A node that then waits for
      * approval takes the label away without Live again: approval has its own screen.
      */
     @Test
     fun testAReturnWithNoCopyWhoseNodeIsStillRetryingSaysItCantReach() {
-        val (page, _) = backWithItsNodeRetrying(recipesWithNoCopy(), AtomicBoolean())
+        val (page, back) = backWithItsNodeRetrying(recipesWithNoCopy(), AtomicBoolean())
         waitFor("the check's wait", 35_000) { onMain { !page.checksStillLive } }
+        val ended = SystemClock.elapsedRealtime() - back
         assertTrue("the node wasn't retrying still", onMain { nodes.owner.state.value is NodeState.Retrying })
+        assertTrue("the check waited for the node's 30 seconds, $ended ms", ended < AppLoadGate.nodeTimeout.inWholeMilliseconds)
         assertTrue("a page with no copy didn't say it can't reach its computer", onMain { page.calls.value.failing })
         assertNull("a page with no copy changed", onMain { page.copyMade.value })
         assertEquals("the label changed the page", "Live", evaluate(page.view, "document.body.innerText"))
@@ -4185,7 +4178,7 @@ class WebViewPoolTests {
     }
 
     /**
-     * Untouched, with a copy, the page gives way to it as the node's wait ends, as before, with no
+     * Untouched, with a copy, the page gives way to it as the node's second look fails, with no
      * label at any point: none shows or is announced as the copy takes over.
      */
     @Test
@@ -4200,9 +4193,11 @@ class WebViewPoolTests {
             Thread.sleep(10)
         }
         val took = SystemClock.elapsedRealtime() - back
+        val state = onMain { nodes.owner.state.value }
         assertFalse("the label showed as the copy took over", labeled)
         assertNotNull("the untouched page didn't give way", onMain { page.copyMade.value })
-        assertTrue("the page gave way before the node's wait was up, $took ms", took >= AppLoadGate.nodeTimeout.inWholeMilliseconds)
+        assertTrue("the page waited for the node's 30 seconds, $took ms", took < AppLoadGate.nodeTimeout.inWholeMilliseconds)
+        assertEquals("the copy didn't come with the node's second failed look", NodeState.Retrying(2), state)
         assertFalse("the label came under the copy", onMain { page.calls.value.failing })
     }
 
@@ -4291,8 +4286,8 @@ class WebViewPoolTests {
     }
 
     /**
-     * A call that reaches the computer during the node's wait means it isn't gone: the wait's end
-     * blames nothing, and with a copy the page stays live.
+     * A call that reaches the computer during the node's wait means it isn't gone: the node's
+     * second failed look blames nothing, and with a copy the page stays live.
      */
     @Test
     fun testACallThatReachesTheComputerDuringTheNodesWaitBlamesNothing() {
@@ -4345,6 +4340,131 @@ class WebViewPoolTests {
             }
             paused.set(false)
             waitFor("$named: the node up again", 30_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+        }
+    }
+
+    /**
+     * A node whose second look failed before the page showed, as under the lock after a slow
+     * unlock, decides nothing on looks the check didn't watch: the page says it can't reach the
+     * computer once a look fails while it watches.
+     */
+    @Test
+    fun testAReturnWhoseNodeFailedItsLooksBeforeThePageShowedWaitsForTheNext() {
+        val app = recipesWithNoCopy()
+        val page = open(app) { live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        val paused = AtomicBoolean()
+        restartRetrying(paused)
+        waitFor("the node's second failed look", 30_000) { onMain { nodes.owner.state.value == NodeState.Retrying(2) } }
+        onMain { pool.onScreen = app.id }
+        assertTrue("no check on its return", onMain { page.checksStillLive })
+        Thread.sleep(4_000)
+        assertFalse("looks before the page showed said it can't reach", onMain { page.calls.value.failing })
+        waitFor("the label", 20_000) { onMain { page.calls.value.failing } }
+        assertEquals("the label didn't wait for a look the check watched", NodeState.Retrying(3), onMain { nodes.owner.state.value })
+        onMain {
+            pool.onScreen = null
+            clients.answering = null
+            pool.discard(app.id)
+        }
+        paused.set(false)
+        waitFor("the node up again", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+    }
+
+    /**
+     * A phone offline at any step since the page came back decides nothing early, since its node's
+     * looks may have failed on the phone's own network: the node's 30 seconds decide, as before.
+     */
+    @Test
+    fun testAReturnOfflineAtAStepWaitsForTheNodesThirtySeconds() {
+        val online = TailnetCore.online.value
+        try {
+            val app = recipesWithNoCopy()
+            val paused = AtomicBoolean()
+            val (page, back) = backWithItsNodeRetrying(app, paused)
+            onMain { TailnetCore.pretend(online = false) }
+            Thread.sleep(1_500)
+            onMain { TailnetCore.pretend(online = true) }
+            waitFor("the node's second failed look", 30_000) { onMain { nodes.owner.state.value.let { it is NodeState.Retrying && it.attempt >= 2 } } }
+            Thread.sleep(3_000)
+            assertFalse("a phone offline at a step decided early", onMain { page.calls.value.failing })
+            waitFor("the check's wait", 35_000) { onMain { !page.checksStillLive } }
+            val ended = SystemClock.elapsedRealtime() - back
+            assertTrue("the node's 30 seconds said nothing", onMain { page.calls.value.failing })
+            assertTrue("the label came before the node's wait was up, $ended ms", ended >= AppLoadGate.nodeTimeout.inWholeMilliseconds)
+            onMain {
+                pool.onScreen = null
+                clients.answering = null
+                pool.discard(app.id)
+            }
+            paused.set(false)
+            waitFor("the node up again", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+        } finally {
+            onMain { TailnetCore.pretend(online = online) }
+        }
+    }
+
+    /**
+     * Try again after the label a node's second look brought takes the node's next failed look as
+     * its answer, rather than the node's 30 seconds. The look that brought the label doesn't answer it.
+     */
+    @Test
+    fun testTryAgainAfterTheNodesSecondLookTakesItsNextLook() {
+        val app = recipesWithNoCopy()
+        val paused = AtomicBoolean()
+        val (page, _) = backWithItsNodeRetrying(app, paused)
+        waitFor("the label", 35_000) { onMain { page.calls.value.failing } }
+        assertEquals("the label didn't come with the node's second failed look", NodeState.Retrying(2), onMain { nodes.owner.state.value })
+        onMain { page.tryCallsAgain() }
+        assertTrue("Try again isn't looking", onMain { page.calls.value.looking })
+        Thread.sleep(AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertTrue("a look that failed before the tap answered Try again", onMain { page.calls.value.looking || nodes.owner.state.value != NodeState.Retrying(2) })
+        waitFor("the node's next failed look", 20_000) { onMain { nodes.owner.state.value == NodeState.Retrying(3) } }
+        val failed = SystemClock.elapsedRealtime()
+        waitFor("Try again's answer", 10_000) { onMain { !page.calls.value.looking } }
+        val took = SystemClock.elapsedRealtime() - failed
+        assertTrue("Try again waited past its next step, $took ms", took < AppLoadGate.quietRetryInterval.inWholeMilliseconds + 1_000)
+        assertTrue("Can't reach went while the computer stayed silent", onMain { page.calls.value.failing })
+        onMain {
+            pool.onScreen = null
+            clients.answering = null
+            pool.discard(app.id)
+        }
+        paused.set(false)
+        waitFor("the node up again", 40_000) { onMain { nodes.owner.state.value == NodeState.Ready } }
+    }
+
+    /**
+     * A page touched between two probes that missed, while its copy could still take its place,
+     * says it can't reach the computer at the next miss, and keeps its page.
+     */
+    @Test
+    fun testAPageTouchedBetweenMissesSaysItAtTheNext() {
+        // A miss from the round before is long past.
+        clockAhead.addAndGet(MembershipNode.MISSED_LATELY_MILLIS + 1_000)
+        val app = recipes()
+        val reachable = AtomicBoolean(true)
+        val page = open(app, reachable = reachable::get) { if (copyMade.value != null) null else live() }
+        waitFor("the live page") { onMain { page.hasLoadedOnce.value } }
+        reachable.set(false)
+        silentWhileAway(reachable)
+        val back = SystemClock.elapsedRealtime()
+        onMain { pool.onScreen = app.id }
+        assertTrue("no check on its return", onMain { page.checksStillLive })
+        // The first probe goes a second in and misses 4 seconds later, and the second goes out.
+        Thread.sleep(1_000 + SILENT_MILLIS + 1_500 - (SystemClock.elapsedRealtime() - back))
+        assertFalse("the first miss said it before a copy that could still come", onMain { page.calls.value.failing })
+        val touched = SystemClock.elapsedRealtime()
+        touch(page)
+        waitFor("the label", SILENT_MILLIS + 3_000) { onMain { page.calls.value.failing } }
+        val took = SystemClock.elapsedRealtime() - touched
+        assertTrue("the label waited past the next miss, $took ms", took < SILENT_MILLIS + 1_500)
+        waitFor("the check's end", 10_000) { onMain { !page.checksStillLive } }
+        onMain {
+            assertNull("the touched page gave way to its copy", page.copyMade.value)
+            pool.onScreen = null
+            clients.answering = null
+            pool.discard(app.id)
         }
     }
 
