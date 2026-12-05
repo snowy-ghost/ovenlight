@@ -377,6 +377,9 @@ final class MembershipNode: ObservableObject {
     /// A look came back with the node ready since it last started, whatever it found: one whose
     /// computers never answer (Tailscale, no connector yet) still counts.
     @Published private(set) var hasLooked = false
+    /// A computer answered since the node last started: a look, an app's check, or a call from an
+    /// app's page. Until one does, Try Again restarts a ready node (`restartIfUnheard`).
+    private var heardAComputer = false
     /// The auth key the node registered with, this launch of Ovenlight: set as it starts with
     /// no saved login, since tsnet ignores the key once its state holds one.
     private(set) var registeredWith: String?
@@ -477,8 +480,11 @@ final class MembershipNode: ObservableObject {
                 await self?.ensureFront()
             }
         }
-        front.calls = { store, host, reached in
-            Task { @MainActor in WebViewPool.shared.called(store: store, host: host, reached: reached) }
+        front.calls = { [weak self] store, host, reached in
+            Task { @MainActor in
+                if reached { self?.heardAComputer = true }
+                WebViewPool.shared.called(store: store, host: host, reached: reached)
+            }
         }
     }
 
@@ -560,6 +566,17 @@ final class MembershipNode: ObservableObject {
         await stop()
         await start()
         return true
+    }
+
+    /// Try Again or Reload on a page (`WebCoordinator.reload`, `tryCallsAgain`): restarts a ready
+    /// node that no computer has answered since it started. One that came up while its computer
+    /// slept can keep a path that stays dead after the computer wakes, and only a fresh start
+    /// clears it. A second tap during the restart adds nothing (`restart`).
+    func restartIfUnheard() {
+        Task {
+            guard state == .ready, !heardAComputer, await restart() else { return }
+            log.notice("\(self.id, privacy: .private(mask: .hash)): Try Again restarted the node, which no computer had answered since it started")
+        }
     }
 
     /// Starts the node unless it is running, after any start or stop under way, waiting for
@@ -1040,6 +1057,7 @@ final class MembershipNode: ObservableObject {
     private func heard(_ answers: [String: Bool]) {
         let at = now()
         for (host, answered) in answers { lastWord[host] = (!answered, at) }
+        if answers.values.contains(true) { heardAComputer = true }
     }
 
     /// The host's last word, from a look or a check, was a miss under `freshMiss` ago.
@@ -1111,12 +1129,14 @@ final class MembershipNode: ObservableObject {
 
     #if DEBUG
     /// For tests: as if the node were up, checking apps through `session`, with `answers`
-    /// from its last look and the next one on its usual schedule. Its other sessions go nowhere.
-    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil) {
+    /// from its last look and the next one on its usual schedule, and a computer heard since it
+    /// started unless `heardNothing`. Its other sessions go nowhere.
+    func pretend(readyWith session: URLSession, answering answers: [String: Bool]? = nil, heardNothing: Bool = false) {
         cachedSession = session
         proxy = Self.closedProxy
         self.answers = answers
         lastWord = [:]
+        heardAComputer = !heardNothing
         heard(answers ?? [:])
         lastProbeMissed = false
         state = .ready
@@ -1164,6 +1184,7 @@ final class MembershipNode: ObservableObject {
         switch event {
         case .start, .stop:
             hasLooked = false
+            heardAComputer = false
             // A probe the stop cut off isn't a miss of the next node's.
             lastWord = [:]
             offeredPage = false

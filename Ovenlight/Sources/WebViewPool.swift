@@ -628,12 +628,15 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
     }
 
     /// Try Again, and Reload from the app menu. A page that already loaded stays on screen
-    /// while the path is checked again, and so does a copy (see `lookAgain`).
-    func reload() {
+    /// while the path is checked again, and so does a copy (see `lookAgain`). A ready node that no
+    /// computer has answered since it started starts again first (`MembershipNode.restartIfUnheard`),
+    /// except at a reopen, which would restart it at every open while the computer sleeps.
+    func reload(reopening: Bool = false) {
         keptSubmit = false
         rendererEnds.startOver()
         // The person's own say: a page whose process ends can't turn its stopped dialogs back on.
         dialogs.stopped = false
+        if !reopening { node?.restartIfUnheard() }
         restart()
     }
 
@@ -1436,11 +1439,13 @@ final class WebCoordinator: NSObject, ObservableObject, WKNavigationDelegate, WK
         if calls.missed(at: .now) { watchCalls() }
     }
 
-    /// Try Again from the chrome's label: looks for the computer at once. The page stays as it
-    /// is, with whatever the person entered.
+    /// Try Again from the chrome's label: looks for the computer at once, through a node started
+    /// again if it failed or no computer has answered it since it started
+    /// (`MembershipNode.restartIfUnheard`). The page stays as it is, with whatever the person entered.
     func tryCallsAgain() {
         guard calls.failing, let node else { return }
         if case .failed = node.state { Task { await node.restart() } }
+        node.restartIfUnheard()
         calls.looking = true
         watchCalls()
     }

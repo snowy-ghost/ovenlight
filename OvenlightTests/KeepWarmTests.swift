@@ -4038,9 +4038,9 @@ final class KeepWarmSessionTests: XCTestCase {
     /// A guest's app with a copy, and its membership's node, which the app's route names, so
     /// the page's looks run. The node is down until a test pretends it's up. Its front proxy
     /// sends the live app to a computer that takes the connection and never answers.
-    private func guestApp() async throws -> (WebApp, MembershipNode) {
+    private func guestApp(control: URL = URL(string: "https://controlplane.tailscale.com")!) async throws -> (WebApp, MembershipNode) {
         let nodes = NodeManager.shared
-        let invite = InviteLink(control: URL(string: "https://controlplane.tailscale.com")!, key: "tskey-1", owner: "Riley",
+        let invite = InviteLink(control: control, key: "tskey-1", owner: "Riley",
                                 app: "recipes", invite: UUID().uuidString, host: appHost, name: "Recipe Box", to: "Sam")
         let membership = Membership(invite: invite)
         nodes.memberships.upsert(membership)
@@ -5003,11 +5003,15 @@ final class KeepWarmSessionTests: XCTestCase {
 
     /// `node` is up, with `answers` from its last look, and the app's computer doesn't answer
     /// through it.
-    private func computerAway(_ node: MembershipNode, answering answers: [String: Bool]? = nil) {
+    private func computerAway(_ node: MembershipNode, answering answers: [String: Bool]? = nil, heardNothing: Bool = false) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RefusedProtocol.self]
-        node.pretend(readyWith: URLSession(configuration: configuration), answering: answers)
+        node.pretend(readyWith: URLSession(configuration: configuration), answering: answers, heardNothing: heardNothing)
     }
+
+    /// A control server that refuses at once, for a node a test restarts: it starts nothing
+    /// that leaves the Mac.
+    private static let refusingControl = URL(string: "http://127.0.0.1:9")!
 
     /// Refuses every request, as a node does when the computer is away.
     private final class RefusedProtocol: URLProtocol {
@@ -5067,15 +5071,16 @@ final class KeepWarmSessionTests: XCTestCase {
     }
 
     /// A guest's live page with no copy, back on screen with its computer gone, once its return
-    /// check has ended saying it can't reach the computer.
-    private func cantReachWithNoCopy() async throws -> (WebCoordinator, WKWebView, MembershipNode) {
+    /// check has ended saying it can't reach the computer. With `heardNothing`, no computer has
+    /// answered its node since it started, and Try Again restarts it.
+    private func cantReachWithNoCopy(heardNothing: Bool = false) async throws -> (WebCoordinator, WKWebView, MembershipNode) {
         try await waitOutTheLaunchSweep()
         let satisfied = NetworkPath.shared.isSatisfied
         NetworkPath.shared.pretend(satisfied: true)
         addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
-        let (app, node) = try await guestApp()
+        let (app, node) = heardNothing ? try await guestApp(control: Self.refusingControl) : try await guestApp()
         CopyStore.shared.remove(app.dataStoreID)
-        computerAway(node)
+        computerAway(node, heardNothing: heardNothing)
         let (coordinator, webView) = try await livePage(of: app, through: node)
         coordinator.appeared()
         await (try XCTUnwrap(coordinator.liveCheck, "a page with no copy didn't check on its return")).value
@@ -7158,6 +7163,96 @@ final class KeepWarmSessionTests: XCTestCase {
         XCTAssertFalse(coordinator.calls.looking, "Try Again waited past the node's next look")
         XCTAssertLessThan(ContinuousClock.now - failed, .seconds(AppLoadGate.quietRetryInterval + 1), "Try Again waited past its next step")
         XCTAssertTrue(coordinator.calls.failing, "Can't reach went while the computer stayed silent")
+    }
+
+    /// Try Again over a copy restarts a ready node that no computer has answered since it
+    /// started, as one that came up while its computer slept, once for two quick taps. The copy
+    /// stays on screen, looking, while the node starts again.
+    func testTryAgainOverACopyRestartsANodeNoComputerHasAnswered() async throws {
+        try await waitOutTheLaunchSweep()
+        let (app, node) = try await guestApp(control: Self.refusingControl)
+        computerAway(node, answering: [appHost: false], heardNothing: true)
+        let (coordinator, _, _) = try await openToItsCopy(app, through: node, within: .seconds(5))
+        let restarted = try await restarts(of: node) { coordinator.reload() }
+        XCTAssertEqual(restarted, 1, "two quick taps didn't restart the node once")
+        XCTAssertNotNil(coordinator.copyMade, "the copy went as the node started again")
+        XCTAssertEqual(coordinator.gate, .copy)
+        XCTAssertTrue(coordinator.lookingForLive, "the copy doesn't say it's looking")
+    }
+
+    /// Try Again on Can't Reach, for an app with no copy whose page never loaded, restarts a ready
+    /// node that no computer has answered since it started, once for two quick taps.
+    func testTryAgainOnCantReachRestartsANodeNoComputerHasAnswered() async throws {
+        let (coordinator, node) = try await cantReachBeforeItsFirstPage()
+        let restarted = try await restarts(of: node) { coordinator.reload() }
+        XCTAssertEqual(restarted, 1, "two quick taps didn't restart the node once")
+        XCTAssertFalse(coordinator.hasLoadedOnce)
+    }
+
+    /// Reopening an app that shows Can't Reach tries again with its node as it is: a restart at
+    /// every open would never let the node settle while its computer sleeps.
+    func testReopeningCantReachRestartsNoNode() async throws {
+        let (coordinator, node) = try await cantReachBeforeItsFirstPage()
+        let restarted = try await restarts(of: node) { coordinator.reload(reopening: true) }
+        XCTAssertEqual(restarted, 0, "a reopen restarted the node")
+        XCTAssertEqual(node.state, .ready)
+    }
+
+    /// Can't Reach for a guest's app with no copy whose page never loaded, through a ready node
+    /// that no computer has answered since it started.
+    private func cantReachBeforeItsFirstPage() async throws -> (WebCoordinator, MembershipNode) {
+        try await waitOutTheLaunchSweep()
+        let satisfied = NetworkPath.shared.isSatisfied
+        NetworkPath.shared.pretend(satisfied: true)
+        addTeardownBlock { @MainActor in NetworkPath.shared.pretend(satisfied: satisfied) }
+        let (app, node) = try await guestApp(control: Self.refusingControl)
+        CopyStore.shared.remove(app.dataStoreID)
+        computerAway(node, heardNothing: true)
+        let (coordinator, _, _) = page(of: app, through: node)
+        addTeardownBlock { @MainActor in coordinator.stop() }
+        coordinator.pretend(gate: .unreachable)
+        return (coordinator, node)
+    }
+
+    /// Try Again under a live page's Can't reach restarts a ready node that no computer has
+    /// answered since it started, once for two quick taps. The page stays as it is, looking until
+    /// the new node's second failed look, which comes at once against this control server.
+    func testTryAgainUnderCantReachRestartsANodeNoComputerHasAnswered() async throws {
+        let (coordinator, _, node) = try await cantReachWithNoCopy(heardNothing: true)
+        var looking = false
+        let restarted = try await restarts(of: node) {
+            coordinator.tryCallsAgain()
+            looking = coordinator.calls.looking
+        }
+        XCTAssertEqual(restarted, 1, "two quick taps didn't restart the node once")
+        XCTAssertTrue(looking, "the label didn't say it's looking")
+        XCTAssertTrue(coordinator.hasLoadedOnce)
+        XCTAssertNil(coordinator.copyMade)
+    }
+
+    /// Try Again keeps a ready node that a computer has answered since it started, here by a
+    /// page's call: its path works, and a restart would only cut the page's connections.
+    func testTryAgainKeepsANodeAComputerHasAnswered() async throws {
+        let (coordinator, _, node) = try await cantReachWithNoCopy(heardNothing: true)
+        node.front.calls?(UUID(), appHost, true)
+        // The call's word reaches the node on the main actor.
+        try await Task.sleep(for: .milliseconds(200))
+        let restarted = try await restarts(of: node) { coordinator.tryCallsAgain() }
+        XCTAssertEqual(restarted, 0, "Try Again restarted a node its computer had answered")
+        XCTAssertEqual(node.state, .ready)
+    }
+
+    /// Taps `tap` twice in quick succession, and returns how many times `node` restarted in the
+    /// next few seconds, counted by its stops.
+    private func restarts(of node: MembershipNode, tappingTwice tap: () -> Void) async throws -> Int {
+        var stops = 0
+        let watch = node.$state.dropFirst().sink { if $0 == .idle { stops += 1 } }
+        defer { watch.cancel() }
+        tap()
+        tap()
+        for _ in 0..<40 where stops == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        try await Task.sleep(for: .seconds(2))
+        return stops
     }
 
     /// A page touched between two probes that missed, while its copy could still take its place,
