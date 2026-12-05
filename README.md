@@ -28,7 +28,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/images/launcher-dark-480.jpg">
-    <img src="site/images/launcher-480.jpg" width="30%" alt="The Ovenlight launcher on an iPhone: apps such as Recipe Box, Trip Planner, Book Club and House Guide, laid out like a Home Screen in warm light falling from the Dynamic Island.">
+    <img src="site/images/launcher-480.jpg" width="30%" alt="Ovenlight on an iPhone: apps such as Recipe Box, Trip Planner, Book Club and House Guide, laid out like a Home Screen in warm light falling from the Dynamic Island.">
   </picture>&nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/images/join-house-guide-dark-480.jpg">
@@ -36,7 +36,7 @@
   </picture>&nbsp;
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="site/images/house-guide-dark-480.jpg">
-    <img src="site/images/house-guide-480.jpg" width="30%" alt="House Guide on Sam's iPhone, open full screen in Ovenlight: a greeting to Sam, a search field, a drawing of the house at dusk, a welcome note from Dimitri, what's next for Biscuit the dog and the Wi-Fi password.">
+    <img src="site/images/house-guide-480.jpg" width="30%" alt="House Guide on Sam's iPhone, open in Ovenlight: a greeting to Sam, a search field, a drawing of the house at dusk, a welcome note from Dimitri, what's next for Biscuit the dog and the Wi-Fi password.">
   </picture><br>
   <a href="https://ovenlight.app">Watch how it works in 85 seconds on ovenlight.app</a>
 </p>
@@ -49,10 +49,10 @@ the phone is online, at home or away.
 
 Your computer is the server. The app and its data stay on it and off the public internet.
 The one exception is what you send through [Pilot
-Light](https://ovenlight.app/support#pilot-light), which is encrypted on your computer so
-only the phones it's meant for can open it (or, for the starter copy a personal invite
-leaves, anyone with its invite link). Your apps open live while the computer is on and
-awake, and as a read-only copy while it's asleep or off. It can be your laptop or a
+Light](https://ovenlight.app/support#pilot-light), which is encrypted on your computer
+before it leaves, so the relay can't read it. Your apps open live while the computer is
+on and awake. While it's asleep or off, your own phone opens a read-only copy, and so does
+a guest's once you allow it (connector 1.2.0 or later). It can be your laptop or a
 computer at home that stays on. If you can't keep one at home, [a cloud server you
 rent](#where-your-apps-run) works too. You install Ovenlight's connector on it and sign up
 for a Tailscale account, which is free for personal use. The people you share with only
@@ -64,8 +64,8 @@ Once your computer is [set up](#get-started) and your agent
 
 > **You:** Make a chore chart for the kids and put it on my phone.
 >
-> *Your agent reads Ovenlight's building guide, builds Chore Chart on your computer,
-> publishes it and checks it.*
+> *Your agent reads Ovenlight's building guide, builds Chore Chart on your computer and
+> puts it on your phone.*
 >
 > **Your agent:** Chore Chart is ready. It will show up in Ovenlight on your phone once you
 > sign in with your Tailscale account at this link: `https://login.tailscale.com/a/…`
@@ -78,8 +78,9 @@ Once your computer is [set up](#get-started) and your agent
 ## What you get
 
 - **Friends join with a link and a tap.** A friend installs Ovenlight, opens your invite
-  and taps Join. They don't make an account or sign in to anything. The app arrives marked
-  with your name.
+  and taps Join, with no Tailscale account and no VPN to set up. The app arrives marked
+  with your name. An app with its own login, such as Home Assistant, still asks them to
+  sign in to it.
 - **Share one app, not your computer.** A friend's phone reaches only the apps you shared
   with it, and none of your other devices. When you stop sharing, their access ends at
   once, and Ovenlight deletes the app and its data from their phone the next time it
@@ -88,20 +89,20 @@ Once your computer is [set up](#get-started) and your agent
   off the public internet. Ovenlight's connector, a program that runs beside the app, gives
   it an HTTPS address in your Tailscale network and tells it who is calling. Any web app
   that serves plain HTTP on `127.0.0.1` works, whether AI built it or not.
-- **Your coding agent does the publishing.** Through the connector's MCP server, your agent
-  can publish the app, check it, read its logs and read the notes and screenshots people
-  send from inside it. You invite people yourself. Ovenlight gives your agent no tool for
-  that.
-- **It opens like an app.** Each app opens full screen from its own icon, in a launcher
-  that works like your phone's home screen, and has its own storage.
+- **Your coding agent puts it on your phone.** Through the connector's MCP server, your
+  agent can put the app on your phone and keep it running. You invite people yourself.
+  Ovenlight gives your agent no tool for that.
+- **It opens like an app.** Each app opens from its own icon in Ovenlight, laid out like
+  your phone's home screen, and has its own storage.
   Unlock Ovenlight once, with Face&nbsp;ID or your fingerprint, and they all open.
-- **It's private and open source.** There's no Ovenlight account, and no ads or tracking
-  code. Phones reach your computer over a Tailscale connection built into Ovenlight, so
-  neither you nor your friends need a VPN or the Tailscale app. The iPhone and Android
-  apps and the connector are under the Apache License 2.0. Pilot Light is a subscription
-  for the one service your apps use on our servers: a relay that delivers their
-  notifications and keeps copies of your apps for while your computer sleeps. Whoever
-  runs the apps pays for it, and the people they share with never do. Your computer
+- **It's private, and the phone apps and connector are open source.** There's no
+  Ovenlight account, and no ads or tracking code. Phones reach your computer over a
+  Tailscale connection built into Ovenlight, so neither you nor your friends need a VPN or
+  the Tailscale app. The iPhone and Android apps and the connector are under the Apache
+  License 2.0. Pilot Light is a subscription for the one service your apps use on our
+  servers: a relay that delivers their notifications, keeps copies of your apps for while
+  your computer sleeps, and can tell your phone when your computer stops answering. The
+  people you share with don't need it. Your computer
   encrypts what it sends before it leaves, so the relay can't read it, and only the
   phones it's meant for can open it (or, for the starter copy a personal invite leaves,
   anyone with its invite link) ([how](docs/security.md#pilot-light)). It's made by
@@ -112,8 +113,8 @@ Once your computer is [set up](#get-started) and your agent
 
 - **A VPN and a bookmark** work for you. A friend would need a VPN app and an account, and
   unless you write access rules for them, they'd reach your computer, not just one app.
-  With Ovenlight they get one app with its own icon and nothing to set up, and Ovenlight
-  drafts the rules for you to approve.
+  With Ovenlight they install one app, with no Tailscale account or VPN to set up, and get
+  only the app you share. Ovenlight drafts the rules for you to approve.
 - **A tunnel or an open port** works in any browser, on any phone, but puts the app on the
   public internet, where the app or the tunnel has to keep strangers out. With Ovenlight,
   only devices in your Tailscale network can reach the app, and the connector turns away
@@ -177,9 +178,8 @@ for you, since you run the apps.
 - **A Tailscale account.** You sign up for one, but you don't need the Tailscale app on
   your phone or your computer. Tailscale's free Personal plan is for non-commercial use,
   so a business needs one of [Tailscale's paid plans](https://tailscale.com/pricing). Each
-  shareable app and each guest's phone is a tagged device, which Tailscale's plans count.
-  The free Personal plan includes a set number and charges for more
-  ([details](docs/connector.md#share-an-app)).
+  shareable app and each guest's phone is a tagged device, which Tailscale's plans count
+  ([pricing](https://tailscale.com/pricing), [details](docs/connector.md#share-an-app)).
 
 [docs/connector.md](docs/connector.md#what-the-computer-needs) says how the connector runs
 on each system, including on a Mac without a display. To build either app yourself, see
@@ -294,7 +294,7 @@ app names you don't mind people seeing. Settle your tailnet's DNS name before yo
 anything: renaming it later ends every invite, and your guests need new ones.
 
 With a coding agent, [connect it](#with-a-coding-agent) and ask it to put your app on your
-phone. It publishes and checks the app, and asks you for the steps only you can do, such as
+phone. It puts the app on your phone and asks you for the steps only you can do, such as
 opening the login link.
 
 To publish it yourself, run your app on the same computer, on a port nothing else uses. It
@@ -575,5 +575,5 @@ requests: describe the change you'd like in an issue.
 Apple Inc., registered in the U.S. and other countries and regions. IOS is a trademark or
 registered trademark of Cisco in the U.S. and other countries and is used under
 license. Android, Google Play and the Google Play logo are trademarks of Google LLC.
-Tailscale is a trademark of Tailscale Inc. Ovenlight is made by Snowy Ghost and is not
-affiliated with or endorsed by Tailscale.</sub>
+Tailscale is a trademark of Tailscale Inc. Ovenlight works with Tailscale and is not
+affiliated with it.</sub>

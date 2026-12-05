@@ -113,8 +113,8 @@ prompt:
 ```text
 Set up Ovenlight on this computer and put its starter app on my phone,
 following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
-apps that run on my own computer, full screen on my phone, through my
-own Tailscale network.
+apps that run on my own computer in the Ovenlight app on my phone,
+through my own Tailscale network.
 
 You have my OK to:
 - install the Ovenlight connector with
@@ -449,9 +449,9 @@ can reach only the apps you invited them to, and none of your other devices.
 
 Sharing uses tagged devices, which Tailscale's plans count: each shareable app is one,
 and so is each guest's phone, however many of your apps it holds. Three shared apps and
-ten guests use 13, for example. The free Personal plan includes a set number and charges
-for more ([pricing](https://tailscale.com/pricing)). Removing a guest from all your apps
-deletes their device, so it stops counting. `ovenlight guests` says how many tagged
+ten guests use 13, for example. [Tailscale's pricing](https://tailscale.com/pricing) says
+how many each plan includes. Removing a guest from all your apps deletes their device, so
+it stops counting. `ovenlight guests` says how many tagged
 devices your tailnet has and how many are Ovenlight's, and when each guest last opened
 each app.
 
@@ -588,7 +588,7 @@ finishes, send it to yourself with your Tailscale login, the one `ovenlight doct
 the apps are logged in as:
 
 ```sh
-ovenlight notify recipe-box --to sam@example.com --title "Build done" --body "All tests pass"
+ovenlight notify recipe-box --to you@example.com --title "Build done" --body "All tests pass"
 ```
 
 It shows on your phone under the app's name, and a tap opens that app (at `--path`, when
@@ -605,6 +605,8 @@ A phone of yours that you delete from the tailnet, such as a lost one, stops get
 computer's notifications, alerts and copies within about 6 minutes while any of this
 computer's apps is connected to your tailnet. With an API access token stored
 ([Share an app](#share-an-app)), that can also happen when none is.
+
+### The offline alert
 
 ```sh
 ovenlight pilot-light
@@ -966,6 +968,16 @@ found, or neither finds the problem, look here.
 
 For apps on your own server, [Your own server](always-on.md#troubleshooting) has more,
 for `ssh` and reaching the server.
+
+### A notification or the offline alert never arrived
+
+Run `ovenlight pilot-light` on the computer. It says whether Pilot Light covers this
+computer, why the relay turns it away if it does, and how many of your phones take the
+alert. On the phone, Ovenlight's notifications must be allowed in its settings, and
+opening Ovenlight there while this computer is reachable tells the computer again. The
+alert is off on a computer that runs on a battery and sleeps when its lid closes, and it
+waits out quiet hours ([The offline alert](#the-offline-alert)). Each computer's
+notifications reach up to 15 different phones in any 30 days.
 
 ## Commands
 
