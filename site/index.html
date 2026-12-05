@@ -84,7 +84,7 @@
       <p class="store-note">Got an invite? Install Ovenlight first, then open your invite link again and tap Join.</p>
       <p class="store-note">The Ovenlight app and the connector for your computer are open&nbsp;source.</p>
       <p class="gh"><a class="gh-button" href="https://github.com/snowy-ghost/ovenlight"><picture><source srcset="/images/github-mark-white.svg" media="(prefers-color-scheme: dark)"><img src="/images/github-mark.svg" width="20" height="20" alt=""></picture>See the code on GitHub</a></p>
-      <p class="store-note">Want to make your own apps? <a href="/start">Set up your computer</a>.</p>
+      <p class="store-note">Have an app to share? <a href="/start">Set up your computer</a>.</p>
       <figure class="hero-clip">
         <video autoplay muted loop playsinline controls preload="auto" width="1920" height="1080" poster="/images/launch-clip-poster.jpg" aria-label="An 85-second clip, sped up in places. It opens on Ovenlight's name and the line: Cooking up apps with AI? Serve them to the people you made them for, and no one else. Then, here's how it works, in six steps. 1, ask your coding agent for an app. Your computer is the server: Mac, Windows or Linux. In a terminal, Claude Code is asked to make a chore chart for two kids and put it on the phone, and it builds the app and publishes it with Ovenlight. 2, Ovenlight puts it on your phone, privately: your app isn't on the public internet. The Chore Chart icon arrives on an iPhone, and it opens. 3, share an invite link with a friend: they can be on iPhone or Android. From the iPhone, the chart is shared as an invite link. 4, your friend accepts the link. They don't need an account, just the Ovenlight app. On their Android phone, they join and tick Make bed. 5, they ask for a feature from inside the app, with a note: Can there be confetti when I finish all my chores? 6, your agent applies the feedback, and your friend reloads to see it: Claude Code reads the note and adds confetti, and they reload the chart, tick their last two chores, and confetti falls. Then: your apps open only for you and the people you invite. It ends with: Get it for iPhone and Android at ovenlight.app.">
           <source src="/images/launch-clip.mp4" type="video/mp4">
@@ -130,11 +130,11 @@
         <h2 class="section-title" id="sharing">Share an app in four steps</h2>
         <ol class="steps">
           <li><p>You make an app shareable once, on the computer that runs it.</p></li>
-          <li><p>You send an invite from Ovenlight or from that computer: a link or a QR code that works once and expires after 7 days. With connector 1.2.0 or later, a group link works for up to 10 phones for 3 days.</p></li>
+          <li><p>You send an invite from Ovenlight or from that computer: a link or a QR code that works once and expires after 7 days. From version 1.1.0, with connector 1.2.0 or later, a group link works for up to 10 phones for 3 days.</p></li>
           <li><p>Your friend installs Ovenlight on their iPhone or Android phone, opens the invite and taps Join. From a group link, they type their name first. They don't need a computer, a Tailscale account or a VPN. An app with its own login, such as Home Assistant, still asks them to sign in to it.</p></li>
           <li><p>The app shows up in their Ovenlight marked with your name, and opens wherever their phone is online.</p></li>
         </ol>
-        <p class="share-after">You can stop sharing at any time. Their access to the live app ends at once. The next time Ovenlight on their phone connects, it deletes the app there, along with any copy and everything the app stored.</p>
+        <p class="share-after">You can stop sharing at any time. Their access to the live app ends at once. The next time Ovenlight on their phone connects, it deletes the app there, along with everything the app stored.</p>
       </div>
       <div class="pair">
         <figure>
@@ -185,7 +185,7 @@
           <div class="feature">
             <span class="tile" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M12 3.2l7 2.8v5.2c0 4.4-2.9 8-7 9.6-4.1-1.6-7-5.2-7-9.6V6z"/><path d="M9 12l2.2 2.2L15.2 10"/></svg></span>
             <h3>A private connection, built in</h3>
-            <p>Ovenlight reaches your computers over your own Tailscale network through a connection built into the app. Your phone doesn't need a VPN or the Tailscale app.</p>
+            <p>Ovenlight reaches your computers over Tailscale, a private network service, through a connection built into the app. Only you need a Tailscale account, and no phone needs a VPN or the Tailscale app.</p>
           </div>
         </div>
       </div>
@@ -218,7 +218,7 @@
   <section class="section section-band" aria-labelledby="why">
     <div class="container intro">
       <h2 class="section-title" id="why">Why not a public link or a VPN?</h2>
-      <p>A tunnel or a hosting service puts the app on the public internet, so you still need a way to keep strangers out. A VPN keeps it private, but each friend needs a VPN app and an account. With Ovenlight a friend installs one app and taps Join, and your app is told who's using it. No phone needs a VPN or the Tailscale app. You can stop sharing whenever you like, and Ovenlight has no accounts, ads or tracking code. <a href="/docs/security#questions-people-ask">How Ovenlight keeps apps private.</a></p>
+      <p>A tunnel or a hosting service puts the app on the public internet, so you still need a way to keep strangers out. A VPN keeps it private, but each friend needs a VPN app and an account. With Ovenlight a friend installs one app and taps Join, and your app is told who's using it. You can stop sharing whenever you like, and Ovenlight has no accounts of its own, and no ads or tracking code. <a href="/docs/security#questions-people-ask">How Ovenlight keeps apps private.</a></p>
     </div>
   </section>
 
@@ -226,7 +226,7 @@
     <div class="container">
       <div class="intro">
         <h2 class="section-title" id="where">Where your apps run</h2>
-        <p>Your apps run on the computer you pick, and their data stays there. They open wherever your phone is online, at home or away. If it's a computer you run yourself, including your own cloud server, your apps and their data never pass through our servers. The one exception is what you choose to send through <a href="/support#pilot-light">Pilot Light</a>, our optional subscription. What you send is encrypted on your computer so only the phones it's meant for can open it (or, for the starter copy a personal invite leaves, anyone with its invite link).</p>
+        <p>Your apps run on the computer you pick, and their data stays there. They open wherever your phone is online, at home or away. If it's a computer you run yourself, including your own cloud server, your apps and their data never pass through our servers. From version 1.1.0, the one exception is what you choose to send through <a href="/support#pilot-light">Pilot Light</a>, our optional subscription. It's encrypted on your computer so only the phones it's meant for can open it. With Pilot Light, a personal invite comes with a copy of the app, which opens for whoever holds that invite link, just as the invite does.</p>
       </div>
       <div class="rungs">
         <div class="rung">
