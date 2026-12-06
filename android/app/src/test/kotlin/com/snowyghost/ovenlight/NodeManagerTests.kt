@@ -1516,6 +1516,41 @@ class NodeManagerTests {
     }
 
     /**
+     * After a cold start whose first two looks fail outright, as before WireGuard's handshakes
+     * finish, a computer that missed the third, which made the node ready on another's answer, is
+     * looked at again 10 seconds on, so its tiles are back within 15 s once it answers
+     * (OvenlightTests.swift's testTheStartUpRetriesSpendNoSoonerLook).
+     */
+    @Test
+    fun testAComputerThatMissedTheStartUpLooksIsBackWithinFifteenSeconds() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        var laptopLooks = 0
+        var deskAnswers = false
+        clients.respond = { request ->
+            when {
+                request.url.encodedPath != "/.well-known/ovenlight.json" -> null
+                request.url.host == "laptop.tailabc123.ts.net" ->
+                    if (++laptopLooks > 2) FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) else null
+                request.url.host == "desk.tailabc123.ts.net" && deskAnswers -> FetchResponse(200, """{"name":"Pantry","version":1}""".toByteArray())
+                else -> null
+            }
+        }
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        nodes.enableOwner()
+        repeat(300) { if (nodes.owner.state.value != NodeState.Ready) advanceTimeBy(100) }
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertEquals("the third look made the node ready", 3, laptopLooks)
+        assertEquals(mapOf("desk.tailabc123.ts.net" to false, "laptop.tailabc123.ts.net" to true), nodes.owner.answers.value)
+        val ready = testScheduler.currentTime
+        deskAnswers = true
+        repeat(300) { if (nodes.owner.answers.value?.get("desk.tailabc123.ts.net") != true) advanceTimeBy(100) }
+        val back = testScheduler.currentTime - ready
+        assertTrue("the desk's tiles are back $back ms after the node was ready, not a minute", back <= 15_000)
+    }
+
+    /**
      * A node that comes up to find none of its computers answering, through all its retries,
      * marks every one as not answering, so each tile says so, until a look hears from one.
      */

@@ -987,6 +987,10 @@ final class MembershipNode: ObservableObject {
 
     private func probe(_ hosts: [String], pulled: Bool = false, firstAnswer: @MainActor () -> Void = {}) async -> Discovery.Outcome {
         if !pulled { lastProbe = .now }
+        // Read before the look, whose first answer makes a retrying node ready, and before
+        // probedHosts takes these hosts.
+        let retrying = state.isRetrying
+        let arrived = Set(hosts).subtracting(probedHosts ?? [])
         // The hosts count as looked at even when none answers: they come back with a change
         // to the list, or in a minute, not every poll.
         probedHosts = hosts
@@ -1006,7 +1010,9 @@ final class MembershipNode: ObservableObject {
         let watched = isOwner
             ? Discovery.watchedHosts(hosts, in: status, found: Set(discovered.map(\.host)), apps: launcherApps(), misses: misses)
             : Set(hosts)
-        if isOwner, !pulled { misses = Discovery.misses(misses, hosts: hosts, answered: outcome.answered) }
+        if isOwner {
+            misses = Discovery.misses(misses, hosts: hosts, answered: outcome.answered, arrived: arrived, retrying: retrying, pulled: pulled)
+        }
         lastProbeMissed = watched.contains { outcome.answered[$0] != true }
         stale.looked(answered: outcome.reachable)
         onLooked(Set(outcome.answered.filter(\.value).keys))
