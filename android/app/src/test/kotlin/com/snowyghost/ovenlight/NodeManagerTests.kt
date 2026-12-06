@@ -1518,11 +1518,11 @@ class NodeManagerTests {
     /**
      * After a cold start whose first two looks fail outright, as before WireGuard's handshakes
      * finish, a computer that missed the third, which made the node ready on another's answer, is
-     * looked at again 10 seconds on, so its tiles are back within 15 s once it answers
-     * (OvenlightTests.swift's testTheStartUpRetriesSpendNoSoonerLook).
+     * looked at again 10 seconds on, so its tiles are back within 15 s once it answers: the
+     * retries spent none of its sooner looks. The iPhone's twin checks the count itself.
      */
     @Test
-    fun testAComputerThatMissedTheStartUpLooksIsBackWithinFifteenSeconds() = runTest {
+    fun testTheStartUpRetriesSpendNoSoonerLook() = runTest {
         val clients = FakeClients()
         val nodes = manager(clients)
         val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
