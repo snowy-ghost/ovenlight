@@ -108,11 +108,11 @@ name and slug.
    running as it does. Use the name they give. Publish only the app they name:
    - one they start themselves, as `ovenlight guide` says, with its start command, on the
      port it used. First ask the person to stop their own copy (Ctrl-C in its terminal).
-     Publish once they say it has stopped and the first `curl` line above gets `000` from
-     its address. If it still answers, tell them. Never stop it yourself, and never run a
-     second copy beside it on another port. If it listened only on `[::1]`, the command
-     binds 127.0.0.1, such as Vite's `--host 127.0.0.1`, since the connector reaches apps
-     there;
+     Publish once they say it has stopped and the first `curl` line above, sent to the
+     address the app answered at, gets `000` at once. If not, tell them. Never stop it
+     yourself, and never run a second copy beside it on another port. If it listened only
+     on `[::1]`, the command binds 127.0.0.1, such as Vite's `--host 127.0.0.1`, since the
+     connector reaches apps there;
    - one that keeps itself running, such as a Docker container or a service, with its
      port and no `--run`, as [Apps you already run](apps-you-run.md) says.
 
