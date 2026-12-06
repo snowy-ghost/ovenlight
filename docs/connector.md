@@ -142,7 +142,7 @@ continue.
 ```
 
 On Windows, it asks you to run [the Windows install](#install) in an administrator
-PowerShell instead, and to install Node if yours is missing or too old.
+PowerShell instead, and, for a new app, to install Node if yours is missing or too old.
 [Set up Ovenlight with a coding agent](agent-setup.md) is the page it follows.
 
 ### Read the script first
