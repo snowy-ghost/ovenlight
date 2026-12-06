@@ -195,9 +195,10 @@ docs/development.md ([iPhone](docs/development.md#the-iphone-app),
 You can start on the computer you have, even a laptop. For apps that open any time, run
 them on [a computer that stays on](docs/always-on.md).
 
-Claude Code or Codex can do these steps for you and put a starter app on your phone. Paste
+Claude Code or Codex can do these steps for you and put a web app you already run on your
+phone, or a welcome app to start with. Paste
 [the setup prompt](docs/connector.md#let-your-coding-agent-do-it) into your agent, and it
-asks you only for the steps that need you, such as signing in to Tailscale.
+asks you which app to use, and for the steps that need you, such as signing in to Tailscale.
 
 ### 1. Install the connector
 
