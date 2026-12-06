@@ -104,14 +104,14 @@ goes. When it's done, open a new terminal window for the next steps it lists.
 
 ### Let your coding agent do it
 
-Claude Code or Codex can set up Ovenlight for you and put a starter app on your phone.
-Open your agent on the computer that will run your apps. In Codex, first choose Ask for
-approval or Approve for me in `/permissions`, since it starts in a mode that can't reach
-the internet unless you open it in a project folder you've trusted. Then paste in this
-prompt:
+Claude Code or Codex can set up Ovenlight for you and put a web app you already run on
+your phone, or a welcome app to start with. Open your agent on the computer that will run
+your apps. In Codex, first choose Ask for approval or Approve for me in `/permissions`,
+since it starts in a mode that can't reach the internet unless you open it in a project
+folder you've trusted. Then paste in this prompt:
 
 ```text
-Set up Ovenlight on this computer and put its starter app on my phone,
+Set up Ovenlight on this computer and put a web app on my phone,
 following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
 apps that run on my own computer in the Ovenlight app on my phone,
 through my own Tailscale network.
@@ -121,10 +121,15 @@ You have my OK to:
   `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it
   running in the background and, if my PATH doesn't have ~/.local/bin
   yet, adds it in my shell profile
-- install Node without sudo if the starter app needs it, adding
-  ~/.local/bin to my login shell's profile too
 - connect the connector's MCP server to you
-- create and publish the starter app in ~/src
+- look for web apps already running on this computer, and publish the
+  one I pick when you ask me, and no other
+- if I pick none, run `ovenlight welcome`, which adds one device to my
+  Tailscale network and puts a ready-made Welcome app on my phone
+- if I ask for a new app of my own, create it from Ovenlight's starter
+  in ~/src and publish it
+- install Node without sudo if that new app needs it, adding
+  ~/.local/bin to my login shell's profile too
 
 Some steps only I can do, so ask me for each one when it comes up:
 signing in to Tailscale and agreeing to turn on HTTPS at the links
