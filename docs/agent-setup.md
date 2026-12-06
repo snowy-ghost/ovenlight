@@ -106,7 +106,9 @@ name and slug.
    its name, and that Ovenlight runs an app they start themselves from then on, in place
    of their own copy, restarting it if it stops, while a container or a service keeps
    running as it does. Use the name they give. Publish only the app they name:
-   - one they start themselves, as `ovenlight guide` says, with its start command. If it
+   - one they start themselves, as `ovenlight guide` says, with its start command. Before
+     you publish it on its port, ask the person to stop their own copy (Ctrl-C in its
+     terminal) and wait until they say it has stopped. Never stop it yourself. If it
      listened only on `[::1]`, the command binds 127.0.0.1, such as Vite's
      `--host 127.0.0.1`, since the connector reaches apps there;
    - one that keeps itself running, such as a Docker container or a service, with its
