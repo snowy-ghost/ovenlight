@@ -987,6 +987,8 @@ final class MembershipNode: ObservableObject {
 
     private func probe(_ hosts: [String], pulled: Bool = false, firstAnswer: @MainActor () -> Void = {}) async -> Discovery.Outcome {
         if !pulled { lastProbe = .now }
+        // Read before the look, whose first answer makes a retrying node ready, and before
+        // probedHosts takes these hosts.
         let retrying = state.isRetrying
         let arrived = Set(hosts).subtracting(probedHosts ?? [])
         // The hosts count as looked at even when none answers: they come back with a change

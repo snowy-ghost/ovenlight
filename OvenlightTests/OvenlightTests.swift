@@ -5149,8 +5149,12 @@ final class DiscoveryTests: XCTestCase {
         _ = look(retrying: true)
         XCTAssertEqual(look(answering: [laptop], retrying: true), 10, "the desk's next look after the one that made the node ready")
         XCTAssertEqual(look(answering: [laptop]), 20)
-        XCTAssertEqual(look(answering: [laptop], pulled: true), 20, "a pull spent the desk's last sooner look")
+        XCTAssertEqual(look(answering: [laptop], pulled: true), 20, "a pull spends none of the desk's sooner looks")
         XCTAssertEqual(look(answering: [laptop]), 60)
+        let studio = "studio.t.ts.net"
+        _ = look(both + [studio], answering: [laptop])
+        _ = look(both + [studio], answering: [laptop, studio], pulled: true)
+        XCTAssertEqual(look(both + [studio], answering: [laptop]), 60, "a host that answers a pull is past its sooner looks")
         XCTAssertEqual(look(both + ["tv.t.ts.net"], answering: [laptop], pulled: true), 10, "a host new to a pull counts its first look")
     }
 
