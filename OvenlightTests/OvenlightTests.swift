@@ -5131,6 +5131,29 @@ final class DiscoveryTests: XCTestCase {
         XCTAssertFalse(Discovery.lookAgain(hostsChanged: false, lastLook: t0, missed: true, wait: 20, now: t0.addingTimeInterval(11)))
     }
 
+    /// After a cold start whose first two looks fail outright, as before WireGuard's handshakes
+    /// finish, a computer that missed the third, which made the node ready on another's answer,
+    /// is looked at again 10 seconds on, not a minute: the quick retries spend none of its sooner
+    /// looks, as on Android (NodeManagerTests.kt). A pull spends none either, but a host new to
+    /// any look counts its first.
+    func testTheStartUpRetriesSpendNoSoonerLook() {
+        let laptop = "laptop.t.ts.net", desk = "desk.t.ts.net", both = [desk, laptop]
+        var misses: [String: Int] = [:], probed: [String] = []
+        func look(_ hosts: [String] = both, answering: Set<String> = [], retrying: Bool = false, pulled: Bool = false) -> TimeInterval {
+            misses = Discovery.misses(misses, hosts: hosts, answered: Dictionary(uniqueKeysWithValues: hosts.map { ($0, answering.contains($0)) }),
+                                      arrived: Set(hosts).subtracting(probed), retrying: retrying, pulled: pulled)
+            probed = hosts
+            return Discovery.missWait(misses, hosts: hosts)
+        }
+        _ = look()
+        _ = look(retrying: true)
+        XCTAssertEqual(look(answering: [laptop], retrying: true), 10, "the desk's next look after the one that made the node ready")
+        XCTAssertEqual(look(answering: [laptop]), 20)
+        XCTAssertEqual(look(answering: [laptop], pulled: true), 20, "a pull spent the desk's last sooner look")
+        XCTAssertEqual(look(answering: [laptop]), 60)
+        XCTAssertEqual(look(both + ["tv.t.ts.net"], answering: [laptop], pulled: true), 10, "a host new to a pull counts its first look")
+    }
+
     func testRoutesOnlyTheOwnersTailnetThroughTheOwnersNode() {
         let own = "tailabc123.ts.net"
         XCTAssertEqual(Routing.route(host: "interview-coach.tailabc123.ts.net", ownerSuffix: own), .tailnetNode)
