@@ -129,7 +129,7 @@ requests for a copy, which carry no `X-Forwarded-For` ([Keep Warm
 copies](#keep-warm-copies)). The request carries the app's tailnet name as `Host`
 (`<slug>.<tailnet>.ts.net`), however the caller spelled it. Its target always reaches the
 app as a path starting with exactly one `/`. A request for a path starting with `//` gets
-400 before it reaches the app, where connector 1.1.5 and earlier passed it on. A page
+400 before it reaches the app, where connectors before 1.2.0 passed it on. A page
 that builds a URL as its origin plus a path already starting with `/`, such as
 `${location.origin}/${path}` with a path of `/api`, asks for `//api`, so build each URL
 with a single leading slash.
