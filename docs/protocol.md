@@ -483,7 +483,9 @@ The connector sends its build in `Ovenlight-Connector-Version` on admin API answ
 `whoami` answers to the owner. Guests never see it. `ovenlight status --json` reports it
 as `daemonVersion` (its `version` is the command's own binary). The value is a release's
 version (such as `1.0.0`), else the module version, else `devel-<commit>`, with
-`-modified` when the tree had changes. The phone doesn't read it yet.
+`-modified` when the tree had changes. Ovenlight 1.1.0 reads it only when a connector
+answers `/v1/pilot-light` with 404 `not_found`: a plain release number from 1.1.0 on
+means that connector updates itself to one with Pilot Light.
 
 ## The computer header
 
