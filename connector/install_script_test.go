@@ -566,6 +566,24 @@ func TestInstallPS1HintEscapesQuotes(t *testing.T) {
 	}
 }
 
+// The scheduled task's every-minute trigger starts long ago, not at the clock's time at
+// install: with that clock ahead and set right later, Task Scheduler wouldn't start a
+// stopped or updated connector again until the time it had shown.
+func TestInstallPS1RetriesWhateverTheClockSaid(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the trigger is made by Windows' own cmdlet")
+	}
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := regexp.MustCompile(`\$retry = [^\r\n]+`).FindString(string(b))
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", line+"; $retry.StartBoundary").CombinedOutput()
+	if start := strings.TrimSpace(string(out)); err != nil || len(start) < 19 || start >= "2001" {
+		t.Errorf("%s\nstarts at %q (%v), want 2000 or earlier", line, start, err)
+	}
+}
+
 // sq quotes s for sh.
 func sq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
