@@ -330,15 +330,17 @@ and `--run=` or `unpublish` stops running it.
 `unpublish` stops serving an app. Its node stays in your tailnet, offline, so publishing
 it again needs no new login. A shareable app's node is deleted instead, and its guests
 are removed, so each needs a new invite to open it again ([Share an app](#share-an-app)).
-An app that wasn't shareable leaves your phone, with everything it stored there and its
-copy, once Ovenlight on it next hears from the computer through another of its apps
-(usually when you next open Ovenlight), and Ovenlight says so. Publishing it again brings
-the app back, but not what it stored on the phone. To forget its node, delete it in the
-admin console (Machines) only after that: deleted first, the app stays on your phone
-until you remove it. A shareable app stays on your phone once its node is deleted, since
-the phone then can't tell it from an app that moved to another computer. So does the
-computer's only app, with nothing left to tell the phone. Remove either yourself: touch
-and hold it, then choose Remove App. Its copy still goes as [Keep Warm](#keep-warm) says, and with
+With Ovenlight 1.1.0 or later, an app that wasn't shareable leaves your phone, with
+everything it stored there and its copy, once Ovenlight on it next hears from the
+computer through another of its apps (usually when you next open Ovenlight), and
+Ovenlight says so. On an earlier version, it stays until you remove it: touch and hold
+it, then choose Remove App. Publishing it again brings the app back, but not what it
+stored on the phone. To forget its node, delete it in the admin console (Machines) only
+after the app has left your phone: deleted first, the app stays on your phone until you
+remove it. A shareable app stays on your phone once its node is deleted, since the phone
+then can't tell it from an app that moved to another computer. So does the computer's
+only app, with nothing left to tell the phone. Remove either yourself: touch and hold it,
+then choose Remove App. Its copy still goes as [Keep Warm](#keep-warm) says, and with
 Pilot Light the removal reaches the phone through our servers and deletes the copy. An
 app you added by its address with Ovenlight 1.1.0 or later also stays until you remove
 it, and one you removed doesn't come back on its own, even when you publish it again: add
@@ -509,14 +511,14 @@ The other sharing commands:
   review, which lasts 90 days and works on up to 10 devices
   ([development.md](development.md#app-review-invites)).
 - `ovenlight share recipe-box --group "Family chat"`: one link for a group chat, which
-  works on up to 10 phones for 3 days. Each person types their name as they join and
-  becomes their own guest, under a name no one here goes by yet; a phone that already
-  holds another of your apps joins as the person it belongs to. Anyone who sees the link
-  can join until it's full, so cancel it once everyone's in. Removing someone who joined
-  with it cancels it, and `revoke` says how to make a new one for whoever hasn't joined
-  yet. If more strangers' phones join your tailnet with it than there are places left on
-  it and on the app's open invites that aren't group links, the connector cancels it for
-  you ([security.md](security.md#invites)).
+  works on up to 10 phones with Ovenlight 1.1.0 or later, for 3 days. Each person types
+  their name as they join and becomes their own guest, under a name no one here goes by
+  yet; a phone that already holds another of your apps joins as the person it belongs to.
+  Anyone who sees the link can join until it's full, so cancel it once everyone's in.
+  Removing someone who joined with it cancels it, and `revoke` says how to make a new one
+  for whoever hasn't joined yet. If more strangers' phones join your tailnet with it than
+  there are places left on it and on the app's open invites that aren't group links, the
+  connector cancels it for you ([security.md](security.md#invites)).
 - `ovenlight guests --move <device ID> --to "Annie"`: when an invite was opened on
   someone else's phone (a link for Eugene that Annie tapped first), puts that phone, with
   every app it holds, under someone new, or with `--existing` (or `--person <ID>`
