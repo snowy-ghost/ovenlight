@@ -102,6 +102,9 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err := jsonfile.MkdirPrivate(stateDir); err != nil {
 		return err
 	}
+	if err := labelStateDir(stateDir); err != nil {
+		log.Printf("labeling %s so sandboxed programs can't read it: %v", stateDir, err)
+	}
 	lock, err := lockStateDir(stateDir)
 	if err != nil {
 		return err
@@ -456,6 +459,23 @@ type controlReply struct {
 	EnvError string `json:"envError,omitempty"`
 	// SelfUpdating is set when the connector updates itself (see selfUpdating).
 	SelfUpdating bool `json:"selfUpdating,omitempty"`
+}
+
+// labelStateDir labels the state folder so sandboxed programs can't read what it holds, the
+// default config and credential included, whether it was made before the label or by
+// install.ps1. Its bin folder keeps Windows' default, so a sandboxed agent still finds
+// ovenlight.exe, and the binaries the updater writes there take that. A folder the connector
+// makes itself has no bin, which only an install makes. A config folder elsewhere is labeled
+// only when the connector makes it, so a folder of the owner's own never is.
+func labelStateDir(stateDir string) error {
+	if err := jsonfile.LabelPrivate(stateDir); err != nil {
+		return err
+	}
+	bin := filepath.Dir(installedBinary(stateDir))
+	if _, err := os.Stat(bin); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return jsonfile.LabelReadable(bin)
 }
 
 // listenControl clears a stale socket and listens. The caller holds lockStateDir, so no
