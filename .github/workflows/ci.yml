@@ -327,6 +327,14 @@ jobs:
           cache-dependency-path: android/core/go.sum
       - name: Gradle wrapper
         run: echo "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d  gradle/wrapper/gradle-wrapper.jar" | sha256sum -c
+      # GitHub promises a runner 14 GB free. The emulator and its two system images take about
+      # 10 GB and their downloads up to 2 more, before the build and the AVDs, so toolchains
+      # this job doesn't use go first. df shows what that left.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/share/swift /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: SDK packages and the emulators (no-ops when the image has them)
         run: |
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(sed -n 's/^ovenlight.ndkVersion=//p' gradle.properties)" "platforms;android-37.0" "build-tools;36.0.0" \

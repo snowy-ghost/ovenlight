@@ -533,7 +533,8 @@ func installNext(cmd string) []string {
 		"  " + cmd + " welcome", "or start your own app:", "  " + cmd + ` new "My App" --dir ~/src`}
 }
 
-// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd.
+// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd. It is read
+// with LF line endings, whatever core.autocrlf made of the checkout.
 func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 	b, err := os.ReadFile("install.ps1")
 	if err != nil {
@@ -545,7 +546,7 @@ func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 		`Write-Output 'or start your own app:'`,
 		"Write-Output \"  $cmd new `\"My App`\" --dir ~/src\"",
 	}
-	src := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	src := strings.Split(strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), "\n")
 	if got := src[max(0, len(src)-len(want)):]; !slices.Equal(got, want) || strings.Contains(string(b), consoleDNS) {
 		t.Errorf("install.ps1 ends with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

@@ -106,7 +106,9 @@ func TestWelcomeServesItsFilesOnly(t *testing.T) {
 	for path, want := range map[string]string{"/": "text/html", "/welcome.css": "text/css", "/welcome.js": "text/javascript",
 		"/manifest.webmanifest": "application/manifest+json", "/icon-512.png": "image/png", "/apple-touch-icon.png": "image/png"} {
 		rec := get(http.MethodGet, path)
-		if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("Content-Type"), want) {
+		// A PC's registry may give a script its older name, which browsers run the same.
+		got := strings.Replace(rec.Header().Get("Content-Type"), "application/javascript", "text/javascript", 1)
+		if rec.Code != http.StatusOK || !strings.HasPrefix(got, want) {
 			t.Errorf("GET %s: %d %q, want 200 %s", path, rec.Code, rec.Header().Get("Content-Type"), want)
 		}
 	}
