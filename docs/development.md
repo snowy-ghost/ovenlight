@@ -108,10 +108,10 @@ version that may update to it by binary alone. Left out, it carries forward the 
 `launchd/` or `systemd/` changed since the newest of them. 1.2.0 carries 1.1.6's 1.1.0,
 since its install changes act only while the script runs, apart from Windows' retry
 trigger, which a computer updated by binary alone keeps in its old form. That form matters
-only on a computer whose clock was ahead at install. Naming 1.2.0 there would stop every
-1.1.x computer updating on its own. Once a canary is signed the choice is final, since no
-later version can go below it and a version is signed only once. `--unsigned`, before the
-version, skips all signing, to test the rest.
+only on a computer whose clock is set back after the install. Naming 1.2.0 there would
+stop every 1.1.x computer updating on its own. Once a canary is signed the choice is
+final, since no later version can go below it and a version is signed only once.
+`--unsigned`, before the version, skips all signing, to test the rest.
 
 `release-connector.sh` writes the release to `build/release/`, replacing the one before:
 
