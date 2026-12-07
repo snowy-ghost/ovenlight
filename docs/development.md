@@ -939,8 +939,9 @@ points `PilotLightRelay.production` in `Ovenlight/Sources/PilotLight/Mailbox.swi
 `PRODUCTION` in `android/app/src/main/kotlin/com/snowyghost/ovenlight/Mailbox.kt` and
 `DefaultRelay` in `connector/internal/push/relay.go` at it. `OVENLIGHT_RELAY_URL`
 replaces the connector's only with `OVENLIGHT_DEV=1`, for development. Your relay answers
-what `connector/internal/push` (`relay.go` and `mailbox.go`) and each app's `Mailbox`
-file send, which [protocol.md](protocol.md) documents only in part.
+what `connector/internal/push` (`relay.go` and `mailbox.go`) sends, and what each app's
+`Mailbox`, `PushRegistration` and Pilot Light files (`PilotLightStore.swift` and
+`PilotLight.kt`) send. [protocol.md](protocol.md) documents only part of it.
 
 ### Invite links
 
