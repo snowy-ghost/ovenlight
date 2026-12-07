@@ -165,7 +165,7 @@ class InviteLinkTests {
     /** On a tailnet with Tailnet Lock the connector sends the auth key wrapped for it, about 335 characters. */
     @Test
     fun testAnInviteKeyCanBeAsLongAsATailnetLockWrappedKey() {
-        val authKey = "tskey-auth-kXq7Tb2Hm4CNTRL-9fKp3RwZs8LmQv2NcYx6TjHb5DgUe1Ao"
+        val authKey = "tskey-auth-" + "kMadeUpKeyCNTRL" + "-" + "madeup00".repeat(4)
         val wrapped = authKey + "--TL" + "0123456789abcdef".repeat(20).take(335 - authKey.length - 4)
         assertEquals(335, wrapped.length)
         assertEquals(wrapped, parse(connectorLink.replace("key=tskey-auth-kX1abc-DEF%2Bghi", "key=$wrapped")).key)
