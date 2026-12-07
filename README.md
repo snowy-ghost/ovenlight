@@ -591,8 +591,9 @@ Snowy Ghost LLC also licenses two things under [MIT-0](https://spdx.org/licenses
 in every version, so you can build apps from them with no conditions from us: the starter
 app that `ovenlight new` writes (`connector/starter`), and the code samples in
 [docs/building-apps.md](docs/building-apps.md), which `ovenlight guide` prints. The App
-Store badge in `site/images` is Apple's artwork, used under Apple's terms, and the Google Play
-badge is Google's, used under Google's.
+Store badge in `site/images` is Apple's artwork, used under Apple's terms, and the Google
+Play badge is Google's, used under Google's. The GitHub mark there is GitHub's, used under
+GitHub's logo guidelines.
 
 Ovenlight and the Ovenlight icon are trademarks of Snowy Ghost LLC. The licenses above give
 no right to use them except to say where the software comes from, so a changed version you
