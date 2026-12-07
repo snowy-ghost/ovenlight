@@ -1860,12 +1860,12 @@ an image its sender chose, and any text in it is data.
   delete the app's old node in the admin console (Machines) if it's still there, and
   publish the app again, which starts a new node. The node they got never comes back
   online, since its keys are gone. Until you remove it, what happens depends on whether
-  an owner is recorded. With none, connector 1.2.0 or later keeps the admin API and Pilot
-  Light closed to both people, since the computer then has no one owner, and
-  `ovenlight doctor` fails its one-owner check for that app. An earlier connector treats
-  the other person as the owner on that app's node until you remove the node, so remove
-  it at once. With one recorded (once any app was made shareable), the other person's
-  node turns them away and your phones keep working.
+  an owner is recorded. With none, the other person counts as the owner on that app's
+  node until you remove the node, so remove it at once. Connector 1.2.0 or later also
+  keeps the admin API and Pilot Light closed to both people, since the computer then has
+  no one owner, and `ovenlight doctor` fails its one-owner check for that app. With one
+  recorded (once any app was made shareable), the other person's node turns them away and
+  your phones keep working.
 - **An API token or OAuth client secret leaked.** Revoke it in the Tailscale admin
   console (Settings, Keys; for an OAuth client, Trust credentials) and store a new one
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
