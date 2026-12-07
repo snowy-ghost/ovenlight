@@ -1,7 +1,9 @@
 # Protocol
 
-How Ovenlight and the connector talk. Everything runs over the tailnet,
-through the phone's embedded node, to an app's node:
+How Ovenlight and the connector talk. With Pilot Light, both also talk to its relay over
+the internet ([security.md](security.md#pilot-light)). Between the phone and the
+connector, everything runs over the tailnet, through the phone's embedded node, to an
+app's node:
 
 - **Port 443**: the app, plus a few paths the connector answers itself.
 - **Port 8443**: the owner's admin API.
@@ -10,6 +12,9 @@ Both ports check that `Host` is the node's own MagicDNS name and answer 421 othe
 and refuse cross-site requests with 403 `bad_request`
 ([app-contract.md](app-contract.md#cross-site-requests)). On 8443 both come before the
 owner check.
+
+This page describes connector 1.2.0 and Ovenlight 1.1.0. Earlier versions lack some of
+it, such as Keep Warm, Pilot Light, group links and moving a phone to another person.
 
 ## Compatibility
 

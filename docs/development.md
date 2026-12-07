@@ -148,7 +148,7 @@ cd ~/src/ovenlight-release
 scripts/sign-connector.sh 1.2.0
 ```
 
-It runs only from `~/src/ovenlight-release`, in every account on the Air: a link to a
+It runs only from `~/src/ovenlight-release`: a link to a
 tree in `~/src/ovenlight-trees`, each tree a detached checkout of `~/src/ovenlight-git`,
 a clone with no files of its own. Your own clone at `~/src/ovenlight` signs nothing. Set
 it up once in each account that signs, in Terminal:
@@ -390,8 +390,8 @@ The script prints two copies of the paper key. If it says it couldn't delete the
 system's copy, run the `cancel -x` it prints. Then type the private key block back from
 one of them a line at a time, from `-----BEGIN` as line 1 to `-----END`. Each line shows
 as you type it and is checked when you press Return, and a wrong one is asked for again
-by its number. Spaces don't matter, and a pasted or scanned block works too (delete the
-scan afterwards). Once the block is in, the screen and Terminal's scrollback are cleared
+by its number. Spaces don't matter. Once the block is in, the screen and Terminal's
+scrollback are cleared
 before the passphrase is asked for, and a wrong passphrase is asked for again without
 retyping the block. Once you've begun typing the block, the clipboard is emptied when the
 script ends. Under a terminal type other than the default, the scrollback may keep the
@@ -640,6 +640,9 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 `-joinInvite`.
 
 ## How the iPhone app works
+
+This describes the app built from master. Keep Warm, Pilot Light, Connect My Computer and
+the Can't reach tag are new in version 1.1.0.
 
 - **First launch** asks nothing of a guest: no Face ID until the iPhone keeps something
   (an app, an invite or a node). The empty launcher, "Welcome to Ovenlight", offers Join

@@ -1,10 +1,13 @@
 # Ovenlight plugin
 
-Your web apps run on your own computer, and Ovenlight opens them on your phone, iPhone or
-Android. You can share one with a friend without sharing the computer it runs on. This
-plugin lets Claude Code build apps that feel at home in Ovenlight, publish them from your
-computer, check how they'll work on a phone, and read the notes and screenshots people send
-from their phones.
+Bring the web apps on your computer to your phone, and share them with family and
+friends. Send someone an invite link, and they install Ovenlight, tap Join and open your
+app on their phone. Your app stays off the public internet and reaches them over a
+private connection built into Ovenlight.
+
+This plugin lets Claude Code build apps that feel at home in Ovenlight, put them on your
+phone and check how they'll work there. It can also read the notes and screenshots people
+send from their phones.
 
 ## What you need
 
@@ -16,16 +19,19 @@ from their phones.
   Claude Code reaches over `ssh`, as
   [always-on.md](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md)
   describes.
-- A Tailscale account. Its free Personal plan is for non-commercial use. The first app
-  you publish gives you a link that turns on HTTPS certificates, if they aren't on yet.
+- A Tailscale account. Its free Personal plan is for non-commercial use. With connector
+  1.2.0 or later, the first app you publish gives you a link that turns on HTTPS
+  certificates, if they aren't on yet. Before that, turn on MagicDNS and HTTPS
+  certificates in the Tailscale admin console, under DNS.
 - Ovenlight from the [App Store](https://apps.apple.com/app/id6817561066) or
   [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight), on
   an iPhone with iOS 18.1 or later or a phone with Android 10 or later.
 
 The plugin works in Claude Code. In claude.ai chat, the skill loads but the MCP server
 doesn't. In Codex, the plugin adds the skill alone, which runs the connector's commands in
-the shell. Another agent that supports local MCP servers can use the connector's MCP server
-directly. The [README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows
+the shell. Another agent that supports local MCP servers can use the connector's MCP
+server directly. The
+[README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows how to set up
 both.
 
 ## Install
@@ -78,14 +84,14 @@ your server over `ssh`.
 
 - "Make a recipe box for my family and put it on my phone."
 - "Check whether Recipe Box is ready for my phone, and fix what isn't."
-- "Read the feedback on Recipe Box and fix what it reports."
 - "Recipe Box won't open on my phone. Find out why."
 
 New apps start from Ovenlight's starter app, which needs Node 22.13 or later. When Claude
 Code publishes a new app, open the login link it gives you and sign in with your Tailscale
 account. Once you've stored a Tailscale API access token for sharing, every app after the
 first signs in without a login link. The first time, also open Ovenlight on your phone,
-tap Connect My Computer and sign in with the same account. Your apps appear on their own,
+tap Connect My Computer (before version 1.1.0, choose Use My Own Computers, then tap
+Connect) and sign in with the same account. Your apps appear on their own,
 and if one doesn't, `ovenlight doctor` says why.
 
 ## What it adds
@@ -144,11 +150,13 @@ The MCP server can't set the command an app runs, share an app or let anyone in.
   `https://downloads.ovenlight.app/connector/latest.json` once a day and installs a signed
   update on its own, unless you run `ovenlight update off`. The plugin adds nothing to that.
 
-Your apps and their data never pass through our servers, except what an app's owner sends
-through Pilot Light, which is encrypted on their computer so only the phones it's meant
-for can open it (or, for the starter copy a personal invite leaves, anyone with its invite
-link). Pilot Light's relay is the one server of ours the connector reaches besides the
-downloads. The [privacy policy](https://ovenlight.app/privacy) has the details, and [Pilot
+Your apps and their data never pass through our servers. The one exception is what an
+app's owner sends through Pilot Light, which is encrypted on their computer so only the
+phones it's meant for can open it. With Pilot Light, a personal invite comes with a copy
+of the app, which anyone with the invite link can open until someone joins with it, or
+until an hour after the invite expires. Pilot Light's relay is the one server of ours the
+connector reaches besides the downloads. The [privacy
+policy](https://ovenlight.app/privacy) has the details, and [Pilot
 Light](https://ovenlight.app/privacy#pilot-light) says what its relay keeps.
 
 ## Help

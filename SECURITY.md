@@ -13,6 +13,23 @@ or apps, and give us reasonable time to fix a problem before you make it public.
 work in good faith within those limits, we won't bring or support legal action against
 you. We can't speak for Tailscale, Apple or Google, whose services have their own rules.
 
+## Scope
+
+In scope: the Ovenlight apps for iPhone and Android, the connector, the install scripts,
+the Claude Code and Codex plugins and their skill, ovenlight.app, the downloads at
+downloads.ovenlight.app, and Pilot Light's relay. Test the relay only with a subscription,
+computers and phones of your own. There's no test account, so that means a subscription
+you start yourself, in Ovenlight 1.1.0 or later. Never send it another
+person's codes, tokens or push addresses, never try to read or change what isn't yours,
+and keep your calls near what one person's computers and phones would make. Problems in
+Tailscale's own software go to Tailscale.
+
+Out of scope: denial of service and load testing, social engineering, and findings from
+automated scanners without a working attack. Also out of scope: the limits the [threat
+model](docs/security.md#threat-model) accepts, such as anything running as you on the
+computer, and bugs in the apps people share through Ovenlight. A way past the connector's
+or the phone app's checks to reach an app is in scope.
+
 ## Supported versions
 
 The latest connector release and the current versions of the Ovenlight apps for iPhone

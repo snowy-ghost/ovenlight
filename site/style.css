@@ -12,6 +12,8 @@
   --ink-body: #3b2c23;
   --ink-soft: #6b5a4e;
   --line: #e7dacb;
+  --pill: #ffffff;
+  --pill-line: #9c8471;
   --ember: #a8400c;
   --link: #a8400c;
   --light-core: 255, 187, 119;
@@ -46,6 +48,8 @@
     --ink-body: #e8dbcf;
     --ink-soft: #b9a596;
     --line: #3b2b21;
+    --pill: #241913;
+    --pill-line: #7a6250;
     --ember: #dc6c28;
     --link: #ec9256;
     --light-core: 255, 227, 181;
@@ -176,6 +180,18 @@ a:hover { text-decoration-thickness: 2px; }
 .site-nav a:hover { color: var(--ink); background: var(--bg-band); }
 .site-nav a[aria-current] { color: var(--ink); }
 .brand { flex-shrink: 0; }
+/* The GitHub button's header copy, on desktop only, from the width where the header row still
+   holds it on one line. Phones keep the hero's. */
+.site-nav .gh-head { display: none; }
+@media (min-width: 48em) {
+  .site-nav { align-items: center; }
+  .site-nav .gh-head {
+    display: inline-flex; min-height: 2.25rem; margin-left: 1.25rem; padding: 0.25rem 0.875rem 0.25rem 0.75rem;
+    color: var(--ink); font-size: 0.875rem;
+  }
+  .site-nav .gh-head:hover { background: var(--pill); border-color: var(--ink-soft); }
+  .site-nav .gh-head img { width: 1rem; height: 1rem; }
+}
 /* The narrowest phones: a tighter nav, and the wordmark only for screen readers. */
 @media (max-width: 24em) {
   .site-header .container { gap: 0.5rem; }
@@ -301,9 +317,28 @@ a:hover { text-decoration-thickness: 2px; }
 .store img { width: 9.375rem; height: auto; }
 .store img.play { width: 12.125rem; }
 .store-note { margin-top: 0.85rem; color: var(--ink-soft); font-size: var(--step--1); text-wrap: balance; }
+/* The GitHub button: GitHub's own mark, unmodified, black on light and white on dark, as its
+   brand page allows for a link to a project. It opens the repo, where a visitor can star it. */
+.gh { margin-top: 0.625rem; }
+.gh + .store-note { margin-top: 1.25rem; }
+.gh-button {
+  display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; padding: 0.5rem 1.125rem 0.5rem 0.875rem;
+  border: 1px solid var(--pill-line); border-radius: 999px; background: var(--pill);
+  color: var(--ink); font: 600 0.9375rem/1 var(--sans); text-decoration: none;
+}
+.gh-button:hover { border-color: var(--ink-soft); }
+.gh-button img { display: block; width: 1.25rem; height: 1.25rem; }
 .store-codes { display: flex; flex-wrap: wrap; gap: 1.5rem; margin-top: 1rem; }
 .store-code { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; }
 .store-code img { width: 9rem; height: 9rem; padding: 0.5rem; border-radius: 0.5rem; background: #fff; }
+
+/* Phones: a shorter top, a slightly smaller subline and a tighter gap above the badges, so
+   the badges stay on the first screen with the browser's bars showing. */
+@media (max-width: 47.99em) {
+  .hero { padding-top: 2.25rem; }
+  .lead-more { font-size: 1rem; line-height: 1.55; }
+  .stores { margin-top: 1.75rem; }
+}
 
 /* The launch clip: dark in either theme, since it plays in the oven's own light. Its
    controls let a visitor pause it, since the page runs no script. */

@@ -1,7 +1,8 @@
 # Your own server
 
 Ovenlight opens your apps live only while the computer that runs them is on, awake and
-online, and meanwhile shows a read-only copy ([Keep Warm](connector.md#keep-warm)).
+online, and from version 1.1.0 with connector 1.2.0 or later, meanwhile shows a read-only
+copy ([Keep Warm](connector.md#keep-warm)).
 A laptop serves from any network while it's plugged in and awake, and once you change one
 setting it keeps serving with its lid closed
 ([how](connector.md#a-laptop-with-its-lid-closed)). For apps that open any time, run them
@@ -35,12 +36,15 @@ stored on its disk, in its data center, under its terms, and it stays up while y
 paying. Ovenlight still reaches it over your tailnet, and your apps and their data never
 pass through our servers. The one exception is what you send through Pilot Light, which
 is encrypted on your server so only the phones it's meant for can open it (or, for the
-starter copy a personal invite leaves, anyone with its invite link).
+starter copy a personal invite leaves, anyone with its invite link). Since a server is
+meant to stay on, Pilot Light's [offline alert](connector.md#the-offline-alert) can tell
+your phone when yours stops answering.
 
 Either way, your laptop needs [Tailscale](https://tailscale.com/download), signed in with
 the account you use for Ovenlight, with MagicDNS on (in the admin console, under
 [DNS](https://console.tailscale.com/admin/dns)). The server's first app gives you a link
-that turns on HTTPS certificates, if they aren't on yet.
+that turns on HTTPS certificates, if they aren't on yet (before connector 1.2.0, turn them
+on yourself in the admin console, under DNS).
 
 ## At home
 

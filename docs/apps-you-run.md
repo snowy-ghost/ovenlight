@@ -1,7 +1,7 @@
 # Apps you already run
 
 Any web app that serves plain HTTP on `127.0.0.1` can sit behind Ovenlight, including the
-ones you already self-host. Publish its port, and it opens on your phone full screen,
+ones you already self-host. Publish its port, and it opens in Ovenlight on your phone,
 from its own icon, off the public internet. This page has recipes for five apps, each
 tested with the connector's own proxy code and the app in Docker Engine on Linux.
 
@@ -216,7 +216,8 @@ sign-in off and use each app's own login.
 
 This recipe is for Docker Engine 28 or later installed on Linux itself (not Docker
 Desktop for Linux), with Docker's default network settings. Its header sign-in is safe
-only there. Anywhere else, such as [on a Mac](#on-a-mac), leave out the recipe's
+only there. Anywhere else, such as [on a Mac](#on-a-mac), or on Linux if you'd rather keep
+Gotenberg and Tika, leave out the recipe's
 `PAPERLESS_ENABLE_HTTP_REMOTE_USER` and `PAPERLESS_HTTP_REMOTE_USER_HEADER_NAME` lines
 and use Paperless's own login: set the admin's password with the command in
 [The admin password](#the-admin-password), and give each guest an account of their own.

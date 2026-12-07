@@ -113,8 +113,8 @@ prompt:
 ```text
 Set up Ovenlight on this computer and put its starter app on my phone,
 following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
-apps that run on my own computer, full screen on my phone, through my
-own Tailscale network.
+apps that run on my own computer in the Ovenlight app on my phone,
+through my own Tailscale network.
 
 You have my OK to:
 - install the Ovenlight connector with
@@ -228,8 +228,9 @@ other people's computers come by invite.
 
 ### Keep Warm
 
-Ovenlight keeps a copy of each of your apps on your phone, and opens it, read-only, while
-this computer is asleep or offline. That needs connector 1.2.0 or later, which arrives by
+Ovenlight 1.1.0 or later keeps a copy of each of your apps on your phone, and opens it,
+read-only, while this computer is asleep or offline. That needs connector 1.2.0 or
+later, which arrives by
 itself while [updates](#update) are on. The copy holds the pages and data you opened, as
 the app answered them for you. [app-contract.md](app-contract.md#keep-warm-copies) says
 what goes in it, and `--keep-warm` says whose phones keep one:
@@ -449,9 +450,9 @@ can reach only the apps you invited them to, and none of your other devices.
 
 Sharing uses tagged devices, which Tailscale's plans count: each shareable app is one,
 and so is each guest's phone, however many of your apps it holds. Three shared apps and
-ten guests use 13, for example. The free Personal plan includes a set number and charges
-for more ([pricing](https://tailscale.com/pricing)). Removing a guest from all your apps
-deletes their device, so it stops counting. `ovenlight guests` says how many tagged
+ten guests use 13, for example. [Tailscale's pricing](https://tailscale.com/pricing) says
+how many each plan includes. Removing a guest from all your apps deletes their device, so
+it stops counting. `ovenlight guests` says how many tagged
 devices your tailnet has and how many are Ovenlight's, and when each guest last opened
 each app.
 
@@ -569,7 +570,8 @@ apply, since Tailscale doesn't allow both on one tailnet.
 ## Notifications
 
 Your apps can notify the people who use them. Pilot Light, a subscription you buy in
-Ovenlight on your phone (Settings, Pilot Light), pays for the servers that deliver each
+Ovenlight 1.1.0 or later on your phone (Settings, Pilot Light), pays for the servers that
+deliver each
 notification and that tell your phone when this computer can't be reached. Like Keep
 Warm, it needs connector 1.2.0 or later.
 
@@ -588,7 +590,7 @@ finishes, send it to yourself with your Tailscale login, the one `ovenlight doct
 the apps are logged in as:
 
 ```sh
-ovenlight notify recipe-box --to sam@example.com --title "Build done" --body "All tests pass"
+ovenlight notify recipe-box --to you@example.com --title "Build done" --body "All tests pass"
 ```
 
 It shows on your phone under the app's name, and a tap opens that app (at `--path`, when
@@ -605,6 +607,8 @@ A phone of yours that you delete from the tailnet, such as a lost one, stops get
 computer's notifications, alerts and copies within about 6 minutes while any of this
 computer's apps is connected to your tailnet. With an API access token stored
 ([Share an app](#share-an-app)), that can also happen when none is.
+
+### The offline alert
 
 ```sh
 ovenlight pilot-light
@@ -659,8 +663,8 @@ a laptop does. The connector checks this hourly:
   default suspend-then-hibernate, suspend and hibernate) is ruled out that way. A lid set
   to power off or reboot counts whatever those say.
 
-Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
-Offline Alert), or here:
+Change the alert in Ovenlight 1.1.0 or later on your phone (Settings, Pilot Light, then
+this computer's Offline Alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
@@ -682,6 +686,8 @@ ovenlight pilot-light alerts quiet 23:00-07:00
 
 `ovenlight pilot-light alerts quiet off` ends them. Both settings change only while the
 connector runs, and from your phone only while the computer is online.
+
+### Computers a purchase covers
 
 One Pilot Light purchase covers 10 computers. A phone with your purchase hands it to the
 computers on the Tailscale account it's signed in to. Sign that phone in to another
@@ -928,7 +934,8 @@ found, or neither finds the problem, look here.
   and online ([What the computer needs](#what-the-computer-needs) covers a Mac's login
   and a laptop's lid). Once it is, `ovenlight status` says whether the connector is
   running. If it's running and `doctor` finds nothing wrong, tap the More button in
-  Ovenlight on the phone, then Settings, then Your Computers, and tap Reconnect.
+  Ovenlight on the phone, then Settings, then Your Computers, and tap Reconnect
+  (Ovenlight 1.1.0 or later).
 - **The phone shows an error page from the app, such as 400, 403 or Vite's "Blocked
   request", though it works at `127.0.0.1`.** Usually the app turns away its tailnet
   name, which the phone sends as `Host` with every request and as `Origin` with a form.
@@ -963,6 +970,14 @@ found, or neither finds the problem, look here.
   when the app's node can't see their device, and says what to check.
 - **A friend can't open an app you shared.** See
   [Support](https://ovenlight.app/support#friend-cant-open).
+- **A notification or the offline alert never arrived.** Run `ovenlight pilot-light` on
+  the computer. It says whether Pilot Light covers this computer, why the relay turns it
+  away if it does, and how many of your phones take the alert. On the phone, Ovenlight's
+  notifications must be allowed in its settings, and opening Ovenlight there while this
+  computer is reachable tells the computer again. The alert is off on a computer that runs
+  on a battery and sleeps when its lid closes, and it waits out quiet hours ([The offline
+  alert](#the-offline-alert)). Each computer's notifications reach up to 15 different
+  phones in any 30 days.
 
 For apps on your own server, [Your own server](always-on.md#troubleshooting) has more,
 for `ssh` and reaching the server.
@@ -1243,8 +1258,9 @@ as the [verified steps](#check-a-download-first) do, in the same window.
 
 This needs Git and Go 1.21 or later (`brew install go`, your package manager's `golang`,
 or [go.dev/dl](https://go.dev/dl/)); the `go` command fetches the version
-`connector/go.mod` asks for when yours is older. On macOS and Linux, clone this
-repository and run its install script:
+`connector/go.mod` asks for when yours is older. Master can be ahead of the latest
+release: to build a released connector, add `--branch connector-v<version>` to
+`git clone`. On macOS and Linux, clone this repository and run its install script:
 
 ```sh
 git clone https://github.com/snowy-ghost/ovenlight ~/src/ovenlight
