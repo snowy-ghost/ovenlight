@@ -7,7 +7,8 @@ version. This page has the full one, from installing to uninstalling, then
 [Troubleshooting](#troubleshooting), [every command](#commands), and for reference,
 [installing by hand](#install-by-hand) and [what it installs](#what-it-installs).
 
-This page describes connector 1.2.0, and `ovenlight version` shows yours. Before 1.2.0
+This page describes connector 1.2.0, the next release, and `ovenlight version` shows
+yours. Before 1.2.0
 there's no `welcome`, `notify` or `pilot-light`, no Keep Warm, no `share --group`,
 `guests --move` or `new --slug`, and sharing starts differently
 ([Share an app](#share-an-app)).
@@ -233,8 +234,9 @@ other people's computers come by invite.
 
 ### Keep Warm
 
-Ovenlight keeps a copy of each of your apps on your phone, and opens it, read-only, while
-this computer is asleep or offline. That needs connector 1.2.0 or later, which arrives by
+From version 1.1.0, Ovenlight keeps a copy of each of your apps on your phone, and opens
+it, read-only, while this computer is asleep or offline. That needs connector 1.2.0 or
+later, which arrives by
 itself while [updates](#update) are on. The copy holds the pages and data you opened, as
 the app answered them for you. [app-contract.md](app-contract.md#keep-warm-copies) says
 what goes in it, and `--keep-warm` says whose phones keep one:
@@ -574,7 +576,8 @@ apply, since Tailscale doesn't allow both on one tailnet.
 ## Notifications
 
 Your apps can notify the people who use them. Pilot Light, a subscription you buy in
-Ovenlight on your phone (Settings, Pilot Light), pays for the servers that deliver each
+Ovenlight 1.1.0 or later on your phone (Settings, Pilot Light), pays for the servers that
+deliver each
 notification and that tell your phone when this computer can't be reached. Like Keep
 Warm, it needs connector 1.2.0 or later.
 
@@ -666,8 +669,8 @@ a laptop does. The connector checks this hourly:
   default suspend-then-hibernate, suspend and hibernate) is ruled out that way. A lid set
   to power off or reboot counts whatever those say.
 
-Change the alert in Ovenlight on your phone (Settings, Pilot Light, then this computer's
-Offline Alert), or here:
+Change the alert in Ovenlight 1.1.0 or later on your phone (Settings, Pilot Light, then
+this computer's Offline Alert), or here:
 
 ```sh
 ovenlight pilot-light alerts off
@@ -937,7 +940,8 @@ found, or neither finds the problem, look here.
   and online ([What the computer needs](#what-the-computer-needs) covers a Mac's login
   and a laptop's lid). Once it is, `ovenlight status` says whether the connector is
   running. If it's running and `doctor` finds nothing wrong, tap the More button in
-  Ovenlight on the phone, then Settings, then Your Computers, and tap Reconnect.
+  Ovenlight on the phone, then Settings, then Your Computers, and from version 1.1.0, tap
+  Reconnect.
 - **The phone shows an error page from the app, such as 400, 403 or Vite's "Blocked
   request", though it works at `127.0.0.1`.** Usually the app turns away its tailnet
   name, which the phone sends as `Host` with every request and as `Origin` with a form.
@@ -1260,8 +1264,9 @@ as the [verified steps](#check-a-download-first) do, in the same window.
 
 This needs Git and Go 1.21 or later (`brew install go`, your package manager's `golang`,
 or [go.dev/dl](https://go.dev/dl/)); the `go` command fetches the version
-`connector/go.mod` asks for when yours is older. On macOS and Linux, clone this
-repository and run its install script:
+`connector/go.mod` asks for when yours is older. Master can be ahead of the latest
+release: to build a released connector, add `--branch connector-v<version>` to
+`git clone`. On macOS and Linux, clone this repository and run its install script:
 
 ```sh
 git clone https://github.com/snowy-ghost/ovenlight ~/src/ovenlight

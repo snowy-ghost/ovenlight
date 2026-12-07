@@ -2,6 +2,13 @@
 
 What Ovenlight protects, how, and where its limits are.
 
+This page describes Ovenlight 1.1.0 and connector 1.2.0, the next releases (Ovenlight's
+Settings and `ovenlight version` show the versions you have). Earlier versions lack much
+of what it describes, Keep Warm and Pilot Light included, and the protections that
+matter most say which version brings them. The phone's gaps need a page that sets out to
+use them, so until your phone has 1.1.0, open apps from people you trust, and share only
+apps whose code and packages you trust.
+
 ## Threat model
 
 Ovenlight is built so that:
@@ -40,14 +47,16 @@ the connector runs an app's code as you, outside any sandbox. Run the connector 
 only from root's own login, such as `su -`, `sudo -i` or a service: a shell reached by
 `sudo`, or by `su` without `-`, can keep another account's environment (a Mac's `sudo`
 keeps its HOME), so that account may already control what runs there. A tailnet admin can
-change the policy (the connector warns: [Later changes](#later-changes)), and an app that
+change the policy (from connector 1.2.0, the connector warns: [Later
+changes](#later-changes)), and an app that
 listens on a LAN address can be reached around the connector. The computer's other
 accounts can reach an app on `127.0.0.1` directly too, and while an app is down, one can
 listen on its port and get the requests the connector forwards there, identity headers
 included. One that can change an app's folder, or a tool it runs, can change the code the
 connector runs as you (on Windows, a folder made at a drive root, such as `C:\dev`, is
 one every account can change). An app's folder is only as private as the folders above
-it. `ovenlight new` refuses an app folder, or the nearest folder above it, that another
+it. From connector 1.2.0, `ovenlight new` refuses an app folder, or the nearest folder
+above it, that another
 account could change ([On the computer](#on-the-computer) has each check and what it
 misses), but nothing checks a folder you publish with `ovenlight publish`, or a folder or
 parent that changes later. So the computer's other accounts must belong to people you
@@ -80,8 +89,9 @@ Each of these takes a few minutes and needs nothing from us.
 - **A guest reaches only the apps they're invited to.** In your tailnet policy,
   Ovenlight's rule for each app lets `tag:ovenlight-guest-<slug>` reach only
   `tag:ovenlight-app-<slug>`, on port 443
-  ([policy.go](../connector/internal/policy/policy.go)). While any rule lets guests reach
-  more, `doctor` warns and the connector stops inviting ([below](#later-changes)).
+  ([policy.go](../connector/internal/policy/policy.go)). From connector 1.2.0, while any
+  rule lets guests reach more, `doctor` warns and the connector stops inviting
+  ([below](#later-changes)).
 - **Pilot Light can't read what it delivers.** [connector/seal](../connector/seal/seal.go)
   encrypts each message and copy on your computer, so only the phones it's meant for can
   open it. A personal invite's starter copy opens for anyone with the invite link, until
@@ -195,17 +205,20 @@ a tag spelled in other case counts as the same tag.
 
 ### What it narrows
 
-On a tailnet that still allows everything (`"*"` to `"*"`), it narrows that rule to
+From connector 1.2.0, on a tailnet that still allows everything (`"*"` to `"*"`), it
+narrows that rule to
 `autogroup:member` and `autogroup:shared` reaching `autogroup:member`: your devices still
 reach each other, the people you share devices with keep their access, and guests neither
 inherit it nor see your devices (a device you can reach shows up as a peer to it). It
-narrows no other rule on its own.
+narrows no other rule on its own. Earlier connectors narrow it to `autogroup:member`
+alone, so the people you share devices with lose their access, and the plan says so.
 
 ### What it refuses
 
 It stops, and prints the edit to make by hand, when:
 
-- the policy has neither `acls` nor `grants`, which Tailscale reads as every device
+- from connector 1.2.0, the policy has neither `acls` nor `grants`, which Tailscale reads
+  as every device
   reaching every other: the edit spells that default out as a rule
   (`"grants": [{"src": ["*"], "dst": ["*"], "ip": ["*"]}]`) for Ovenlight to narrow;
 - narrowing the allow-all rule would cut off something you have: tagged devices, rules
@@ -238,15 +251,19 @@ leaves their edit alone.
 
 - `setup-sharing --rollback` restores the last backup, unless, while a guest device or an
   open invite exists, the backup would let guest devices reach more than their apps or
-  has neither `acls` nor `grants`. It saves the policy it replaces in `policy-backups/`
-  as `<time>.hujson.replaced`, and names that file.
-- The connector rechecks the live policy on its first guest sync, then hourly while an
+  (from connector 1.2.0) has neither `acls` nor `grants`. From connector 1.2.0, it saves
+  the policy it replaces in `policy-backups/` as `<time>.hujson.replaced`, and names that
+  file.
+- From connector 1.2.0, the connector rechecks the live policy on its first guest sync,
+  then hourly while an
   app is shareable or a guest device or an invite key that may still join is in the
   tailnet, and before every new invite. `status`, `guests` and `doctor` warn, and it
   refuses new invites, while a rule lets guest devices reach more than their apps or the
   policy has neither `acls` nor `grants`. It never edits the policy for this: `doctor`
   says what to change (for a policy with no rules, the allow-all grant above, then
-  `ovenlight setup-sharing`), and a refused invite on the phone points to it.
+  `ovenlight setup-sharing`), and a refused invite on the phone points to it. Earlier
+  connectors check the policy only when they change it, so check it yourself after you
+  edit it.
 - `setup-sharing --owner <login>` changes the recorded owner. The new owner gets a rule
   of their own letting them reach the app nodes, and the earlier owner's rule stays as
   it is, with a note in the plan; remove it in the admin console when they no longer
@@ -336,7 +353,7 @@ within 30 days.
   but the connector refuses one that hasn't claimed, and `guests` lists it for you to
   remove. Removing one of its devices doesn't keep that phone out while places remain:
   it can join again and claim. To end it, revoke the person or the invite's ID.
-- A group link (connector 1.2.0 or later), for a group chat
+- A group link (Ovenlight 1.1.0 or later and connector 1.2.0 or later), for a group chat
   (`share --group "Family chat"`, or from Ovenlight), has a reusable key too, valid for 3
   days, and up to 10 devices can claim it. A group
   link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
@@ -412,18 +429,21 @@ within 30 days.
   from a phone that joins after the invite was made. Canceling the invite, or letting it
   expire, takes the tag back.
 - **Another control server.** An invite can come from a control server other than
-  Tailscale's, and Ovenlight warns before joining. It refuses one that names a `ts.net`
+  Tailscale's, and Ovenlight warns before joining. From version 1.1.0, it refuses one that
+  names a `ts.net`
   network, since only Tailscale's control server does, but that check covers only
   Tailscale's names: two custom control servers can still claim each other's app hosts,
-  and the phone refuses the later invite as the same app.
+  and the phone refuses the later invite as the same app. Earlier versions only warn.
 - **The names on the join sheet** (who sent the invite, for which app, and for whom) come
-  from the link, so whoever sends it can write anything there. Once a guest joins,
-  Ovenlight shows the owner's, the app's and the guest's own names as the owner's
+  from the link, so whoever sends it can write anything there. From version 1.1.0, once a
+  guest joins, Ovenlight shows the owner's, the app's and the guest's own names as the
+  owner's
   computer gives them, so those are the ones to trust. An invite to an app the phone
   already has shows that app's own names instead, though a failed Join Again names the
   link's. When the owner's name is that of someone who already shares apps with this
   phone, and none of those apps are on the invite's network, the sheet also says the
-  invite comes from a different network and shows the app's address.
+  invite comes from a different network and shows the app's address. Earlier versions take
+  the guest's own name from the link and don't flag a different network.
 
 Ovenlight never asks you to approve a guest's phone, though with Tailnet Lock on,
 Tailscale needs you to sign it ([connector.md](connector.md#if-your-tailnet-uses-tailnet-lock)).
@@ -550,7 +570,8 @@ builds Tailscale without that server, as the phones do ([On the phone](#on-the-p
 
 - HTTPS on port 443 with the node's real `ts.net` certificate, to `127.0.0.1:<port>`
   only.
-- **Target.** A request whose target's path doesn't start with exactly one `/` gets 400,
+- **Target.** From connector 1.2.0, a request whose target's path doesn't start with
+  exactly one `/` gets 400,
   such as a `CONNECT` request's `host:port` or `//other.example/x`. An opaque target, or
   a path starting `//`, would reach the app as another host's URL, which it may take for
   its Host.
@@ -570,11 +591,14 @@ builds Tailscale without that server, as the phones do ([On the phone](#on-the-p
   that answers without reading it can't take it for a request of its own, as long as the
   app honors that header ([app-contract.md](app-contract.md#read-each-request-body)).
 - `/__ovenlight/` never reaches the app.
-- **Admin API.** Owner only, after the same target, `Host` and cross-site checks, and
+- **Admin API.** Owner only, after the same `Host` check (from connector 1.2.0, the target
+  and cross-site checks too), and
   requests that change something need `X-Ovenlight-Request: 1`
   ([protocol.md](protocol.md#port-8443-the-admin-api)).
 
 ## Keep Warm
+
+This needs Ovenlight 1.1.0 or later and connector 1.2.0 or later.
 
 While an app's computer can't be reached, Ovenlight shows a read-only copy of it
 ([app-contract.md](app-contract.md#keep-warm-copies)). A copy holds app data, so it is
@@ -677,6 +701,8 @@ live app, and a view dropped while it showed its copy keeps the route cleared a 
 longer.
 
 ## Pilot Light
+
+This needs Ovenlight 1.1.0 or later and connector 1.2.0 or later.
 
 Pilot Light's notifications, offline alert and mailbox pass through two services that
 aren't the owner's: Snowy Ghost's relay, a Cloudflare Worker, and the phone's push
@@ -1009,13 +1035,15 @@ administrators, can't read them:
 - **macOS and Linux:** the directories are mode 700 and the files 600, and the installed
   service runs the connector with umask 077. Every release creates these folders at 700
   (`bin`, which holds only the connector's binary, at your umask's mode), so only a
-  folder someone changed has other access. Each time the connector starts, and before an
+  folder someone changed has other access. From connector 1.2.0, each time the connector
+  starts, and before an
   update swaps in a new release, it narrows its state directory and the apps' log folder
   to 700 when no other account can write into them but others can read or enter them,
   such as at 755, and logs `made <dir> yours alone (mode was <mode>)`. It does the same
   to the app list's default folder each time it loads the list. Run as root, it leaves
   all three modes as they are, so one others can read or enter is used as it is. A folder
-  another account can write into is left as it is and refused (see below). The apps the
+  another account can write into is left as it is and refused (see below). Earlier
+  connectors check only the API credential file's mode. The apps the
   connector starts inherit its umask, so the files they create are readable only by your
   account too, unless an app sets other permissions itself. A connector you start in a
   terminal, and its apps, keep that terminal's umask. The modes keep out the computer's
@@ -1028,12 +1056,14 @@ administrators, can't read them:
   state folder the connector makes itself grants only you, and each file it saves
   atomically (the app list, the credential, the guest records) gets its own. Windows
   ignores Unix modes, so the check before using the credential reads its access list
-  instead, and refuses one that grants reading or writing to anyone but you, SYSTEM or
-  the Administrators group, the counterparts of root. The state folder also carries a
-  mandatory label that keeps programs below medium integrity from reading what it holds,
-  not only from writing to it. Windows' default label stops only the writes, so without
-  it a sandboxed program running as you could read the connector's credential and node
-  keys. `ovenlight doctor` warns when the state folder lacks that label. A sandbox that
+  instead, and refuses one that grants reading (from connector 1.2.0, or writing) to
+  anyone but you, SYSTEM or the Administrators group, the counterparts of root. From
+  connector 1.2.0, the state folder also carries a mandatory label that keeps programs
+  below medium integrity from reading what it holds, not only from writing to it, and
+  `ovenlight doctor` warns when the state folder lacks that label. Windows' default label
+  stops only the writes, so before 1.2.0, a sandboxed program running as you can read the
+  connector's credential and node keys, as the [threat model](#threat-model) says of any
+  program running as you. A sandbox that
   runs commands as you at medium integrity with a write-restricted token, as Codex's
   unelevated one does, can still read the state folder, like your other files, and can
   delete files in it and in `bin`: so it can stop the connector or keep it from starting,
@@ -1043,13 +1073,16 @@ administrators, can't read them:
   `--config` keeps the label of the folder you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system, Windows
-  included, and only you can use it. On macOS and Linux its mode is 600. On Windows,
-  Windows itself checks the socket file's access list and label when a program connects,
+  included, and only you can use it. On macOS and Linux its mode is 600. On Windows, from
+  connector 1.2.0, Windows itself checks the socket file's access list and label when a
+  program connects,
   and the state folder's when one puts a socket there. So another account, a program
   below medium integrity, one in an AppContainer and one whose restricted token doesn't
   list your account can neither connect nor put a socket of its own in the connector's
   place. A restricted token that lists your account gets in, since it can already write
-  to your folder. The connector, and every command that needs it, refuse a state
+  to your folder. Earlier connectors on Windows refuse only a program running as another
+  account. From connector 1.2.0, the connector, and every command that needs it, refuse a
+  state
   directory another account owns or can write into, where a program could stand in for
   the connector. On macOS and Linux that check reads the folder's owner, its mode bits
   and its access list, as below. Coding agents' sandboxes can keep their commands from
@@ -1063,6 +1096,8 @@ administrators, can't read them:
   on, starts local MCP servers inside it too, so there Ovenlight's tools are refused.
   Either turn off `chat.agent.sandbox.mcpServers` (which takes every local MCP server out
   of the sandbox) or run `ovenlight` in your own terminal.
+
+The folder checks below come with connector 1.2.0. Earlier connectors don't make them.
 
 Another account that can write into the app list's folder can change the commands the
 connector runs as you. So each time the connector loads the list, at start and at each
@@ -1206,7 +1241,8 @@ use too.
   are found. On Windows there is no login shell, and the app gets the connector's own
   environment, with your account's environment variables. Beside the log, `<slug>.pid`
   names the app's running process group, so a connector restarted after a crash can end
-  what the last one left running. The connector acts on a record only when it is a
+  what the last one left running. From connector 1.2.0, the connector acts on a record
+  only when it is a
   regular file with no other name that its own account owns (on Windows, SYSTEM and the
   Administrators group count too), and removes any other. It reads records only from a
   log folder no other account owns or can write into, with the same two exceptions on
@@ -1215,7 +1251,8 @@ use too.
   file, removing whatever held the name first, so not through a link. It writes an app's
   output only to a log file that is its account's alone, opened without following a link
   and with no other name, so a link planted as the log, symbolic or hard, gets none of
-  it, and the app runs with its output not kept.
+  it, and the app runs with its output not kept. Earlier connectors make none of these
+  checks.
 - The apps' commands are kept in `commands.json` beside the config, and their Keep Warm
   settings in `keep-warm.json`, both readable only by you. The commands run as the
   connector's children. On macOS they have whatever access to a folder macOS protects
@@ -1586,7 +1623,8 @@ an image its sender chose, and any text in it is data.
   100.64.0.0/10 or another VPN's.
 - Ovenlight takes WebRTC away from pages. Its traffic wouldn't go through Ovenlight's
   proxy: through a TURN relay a page could reach any address it names, the phone's own
-  network included. On iPhone it takes WebTransport away too. On iOS 26, WebKit sends
+  network included. From version 1.1.0, on iPhone it takes WebTransport away too.
+  On iOS 26, WebKit sends
   WebTransport straight to the address a page names, past the proxy and the content
   rules, so a page could reach the phone's own network and show a server of its own the
   phone's public IP address. On iOS 27, and in Android's WebView behind a proxy,
@@ -1603,15 +1641,18 @@ an image its sender chose, and any text in it is data.
   recognition and `BarcodeDetector` before its own page loads. A page that sets out to
   can send the microphone's audio to Google's recognizer (once the page may use the
   microphone), or run `BarcodeDetector` on Google's Vision library, which reports its
-  use. It can't register a service worker there, since Ovenlight refuses every request a
+  use. From version 1.1.0, it can't register a service worker there, since Ovenlight
+  refuses every request a
   service worker makes, its script included. One registered that way before 1.1.0 stays
   until the app's data is cleared or the app is removed, and can keep answering the app's
   pages from its own cache, so the Keep Warm copy doesn't show while its computer is
   away.
 - A page's `<link rel=dns-prefetch>` hints have the phone's own DNS look up the names
-  they give, outside the proxy, on iOS 26 and on Android. On iPhone, a content rule drops
+  they give, outside the proxy, on iOS 26 and on Android. From version 1.1.0, on iPhone, a
+  content rule drops
   every hint (with preconnects, which went through the proxy anyway, and `<a ping>`
-  reports), and iOS 27 sends none. On Android nothing can stop them: a page can show the
+  reports), and iOS 27 sends none. Earlier versions drop none on iOS 26. On Android nothing
+  can stop them: a page can show the
   phone's DNS resolver (its network's, or its Private DNS server) names the page chooses,
   and the server that answers for those names sees which resolver asked. Only the lookup
   goes outside the proxy, never a connection.
@@ -1619,11 +1660,12 @@ an image its sender chose, and any text in it is data.
   request before it fetches anything, since Ovenlight isn't associated with any app's
   domain, and iOS 27 fetches a related origin's list only through the proxy. Android's
   WebView doesn't offer them.
-- In a store build, only on Android can another app on the phone, a browser included,
-  open an app in Ovenlight directly, and only by its ID, with the
+- From version 1.1.0, in a store build, only on Android can another app on the phone, a
+  browser included, open an app in Ovenlight directly, and only by its ID, with the
   `ovenlight://open?id=<app ID>` link that home screen shortcuts use. Ovenlight asks
   nothing beyond its lock. No store build opens an app by its name from a link, and a
-  page inside Ovenlight can't open an `ovenlight://` link itself.
+  page inside Ovenlight can't open an `ovenlight://` link itself. Earlier versions also
+  open an app by its name from a link, on both phones, after the lock.
 - While Ovenlight is locked, no page gets the microphone or camera, and on Android an app
   that an `ovenlight://open?id=` link asks for waits for the unlock. Locking also stops
   any microphone or camera stream already running in an open app, on screen or kept in
@@ -1635,7 +1677,8 @@ an image its sender chose, and any text in it is data.
 - A page that navigates to another site opens it in the phone's browser (on Android, only
   after asking unless the person tapped or keyed the page in the last 10 seconds and
   WebView counts the move as theirs, or for a redirect the move that started its chain,
-  with one exception [below](#on-android)), but Ovenlight refuses Tailscale's sign-in and
+  with one exception [below](#on-android)), but from version 1.1.0, Ovenlight refuses
+  Tailscale's sign-in and
   admin hosts (`login.tailscale.com`, `controlplane.tailscale.com` and
   `console.tailscale.com`), a custom control host, loopback, private, link-local and
   tailnet IP addresses, `localhost` names, and local network names (under `local` or
@@ -1647,12 +1690,14 @@ an image its sender chose, and any text in it is data.
   local address isn't refused, since the phone doesn't look names up first. A site opened
   in the Safari view or a Custom Tab can still send it elsewhere, by a redirect or a
   link, and on Android to another app too, with no question from Ovenlight. On iPhone the
-  browser is the Safari view that also holds Ovenlight's own Tailscale sign-in, so a
-  page's Safari view opens only after a clear of the Safari view's data that began once
+  browser is the Safari view that also holds Ovenlight's own Tailscale sign-in, so from
+  version 1.1.0, a page's Safari view opens only after a clear of the Safari view's data
+  that began once
   every other Safari view of Ovenlight's had left the screen, and never while the sign-in
   or Machines page is up: that clearing, and not the refusal, is what keeps a Tailscale
   session from going along. On Android that is the ephemeral tab, where the browser has
-  one ([below](#on-android)). On both phones, a page can't open a browser view, dialog or
+  one ([below](#on-android)). Earlier versions refuse none of these, and on iPhone they
+  don't clear the Safari view. On both phones, a page can't open a browser view, dialog or
   another app over a sheet of Ovenlight's own, such as its Tailscale sign-in, or behind
   its privacy cover.
 - Two of Claude's links open the Claude app instead of the browser, when the phone has
@@ -1672,7 +1717,8 @@ an image its sender chose, and any text in it is data.
 - An app's downloads come only from its own origin (its scheme, host and port) or a blob
   or data URL its pages made, none starting while Ovenlight is locked or the app is off
   screen, and leave Ovenlight only through the share sheet (on Android, Ovenlight's Save,
-  Share and Open). A page can start one without a tap. The phone keeps 256 MB free,
+  Share and Open). A page can start one without a tap. The phone keeps 256 MB free (on
+  iPhone, from version 1.1.0),
   ending any download that takes it below that, so above that floor the app's server
   decides how much space its files take. The files stay in Ovenlight's temporary folder
   until the next launch, since a share may still be sending. Files not yet offered go at
@@ -1726,12 +1772,13 @@ an image its sender chose, and any text in it is data.
   console, whole, so a page can run Ovenlight out of memory: a denial of service, nothing
   more. Safe Browsing is off in app views. Their pages come only from apps on tailnets
   Ovenlight knows, but a page can still embed another site's frames, scripts and images,
-  which load unchecked. A page that navigates to another site, unless the
-  address is one refused above, has it open in an ephemeral Custom Tab where the browser
+  which load unchecked. From version 1.1.0, a page that navigates to another site, unless
+  the address is one refused above, has it open in an ephemeral Custom Tab where the browser
   offers one (recent Chrome does), which keeps its own Safe Browsing. Neither the site
   nor a redirect from it sees the person's browser logins, as with the Safari view on
   iPhone. Ovenlight's own Tailscale sign-in and Machines tabs keep the browser's normal
-  session on purpose. Where the browser has Custom Tabs but no ephemeral ones, the site's
+  session on purpose. Before 1.1.0, or where the browser has Custom Tabs but no ephemeral
+  ones, the site's
   tab shares that session, and with no Custom Tabs at all the site opens in the person's
   normal browser. Either way, a redirect from the site can reach Tailscale's pages signed
   in, as any site the person visits in that browser could. To avoid that, use a browser
@@ -1779,8 +1826,8 @@ an image its sender chose, and any text in it is data.
   (its association file names no other app), and Copy Invite copies the invite to paste
   into Ovenlight. A page can't hand Ovenlight an invite directly: an invite link opens
   the join page in the browser, where the person decides, and an `ovenlight://` link is
-  refused. Nor can a page open `android-app:`, `file:` or `content:` links, or a
-  browser's own links (`googlechrome:`, `firefox:`, `microsoft-edge:` and
+  refused. Nor can a page open `android-app:`, `file:` or `content:` links, or, from
+  version 1.1.0, a browser's own links (`googlechrome:`, `firefox:`, `microsoft-edge:` and
   `samsunginternet:`). An `intent:` link to a web page opens as a plain link to it would,
   with the same refusals and the same tab. Any other `intent:` link is refused if it
   carries the phone's files, Ovenlight's own link or one of those schemes, and otherwise
@@ -1811,10 +1858,12 @@ an image its sender chose, and any text in it is data.
   delete the app's old node in the admin console (Machines) if it's still there, and
   publish the app again, which starts a new node. The node they got never comes back
   online, since its keys are gone. Until you remove it, what happens depends on whether
-  an owner is recorded. With none, the admin API and Pilot Light stay closed to both
-  people, since the computer then has no one owner, and `ovenlight doctor` fails its
-  one-owner check for that app. With one recorded (once any app was made shareable), the
-  other person's node turns them away and your phones keep working.
+  an owner is recorded. With none, connector 1.2.0 or later keeps the admin API and Pilot
+  Light closed to both people, since the computer then has no one owner, and
+  `ovenlight doctor` fails its one-owner check for that app. An earlier connector treats
+  the other person as the owner on that app's node until you remove the node, so remove
+  it at once. With one recorded (once any app was made shareable), the other person's
+  node turns them away and your phones keep working.
 - **An API token or OAuth client secret leaked.** Revoke it in the Tailscale admin
   console (Settings, Keys; for an OAuth client, Trust credentials) and store a new one
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
@@ -1873,7 +1922,8 @@ an image its sender chose, and any text in it is data.
   command the connector runs for it. It ran as you, with your login shell's environment
   (or your terminal's, if you started it): rotate the secrets there, and the API
   credential, which it could read too.
-- **Ovenlight closes each time it opens.** Ovenlight checks what it keeps for itself on
+- **Ovenlight closes each time it opens.** From version 1.1.0, Ovenlight checks what it
+  keeps for itself on
   the phone (your apps, the networks you joined, Keep Warm copies and its settings) when
   it saves it and again each time it reads it. A value that fails is reset or dropped, so
   it doesn't keep Ovenlight from opening. These checks leave out app icons, Tailscale's

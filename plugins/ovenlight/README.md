@@ -19,8 +19,10 @@ send from their phones.
   Claude Code reaches over `ssh`, as
   [always-on.md](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md)
   describes.
-- A Tailscale account. Its free Personal plan is for non-commercial use. The first app
-  you publish gives you a link that turns on HTTPS certificates, if they aren't on yet.
+- A Tailscale account. Its free Personal plan is for non-commercial use. With connector
+  1.2.0 or later, the first app you publish gives you a link that turns on HTTPS
+  certificates, if they aren't on yet. Before that, turn on MagicDNS and HTTPS
+  certificates in the Tailscale admin console, under DNS.
 - Ovenlight from the [App Store](https://apps.apple.com/app/id6817561066) or
   [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight), on
   an iPhone with iOS 18.1 or later or a phone with Android 10 or later.
@@ -88,7 +90,8 @@ New apps start from Ovenlight's starter app, which needs Node 22.13 or later. Wh
 Code publishes a new app, open the login link it gives you and sign in with your Tailscale
 account. Once you've stored a Tailscale API access token for sharing, every app after the
 first signs in without a login link. The first time, also open Ovenlight on your phone,
-tap Connect My Computer and sign in with the same account. Your apps appear on their own,
+tap Connect My Computer (before version 1.1.0, choose Use My Own Computers, then tap
+Connect) and sign in with the same account. Your apps appear on their own,
 and if one doesn't, `ovenlight doctor` says why.
 
 ## What it adds

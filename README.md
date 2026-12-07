@@ -53,12 +53,14 @@ Light](https://ovenlight.app/support#pilot-light), our optional subscription, wh
 encrypted on your computer before it leaves, so the relay can't read it.
 
 Your apps open live while the computer is on and awake. Even while it's asleep or off,
-your phone opens a read-only copy of each app as you last saw it, and your guests' phones
-can too once you allow it. The computer can be your laptop or one at home that stays on.
-If you can't keep one at home, [a cloud server you rent](#where-your-apps-run) works too.
-You install Ovenlight's connector on it and sign up for a Tailscale account, which is free
-for personal use. The people you share with only install Ovenlight on their phone. They
-don't need a computer, the connector or a Tailscale account.
+your phone opens a read-only copy of each app as you last saw it (Ovenlight 1.1.0 or later
+with connector 1.2.0 or later), and your guests' phones can too once you allow it. The
+computer can be your laptop
+or one at home that stays on. If you can't keep one at home, [a cloud server you
+rent](#where-your-apps-run) works too. You install Ovenlight's connector on it and sign up
+for a Tailscale account, which is free for personal use. The people you share with only
+install Ovenlight on their phone. They don't need a computer, the connector or a Tailscale
+account.
 
 Once your computer is [set up](#get-started) and your agent
 [connected](#with-a-coding-agent), ask it to put the app on your phone:
@@ -69,19 +71,21 @@ Once your computer is [set up](#get-started) and your agent
 > puts it on your phone.*
 >
 > **Your agent:** Chore Chart is ready. Sign in with your Tailscale account at this link:
-> `https://login.tailscale.com/a/…` Then, in Ovenlight on your phone, tap Connect My
-> Computer, and it shows up.
+> `https://login.tailscale.com/a/…` Then connect your computer in Ovenlight on your
+> phone, and it shows up.
 >
 > **You:** Can Sam have it too?
 >
 > **Your agent:** That part's yours. In a terminal, run `ovenlight share chore-chart` and
-> answer its questions. It gives you a link to send Sam.
+> answer its questions (with connector 1.2.0 or later, and [Share an app](#share-an-app)
+> has the steps before that). It gives you a link to send Sam.
 
 ## What you get
 
 - **Friends join with a link and a tap.** A friend installs Ovenlight, opens your invite
-  and taps Join, with no Tailscale account and no VPN to set up. From a group link, they
-  type their name first. The app arrives marked with your name. An app with its own login,
+  and taps Join, with no Tailscale account and no VPN to set up. From a group link
+  (Ovenlight 1.1.0 or later), they type their name first. The app arrives marked with your
+  name. An app with its own login,
   such as Home Assistant, still asks them to sign in to it.
 - **Share one app, not your computer.** A friend's phone reaches only the apps you shared
   with it, and none of your other devices. When you stop sharing, their access to the live
@@ -104,9 +108,10 @@ Once your computer is [set up](#get-started) and your agent
   the Tailscale app. The iPhone and Android apps and the connector are under the Apache
   License 2.0. It's made by [Dimitri Cole Restaino](https://www.dimitricole.com) at
   [Snowy Ghost](https://snowyghost.com).
-- **Pilot Light is optional.** It's a subscription for the one service your apps use on
-  our servers: a relay that delivers their notifications, keeps your apps' copies current
-  while your computer sleeps, and can tell your phone when your computer stops answering.
+- **Pilot Light is optional.** From Ovenlight 1.1.0 and connector 1.2.0, it's a
+  subscription for the one service your apps use on our servers: a relay that delivers
+  their notifications, brings phones the latest copy of your apps while your computer
+  sleeps, and can tell your phone when your computer stops answering.
   The people you share with don't need it. Your computer encrypts what it sends so only
   the phones it's meant for can open it ([how](docs/security.md#pilot-light)). With Pilot
   Light, a personal invite comes with a copy of the app, which anyone with the invite link
@@ -339,9 +344,10 @@ adds one device to your tailnet, and `ovenlight unpublish ovenlight-welcome` sto
 
 ### 3. Open it on your phone
 
-In Ovenlight, tap Connect My Computer and sign in with the same Tailscale account. If
-you've already joined someone else's app, choose Use My Own Computers in Settings, under
-the More button, then tap Connect. If your tailnet has device approval on, approve the
+In Ovenlight, tap Connect My Computer (before version 1.1.0, choose Use My Own Computers,
+then tap Connect) and sign in with the same Tailscale account. If you've already joined
+someone else's app, choose Use My Own Computers in Settings, under the More button, then
+tap Connect. If your tailnet has device approval on, approve the
 phone and the app (listed as `recipe-box`) in the
 [admin console](https://console.tailscale.com/admin/machines). Your apps then appear on
 their own. If one doesn't, run `ovenlight doctor` on the computer, and see
@@ -436,10 +442,17 @@ until you type `yes`.
 
 It prints a link, a QR code and a message to send. Sam installs Ovenlight, opens the link
 on their phone and taps Join. An invite works once, on one phone, and expires after 7
-days. A group link works for up to 10 phones for 3 days, and each person types their name
-as they join: `ovenlight share recipe-box --group "Book Club"` makes one. Anyone who has
-it can join while it lasts, so share it only in a chat you trust. Once an app is
-shareable, you can also share it from your phone: touch and hold it, then choose Share.
+days. A group link (Ovenlight 1.1.0 or later and connector 1.2.0 or later) works for up to
+10 phones for 3 days, and
+each person types their name as they join:
+`ovenlight share recipe-box --group "Book Club"` makes one. Anyone who has it can join
+while it lasts, so share it only in a chat you trust. Once an app is shareable, you can
+also share it from your phone: touch and hold it, then choose Share.
+
+Before connector 1.2.0 (`ovenlight version` shows yours), `share` sets nothing up. Store
+the token with `ovenlight auth set`, make the app shareable with
+`ovenlight publish --slug recipe-box --shareable`, then run
+`ovenlight share recipe-box --to "Sam"`.
 
 `ovenlight guests` lists who has access, when each guest last opened your apps, and the
 open invites. `ovenlight revoke Sam` removes Sam from every app at once. From inside the app, Sam can send you a note and a
