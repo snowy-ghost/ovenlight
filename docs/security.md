@@ -2,12 +2,12 @@
 
 What Ovenlight protects, how, and where its limits are.
 
-This page describes Ovenlight 1.1.0 and connector 1.2.0, the next releases (Ovenlight's
-Settings and `ovenlight version` show the versions you have). Earlier versions lack much
-of what it describes, Keep Warm and Pilot Light included, and the protections that
-matter most say which version brings them. The phone's gaps need a page that sets out to
-use them, so until your phone has 1.1.0, open apps from people you trust, and share only
-apps whose code and packages you trust.
+This page describes Ovenlight 1.1.0 and connector 1.2.0 (Ovenlight's Settings and
+`ovenlight version` show the versions you have). Earlier versions lack much of what it
+describes, Keep Warm and Pilot Light included, and the protections that matter most say
+which version brings them. On a phone with an earlier version, the gaps need a page that
+sets out to use them, so open apps from people you trust, and share only apps whose code
+and packages you trust.
 
 ## Threat model
 

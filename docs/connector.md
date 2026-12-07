@@ -7,8 +7,7 @@ version. This page has the full one, from installing to uninstalling, then
 [Troubleshooting](#troubleshooting), [every command](#commands), and for reference,
 [installing by hand](#install-by-hand) and [what it installs](#what-it-installs).
 
-This page describes connector 1.2.0, the next release, and `ovenlight version` shows
-yours. Before 1.2.0
+This page describes connector 1.2.0, and `ovenlight version` shows yours. Before 1.2.0
 there's no `welcome`, `notify` or `pilot-light`, no Keep Warm, no `share --group`,
 `guests --move` or `new --slug`, and sharing starts differently
 ([Share an app](#share-an-app)).
