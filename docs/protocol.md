@@ -1,7 +1,9 @@
 # Protocol
 
-How Ovenlight and the connector talk. Everything runs over the tailnet,
-through the phone's embedded node, to an app's node:
+How Ovenlight and the connector talk. With Pilot Light, both also talk to its relay over
+the internet ([security.md](security.md#pilot-light)). Between the phone and the
+connector, everything runs over the tailnet, through the phone's embedded node, to an
+app's node:
 
 - **Port 443**: the app, plus a few paths the connector answers itself.
 - **Port 8443**: the owner's admin API.

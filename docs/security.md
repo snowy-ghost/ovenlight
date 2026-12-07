@@ -86,7 +86,8 @@ Each of these takes a few minutes and needs nothing from us.
   encrypts each message and copy on your computer, so only the phones it's meant for can
   open it. A personal invite's starter copy opens for anyone with the invite link, until
   someone joins with it, or until an hour after the invite expires ([Starter
-  copies](#in-the-mailbox)).
+  copies](#in-the-mailbox)). The link carries its key, so whoever controls ovenlight.app
+  could open a starter copy whose link opens in a browser ([Invites](#invites)).
 
 ## Questions people ask
 
@@ -320,7 +321,9 @@ within 30 days.
 
 - `share` mints a single-use key tagged `tag:ovenlight-guest-<slug>` that expires in 7
   days. The key is preauthorized, whatever the tailnet's device approval setting, so a
-  guest's phone never waits for you. The connector refuses and deletes any key Tailscale
+  guest's phone never waits for your approval (with Tailnet Lock on, it waits for your
+  signature: [connector.md](connector.md#if-your-tailnet-uses-tailnet-lock)). The
+  connector refuses and deletes any key Tailscale
   returns, for an invite or an app node, that isn't tagged, reusable or preauthorized as
   asked, lasts longer than asked or never expires. If the delete fails, the refusal names
   the key to delete by hand. On Headscale, a key that never expires is refused and
@@ -422,7 +425,9 @@ within 30 days.
   phone, and none of those apps are on the invite's network, the sheet also says the
   invite comes from a different network and shows the app's address.
 
-Ovenlight never asks you to approve a guest's phone. Guests join under random device
+Ovenlight never asks you to approve a guest's phone, though with Tailnet Lock on,
+Tailscale needs you to sign it ([connector.md](connector.md#if-your-tailnet-uses-tailnet-lock)).
+Guests join under random device
 names, so you couldn't tell whose phone was waiting, and approving it would be a rubber
 stamp. What protects you is the invite: it works once (a review invite or group link, on
 up to 10 devices), for the days given above, and only for one app, since the policy lets
