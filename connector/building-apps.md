@@ -496,7 +496,10 @@ app to work well in a copy:
   one-time codes and links, anything that grants access. A copy keeps no `no-store`
   answer, and one without its start page isn't shown. What the person is meant to read
   can be in their copy, a house guide's Wi-Fi password included, since a copy has only
-  what they could already open and opening while the computer sleeps is its point. To
+  what they could already open and opening while the computer sleeps is its point. With
+  Pilot Light, though, a personal invite's starter copy opens for anyone holding its link
+  until someone joins with it or an hour after the invite expires ([starter
+  copies](https://ovenlight.app/docs/app-contract#keep-warm-copies)). To
   keep a whole app out of copies, publish it with `--keep-warm off`. For an answer that
   must always be fresh, `no-cache` is enough, and it still goes in the copy.
 - Fetch data with GET from the app's own address, so it lands in the copy. A page that
