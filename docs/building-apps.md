@@ -56,12 +56,13 @@ public files, and not in `/tmp`. A new version sent to an always-on computer lea
   except Tailscale's sign-in and admin hosts and a custom control host, loopback,
   private, link-local and tailnet IP addresses, `localhost` names, local network names
   (under `local` or `home.arpa`), and names under `ts.net` other than the app's own
-  origin (another port of its host included), which are refused.
+  origin (another port of its host included), which are refused from version 1.1.0.
 - **Service workers.** Ovenlight doesn't run them. While the computer is away, Ovenlight
   shows its own read-only copy instead ([below](#when-the-computer-is-away)).
 - **WebRTC and WebTransport.** They aren't available: their traffic would go around
-  Ovenlight's connection to the computer, so Ovenlight removes them from pages (Android's
-  WebView refuses WebTransport itself). Don't build calls or peer-to-peer features.
+  Ovenlight's connection to the computer, so Ovenlight removes them from pages (on iPhone,
+  WebTransport from version 1.1.0, and Android's WebView refuses WebTransport itself).
+  Don't build calls or peer-to-peer features.
 - **Location.** Ovenlight doesn't ask the phone for location, so `navigator.geolocation`
   never gives a position. On iPhone it may never call back, even with a `timeout`, so
   don't wait on it. Let the person type a place instead.
