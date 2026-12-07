@@ -305,7 +305,8 @@ release by hand with its signature checked.
 
 Public certificate logs list each app's address with your tailnet's name in it, so pick
 app names you don't mind people seeing. Settle your tailnet's DNS name before you share
-anything: renaming it later ends every invite, and your guests need new ones.
+anything: renaming it later stops every shared app opening live for your guests, until you
+send each a new invite.
 
 With a coding agent, [connect it](#with-a-coding-agent) and ask it to put your app on your
 phone. It puts the app on your phone and asks you for the steps only you can do, such as

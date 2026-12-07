@@ -492,9 +492,6 @@ to touch. Your guests' phones keep no copy of the app until you choose
 `ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
 anyone, and asks about guests' copies as it does.
 
-Before connector 1.2.0, `share` doesn't set sharing up: first run `ovenlight auth set`,
-then `ovenlight publish --slug recipe-box --shareable`.
-
 Before connector 1.2.0, `share` sets nothing up and needs `--to`. Store the token with
 `ovenlight auth set`, make the app shareable with
 `ovenlight publish --slug recipe-box --shareable`, which confirms the owner and the policy
