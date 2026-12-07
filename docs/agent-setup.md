@@ -118,11 +118,11 @@ name and slug.
 
    Ask before you change anything in it, `check`'s fixes included.
 2. **Welcome.** If you find no web app, tell the person, and ask whether they run one
-   you missed. If they pick none, run `ovenlight welcome`. It publishes Welcome, a
-   one-page app built into the connector that greets them by name, and it needs no
-   Node. Its name and slug are Welcome and `ovenlight-welcome`. It needs connector 1.2.0
-   or later (`ovenlight version`). With an earlier connector, ask the person whether to
-   start a new app of their own instead.
+   you missed. When they pick none, here or in step 1, run `ovenlight welcome`. It
+   publishes Welcome, a one-page app built into the connector that greets them by name,
+   and it needs no Node. Its name and slug are Welcome and `ovenlight-welcome`. It needs
+   connector 1.2.0 or later (`ovenlight version`). With an earlier connector, ask the
+   person whether to start a new app of their own instead.
 3. **A new app of their own**, only when the person asks for one. Install Node first as
    step 2 says, then start it under its name in place of Family List, reshape the
    starter as `ovenlight guide` says, and run the `publish` line it prints:

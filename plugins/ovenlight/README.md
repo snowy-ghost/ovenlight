@@ -90,7 +90,8 @@ New apps start from Ovenlight's starter app, which needs Node 22.13 or later. Wh
 Code publishes a new app, open the login link it gives you and sign in with your Tailscale
 account. Once you've stored a Tailscale API access token for sharing, every app after the
 first signs in without a login link. The first time, also open Ovenlight on your phone,
-tap Connect My Computer and sign in with the same account. Your apps appear on their own,
+tap Connect My Computer (before version 1.1.0, choose Use My Own Computers, then tap
+Connect) and sign in with the same account. Your apps appear on their own,
 and if one doesn't, `ovenlight doctor` says why.
 
 ## What it adds

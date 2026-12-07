@@ -202,8 +202,8 @@ docs/development.md ([iPhone](docs/development.md#the-iphone-app),
 You can start on the computer you have, even a laptop. For apps that open any time, run
 them on [a computer that stays on](docs/always-on.md).
 
-Claude Code or Codex can do these steps for you and put a web app you already run on your
-phone, or a welcome app to start with. Paste
+Claude Code or Codex can do these steps for you and put a web app from your computer on
+your phone, or a welcome app to start with. Paste
 [the setup prompt](docs/connector.md#let-your-coding-agent-do-it) into your agent, and it
 asks you which app to use, and for the steps that need you, such as signing in to Tailscale.
 
@@ -346,9 +346,10 @@ adds one device to your tailnet, and `ovenlight unpublish ovenlight-welcome` sto
 
 ### 3. Open it on your phone
 
-In Ovenlight, tap Connect My Computer and sign in with the same Tailscale account. If
-you've already joined someone else's app, choose Use My Own Computers in Settings, under
-the More button, then tap Connect. If your tailnet has device approval on, approve the
+In Ovenlight, tap Connect My Computer (before version 1.1.0, choose Use My Own Computers,
+then tap Connect) and sign in with the same Tailscale account. If you've already joined
+someone else's app, choose Use My Own Computers in Settings, under the More button, then
+tap Connect. If your tailnet has device approval on, approve the
 phone and the app (listed as `recipe-box`) in the
 [admin console](https://console.tailscale.com/admin/machines). Your apps then appear on
 their own. If one doesn't, run `ovenlight doctor` on the computer, and see

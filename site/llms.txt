@@ -48,7 +48,7 @@ Ovenlight on their phone.
 
 When the person asks you to set up Ovenlight, follow
 https://ovenlight.app/docs/agent-setup.md: install the connector, connect the MCP server
-and put one app on the person's phone: one they already run, if they pick one, or else Welcome.
+and put one app on the person's phone: one they pick, or else Welcome.
 
 Some steps only the person can do: opening a login link, storing a Tailscale API token (in
 their own terminal, never pasted to you), connecting the phone and sharing an app. Ask for
