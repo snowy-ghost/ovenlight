@@ -6473,8 +6473,7 @@ final class KeepWarmSessionTests: XCTestCase {
     /// lock: unlocked, it stays while its computer and app answer, probe after probe. The hold
     /// reads the person's edit and the field's text, never focus or hasFocus(), and a real
     /// tap's field keeps its text through the lock and Face ID on both phones, though the
-    /// iPhone's caret and hasFocus() don't come back
-    /// (Sync/ovenlight/1.1.0-fable/prod-review/fixes/captures/lock-focus/notes.md). A probe that
+    /// iPhone's caret and hasFocus() don't come back. A probe that
     /// answers under the lock doesn't offer to go live, which would say the app's name there:
     /// the offer comes at the unlock.
     func testTextInTheFocusedFieldKeepsTheCopyThroughTheLock() async throws {

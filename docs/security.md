@@ -118,8 +118,9 @@ You can check the connector on your computer: its releases are signed, and
 computer and reach phones over your own Tailscale network, not through us, so apps
 you've shared keep opening on phones that have Ovenlight. Pilot Light would stop, and so would connector updates and the one-line
 installers, though the connector still builds from GitHub. Invite links open through
-ovenlight.app, so a guest would paste the link into Ovenlight instead. Everything that
-runs on your devices is under the Apache License 2.0. Ovenlight does need Tailscale.
+ovenlight.app, so a guest would paste the link into Ovenlight instead. Everything of ours
+that runs on your devices is under the Apache License 2.0. Pilot Light's relay runs on
+our servers, and its code isn't public. Ovenlight does need Tailscale.
 
 **When I stop sharing, is it gone?** The connector stops serving them at once, and
 removes their phone from that app, and from your tailnet when it has no other app of

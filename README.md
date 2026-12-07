@@ -98,9 +98,9 @@ With a connector before 1.2.0, sharing takes a few more steps:
   it an HTTPS address in your Tailscale network and tells it who is calling. Any web app
   that serves plain HTTP on `127.0.0.1` works, whether AI built it or not.
 - **Your coding agent puts it on your phone.** Through the connector's MCP server, your
-  agent can put the app on your phone and keep it running. No MCP tool shares an app or
-  makes an invite, so you invite people yourself. An agent with a shell can still run any
-  `ovenlight` command you can ([Security](#security)).
+  agent can put the app on your phone, check it and restart it. No MCP tool shares an app
+  or makes an invite, so you invite people yourself. An agent with a shell can still run
+  any `ovenlight` command you can ([Security](#security)).
 - **It opens like an app.** Each app opens from its own icon in Ovenlight, laid out like
   your phone's home screen, and has its own storage.
   Unlock Ovenlight once, with Face&nbsp;ID or your fingerprint, and they all open.
@@ -115,9 +115,11 @@ With a connector before 1.2.0, sharing takes a few more steps:
   their notifications, brings phones the latest copy of your apps while your computer
   sleeps, and can tell your phone when your computer stops answering.
   The people you share with don't need it. Your computer encrypts what it sends so only
-  the phones it's meant for can open it ([how](docs/security.md#pilot-light)). With Pilot
-  Light, a personal invite comes with a copy of the app, which anyone with the invite link
-  can open until someone joins with it, or until an hour after the invite expires.
+  the phones it's meant for can open it ([how](docs/security.md#pilot-light)). The relay's
+  code isn't public, and a fork can run a relay of its own
+  ([Forking](docs/development.md#forking)). With Pilot Light, a personal invite comes with
+  a copy of the app, which anyone with the invite link can open until someone joins with
+  it, or until an hour after the invite expires.
 
 ## Why not a VPN, a tunnel or a hosting service?
 
@@ -179,8 +181,9 @@ for you, since you run the apps.
 
 - **A computer that stays on and awake** while anyone uses your apps: a Mac with macOS 13
   or later, logged in to its desktop; a Linux computer with systemd, such as Ubuntu; or a
-  Windows 11 PC. Out of the box, a laptop sleeps when you close its lid and Windows sleeps
-  when it's idle. You can [change both](docs/connector.md#what-the-computer-needs).
+  Windows 11 PC. Out of the box, a laptop sleeps when you close its lid, and a Mac or a
+  Windows PC sleeps when it's idle. You can
+  [change that](docs/connector.md#what-the-computer-needs).
 - **Ovenlight on your phone,** from the [App Store](https://apps.apple.com/app/id6817561066)
   or [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight).
   It runs on an iPhone with iOS 18.1 or later, or on a phone with Android 10 or later. Your
@@ -505,8 +508,10 @@ computer knows who can open it. If your team needs more, write to team@snowyghos
   allow-everything rule so guests don't inherit it, and stops when it can't change the
   policy safely. If the saved policy doesn't match what it wrote, or your app
   nodes stop seeing your devices, it rolls the change back.
-- **Invite keys never reach ovenlight.app.** The key is in the part of the link after `#`,
-  which browsers never send to a server, and the connector stores only its hash.
+- **Invite keys never reach ovenlight.app's server.** The key is in the part of the link
+  after `#`, which browsers never send to a server, and the connector stores only its
+  hash. The join page's script does read it in the browser
+  ([details](docs/security.md#invites)).
 - **Apps can trust who is calling**, as long as they follow the
   [app contract](docs/app-contract.md): the connector removes any identity headers a
   caller sends and sets its own from Tailscale.
@@ -525,7 +530,7 @@ reach an app on `127.0.0.1` directly too, so they must belong to people you trus
 a lost phone, a stolen computer or a compromised app. To report a vulnerability, see
 [SECURITY.md](SECURITY.md).
 
-[How Ovenlight keeps apps private](docs/security.md#questions-people-ask)
+[Questions people ask about security](docs/security.md#questions-people-ask)
 
 ## Build apps for Ovenlight
 
@@ -573,9 +578,13 @@ what an app must do to stay safe.
 ## License
 
 Snowy Ghost LLC licenses Ovenlight, this version and every earlier one, under the [Apache
-License 2.0](LICENSE); see also [NOTICE](NOTICE). The iPhone and Android apps
-and the connector include third-party code under their own licenses, listed in each release's
-`THIRD_PARTY_NOTICES.txt` and in the app under Settings, Acknowledgements.
+License 2.0](LICENSE); see also [NOTICE](NOTICE). As sections 7 and 8 of the license say,
+the iPhone and Android apps and the connector come as is, without warranties, and our
+liability for them is limited. They include third-party code under their own licenses,
+listed in each release's `THIRD_PARTY_NOTICES.txt` and in the app under Settings,
+Acknowledgements. The Android app also includes two Google libraries that aren't open
+source. It uses Google Play services for Pilot Light's notifications (through Firebase
+Cloud Messaging) and Google Play Billing for its purchases.
 
 Snowy Ghost LLC also licenses two things under [MIT-0](https://spdx.org/licenses/MIT-0.html),
 in every version, so you can build apps from them with no conditions from us: the starter

@@ -41,7 +41,10 @@ A connector fix comes as a new release, which the connector installs on its own.
 fix skips the usual two-day wait. A connector up to 1.0.9 doesn't update itself: install a
 newer release by hand once. `ovenlight doctor` fails on a release with a known security
 problem, even with updates off. A build from source doesn't update itself: pull and run the
-install script again for fixes. A fix to either phone app comes in an app update.
+install script again for fixes. A fix to either phone app comes in an app update. The apps
+and the connector come as is, without warranties, under sections 7 and 8 of the Apache
+License 2.0. This page and docs/security.md describe how they're built to work, not a
+guarantee.
 
 [docs/security.md](docs/security.md) has the threat model, and what to do when something
 goes wrong.
