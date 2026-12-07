@@ -104,7 +104,7 @@ goes. When it's done, open a new terminal window for the next steps it lists.
 
 ### Let your coding agent do it
 
-Claude Code or Codex can set up Ovenlight for you and put a web app you already run on
+Claude Code or Codex can set up Ovenlight for you and put a web app from your computer on
 your phone, or a welcome app to start with. Open your agent on the computer that will run
 your apps. In Codex, first choose Ask for approval or Approve for me in `/permissions`,
 since it starts in a mode that can't reach the internet unless you open it in a project
@@ -491,6 +491,9 @@ to touch. Your guests' phones keep no copy of the app until you choose
 [Keep Warm](#keep-warm)'s `everyone`, and `share` names the command after the invite.
 `ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
 anyone, and asks about guests' copies as it does.
+
+Before connector 1.2.0, `share` doesn't set sharing up: first run `ovenlight auth set`,
+then `ovenlight publish --slug recipe-box --shareable`.
 
 Before connector 1.2.0, `share` sets nothing up and needs `--to`. Store the token with
 `ovenlight auth set`, make the app shareable with
