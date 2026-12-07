@@ -522,7 +522,7 @@ owner installs the next release by hand once. On the mini, move
 `~/Sync/ovenlight/releases/` aside. On the Air, move `~/.ssh/ovenlight-release-keys/`
 aside, make the Touch ID key with the two commands above and run key setup. On the mini,
 write an unsigned index naming the live release and its `secure` to `build/latest.json`
-in the repo, as 1.0.9's was (for example `{"latest": "1.2.0", "secure": "1.0.6"}`), and
+in the repo, as 1.0.9's was (for example `{"latest": "1.2.0", "secure": "1.2.0"}`), and
 upload it:
 
 ```sh
