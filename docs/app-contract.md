@@ -3,9 +3,9 @@
 What a web app behind Ovenlight must do, and what it may rely on. The connector sits in
 front of the app as an HTTPS reverse proxy on the app's own tailnet node.
 
-This page describes connector 1.2.0 and Ovenlight 1.1.0, the next releases
-(`ovenlight version` and Ovenlight's Settings show yours). Earlier versions lack some of
-it, such as Keep Warm copies and notifications.
+This page describes connector 1.2.0 and Ovenlight 1.1.0 (`ovenlight version` and
+Ovenlight's Settings show yours). Earlier versions lack some of it, such as Keep Warm
+copies and notifications.
 
 ## Must
 
