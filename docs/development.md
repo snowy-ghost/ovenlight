@@ -641,6 +641,9 @@ Sign Ovenlight in to the first with `-authKey`, and open the second owner's invi
 
 ## How the iPhone app works
 
+This describes the app built from master. Keep Warm, Pilot Light, Connect My Computer and
+the Can't reach tag are new in version 1.1.0.
+
 - **First launch** asks nothing of a guest: no Face ID until the iPhone keeps something
   (an app, an invite or a node). The empty launcher, "Welcome to Ovenlight", offers Join
   with Invite, Connect My Computer, and "Not set up yet? Here's How", which opens the Set

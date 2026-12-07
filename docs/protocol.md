@@ -13,6 +13,10 @@ and refuse cross-site requests with 403 `bad_request`
 ([app-contract.md](app-contract.md#cross-site-requests)). On 8443 both come before the
 owner check.
 
+This page describes connector 1.2.0 and Ovenlight 1.1.0, the next releases. Earlier
+versions lack some of it, such as Keep Warm, Pilot Light, group links and moving a phone
+to another person.
+
 ## Compatibility
 
 Phones and connectors update on their own schedules. A new Ovenlight meets connectors
