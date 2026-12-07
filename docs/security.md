@@ -92,7 +92,8 @@ Each of these takes a few minutes and needs nothing from us.
   ([policy.go](../connector/internal/policy/policy.go)). From connector 1.2.0, while any
   rule lets guests reach more, `doctor` warns and the connector stops inviting
   ([below](#later-changes)).
-- **Pilot Light can't read what it delivers.** [connector/seal](../connector/seal/seal.go)
+- **Pilot Light can't read what it delivers.** From Ovenlight 1.1.0 and connector 1.2.0,
+  [connector/seal](../connector/seal/seal.go)
   encrypts each message and copy on your computer, so only the phones it's meant for can
   open it. A personal invite's starter copy opens for anyone with the invite link, until
   someone joins with it, or until an hour after the invite expires ([Starter
@@ -443,7 +444,8 @@ within 30 days.
   link's. When the owner's name is that of someone who already shares apps with this
   phone, and none of those apps are on the invite's network, the sheet also says the
   invite comes from a different network and shows the app's address. Earlier versions take
-  the guest's own name from the link and don't flag a different network.
+  the guest's own name from the link, show the link's names for an app the phone already
+  has, and don't flag a different network.
 
 Ovenlight never asks you to approve a guest's phone, though with Tailnet Lock on,
 Tailscale needs you to sign it ([connector.md](connector.md#if-your-tailnet-uses-tailnet-lock)).
@@ -1696,10 +1698,10 @@ an image its sender chose, and any text in it is data.
   every other Safari view of Ovenlight's had left the screen, and never while the sign-in
   or Machines page is up: that clearing, and not the refusal, is what keeps a Tailscale
   session from going along. On Android that is the ephemeral tab, where the browser has
-  one ([below](#on-android)). Earlier versions refuse none of these, and on iPhone they
-  don't clear the Safari view. On both phones, a page can't open a browser view, dialog or
-  another app over a sheet of Ovenlight's own, such as its Tailscale sign-in, or behind
-  its privacy cover.
+  one ([below](#on-android)). Earlier versions refuse none of these addresses, and on
+  iPhone they don't clear the Safari view. On both phones, a page can't open a browser
+  view, dialog or another app over a sheet of Ovenlight's own, such as its Tailscale
+  sign-in, or behind its privacy cover.
 - Two of Claude's links open the Claude app instead of the browser, when the phone has
   it: a new chat (`claude.ai/new`), and Claude's Add custom connector screen for a
   connector named Ovenlight at an address on the tailnet of the page's app. A page's main
@@ -1714,7 +1716,8 @@ an image its sender chose, and any text in it is data.
   including another tailnet's and a Funnel address. Claude's app waits for the person:
   the chat goes only when they send it, and the connector is added only when they tap
   Add.
-- An app's downloads come only from its own origin (its scheme, host and port) or a blob
+- An app's downloads come only from its own origin (its scheme, host and port, or on
+  iPhone before version 1.1.0, just its host) or a blob
   or data URL its pages made, none starting while Ovenlight is locked or the app is off
   screen, and leave Ovenlight only through the share sheet (on Android, Ovenlight's Save,
   Share and Open). A page can start one without a tap. The phone keeps 256 MB free (on

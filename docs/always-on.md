@@ -44,7 +44,7 @@ Either way, your laptop needs [Tailscale](https://tailscale.com/download), signe
 the account you use for Ovenlight, with MagicDNS on (in the admin console, under
 [DNS](https://console.tailscale.com/admin/dns)). The server's first app gives you a link
 that turns on HTTPS certificates, if they aren't on yet (before connector 1.2.0, turn them
-on there yourself).
+on yourself in the admin console, under DNS).
 
 ## At home
 

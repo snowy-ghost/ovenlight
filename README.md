@@ -77,15 +77,17 @@ Once your computer is [set up](#get-started) and your agent
 > **You:** Can Sam have it too?
 >
 > **Your agent:** That part's yours. In a terminal, run `ovenlight share chore-chart` and
-> answer its questions (with connector 1.2.0 or later, and [Share an app](#share-an-app)
-> has the steps before that). It gives you a link to send Sam.
+> answer its questions. It gives you a link to send Sam.
+
+With a connector before 1.2.0, sharing takes a few more steps:
+[Share an app](#share-an-app).
 
 ## What you get
 
 - **Friends join with a link and a tap.** A friend installs Ovenlight, opens your invite
   and taps Join, with no Tailscale account and no VPN to set up. From a group link
-  (Ovenlight 1.1.0 or later), they type their name first. The app arrives marked with your
-  name. An app with its own login,
+  (Ovenlight 1.1.0 or later with connector 1.2.0 or later), they type their name first.
+  The app arrives marked with your name. An app with its own login,
   such as Home Assistant, still asks them to sign in to it.
 - **Share one app, not your computer.** A friend's phone reaches only the apps you shared
   with it, and none of your other devices. When you stop sharing, their access to the live
