@@ -908,10 +908,13 @@ encryption.
 
 To build and sign your own copy, change to your own:
 
-- in `project.yml`, `DEVELOPMENT_TEAM`, `bundleIdPrefix`, the bundle identifiers and the
-  associated domains (see [Invite links](#invite-links)), then run `xcodegen generate`. A
-  free Apple ID's personal team can't sign Associated Domains: to build for a device with
-  one, remove the `com.apple.developer.associated-domains` entitlement before generating;
+- in `project.yml`, `DEVELOPMENT_TEAM`, `bundleIdPrefix`, the bundle identifiers, the App
+  Group `group.com.snowyghost.ovenlight` in all three targets' entitlements, and the
+  associated domains (see [Invite links](#invite-links)), then run `xcodegen generate`.
+  The App Group is also in `PushMessage.pinsGroup` and `ShareHandoff.appGroup`. A free
+  Apple ID's personal team can't sign Associated Domains or Push Notifications: to build
+  for a device with one, remove the `com.apple.developer.associated-domains` and
+  `aps-environment` entitlements before generating;
 - in `Ovenlight/Sources/Support.swift`, `AppLinks.supportEmail` and
   `AppLinks.privacyPolicy`;
 - to release the connector, the Developer ID identity (`IDENTITY`) and the Artifact
@@ -935,7 +938,9 @@ of Ovenlight's own apps, so a fork that wants Pilot Light runs a relay of its ow
 points `PilotLightRelay.production` in `Ovenlight/Sources/PilotLight/Mailbox.swift`,
 `PRODUCTION` in `android/app/src/main/kotlin/com/snowyghost/ovenlight/Mailbox.kt` and
 `DefaultRelay` in `connector/internal/push/relay.go` at it. `OVENLIGHT_RELAY_URL`
-replaces the connector's only with `OVENLIGHT_DEV=1`, for development.
+replaces the connector's only with `OVENLIGHT_DEV=1`, for development. Your relay answers
+what `connector/internal/push` (`relay.go` and `mailbox.go`) and each app's `Mailbox`
+file send, which [protocol.md](protocol.md) documents only in part.
 
 ### Invite links
 
@@ -1090,4 +1095,10 @@ To build and sign your own copy, change `applicationId` in
 the package in `site/join.js`'s `intent:` link, and serve your own `assetlinks.json` with
 your signing key. On Android 12 and later, an App Link opens only an app whose key the
 site lists, so in a fork's build an invite opens the join page, whose Open in Ovenlight
-opens the app that `site/join.js` names.
+opens the app that `site/join.js` names. A release bundle signed with
+`PLAY_UPLOAD_KEYSTORE` stops at `checkFirebase` without Firebase's settings, which come
+from a `google-services.json` of your own Firebase project. Name it with
+`-Povenlight.googleServices=<path>`, since the default path,
+`~/vault/ovenlight/google-services.json`, is ours. The build reads only the file's client
+for `com.snowyghost.ovenlight`, so with a new `applicationId`, change that package name
+in the `firebase` block of `android/app/build.gradle.kts` too.
