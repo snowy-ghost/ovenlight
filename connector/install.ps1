@@ -99,10 +99,11 @@ try {
   Move-Item $new $bin -Force
 
   $run = 'run --service --log "{0}" --config "{1}" --state "{2}"' -f $log, $config, $support
-  # At startup or sign-in, and every minute from now on: Task Scheduler restarts a task
-  # only when it fails to start, not when it stops, so each minute it tries, and a try
-  # while it runs does nothing (IgnoreNew).
-  $retry = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 1)
+  # At startup or sign-in, and every minute: Task Scheduler restarts a task only when it
+  # fails to start, not when it stops, so each minute it tries, and a try while it runs
+  # does nothing (IgnoreNew). The minutes count from long ago, not from now: were the clock
+  # ahead now and set right later, the tries would stop until the time it shows now.
+  $retry = New-ScheduledTaskTrigger -Once -At '2000-01-01' -RepetitionInterval (New-TimeSpan -Minutes 1)
   # With the account's administrator rights: an S4U task gets them whatever its run level
   # says, and the signed-in task asks for them, so both run alike. The connector starts
   # the apps with standard rights.
