@@ -140,6 +140,7 @@ claude mcp add --scope user ovenlight -- "$env:LOCALAPPDATA\ovenlight\bin\ovenli
 - [Support](https://ovenlight.app/support): invites, sharing, and common problems
 - [Privacy Policy for iPhone](https://ovenlight.app/privacy)
 - [Privacy Policy for Android](https://ovenlight.app/privacy/android)
+- [Pilot Light Terms](https://ovenlight.app/terms)
 - [The connector](https://ovenlight.app/docs/connector.md): installing and updating it,
   publishing apps, connecting a coding agent, sharing apps, moving to a new computer,
   uninstalling, troubleshooting and every command
