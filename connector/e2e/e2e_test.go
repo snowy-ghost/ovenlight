@@ -717,7 +717,7 @@ func TestSharingEndToEnd(t *testing.T) {
 	if shot := owner.must(t, "GET", adminURL+"/v1/feedback/"+items[0].ID+"/screenshot", "", nil, 200); !strings.HasPrefix(shot, "\x89PNG") {
 		t.Fatal("screenshot through the admin API isn't a PNG")
 	}
-	if out := r.svOK("status"); !strings.Contains(out, "Feedback: 1") || !strings.Contains(out, "1 guests") {
+	if out := r.svOK("status"); !strings.Contains(out, "Feedback: 1") || !strings.Contains(out, ", 1 guest, ") {
 		t.Fatalf("status:\n%s", out)
 	}
 
