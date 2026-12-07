@@ -560,13 +560,14 @@ tailnet policy grants the `cache-network-maps` node attribute, which Tailscale e
 only on request. Until Tailscale's servers answer (in moments, or for as long as they
 can't be reached), such a node still lets in a guest whose device you deleted in the
 admin console, or whose tag or access you took away there, while the computer was asleep
-or off. Removing a guest in Ovenlight isn't affected. Connector 1.1.5 never starts on a
-saved map.
+or off. Removing a guest in Ovenlight isn't affected. Connector 1.1.5 and later never
+start on a saved map.
 
 Connector 1.1.4 and earlier run Tailscale's peer API server on each app's node. Through
 it, a guest's device could have the node look up names on your computer's own networks,
 such as your router's DNS or a company's. It reached no app and no data. Connector 1.1.5
-builds Tailscale without that server, as the phones do ([On the phone](#on-the-phone)).
+and later build Tailscale without that server, as the phones do ([On the
+phone](#on-the-phone)).
 
 ## The proxy
 
@@ -976,7 +977,7 @@ somewhere that isn't the owner's, so it is sealed like a message.
   an upload's unguessable URL, unless the app's own answers to the person invited name
   it. A leaked link opens the starter until the invite is claimed or canceled, as it can
   already join, since either empties it in the same round. If an update's trial fails and
-  connector 1.1.5 or earlier goes back, a claim or cancel made under that version empties
+  a connector before 1.2.0 goes back, a claim or cancel made under that version empties
   the starter when the update is tried again the next night, even if that trial fails
   too. Past the invite's expiry Ovenlight no longer opens it, but other software holding
   the link still can, until the owner's computer next reaches the relay or the name's
@@ -1060,32 +1061,30 @@ administrators, can't read them:
   ignores Unix modes, so the check before using the credential reads its access list
   instead, and refuses one that grants reading (from connector 1.2.0, or writing) to
   anyone but you, SYSTEM or the Administrators group, the counterparts of root. From
-  connector 1.2.0, the state folder also carries a mandatory label that keeps programs
+  connector 1.1.6, the state folder also carries a mandatory label that keeps programs
   below medium integrity from reading what it holds, not only from writing to it, and
-  `ovenlight doctor` warns when the state folder lacks that label. Windows' default label
-  stops only the writes, so before 1.2.0, a sandboxed program running as you can read the
-  connector's credential and node keys, as the [threat model](#threat-model) says of any
-  program running as you. A sandbox that
-  runs commands as you at medium integrity with a write-restricted token, as Codex's
-  unelevated one does, can still read the state folder, like your other files, and can
-  delete files in it and in `bin`: so it can stop the connector or keep it from starting,
-  but it can't command it or stand in for it. The `bin` folder, which holds only the
-  connector's release binaries, gets Windows' default label, so a program below medium
-  integrity can still find and run `ovenlight.exe`. A config file you name with
-  `--config` keeps the label of the folder you put it in.
+  from connector 1.2.0, `ovenlight doctor` warns when the state folder lacks that label.
+  Windows' default label stops only the writes, so before 1.1.6, a sandboxed program
+  running as you can read the connector's credential and node keys, as the [threat
+  model](#threat-model) says of any program running as you. A sandbox that runs commands
+  as you at medium integrity with a write-restricted token, as Codex's unelevated one
+  does, can still read the state folder, like your other files, and can delete files in
+  it and in `bin`: so it can stop the connector or keep it from starting, but it can't
+  command it or stand in for it. The `bin` folder, which holds only the connector's
+  release binaries, gets Windows' default label, so a program below medium integrity can
+  still find and run `ovenlight.exe`. A config file you name with `--config` keeps the
+  label of the folder you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system, Windows
-  included, and only you can use it. On macOS and Linux its mode is 600. On Windows, from
-  connector 1.2.0, Windows itself checks the socket file's access list and label when a
-  program connects,
+  included, and only you can use it. On macOS and Linux its mode is 600. On Windows,
+  Windows itself checks the socket file's access list and label when a program connects,
   and the state folder's when one puts a socket there. So another account, a program
   below medium integrity, one in an AppContainer and one whose restricted token doesn't
-  list your account can neither connect nor put a socket of its own in the connector's
-  place. A restricted token that lists your account gets in, since it can already write
-  to your folder. Earlier connectors on Windows refuse only a program running as another
-  account. From connector 1.2.0, the connector, and every command that needs it, refuse a
-  state
-  directory another account owns or can write into, where a program could stand in for
+  list your account can neither connect nor, while the state folder is yours alone, put
+  a socket of its own in the connector's place. A restricted token that lists your
+  account gets in, since it can already write to your folder. From connector 1.2.0, the
+  connector, and every command that needs it, refuse a state directory another account
+  owns or can write into, where a program could stand in for
   the connector. On macOS and Linux that check reads the folder's owner, its mode bits
   and its access list, as below. Coding agents' sandboxes can keep their commands from
   the socket too: on Windows with an AppContainer or a restricted token, and on macOS and
@@ -1861,12 +1860,12 @@ an image its sender chose, and any text in it is data.
   delete the app's old node in the admin console (Machines) if it's still there, and
   publish the app again, which starts a new node. The node they got never comes back
   online, since its keys are gone. Until you remove it, what happens depends on whether
-  an owner is recorded. With none, connector 1.2.0 or later keeps the admin API and Pilot
-  Light closed to both people, since the computer then has no one owner, and
-  `ovenlight doctor` fails its one-owner check for that app. An earlier connector treats
-  the other person as the owner on that app's node until you remove the node, so remove
-  it at once. With one recorded (once any app was made shareable), the other person's
-  node turns them away and your phones keep working.
+  an owner is recorded. With none, the other person counts as the owner on that app's
+  node until you remove the node, so remove it at once. Connector 1.2.0 or later also
+  keeps the admin API and Pilot Light closed to both people, since the computer then has
+  no one owner, and `ovenlight doctor` fails its one-owner check for that app. With one
+  recorded (once any app was made shareable), the other person's node turns them away and
+  your phones keep working.
 - **An API token or OAuth client secret leaked.** Revoke it in the Tailscale admin
   console (Settings, Keys; for an OAuth client, Trust credentials) and store a new one
   with `ovenlight auth set`. Then check your tailnet policy, devices and keys for changes
