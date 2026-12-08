@@ -297,6 +297,7 @@ final class FooterContrastTests: XCTestCase {
     private static let secondaryGlyphs: [String: (count: Int, why: String)] = [
         "AppChrome.swift": (1, "the pill's chevron beside the app's name"),
         "AppHostView.swift": (2, "the symbols over Can’t Open and the node's screen, hidden from VoiceOver under words that say the same"),
+        "CopyLabel.swift": (1, "the label's chevron when it opens more, as the pill's, hidden from VoiceOver"),
         "HomeScreenChrome.swift": (1, "the empty slot's plus, hidden from VoiceOver"),
     ]
 

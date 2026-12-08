@@ -8,6 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"image"
 	"image/png"
 	"io"
@@ -24,6 +28,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -2549,5 +2554,66 @@ func TestStatusCountsSharingInWords(t *testing.T) {
 	}
 	if want := "No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.\n"; !strings.Contains(out, want) {
 		t.Errorf("status with no apps:\n%s\nwant %s", out, want)
+	}
+}
+
+// Code that builds for Windows starts nothing by a Unix path, such as /bin/sh. The paths
+// counted here are ones only macOS reaches. The test reads the code, since on Windows
+// publish and reload answer the same either way.
+func TestWindowsCodeStartsNothingByAUnixPath(t *testing.T) {
+	counts := map[string]int{"browser.go /usr/bin/open": 1, "doctor.go /usr/bin/pmset": 2, "pilot.go /usr/sbin/scutil": 1}
+	unixPath := regexp.MustCompile(`^/(usr|bin|sbin|opt|Library|System|Applications)(/|$)`)
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if name := d.Name(); d.IsDir() {
+			if path != "." && (name == "testdata" || name[0] == '_' || name[0] == '.') { // go build skips these too
+				return fs.SkipDir
+			}
+			return nil
+		} else if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		builds := false
+		for _, arch := range []string{"amd64", "arm64"} {
+			target := build.Default
+			target.GOOS, target.GOARCH, target.CgoEnabled = "windows", arch, false
+			ok, err := target.MatchFile(filepath.Split(path)) // by the file's name and its go:build line
+			if err != nil {
+				return err
+			}
+			builds = builds || ok
+		}
+		if !builds {
+			return nil
+		}
+		files := token.NewFileSet()
+		file, err := parser.ParseFile(files, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			if s, _ := strconv.Unquote(lit.Value); unixPath.MatchString(s) {
+				name := filepath.ToSlash(path) + " " + s
+				if counts[name]--; counts[name] < 0 {
+					t.Errorf("%s: %q names a Unix path, and this file builds for Windows: move what uses it to a file that doesn't, as supervise_unix.go's commandMissing is, and give Windows its own version, as supervise_windows.go has. Count it in this test only when macOS alone reaches it", files.Position(lit.Pos()), s)
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, n := range counts {
+		if n > 0 {
+			t.Errorf("%s: found %d fewer than this test counts, so lower its count", name, n)
+		}
 	}
 }

@@ -379,6 +379,13 @@ class MembershipNode(
 
     private class Heard(val at: Long, val answered: Boolean)
 
+    /**
+     * The hosts that answered since the node last started, at a look, an app's check or a call from
+     * a page ([answered]). Try again restarts a ready node its app's host hasn't answered
+     * ([restartIfUnheard]), so a host on the public internet here changes nothing.
+     */
+    private val heardHosts = mutableSetOf<String>()
+
     /** Whether [host]'s last word, from a look or an app's check, was a miss under [MISSED_LATELY_MILLIS] ago. */
     fun missedLately(host: String): Boolean =
         heard[Discovery.normalizedHost(host)]?.let { !it.answered && now() - it.at < MISSED_LATELY_MILLIS } == true
@@ -494,16 +501,45 @@ class MembershipNode(
      * ([NodeState.NeedsLogin] with no URL), whose key a restart would drop. True when it ran.
      */
     suspend fun restart(): Boolean {
+        if (!claimRestart()) return false
+        restartNow()
+        return true
+    }
+
+    private fun claimRestart(): Boolean {
         val signingOut = id == Membership.ownerID && preferences.getBoolean(NodeManager.SIGN_OUT_PENDING_KEY)
         val landed = state.value.landed
-        if (state.value.isStuck || forgotten || signingOut || landed || !restarting.compareAndSet(false, true)) return false
+        return !(state.value.isStuck || forgotten || signingOut || landed) && restarting.compareAndSet(false, true)
+    }
+
+    /** A restart, once [claimRestart] took it. */
+    private suspend fun restartNow() {
         try {
             stop()
             start()
         } finally {
             restarting.set(false)
         }
+    }
+
+    /**
+     * Try again or Reload on a page ([AppPage.reload], [AppPage.tryCallsAgain]): restarts a ready
+     * node that [host], the page's app, hasn't answered since it started, with the phone online.
+     * One that came up while its computer slept can keep a path that stays dead after the computer
+     * wakes, and only a fresh start clears it. Decided at once, and the node stops before this
+     * returns, unless a step before it holds it, so the page's next look waits for the new node.
+     * True if it restarts. A second tap during the restart adds nothing.
+     */
+    fun restartIfUnheard(host: String): Boolean {
+        if (mutableState.value != NodeState.Ready || !TailnetCore.online.value || Discovery.normalizedHost(host) in heardHosts || !claimRestart()) return false
+        log("$id: Try again restarted the node, which its app's computer hadn't answered since it started")
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { restartNow() }
         return true
+    }
+
+    /** A call from a page reached [host] through the node (see [heardHosts]). */
+    fun answered(host: String) {
+        heardHosts += Discovery.normalizedHost(host)
     }
 
     /**
@@ -517,6 +553,7 @@ class MembershipNode(
         if (node != null || forgotten) return@inOrder
         val settings = settings() ?: return@inOrder
         generation += 1
+        heardHosts.clear()
         send(NodeEvent.Start)
         launch(settings, generation)
     }
@@ -528,6 +565,7 @@ class MembershipNode(
     mutableStatus.value = null // so a wait on this node reads the next one's status, not this one's last
     mutableLooked.value = false // the node started again counts once it has looked
     heard.clear()
+    heardHosts.clear()
     inOrder(STEP_LIMIT_MILLIS) { close(forget = false) }
     }
 
@@ -715,6 +753,7 @@ class MembershipNode(
             preferences.remove(onlineReportedKey)
             mutableAnswers.value = null
             heard.clear()
+            heardHosts.clear()
             mutableLooked.value = false
             mutableDiscovered.value = emptyList()
             seenHosts = emptySet()
@@ -934,7 +973,10 @@ class MembershipNode(
 
     private fun keep(answers: Map<String, Boolean>) {
         val at = now()
-        for ((host, answered) in answers) heard[host] = Heard(at, answered)
+        for ((host, answered) in answers) {
+            heard[host] = Heard(at, answered)
+            if (answered) heardHosts += host
+        }
         if (answers != mutableAnswers.value) mutableAnswers.value = answers
     }
 
@@ -957,6 +999,7 @@ class MembershipNode(
         // A check that outlived its node, by a stop or a restart, or that ended once it was no longer ready, writes nothing.
         if (current != generation || mutableState.value != NodeState.Ready) return reach
         heard[host] = Heard(now(), reach != Reach.Unreachable)
+        if (reach != Reach.Unreachable) heardHosts += host
         mutableAnswers.value = mutableAnswers.value?.plus(host to (reach != Reach.Unreachable))
         // Look again in a minute, as after any look that missed a host.
         if (reach == Reach.Unreachable) lookSoon()

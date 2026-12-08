@@ -2,14 +2,12 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -173,21 +171,12 @@ func commandWord(run string) string {
 // node_modules/.bin or a PATH set in .zshrc or .bashrc, which a login shell doesn't
 // read. The connector runs it (see supervisors.commandFound), so env grows from what
 // launchd or systemd gives the connector, not the caller's, which has all of those. Other
-// commands go unchecked; the app's output in logs says what didn't start.
+// commands go unchecked; the app's output in logs says what didn't start. It warns only
+// on macOS and Linux (see commandMissing).
 func commandFoundCheck(app App, env []string) *Check {
 	word := commandWord(app.Run)
-	if word == "" {
+	if word == "" || !commandMissing(word, app.Dir, env) {
 		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	// sh runs the command; the word goes in single quotes, which commandWord leaves out of it.
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "command -v '"+word+"'")
-	cmd.Dir = app.Dir
-	cmd.Env = env
-	var exitErr *exec.ExitError
-	if err := cmd.Run(); ctx.Err() != nil || !errors.As(err, &exitErr) {
-		return nil // found, or the shell couldn't tell
 	}
 	if strings.Contains(word, "/") { // a path, which PATH doesn't come into
 		path := word

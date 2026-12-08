@@ -42,6 +42,9 @@ func shellCommand(run string) *exec.Cmd {
 	return cmd
 }
 
+// commandMissing is false here: nothing is started to look for the program.
+func commandMissing(word, dir string, env []string) bool { return false }
+
 // shVars matches $PORT, ${PORT}, $HOST and ${HOST}, the variables the connector sets.
 var shVars = regexp.MustCompile(`\$\{(PORT|HOST)\}|\$(PORT|HOST)\b`)
 

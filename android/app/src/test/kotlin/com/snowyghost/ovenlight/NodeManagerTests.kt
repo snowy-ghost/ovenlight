@@ -112,6 +112,59 @@ class NodeManagerTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
     }
 
+    /**
+     * Try again's restart of a node no computer has answered, over a close that never returns: the
+     * node says it's stuck after the step limit, as Reconnect's restart does, and a tap after queues
+     * nothing over it. The restart's start runs if the close ever ends.
+     */
+    @Test
+    fun testTryAgainOverAWedgedCloseSaysStuckAndQueuesNothing() = runTest {
+        val clients = FakeClients()
+        val io = WedgingDispatcher(StandardTestDispatcher(testScheduler))
+        val nodes = manager(clients, io = io)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+
+        io.holding = true
+        val host = "recipes.e2e.ts.net"
+        nodes.owner.restartIfUnheard(host)
+        nodes.owner.restartIfUnheard(host)
+        advanceTimeBy(20_100)
+        assertEquals(NodeState.Failed(ConnectionCopy.stuck), nodes.owner.state.value)
+        nodes.owner.restartIfUnheard(host)
+        advanceTimeBy(1_000)
+        assertFalse(clients.nodes.single().closed)
+
+        io.release()
+        advanceTimeBy(100)
+        assertTrue(clients.nodes.first().closed)
+        assertEquals("one restart, and nothing queued over it", 2, clients.nodes.size)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
+    /** A stop forgets which computers answered: Try again restarts the node after it, though its app's computer answered the one before. */
+    @Test
+    fun testAStopForgetsWhichComputersAnswered() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf)
+        nodes.owner.start()
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        val host = "recipes.e2e.ts.net"
+        nodes.owner.answered(host)
+        assertFalse("Try again restarted a node its app's computer had answered", nodes.owner.restartIfUnheard(host))
+        nodes.owner.stop()
+        nodes.owner.start()
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertTrue("the node after a stop kept the computers that answered the one before", nodes.owner.restartIfUnheard(host))
+        advanceTimeBy(1_000)
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+    }
+
     /** A start past the usual limit keeps its caller as long as that caller said, as a join does, and leaves no word that it was stuck once it ends. */
     @Test
     fun testACallerWithItsOwnLimitWaitsOutASlowStep() = runTest {
@@ -1460,6 +1513,41 @@ class NodeManagerTests {
         assertEquals(NodeState.Ready, nodes.owner.state.value)
         val gaps = looks.distinct().zipWithNext { a, b -> b - a }
         assertEquals("$gaps", listOf(10_000L, 20_000L, 60_000L), gaps.filter { it >= 10_000 }.take(3))
+    }
+
+    /**
+     * After a cold start whose first two looks fail outright, as before WireGuard's handshakes
+     * finish, a computer that missed the third, which made the node ready on another's answer, is
+     * looked at again 10 seconds on, so its tiles are back within 15 s once it answers: the
+     * retries spent none of its sooner looks. The iPhone's twin checks the count itself.
+     */
+    @Test
+    fun testTheStartUpRetriesSpendNoSoonerLook() = runTest {
+        val clients = FakeClients()
+        val nodes = manager(clients)
+        val desk = """"k2":{"HostName":"desk","DNSName":"desk.tailabc123.ts.net.","OS":"linux","Online":true,"Tags":["tag:ovenlight-app-desk"]}"""
+        var laptopLooks = 0
+        var deskAnswers = false
+        clients.respond = { request ->
+            when {
+                request.url.encodedPath != "/.well-known/ovenlight.json" -> null
+                request.url.host == "laptop.tailabc123.ts.net" ->
+                    if (++laptopLooks > 2) FetchResponse(200, """{"name":"Recipe Box","version":1}""".toByteArray()) else null
+                request.url.host == "desk.tailabc123.ts.net" && deskAnswers -> FetchResponse(200, """{"name":"Pantry","version":1}""".toByteArray())
+                else -> null
+            }
+        }
+        clients.status[Membership.ownerID] = status("Running", self = ownerSelf, peers = "$laptop,$desk")
+        nodes.enableOwner()
+        repeat(300) { if (nodes.owner.state.value != NodeState.Ready) advanceTimeBy(100) }
+        assertEquals(NodeState.Ready, nodes.owner.state.value)
+        assertEquals("the third look made the node ready", 3, laptopLooks)
+        assertEquals(mapOf("desk.tailabc123.ts.net" to false, "laptop.tailabc123.ts.net" to true), nodes.owner.answers.value)
+        val ready = testScheduler.currentTime
+        deskAnswers = true
+        repeat(300) { if (nodes.owner.answers.value?.get("desk.tailabc123.ts.net") != true) advanceTimeBy(100) }
+        val back = testScheduler.currentTime - ready
+        assertTrue("the desk's tiles are back $back ms after the node was ready, not a minute", back <= 15_000)
     }
 
     /**

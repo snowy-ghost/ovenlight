@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -112,25 +113,33 @@ fun CopyLabelButton(label: CopyLabel, onClick: () -> Unit, modifier: Modifier = 
             .then(label.clickLabel?.let { Modifier.clickable(role = Role.Button, onClickLabel = it, onClick = onClick) } ?: Modifier)
             .semantics { contentDescription = label.text }
             .heightIn(min = 48.dp)
-            .padding(start = 8.dp, end = 12.dp),
+            .padding(start = 8.dp, end = if (label.clickLabel != null) 8.dp else 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(label.icon), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-        // In full when the pill has room, else as the handle says it. The button's description keeps the full text.
-        val style = MaterialTheme.typography.labelLarge
-        Layout(
-            content = {
-                Text(label.text, style = style, color = colors.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = LABEL_FULL })
-                Text(
-                    label.tag, style = style, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clearAndSetSemantics { testTag = LABEL_TAG },
-                )
-            },
-        ) { (full, tag), constraints ->
-            val shown = if (full.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth) full else tag
-            val placed = shown.measure(constraints.copy(minWidth = 0))
-            layout(placed.width, placed.height) { placed.place(0, 0) }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // In full when the pill has room, else as the handle says it. The button's description keeps the full text.
+            val style = MaterialTheme.typography.labelLarge
+            Layout(
+                content = {
+                    Text(label.text, style = style, color = colors.onSurface, maxLines = 1, softWrap = false, modifier = Modifier.clearAndSetSemantics { testTag = LABEL_FULL })
+                    Text(
+                        label.tag, style = style, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clearAndSetSemantics { testTag = LABEL_TAG },
+                    )
+                },
+                // Weighted, so the Row measures the chevron first and the words take what's left.
+                modifier = Modifier.weight(1f, fill = false),
+            ) { (full, tag), constraints ->
+                val shown = if (full.maxIntrinsicWidth(constraints.maxHeight) <= constraints.maxWidth) full else tag
+                val placed = shown.measure(constraints.copy(minWidth = 0))
+                layout(placed.width, placed.height) { placed.place(0, 0) }
+            }
+            // A button's label shows it opens more: the pill's own chevron, turned to point on.
+            if (label.clickLabel != null) {
+                Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp).rotate(-90f))
+            }
         }
     }
 }

@@ -533,7 +533,8 @@ func installNext(cmd string) []string {
 		"  " + cmd + " welcome", "or start your own app:", "  " + cmd + ` new "My App" --dir ~/src`}
 }
 
-// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd.
+// install.ps1 ends as install.sh does, with its own command for ovenlight, $cmd. It is read
+// with LF line endings, whatever core.autocrlf made of the checkout.
 func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 	b, err := os.ReadFile("install.ps1")
 	if err != nil {
@@ -545,7 +546,7 @@ func TestInstallPs1EndsWithTheWelcome(t *testing.T) {
 		`Write-Output 'or start your own app:'`,
 		"Write-Output \"  $cmd new `\"My App`\" --dir ~/src\"",
 	}
-	src := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	src := strings.Split(strings.TrimRight(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n"), "\n")
 	if got := src[max(0, len(src)-len(want)):]; !slices.Equal(got, want) || strings.Contains(string(b), consoleDNS) {
 		t.Errorf("install.ps1 ends with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -562,6 +563,24 @@ func TestInstallPS1HintEscapesQuotes(t *testing.T) {
 	src := string(b)
 	if !strings.Contains(src, `$cmd = "& '$($bin -replace "'", "''")'"`) || regexp.MustCompile(`"[^"\n]*'\$\w+'`).MatchString(src) {
 		t.Error("install.ps1 puts a path in single quotes without doubling the quotes in it")
+	}
+}
+
+// The scheduled task's every-minute trigger starts long ago, not at the clock's time at
+// install: with that clock ahead and set right later, Task Scheduler wouldn't start a
+// stopped or updated connector again until the time it had shown.
+func TestInstallPS1RetriesWhateverTheClockSaid(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the trigger is made by Windows' own cmdlet")
+	}
+	b, err := os.ReadFile("install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := regexp.MustCompile(`\$retry = [^\r\n]+`).FindString(string(b))
+	out, err := exec.Command("powershell", "-NoProfile", "-Command", line+"; $retry.StartBoundary").CombinedOutput()
+	if start := strings.TrimSpace(string(out)); err != nil || len(start) < 19 || start >= "2001" {
+		t.Errorf("%s\nstarts at %q (%v), want 2000 or earlier", line, start, err)
 	}
 }
 

@@ -148,13 +148,20 @@ enum Discovery {
 
     /// Each host's looks in a row that missed it from its first, up to the last sooner one
     /// (`missWait`), and past them once it answers: its sooner looks come once, whatever the
-    /// other hosts did. Every look the node makes itself counts, one that heard nothing at all
-    /// too: a first-run owner's computer has no connector, so none of their looks hears
-    /// anything until their first app's node answers. A pull's look doesn't count.
-    static func misses(_ before: [String: Int], hosts: [String], answered: [String: Bool]) -> [String: Int] {
+    /// other hosts did. A host's first look counts (`arrived`), and after that the looks of a
+    /// node that is up, one that heard nothing at all too: a first-run owner's computer has no
+    /// connector, so none of their looks hears anything until their first app's node answers.
+    /// The quick retries while the node comes up test the path, seconds apart, and a pull comes
+    /// at will: neither spends a host's sooner looks, as on Android.
+    static func misses(_ before: [String: Int], hosts: [String], answered: [String: Bool], arrived: Set<String> = [],
+                       retrying: Bool = false, pulled: Bool = false) -> [String: Int] {
         var after = before
         for host in hosts where before[host] ?? 0 <= soonerLooks {
-            after[host] = answered[host] == true ? soonerLooks + 1 : (before[host] ?? 0) + 1
+            if answered[host] == true {
+                after[host] = soonerLooks + 1
+            } else if arrived.contains(host) || !retrying && !pulled {
+                after[host] = (before[host] ?? 0) + 1
+            }
         }
         return after
     }

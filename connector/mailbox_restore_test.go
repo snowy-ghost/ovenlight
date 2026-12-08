@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
+	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
@@ -784,10 +785,16 @@ func TestMailboxAHeldSlotTakesItsPersonsOff(t *testing.T) {
 	}
 }
 
-// copyTree copies a file or a folder from to to.
+// copyTree copies a file or a folder from to to. A copies store may still be saving into
+// the folder: a build saves its member's file, then deletes the bodies no copy names, after
+// it answers. So a file gone since its folder was listed is left out, as a backup leaves it.
 func copyTree(t *testing.T, from, to string) {
 	t.Helper()
+	gone := func(path string, err error) bool { return path != from && errors.Is(err, os.ErrNotExist) }
 	err := filepath.Walk(from, func(path string, info os.FileInfo, err error) error {
+		if gone(path, err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -796,7 +803,10 @@ func copyTree(t *testing.T, from, to string) {
 		if info.IsDir() {
 			return os.MkdirAll(dst, 0o700)
 		}
-		data, err := os.ReadFile(path)
+		data, err := jsonfile.ReadFile(path)
+		if gone(path, err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
