@@ -1213,6 +1213,15 @@ your session from sign-in instead, so the connector runs only while you're signe
 has the same rights there, and your sign-in's network credentials, which your apps can
 use too.
 
+On Windows, from connector 1.2.0, publishing an app with `--run` or `--dir` runs only the
+app's command. Earlier connectors can also start a program that another person or a
+service with an account on the computer put in place. Where an app's folder is on a
+network or removable drive, whoever can change that drive can do the same. That program
+runs as you, with the rights of the terminal or agent that runs `publish`.
+[Update](connector.md#update) says how a connector gets 1.2.0. If you think such a
+program ran, follow "A stolen computer" in [If something goes
+wrong](#if-something-goes-wrong).
+
 ## Logging
 
 - The connector's log is readable only by you. At 20 MB it moves to `ovenlight.log.1`,
