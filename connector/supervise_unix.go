@@ -27,6 +27,20 @@ func shellCommand(run string) *exec.Cmd {
 	return exec.Command("/bin/sh", "-c", run)
 }
 
+// commandMissing reports whether sh, which runs the app's command, finds no program for
+// its first word (see commandWord) in dir with env. It is false when sh can't tell.
+func commandMissing(word, dir string, env []string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	// commandWord leaves single quotes out of the word.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "command -v '"+word+"'")
+	cmd.Dir = dir
+	cmd.Env = env
+	var exitErr *exec.ExitError
+	err := cmd.Run()
+	return ctx.Err() == nil && errors.As(err, &exitErr)
+}
+
 // endAppsWithConnector does nothing here: the connector stops its apps itself on SIGTERM
 // (see runDaemon).
 func endAppsWithConnector() {}
