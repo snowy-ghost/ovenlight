@@ -18,7 +18,7 @@ already have Ovenlight's full plugin, you don't need this one.
 - A computer that stays on and awake while anyone uses your apps: a Mac with macOS 13 or
   later, a Linux computer with systemd, or a Windows 11 PC. A Mac also stays logged in.
 - Claude Code or Codex on that computer.
-- A Tailscale account.
+- A Tailscale account. Ovenlight works with Tailscale and is not affiliated with it.
 - Ovenlight from the [App Store](https://apps.apple.com/app/id6817561066) or
   [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight),
   on an iPhone with iOS 18.1 or later or a phone with Android 10 or later.

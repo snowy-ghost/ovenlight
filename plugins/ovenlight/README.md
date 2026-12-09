@@ -23,7 +23,8 @@ send from their phones.
 - A Tailscale account. Its free Personal plan is for non-commercial use. With connector
   1.2.0 or later, the first app you publish gives you a link that turns on HTTPS
   certificates, if they aren't on yet. Before that, turn on MagicDNS and HTTPS
-  certificates in the Tailscale admin console, under DNS.
+  certificates in the Tailscale admin console, under DNS. Ovenlight works with Tailscale
+  and is not affiliated with it.
 - Ovenlight from the [App Store](https://apps.apple.com/app/id6817561066) or
   [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight), on
   an iPhone with iOS 18.1 or later or a phone with Android 10 or later.
