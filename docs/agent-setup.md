@@ -2,8 +2,79 @@
 
 These steps are for a coding agent (Claude Code, Codex or another) that a person has
 asked to set up Ovenlight. Ovenlight opens web apps that run on the person's own
-computer, in the Ovenlight app on their phone, through their own Tailscale network. Do
-only what the person's message agreed to, and ask before any step that goes past it.
+computer, in the Ovenlight app on their phone, through their own Tailscale network. Run
+these steps only on that computer. If you have only a summary of this page, download it
+with `curl -fsSL https://ovenlight.app/docs/agent-setup.md` (in any PowerShell,
+`curl.exe`) and read all of it before you go on. A fetch tool may hand back only a
+summary. Read as far as step 1 before you ask or run anything else.
+
+Do only what the person's message agreed to, and ask before any step that goes past it.
+This is the prompt from https://ovenlight.app/start#agent:
+
+```text
+Set up Ovenlight on this computer and put a web app on my phone,
+following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
+apps that run on my own computer in the Ovenlight app on my phone,
+through my own Tailscale network.
+
+You have my OK to:
+- install the Ovenlight connector with
+  `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it
+  running in the background and, if my PATH doesn't have ~/.local/bin
+  yet, adds it in my shell profile
+- connect the connector's MCP server to you
+- look for web apps already running on this computer, and publish the
+  one I pick when you ask me, and no other
+- if I pick none, run `ovenlight welcome`, which adds one device to my
+  Tailscale network and puts a ready-made Welcome app on my phone
+- if I ask for a new app of my own, create it from Ovenlight's starter
+  in ~/src and publish it
+- install Node without sudo if that new app needs it, adding
+  ~/.local/bin to my login shell's profile too
+
+Some steps only I can do, so ask me for each one when it comes up:
+signing in to Tailscale and agreeing to turn on HTTPS at the links
+you're given, installing Ovenlight on my phone and signing in there,
+and any other step the page leaves to me.
+
+If you can't reach the internet, ask me to change your permissions so
+you can (in Codex, that's Ask for approval in /permissions), then
+continue.
+```
+
+If the person didn't paste in this prompt, show them its list of what you'll do as
+written here, and ask once for all of it, rather than at each step.
+
+If commands can run here, run `printenv CLAUDE_CODE_REMOTE` first, as a command by itself
+with nothing else in it, and read its answer before you run anything else. If it prints a
+value, setup can't run here. No output, or an error, means it isn't set.
+
+If it printed a value, if this is a chat on claude.ai or in the Claude app rather than
+Claude Code or Codex on the person's computer, or if no command can run here, run none of
+these steps here, and tell the person to open https://ovenlight.app/start on their own
+computer and paste its prompt into Claude Code or Codex there.
+
+What follows, up to step 1, is only for a session that stopped at the paragraph above. On
+the person's computer, skip it and go on to step 1.
+
+Give more only when the app the person wants on their phone is from this conversation:
+one you made, changed, read or were given here. For another app or none, add nothing
+more. If you can't tell which one they mean, ask them. If you can save your work on that
+app to a branch of its repository, first ask the person whether to save it, and with
+their OK, save it. Then give them what fits:
+
+- **A branch of the app's repository has it.** Give them a message asking the agent on
+  their computer to put the app on their phone. In it, name the repository with its
+  owner, and that branch. If you don't know the branch, name the repository alone. End it
+  with any changes made here that the branch doesn't have. Tell them to send it on its
+  own after setup's first app opens on their phone.
+- **No branch has it.** Write a description of the app, beginning "Make me a new app:",
+  that says what it does, what it keeps and how it looks. Tell them to paste it after the
+  prompt in the same message.
+
+With changes or a description, tell them the agent there does that work again, so details
+can differ. If they're on their phone, tell them to open this chat on their computer to
+copy what you wrote.
 
 ## 1. Install the connector
 
@@ -54,14 +125,85 @@ Skip this step otherwise. If `node --version` is older or missing:
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
-## 3. Connect the MCP server
+## 3. Connect Ovenlight to you
 
-If Ovenlight's Claude Code plugin is installed (`claude plugin list` shows it enabled),
-it already has the server: ask the person to reconnect `ovenlight` in `/mcp`, and skip
-the rest of this step.
+On a Mac, first check for git without starting it, since starting it can open a dialog
+offering Apple's developer tools:
 
-Otherwise, add the server with the binary's full path, written as here (with `$HOME`,
-never `~`):
+```sh
+d="$(xcode-select -p 2>/dev/null)" && test -x "$d/usr/bin/git"
+```
+
+1. **Your own agent's command (`claude` in Claude Code, `codex` in Codex) can't run from
+   your shell.** If this session has Ovenlight's tools, there's nothing to add, and this
+   step is done. Otherwise tell the person in one line that Ovenlight wasn't connected to
+   you, and that [Connect a coding agent](connector.md#connect-a-coding-agent) has their
+   own steps. On a Mac where the check failed, add that the plugin needs Apple's
+   developer tools. Use the `ovenlight` command. This step is done.
+2. **Work out what to add.** In Claude Code, take the first line that fits:
+
+   - `claude mcp list` shows `plugin:ovenlight:ovenlight`: nothing. Read its row under
+     "The plugin's row" below.
+   - `claude mcp list` shows `ovenlight`, added by hand: nothing now. Tell the person in
+     one line that the plugin, which adds Ovenlight's skill, would replace that server,
+     and that they can ask you for it (see "A later request for the plugin" below).
+   - This session has Ovenlight's tools from a server under another name: nothing.
+   - `claude plugin list` shows a plugin named `ovenlight`: the server only.
+   - The Mac check failed: the server only, and tell the person the plugin needs Apple's
+     developer tools.
+   - Otherwise: the plugin. It brings the server, and a skill that reads Ovenlight's
+     guide whenever the person asks to put an app on their phone.
+
+   In Codex, settle the server and the plugin apart. The server: none if this session has
+   Ovenlight's tools or `codex mcp list` shows an `ovenlight` server. Otherwise add it.
+   The plugin, the first line that fits:
+
+   - `codex plugin list` shows `ovenlight@snowy-ghost` with a status other than
+     `not installed`: no plugin.
+   - The Mac check failed: no plugin, and tell the person it needs Apple's developer
+     tools.
+   - Otherwise: the plugin, for its skill.
+
+   If there's nothing to add and you weren't sent to "The plugin's row", go on to item 5.
+
+3. **Ask once, for exactly that.** Ask unless their message or an OK earlier in this
+   conversation already covers it. Say what you'll add, and that it's added to their
+   settings for every folder. When the plugin is part of it, say that it adds Ovenlight's
+   GitHub marketplace too. When the plugin and the server are both part of it, they can
+   choose the server alone. If they choose nothing, add nothing, tell them the
+   `ovenlight` command still works, and this step is done. An OK for the plugin and the
+   server covers the server alone.
+4. **Add only what was settled and agreed.** When that's the server only, add it as
+   below. When it includes the plugin, in Claude Code install it with:
+
+   ```sh
+   claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
+   ```
+
+   Exit 0 means it's installed, "already installed" included. Then run `claude mcp list`
+   and read the plugin's row under "The plugin's row" below. If the install exits with
+   anything other than 0, add only the server, as below, without working out why. Tell
+   the person in one line that the plugin, which adds Ovenlight's skill, wasn't added,
+   give the line of the error that says what failed, and say they can ask you for it
+   later.
+
+   In Codex, add the server as below if it was settled, then the plugin with:
+
+   ```sh
+   codex plugin marketplace add snowy-ghost/ovenlight
+   codex plugin add ovenlight@snowy-ghost
+   ```
+
+   If either plugin line fails, the server stays. Tell the person in one line that the
+   skill wasn't added, give the line of the error that says what failed, and say they can
+   ask you for it later.
+5. **Say how Ovenlight's tools reach this session.** If this session has them, this step
+   is done. Otherwise tell the person in one line that Ovenlight's tools aren't in this
+   session yet. In Claude Code, when you added nothing, say they reconnect Ovenlight's
+   server in `/mcp`. Otherwise say a new session has them. Use the `ovenlight` command
+   until then, and this step is done.
+
+To add the server, write the binary's full path as here (with `$HOME`, never `~`):
 
 - Mac: `"$HOME/Library/Application Support/ovenlight/bin/ovenlight"`
 - Linux: `"${XDG_STATE_HOME:-$HOME/.local/state}/ovenlight/bin/ovenlight"`
@@ -69,22 +211,42 @@ never `~`):
   `"$LOCALAPPDATA/ovenlight/bin/ovenlight.exe"` in Git Bash
 
 In Claude Code, run `claude mcp add --scope user ovenlight -- <path> mcp`. In Codex, run
-`codex mcp add ovenlight -- <path> mcp`. Ovenlight's Codex plugin adds its skill too
-([connector.md](connector.md#connect-a-coding-agent)). Tell the person, who can install
-it later.
+`codex mcp add ovenlight -- <path> mcp`.
 
-The tools appear in a new session. Until then, use the `ovenlight` command.
+**The plugin's row.** The plugin's server counts only when `claude mcp list` shows
+`plugin:ovenlight:ovenlight` as Connected. When it does, go on to item 5. If that row
+says Not checked, run the list again from the home folder. If it still says Not checked,
+change nothing, and tell the person in one line that you couldn't check the plugin's
+server and that a new session will show it. This step is done. If it says Failed to
+connect, the plugin's server isn't starting: tell the person in one line, use the
+`ovenlight` command, and add no server by hand beside it. This step is done.
+
+**A later request for the plugin.** In this session or a later one, the person may ask
+you for the plugin in Claude Code where a server was added by hand. Item 2 doesn't apply
+to that request, and the pasted prompt is never that request. On a Mac where the Mac
+check failed, tell them the plugin needs Apple's developer tools first, install nothing,
+and this step is done. Otherwise ask as item 3 says, and add that the plugin replaces
+that server with its own. With their OK, run item 4's install line. If it fails, nothing
+has changed. Tell them in one line that the plugin wasn't added, give the line of the
+error that says what failed, and this step is done. If it installs, run
+`claude mcp list`. If the plugin's row says Not checked, run the list again from the home
+folder. Only when that row says Connected, run `claude mcp remove ovenlight`, then go on
+to item 5. Otherwise leave both servers, and tell the person in one line what the row
+says and that both servers are still there. This step is done.
 
 ## 4. The first app
 
 Put one app on the person's phone. Below, Family List and `family-list` stand for its
-name and slug.
+name and slug. Before you run `ovenlight new` or `publish`, tell the person that public
+certificate logs list each app's address, which is made from its name. Then call the app
+what their message calls it, or else ask what to call it on their phone and use their
+answer. If their message asks for a new app, go to item 3.
 
-1. **An app the person already runs.** If they named one, use it. Otherwise look for web
-   apps already listening on this computer: `lsof -nP -iTCP -sTCP:LISTEN` on a Mac,
-   `ss -ltnp` on Linux, and `Get-NetTCPConnection -State Listen` in PowerShell on Windows.
-   Leave out the system's own services, the ports `ovenlight status` lists, and any port
-   that serves no web page.
+1. **An app the person already runs.** If their message points to one, use it. Otherwise
+   look for web apps already listening on this computer: `lsof -nP -iTCP -sTCP:LISTEN` on
+   a Mac, `ss -ltnp` on Linux, and `Get-NetTCPConnection -State Listen` in PowerShell on
+   Windows. Leave out the system's own services, the ports `ovenlight status` lists, and
+   any port that serves no web page.
    `curl -s -o /dev/null -m 3 -w '%{http_code} %{content_type}\n' 'http://127.0.0.1:<port>/'`
    shows whether it does without reading the page: a web page answers 200 to 299 with
    `text/html`, or 300 to 399, a redirect such as to a login page. In any PowerShell,
@@ -101,24 +263,23 @@ name and slug.
    Read a process's full command line only for the app the person picks, since one can
    carry a token.
 
-   When you ask which one, if any, to put on their phone, and what to call it there,
-   tell them that public certificate logs list each app's address, which is made from
-   its name, and that Ovenlight runs an app they start themselves from then on, in place
-   of their own copy, restarting it if it stops, while a container or a service keeps
-   running as it does. Use the name they give. Publish only the app they name:
-   - one they start themselves, as `ovenlight guide` says, with its start command, on the
-     port it used. First ask the person to stop their own copy (Ctrl-C in its terminal).
-     Publish once they say it has stopped and the first `curl` line above, sent to the
-     address the app answered at, gets `000` at once. If not, tell them. Never stop it
-     yourself, and never run a second copy beside it on another port. If it listened only
-     on `[::1]`, the command binds 127.0.0.1, such as Vite's `--host 127.0.0.1`, since the
-     connector reaches apps there;
-   - one that keeps itself running, such as a Docker container or a service, with its
-     port and no `--run`, as [Apps you already run](apps-you-run.md) says.
+   If their message didn't point to one, ask which one, if any, to put on their phone.
+   Publish only the app they pick.
+   - If they start it themselves, tell them that Ovenlight runs it from then on, in place
+     of their own copy, restarting it if it stops. Publish it as `ovenlight guide` says,
+     with its start command, on the port it used. First ask the person to stop their own
+     copy (Ctrl-C in its terminal). Publish once they say it has stopped and the first
+     `curl` line above, sent to the address the app answered at, gets `000` at once. If
+     not, tell them. Never stop it yourself, and never run a second copy beside it on
+     another port. If it listened only on `[::1]`, the command binds 127.0.0.1, such as
+     Vite's `--host 127.0.0.1`, since the connector reaches apps there.
+   - If it's a Docker container, a service or another app that keeps itself running, it
+     keeps running as it does. Publish it with its port and no `--run`, as
+     [Apps you already run](apps-you-run.md) says.
 
    Ask before you change anything in it, `check`'s fixes included.
 2. **Welcome.** If you find no web app, tell the person, and ask whether they run one
-   you missed. When they pick none, here or in step 1, run `ovenlight welcome`. It
+   you missed. When they pick none, here or in item 1, run `ovenlight welcome`. It
    publishes Welcome, a one-page app built into the connector that greets them by name,
    and it needs no Node. Its name and slug are Welcome and `ovenlight-welcome`. It needs
    connector 1.2.0 or later (`ovenlight version`). With an earlier connector, ask the
@@ -154,7 +315,9 @@ Once you've given the person a link, don't ask them to tell you when they're don
 hasn't changed after a few minutes.
 
 1. **Sign in to Tailscale.** Publishing prints a login link, and `ovenlight status` shows
-   it again. The person opens it and signs in to Tailscale, or signs up there.
+   it again. The person opens it and signs in to Tailscale, or signs up there. Before
+   they do, tell them to sign in with a personal email, not a work one: with a work
+   email, this computer can end up in their employer's Tailscale network.
 2. **Agree to HTTPS.** If the tailnet has no HTTPS certificates yet, `ovenlight doctor`
    and `ovenlight status` give a second link once the person has signed in, to
    Tailscale's "Start using Serve" page. The person opens it and agrees to HTTPS
@@ -170,15 +333,15 @@ hasn't changed after a few minutes.
    the same Tailscale account. With someone's app already joined, Use My Own Computers is
    in Settings. If their tailnet has device approval on, they approve the phone and the
    app (listed as `family-list`) in the admin console (Machines). Family List then
-   appears.
+   appears. If it doesn't, ask the person what the phone shows after "Signed in as", and
+   compare that with the app's `owner` in `ovenlight status --json`. If they differ, the
+   phone signed in with another account: tell the person which account this computer uses
+   (the `owner`), and they tap Use a Different Account (Use a different account on
+   Android) and sign in with it.
 4. **Allow a folder on a Mac.** When the app's folder is in Desktop, Documents,
    Downloads, iCloud Drive, a cloud storage folder or an external drive, macOS asks on
    the Mac's screen before the connector may use it, and the app waits until the person
    clicks Allow.
-
-Sharing comes later, and the person runs it in their own terminal:
-[Share an app](connector.md#share-an-app) has how the first share starts, and
-`ovenlight guide` lists the other later steps.
 
 ## When it's done
 
@@ -187,3 +350,21 @@ must stay on and awake for it to open
 ([what the computer needs](connector.md#what-the-computer-needs)), and that they can ask
 you to build and publish their own apps the same way. [Uninstall](connector.md#uninstall)
 has how to remove the connector.
+
+Whenever Ovenlight's plugin is in Claude Code, also tell them that it doesn't update
+itself the way the connector does, so they can ask you to update it later.
+`claude plugin update ovenlight@snowy-ghost` does that, and the newer one takes effect
+when Claude Code next starts. Whenever it's in Codex, tell them they can ask you to
+update it, which `codex plugin marketplace upgrade snowy-ghost` does.
+
+## Sharing, the person's own step
+
+Once Family List opens on the person's phone, and if it isn't Welcome, ask who it's for.
+When it's for someone else, give the person the one step, in plain words: run
+`ovenlight share family-list` in their own terminal
+([Open a terminal](connector.md#open-a-terminal) says how) and answer its questions. The
+first time, it asks for a Tailscale API access token, which they paste there, never to
+you. Once the app is shareable, they can also touch and hold it in Ovenlight and choose
+Share. Never run `share` yourself, and no MCP tool shares.
+[Share an app](connector.md#share-an-app) has the rest, and `ovenlight guide` lists the
+other later steps.
