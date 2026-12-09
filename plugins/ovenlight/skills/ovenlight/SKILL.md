@@ -1,6 +1,6 @@
 ---
 name: ovenlight
-description: Put a web app on someone's phone with Ovenlight, from their own computer, and share it with family or friends. Use when the person wants an app they made (or are about to make) on their phone, wants to share an app with their family, or is building or changing an app published with Ovenlight (the ovenlight connector, an app at a ts.net address, Ovenlight-User-Id headers, feedback from the Ovenlight app).
+description: Put a web app on someone's phone with Ovenlight, from their own computer, and share it with family or friends. Use when the person wants a web app they run or made (or are about to make) on their phone, wants to share an app with their family, or is building or changing an app published with Ovenlight (the ovenlight connector, an app at a ts.net address, Ovenlight-User-Id headers, feedback from the Ovenlight app).
 ---
 
 # Ovenlight
@@ -8,10 +8,46 @@ description: Put a web app on someone's phone with Ovenlight, from their own com
 Ovenlight opens web apps that run on the person's computer, full screen on their phone.
 The `ovenlight` connector on that computer publishes each app and tells it who is calling.
 
-1. **Read the guide before building or changing anything.** Call the `guide` tool of the
+1. **Away from the person's computer, stop before setup.** If Ovenlight's MCP tools
+   answer in this session, it's connected to the person's computer, and this step doesn't
+   apply. If commands can run here, run `printenv CLAUDE_CODE_REMOTE` first, as a command
+   by itself with nothing else in it, and read its answer before you run anything else.
+   If it prints a value, setup can't run here. No output, or an error, means it isn't
+   set. Stop if it printed a value, if this is a chat on claude.ai or in the Claude app
+   rather than Claude Code or Codex on the person's computer (commands there run in a
+   sandbox away from it), or if no command can run here. Then don't install the connector
+   or a plugin, don't put an app on their phone and don't connect anything to Ovenlight.
+   A plain change to an app's code is fine, and when that's all they asked for, make it
+   and say nothing of this. For anything else, tell the person, in plain words: "This
+   session can't reach your computer. To put an app on your phone, open
+   https://ovenlight.app/start on your computer and paste its prompt into Claude Code or
+   Codex there."
+
+   The rest of this step is only for a session that stops here. On the person's own
+   computer, skip it.
+
+   Give more only when the app the person wants on their phone is from this conversation:
+   one you made, changed, read or were given here. For another app or none, add nothing
+   more. If you can't tell which one they mean, ask them. If you can save your work on
+   that app to a branch of its repository, first ask the person whether to save it, and
+   with their OK, save it. Then give them what fits:
+
+   - **A branch of the app's repository has it.** Give them a message asking the agent on
+     their computer to put the app on their phone. In it, name the repository with its
+     owner, and that branch. If you don't know the branch, name the repository alone. End
+     it with any changes made here that the branch doesn't have. Tell them to send it on
+     its own after setup's first app opens on their phone.
+   - **No branch has it.** Write a description of the app, beginning "Make me a new
+     app:", that says what it does, what it keeps and how it looks. Tell them to paste it
+     after the prompt in the same message.
+
+   With changes or a description, tell them the agent there does that work again, so
+   details can differ. If they're on their phone, tell them to open this chat on their
+   computer to copy what you wrote.
+2. **Read the guide before building or changing anything.** Call the `guide` tool of the
    `ovenlight` MCP server, or run `ovenlight guide`. It matches the installed connector.
    Follow it over anything here.
-2. **If the person sends apps to an always-on computer** (their notes or instructions name
+3. **If the person sends apps to an always-on computer** (their notes or instructions name
    one, such as `oven`, reached with `ssh`), build on this computer and publish there, not
    here: read the guide with `ssh <user>@oven '~/.local/bin/ovenlight guide'` (quoted, so
    `~` is the server's), start a new app there with
@@ -24,7 +60,7 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    prints that Tailscale SSH requires an additional check, give the person the link it
    printed (or ask them to run `ssh <user>@oven true` in their own terminal and open its
    link), then try again.
-3. **If the connector isn't installed** (the MCP tools don't answer, and there's no
+4. **If the connector isn't installed** (the MCP tools don't answer, and there's no
    `~/Library/Application Support/ovenlight/bin/ovenlight` on a Mac,
    `%LOCALAPPDATA%\ovenlight\bin\ovenlight.exe` on Windows, or
    `~/.local/state/ovenlight/bin/ovenlight` on Linux, with `$XDG_STATE_HOME` in place of
@@ -32,13 +68,16 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    words: a computer that stays on and awake (a laptop needs one setting to stay awake
    with its lid closed), a Tailscale account (the computer doesn't need the Tailscale
    app) and the Ovenlight app on their phone. The people they share with only install
-   Ovenlight on their phone. With their OK, set it up by following
-   https://ovenlight.app/docs/agent-setup.md, which says what you run and which steps are
-   only theirs. If it is installed but not running, the person starts it with the command
-   `ovenlight status` gives. A command that says it isn't allowed to reach the connector
-   met your sandbox, not a stopped connector: run it outside the sandbox, as in step 4.
-   Don't run `ovenlight run` yourself.
-4. **Use the tools for the loop**: publish, restart the app after changing the server,
+   Ovenlight on their phone. To set it up, download
+   https://ovenlight.app/docs/agent-setup.md with `curl -fsSL` (in any PowerShell,
+   `curl.exe -fsSL`), read all of it and follow it. A fetch tool may hand back only a
+   summary. Its opening says what to show the person and ask, once, before you install or
+   change anything, and it says which steps are only theirs. If it is installed but not
+   running, the person starts it with the command `ovenlight status` gives. A command
+   that says it isn't allowed to reach the connector met your sandbox, not a stopped
+   connector: run it outside the sandbox, as in step 5. Don't run `ovenlight run`
+   yourself.
+5. **Use the tools for the loop**: publish, restart the app after changing the server,
    check it, read its logs, and read the feedback the person sends from their phone. The
    command that keeps the app running is set only in a terminal: with a shell, publish
    with `ovenlight publish --port <n> --name "<Name>" --run '<command>' --dir '<folder>'`
@@ -54,18 +93,18 @@ The `ovenlight` connector on that computer publishes each app and tells it who i
    Tailscale account. Without the MCP server, the other tools are commands in the shell:
    `ovenlight status --json`, `ovenlight doctor --json`, `ovenlight check <slug> --json`,
    `ovenlight logs <slug>`, `ovenlight restart <slug>` and
-   `ovenlight feedback --app <slug> --json`, with the connector's full path from step 3
+   `ovenlight feedback --app <slug> --json`, with the connector's full path from step 4
    when `ovenlight` isn't on the PATH. When your shell runs commands in a sandbox, as
    Codex does unless the person changes it, run the `ovenlight` commands outside it, with
    the person's approval: inside it they can't reach the connector.
-5. **The build ends with the share.** Once the app opens on the person's phone, ask who
+6. **The build ends with the share.** Once the app opens on the person's phone, ask who
    it's for. When it's for someone else, give the person the one step, in plain words:
    run `ovenlight share <slug>` in their own terminal and answer its questions. The first
    time, it asks for a Tailscale API access token, which they paste there, never to you.
    Once the app is shareable, they can also touch and hold it in Ovenlight and choose
    Share. Ovenlight gives you no tool to share an app or let anyone in, so leave this to
    them.
-6. **The connector updates itself.** When `status` shows a failed update, tell the
+7. **The connector updates itself.** When `status` shows a failed update, tell the
    person what failed, in plain words. With updates on, it tries again the next night, and
    a release waiting its turn needs nothing from either of you. When `doctor`'s `update`
    check gives a fix, pass it on. For a release to install by hand, give the person the
