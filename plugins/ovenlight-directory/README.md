@@ -10,8 +10,9 @@ To get started, paste the prompt from
 the computer your apps will run on. Your agent then sets up the Ovenlight connector, a
 small program on your computer that runs your apps and gives your agent Ovenlight's
 tools. This plugin by itself doesn't put an app on your phone: it teaches Claude what
-Ovenlight needs, how to set it up and how to build apps that feel at home in it. If you
-already have Ovenlight's full plugin, you don't need this one.
+Ovenlight needs, how to set it up and how to build apps that feel at home in it. To set
+it up, Claude reads Ovenlight's setup page and asks you once before it installs or
+changes anything. If you already have Ovenlight's full plugin, you don't need this one.
 
 ## What you need
 

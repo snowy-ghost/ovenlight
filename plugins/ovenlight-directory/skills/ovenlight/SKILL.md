@@ -49,19 +49,21 @@ calling.
 2. **If the connector isn't installed on this computer** (the MCP tools don't answer, and
    there's no `~/Library/Application Support/ovenlight/bin/ovenlight` on a Mac,
    `AppData\Local\ovenlight\bin\ovenlight.exe` in the person's home folder on Windows,
-   or `~/.local/state/ovenlight/bin/ovenlight` on Linux, or the same under another state
-   folder the person set), tell the person what Ovenlight needs, in plain words: a
-   computer that stays on and awake, a Tailscale account (the computer doesn't need the
-   Tailscale app) and the Ovenlight app on their phone. The people they share with only
-   install Ovenlight on their phone. To set it up, read
-   https://ovenlight.app/docs/agent-setup.md, all of it, and follow it. A fetch tool may
-   hand back only a summary: never act on one, and get the page's full text before you go
-   on. Its opening says what to show the person and ask, once, before you install or
-   change anything, and it says which steps are only theirs.
+   or `~/.local/state/ovenlight/bin/ovenlight` on Linux, under the person's XDG state
+   folder instead when they set one), tell the person what Ovenlight needs, in plain
+   words: a computer that stays on and awake, a Tailscale account (the computer doesn't
+   need the Tailscale app) and the Ovenlight app on their phone. The people they share
+   with only install Ovenlight on their phone. To set it up, read
+   https://ovenlight.app/docs/agent-setup.md, all of it, and follow it. Whatever a fetch
+   or web tool returns counts as a summary, even when it says it's the whole page: ask
+   nothing and do nothing from it. Read the raw text the address serves, through a
+   command that prints it unchanged, to its end. Its opening says what to show the
+   person and ask, once, before you install or change anything, and it says which steps
+   are only theirs.
 
    **If the connector is installed but you have no Ovenlight MCP server,** read the same
-   page, all of it and never a summary, and follow only its Connect Ovenlight to you
-   step, which asks the person before it adds anything.
+   page the same way, and follow only its Connect Ovenlight to you step, which asks the
+   person before it adds anything.
 3. **Read the guide before building or changing an app.** `ovenlight guide` prints the
    one that matches the installed connector, and
    https://ovenlight.app/docs/building-apps.md has the latest. Follow the installed guide
