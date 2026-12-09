@@ -11,7 +11,7 @@ MINGW* | MSYS* | CYGWIN*) bin="$LOCALAPPDATA/ovenlight/bin/ovenlight.exe" ;;
   ;;
 esac
 if [ ! -x "$bin" ]; then
-  echo "The Ovenlight connector isn't installed: there's no $bin. Install it with the steps at https://ovenlight.app/support#own-computer, then reconnect the ovenlight server in /mcp." >&2
+  echo "The Ovenlight connector isn't installed: there's no $bin. Install it with the steps at https://ovenlight.app/docs/agent-setup, then reconnect the ovenlight server in /mcp." >&2
   exit 1
 fi
 exec "$bin" mcp "$@"
