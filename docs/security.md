@@ -759,24 +759,24 @@ repository: the bullets below and
   hands a computer its address only with that grant, once the relay has confirmed it.
   Every phone that uses an app whose computer has Pilot Light, a guest's included, tells
   the relay its grants from its own IP address: it claims its address, answers the
-  challenge the relay pushes there (at most one in 10 minutes and 6 a day), and sends its
-  set under a secret it made, again whenever the set changes, once when a challenge reaches
-  it while it's registered, and at least every 300 days while in use. An answer may also give back a ticket made from the address and that
-  secret under a relay key, which the phone keeps with its secret and sends with its later
-  sets, so that relay can keep a flood of made-up requests from holding back a registered
-  phone's changes. It proves
-  nothing the secret doesn't and is useless without it, and the relay keeps nothing for
-  it. A phone with no Pilot Light computer and no purchase of its own never
-  does. One whose computer's purchase was refused is still told for about a day after the
-  first refusal that the computer has Pilot Light, so it keeps its row until it next
-  reaches that computer after that. For each address, under a hash of it, the relay keeps
-  a hash of that secret, a counter, a hash of each grant the phone allows (mixed with the
-  secret's, so it matches no other row's), when it last pushed a challenge there and how
-  many that day, and the day the address was last used: no token, key, computer or
-  purchase. It deletes the row when the push service says the address is gone, when the
-  phone unbinds it (as when its token changes), or 400 days after its last use. A row no
-  phone bound holds only the challenge's time and count, until the end of the UTC day of
-  the last challenge. Removing an app from Ovenlight and Sign Out take the app's grant
+  challenge the relay pushes there (at most one in each 10-minute window and six each UTC
+  day), and sends its set under a secret it made, again whenever the set changes, once
+  when a challenge reaches it while it's registered, and at least every 300 days while in
+  use. An answer may also give back a ticket made from the address and that secret under
+  a relay key, which the phone keeps with its secret and sends with its later sets, so
+  that relay can keep a flood of made-up requests from holding back a registered phone's
+  changes. It proves nothing the secret doesn't and is useless without it, and the relay
+  keeps nothing for it. A phone with no Pilot Light computer and no purchase of its own
+  never does. One whose computer's purchase was refused is still told for about a day
+  after the first refusal that the computer has Pilot Light, so it keeps its row until it
+  next reaches that computer after that. For each address, under a hash of it, the relay
+  keeps a hash of that secret, a counter, a hash of each grant the phone allows (mixed
+  with the secret's, so it matches no other row's), when it last pushed a challenge there
+  and how many that day, and the day the address was last used: no token, key, computer
+  or purchase. It deletes the row when the push service says the address is gone, when
+  the phone unbinds it (as when its token changes), or 400 days after its last use. A row
+  no phone bound holds only the challenge's time and count, until the end of the UTC day
+  of the last challenge. Removing an app from Ovenlight and Sign Out take the app's grant
   away at the relay as soon as the phone reaches it, even with the computer off, and so
   does a removal by the app's owner once the phone learns of it. A computer that kept the
   address then gets `not_allowed`, and its connector drops the address. Someone who knows
@@ -785,11 +785,11 @@ repository: the bullets below and
   address with no row, or one whose phone allows nothing, so a phone that lost its row
   registers again once one of those challenges reaches it. Someone who knows a registered
   phone's address can make it send its set once for each challenge, at most six times a
-  day, which tells them nothing and changes no grant. A grant doesn't tell the relay which app it's for, so a guest who
-  also shares an app of their own can hand another owner's connector the address and
-  grant of someone using the guest's app, as the guest's own. That owner's messages to
-  the guest then reach that phone, which can't open them: an iPhone shows the relay's
-  generic text quietly, and Android drops them.
+  day, which tells them nothing and changes no grant. A grant doesn't tell the relay
+  which app it's for, so a guest who also shares an app of their own can hand another
+  owner's connector the address and grant of someone using the guest's app, as the
+  guest's own. That owner's messages to the guest then reach that phone, which can't open
+  them: an iPhone shows the relay's generic text quietly, and Android drops them.
 - **The purchase.** The owner's phone gives each of the owner's connectors its Pilot
   Light purchase as the store that sold it proves it (`apple:` and the App Store's signed
   transaction, or `play:` and Google Play's purchase token), over the tailnet, and the
@@ -1194,6 +1194,14 @@ then run the install again: the nodes are made anew, and guests lose access and 
 invites, as in a move [without a backup](connector.md#move-to-a-new-computer). On Windows
 one folder holds the app list and the state directory, so both apply.
 
+Where making the folder yours alone is enough, `chmod 700` on the folder the refusal
+names does it on macOS and Linux. If the refusal also gives a `chmod` command for an
+access list, run that too. `ovenlight status` names the folder. A connector refused its
+state directory then starts by itself, and an update that went back because of it
+installs on its next nightly try. While the folder stays refused, `ovenlight doctor` on
+an earlier connector can say there's nothing to do for the first two nights, but `status`
+gives the reason.
+
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network
 credentials of yours (it needs none). Registering such a task takes an administrator,
@@ -1332,11 +1340,9 @@ The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 in `allowed_signers` written into them (a test keeps them the same). They compare no
 serial, so on a computer the connector already runs on, they also take an older index and
 its release. The verified steps, with the serial `status` shows, rule that out. On a new
-computer there's no serial to compare, so whoever took over the download server could
-have that computer install any release we once signed as the latest, even a pulled one or
-one with a known security problem, and `status` and `doctor` would show nothing wrong
-while that index stays. After a first install, check that `ovenlight version` prints the
-version of the
+computer there's no serial to compare, so `status` and `doctor` can't tell whether the
+release it installed is the latest. After a first install, check that `ovenlight version`
+prints the version of the
 [latest Connector release](https://github.com/snowy-ghost/ovenlight/releases/latest) on
 GitHub. That catches an older release and a pulled one. Where `ssh-keygen` can't read the
 release keys, the installers say so. `install.sh` then installs nothing, while

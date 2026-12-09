@@ -161,11 +161,13 @@ apps. Before 1.1.0, its tile and what it stored stay until the person removes th
 Publishing the app again brings it back, but not what it stored on the phone.
 
 The folder is `--dir`, or else the current directory whenever the app gets a command it
-didn't have (a new app, or one after `--run=`); after that the app keeps its folder
-until `--dir` changes it. Keep projects in a folder such as
-`~/src`: a reboot empties `/tmp`, and on a Mac, macOS asks on the Mac's screen before the
-connector may use Desktop, Documents, Downloads, iCloud Drive, cloud storage folders such
-as Dropbox, and external drives, and the app waits until the person clicks Allow.
+didn't have (a new app, or one after `--run=`); after that the app keeps its folder until
+`--dir` changes it. Keep projects in a folder such as `~/src`: a reboot empties `/tmp`,
+and on a Mac, macOS asks on the Mac's screen before the connector may use Desktop,
+Documents, Downloads, iCloud Drive, cloud storage folders such as Dropbox, and external
+drives, and the app waits until the person clicks Allow. An app kept elsewhere that uses
+an external drive while it runs gets the same question, so publish it and ask the person
+to open it once in Ovenlight on their phone while they're at the Mac.
 
 Single-quote the command, so the connector's shell expands `$PORT`; in double quotes,
 your own shell replaces it with nothing first:

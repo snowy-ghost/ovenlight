@@ -636,8 +636,7 @@ one someone shared, when its host is a `ts.net` name:
   network's computers (as it starts, and each time it comes to the front), it does the
   same, 10 seconds later, for every app it has a copy of whose computer answers, except
   an app that's open or opening, whose page asks for its own. Leaving Ovenlight ends any
-  wait without asking, and none starts until Ovenlight is back. So a copy is as fresh as
-  the last time Ovenlight was open. It fetches the bodies it
+  wait without asking, and none starts until Ovenlight is back. It fetches the bodies it
   lacks, checks each against its hash, and swaps the new manifest in only once it has
   them all and it holds the app's start page. It fetches a copy, from the computer or the
   mailbox, only when the phone would still have 256 MB free after the bodies it lacks,

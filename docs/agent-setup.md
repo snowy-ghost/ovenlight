@@ -92,12 +92,17 @@ launchd agent on a Mac or a systemd user service on Linux, and links
 `sudo loginctl enable-linger` command, give it to the person to run.
 
 If it stops on a Mac because the release index's signature couldn't be checked, tell the
-person, and with their OK run the Mac steps of
+person that the hand-install steps check no signature, and only with their OK to that,
+run the Mac steps of
 [Install by hand](https://ovenlight.app/docs/connector#install-by-hand) instead.
 
 The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wherever
 `ovenlight` or `node` isn't found below, start the command with
 `PATH="$HOME/.local/bin:$PATH"`.
+
+If your shell runs commands in a sandbox, as Codex's does unless the person changes it,
+run the `ovenlight` commands outside it, with the person's approval. Inside it they can't
+reach the connector, and before connector 1.2.0 they say it isn't running when it is.
 
 On a Mac without Apple's developer tools, running `python3` opens a dialog offering to
 install them, so use shell tools such as `grep`, `sed` and `shasum` instead.
@@ -342,7 +347,9 @@ hasn't changed after a few minutes.
 4. **Allow a folder on a Mac.** When the app's folder is in Desktop, Documents,
    Downloads, iCloud Drive, a cloud storage folder or an external drive, macOS asks on
    the Mac's screen before the connector may use it, and the app waits until the person
-   clicks Allow.
+   clicks Allow. An app kept elsewhere that uses an external drive while it runs gets the
+   same question, so ask the person to open it once in Ovenlight on their phone while
+   they're at the Mac.
 
 ## When it's done
 
