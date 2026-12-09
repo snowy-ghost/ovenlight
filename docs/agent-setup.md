@@ -22,7 +22,8 @@ You have my OK to:
   `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it
   running in the background and, if my PATH doesn't have ~/.local/bin
   yet, adds it in my shell profile
-- connect the connector's MCP server to you
+- add Ovenlight's GitHub marketplace, its plugin and the connector's
+  MCP server to your settings for every folder
 - look for web apps already running on this computer, and publish the
   one I pick when you ask me, and no other
 - if I pick none, run `ovenlight welcome`, which adds one device to my

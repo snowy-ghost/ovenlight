@@ -37,8 +37,9 @@ serving with its lid closed once you change one setting
 You also need a Tailscale account, with HTTPS certificates on for your tailnet. The first
 app you publish gives you a link that turns them on, if they aren't on yet, and
 `ovenlight doctor` checks them. The computer doesn't need the Tailscale app. Tailscale's
-free Personal plan is for non-commercial use, so a business needs one of [Tailscale's
-paid plans](https://tailscale.com/pricing).
+free Personal plan is for non-commercial use, so a business needs one of
+[Tailscale's paid plans](https://tailscale.com/pricing). The people you share with only
+install Ovenlight on their phone.
 
 ### A laptop with its lid closed
 
@@ -95,8 +96,9 @@ The command goes in a terminal, a window where you type commands:
 - **Linux:** on Ubuntu, press Ctrl-Alt-T. Elsewhere, open Terminal from your apps. If the
   command then says `curl` isn't found, install it with `sudo apt install curl` (or your
   system's package manager) and run the command again.
-- **Windows:** open Start, type `PowerShell`, choose Run as administrator, and choose Yes
-  when Windows asks.
+- **Windows:** open Start and type `PowerShell`. For the install, choose Run as
+  administrator, and choose Yes when Windows asks. Other steps on this page say when they
+  need an administrator PowerShell.
 
 Copy the command, paste it into the terminal (Command-V on a Mac, Ctrl-Shift-V on Linux,
 Ctrl-V on Windows) and press Return (Enter on a PC). The script says what it does as it
@@ -121,7 +123,8 @@ You have my OK to:
   `curl -fsSL https://ovenlight.app/install.sh | sh`, which keeps it
   running in the background and, if my PATH doesn't have ~/.local/bin
   yet, adds it in my shell profile
-- connect the connector's MCP server to you
+- add Ovenlight's GitHub marketplace, its plugin and the connector's
+  MCP server to your settings for every folder
 - look for web apps already running on this computer, and publish the
   one I pick when you ask me, and no other
 - if I pick none, run `ovenlight welcome`, which adds one device to my
@@ -358,20 +361,22 @@ agent the note in
 [Let your agent send your apps](always-on.md#let-your-agent-send-your-apps) instead.
 
 In Claude Code, install Ovenlight's plugin. It adds the MCP server and a skill that reads
-the guide whenever you ask to put an app on your phone:
+the guide whenever you ask to put an app on your phone. In a terminal, run:
 
-```
-/plugin marketplace add snowy-ghost/ovenlight
-```
-
-then:
-
-```
-/plugin install ovenlight@snowy-ghost
+```sh
+claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
 ```
 
-If you install the connector after the plugin, reconnect the `ovenlight` server in
-`/mcp`.
+If that says it doesn't know `--marketplace`, or there's no `claude` command, type
+`/plugin marketplace add snowy-ghost/ovenlight` in Claude Code, then
+`/plugin install ovenlight@snowy-ghost`. In the Claude desktop app's Code tab, `/plugin`
+says where to add plugins. Either way, once the plugin is installed, run
+`claude mcp remove ovenlight` if you added its MCP server by hand before, so Claude Code
+doesn't run two. Then start a new Claude Code session. The plugin doesn't update by
+itself: `claude plugin update ovenlight@snowy-ghost` brings a newer one, which takes
+effect when Claude Code next starts.
+
+If you install the connector after the plugin, reconnect Ovenlight's server in `/mcp`.
 
 In Codex, Ovenlight's plugin adds the same skill, which runs the connector's commands in
 your shell. In a terminal, run:
@@ -380,6 +385,8 @@ your shell. In a terminal, run:
 codex plugin marketplace add snowy-ghost/ovenlight
 codex plugin add ovenlight@snowy-ghost
 ```
+
+Later, `codex plugin marketplace upgrade snowy-ghost` brings a newer plugin.
 
 To give Codex the MCP server too, on a Mac:
 
@@ -926,8 +933,8 @@ found, or neither finds the problem, look here.
   ([Let your agent send your apps](always-on.md#let-your-agent-send-your-apps)), so
   don't install the connector on the laptop. Otherwise, install it and
   [connect the agent](#connect-a-coding-agent), then start a new session (or in Claude
-  Code, reconnect `ovenlight` in `/mcp`). A setting you added by hand must name the
-  binary at its [installed path](#what-it-installs). `claude mcp list` checks Claude
+  Code, reconnect Ovenlight's server in `/mcp`). A setting you added by hand must name
+  the binary at its [installed path](#what-it-installs). `claude mcp list` checks Claude
   Code's servers, and `/mcp` in Codex lists its tools.
 - **Your app doesn't appear on your phone.** The phone must be signed in to the same
   Tailscale account as the computer. To check, tap the More button in Ovenlight, then

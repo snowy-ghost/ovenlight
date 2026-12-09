@@ -372,20 +372,23 @@ agent the note in [Let your agent send your
 apps](docs/always-on.md#let-your-agent-send-your-apps) instead.
 
 In Claude Code, install Ovenlight's plugin. It adds the MCP server and a skill that reads
-the guide whenever you ask to put an app on your phone. Any agent connected to the MCP
-server gets the same tools and the guide.
+the guide whenever you ask to put an app on your phone. In a terminal, run:
 
-```
-/plugin marketplace add snowy-ghost/ovenlight
-```
-
-then:
-
-```
-/plugin install ovenlight@snowy-ghost
+```sh
+claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
 ```
 
-To add only the MCP server to Claude Code, on a Mac:
+If that says it doesn't know `--marketplace`, or there's no `claude` command, type
+`/plugin marketplace add snowy-ghost/ovenlight` in Claude Code, then
+`/plugin install ovenlight@snowy-ghost`. In the Claude desktop app's Code tab, `/plugin`
+says where to add plugins. Either way, once the plugin is installed, run
+`claude mcp remove ovenlight` if you added its MCP server by hand before, so Claude Code
+doesn't run two. Then start a new Claude Code session. The plugin doesn't update by
+itself: `claude plugin update ovenlight@snowy-ghost` brings a newer one, which takes
+effect when Claude Code next starts.
+
+Any agent connected to the MCP server gets the same tools and the guide. To add only the
+MCP server to Claude Code, on a Mac:
 
 ```sh
 claude mcp add --scope user ovenlight -- \
@@ -406,6 +409,8 @@ your shell. In a terminal, run:
 codex plugin marketplace add snowy-ghost/ovenlight
 codex plugin add ovenlight@snowy-ghost
 ```
+
+Later, `codex plugin marketplace upgrade snowy-ghost` brings a newer plugin.
 
 To give Codex the MCP server too, on a Mac (on Linux, with the path above):
 
