@@ -7,7 +7,7 @@
 # appearance and the pre-iOS 26 images from this document. It also writes the website's
 # icon.svg and icon-180.png, and Android's adaptive icon (a gradient background, the flat
 # light, shelf and apps in front, and a monochrome layer for themed icons) with the Play
-# Store's 512 px icon, which the Claude Code plugin uses too.
+# Store's 512 px icon, which the Claude Code plugin uses too, and the README's lockups.
 #   uv run --with pillow --with numpy python3 generate.py   # rewrites ../../Ovenlight/Resources/AppIcon.icon, the site's and Android's icons
 # Preview any rendition with ictool (Icon Composer.app/Contents/Executables):
 #   ictool AppIcon.icon --export-image --output-file icon.png --platform iOS \
@@ -15,6 +15,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -131,13 +132,35 @@ def mark_paths(m, at=lambda v: v):
                               m["app_radius"], at) for i in range(3))
     return ring, light
 
-def site_svg():
+def site_icon():
+    """The website's icon as SVG defs and body, on the 1024 canvas."""
     color, opacity, blur = SPILL
     soften = f'<filter id="s" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="{blur}"/></filter>'
-    return svg(linear("bg", *FILL) + pane[0] + hot[0] + soften + rack[0] + apps[0],
-               f'<rect width="{N}" height="{N}" rx="230" fill="url(#bg)"/>'
-               f'<rect {window} fill="{color}" opacity="{opacity}" filter="url(#s)"/>'
-               + pane[1] + hot[1] + rack[1] + apps[1])
+    return (linear("bg", *FILL) + pane[0] + hot[0] + soften + rack[0] + apps[0],
+            f'<rect width="{N}" height="{N}" rx="230" fill="url(#bg)"/>'
+            f'<rect {window} fill="{color}" opacity="{opacity}" filter="url(#s)"/>'
+            + pane[1] + hot[1] + rack[1] + apps[1])
+
+def site_svg():
+    return svg(*site_icon())
+
+def lockup(ink):
+    """The README's lockup: the website's icon beside the name's display outlines, spaced as the
+    site's header spaces them (style.css .brand): the icon is 28/19 em, 0.45 em from the O, with
+    its center 0.083 em above the outlines' center. Units are the outlines' (1000 to the em)."""
+    with open(os.path.join(HERE, "wordmark-display.svg")) as f:
+        outlines = f.read()
+    left, top, width, height = (float(v) for v in re.search(r'viewBox="([^"]+)"', outlines)[1].split())
+    name = re.search(r' d="([^"]+)"', outlines)[1]
+    size, gap = 28 / 19 * 1000, 0.45 * 1000
+    y = top + height / 2 - 83 - size / 2
+    y0, y1 = min(y, top), max(y + size, top + height)
+    w, h = size + gap + width, y1 - y0
+    defs, body = site_icon()
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {y0:.1f} {w:.1f} {h:.1f}" '
+            f'width="{w / 10:.1f}" height="{h / 10:.1f}"><title>Ovenlight</title>'
+            f'<svg y="{y:.1f}" width="{size:.1f}" height="{size:.1f}" viewBox="0 0 {N} {N}"><defs>{defs}</defs>{body}</svg>'
+            f'<path fill="{ink}" transform="translate({size + gap - left:.1f} 0)" d="{name}"/></svg>\n')
 
 def touch_icon(size=180):
     """ictool's render on the door's color, so iOS can round the corners itself."""
@@ -208,6 +231,9 @@ with open(os.path.join(OUT, "icon.json"), "w") as f:
 with open(os.path.join(SITE, "icon.svg"), "w") as f:
     f.write(site_svg())
 touch_icon().save(os.path.join(SITE, "icon-180.png"), optimize=True)
+for look, ink in (("light", "#2A160A"), ("dark", "#F0E2CF")):
+    with open(os.path.join(HERE, f"lockup-{look}.svg"), "w") as f:
+        f.write(lockup(ink))
 
 # Android: the same door, flat. The whole canvas sits at 92 percent of the 72 dp viewport,
 # centered on the 108 dp layer, which keeps the window inside the 66 dp safe zone no
