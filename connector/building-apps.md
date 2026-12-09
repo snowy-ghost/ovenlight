@@ -166,8 +166,8 @@ didn't have (a new app, or one after `--run=`); after that the app keeps its fol
 and on a Mac, macOS asks on the Mac's screen before the connector may use Desktop,
 Documents, Downloads, iCloud Drive, cloud storage folders such as Dropbox, and external
 drives, and the app waits until the person clicks Allow. An app kept elsewhere that uses
-an external drive while it runs gets the same question, so publish it and open it once
-while the person is at the Mac.
+an external drive while it runs gets the same question, so publish it and ask the person
+to open it once in Ovenlight on their phone while they're at the Mac.
 
 Single-quote the command, so the connector's shell expands `$PORT`; in double quotes,
 your own shell replaces it with nothing first:

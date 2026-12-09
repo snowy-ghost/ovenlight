@@ -180,7 +180,8 @@ hasn't changed after a few minutes.
    Downloads, iCloud Drive, a cloud storage folder or an external drive, macOS asks on
    the Mac's screen before the connector may use it, and the app waits until the person
    clicks Allow. An app kept elsewhere that uses an external drive while it runs gets the
-   same question, so open it once while the person is at the Mac.
+   same question, so ask the person to open it once in Ovenlight on their phone while
+   they're at the Mac.
 
 Sharing comes later, and the person runs it in their own terminal:
 [Share an app](connector.md#share-an-app) has how the first share starts, and

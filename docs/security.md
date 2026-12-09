@@ -759,7 +759,7 @@ repository: the bullets below and
   hands a computer its address only with that grant, once the relay has confirmed it.
   Every phone that uses an app whose computer has Pilot Light, a guest's included, tells
   the relay its grants from its own IP address: it claims its address, answers the
-  challenge the relay pushes there (at most one in each 10-minute window and 6 each UTC
+  challenge the relay pushes there (at most one in each 10-minute window and six each UTC
   day), and sends its set under a secret it made, again whenever the set changes, once
   when a challenge reaches it while it's registered, and at least every 300 days while in
   use. An answer may also give back a ticket made from the address and that secret under
@@ -1195,11 +1195,12 @@ invites, as in a move [without a backup](connector.md#move-to-a-new-computer). O
 one folder holds the app list and the state directory, so both apply.
 
 Where making the folder yours alone is enough, `chmod 700` on the folder the refusal
-names does it on macOS and Linux, along with the command the refusal names for an access
-list, if any. `ovenlight status` names the folder. A connector refused its state
-directory then starts by itself, and an update that went back because of it installs on
-its next nightly try. Until then, `ovenlight doctor` on an earlier connector can say
-there's nothing to do for the first two nights, while `status` gives the reason.
+names does it on macOS and Linux. If the refusal also gives a `chmod` command for an
+access list, run that too. `ovenlight status` names the folder. A connector refused its
+state directory then starts by itself, and an update that went back because of it
+installs on its next nightly try. While the folder stays refused, `ovenlight doctor` on
+an earlier connector can say there's nothing to do for the first two nights, but `status`
+gives the reason.
 
 On Windows the connector runs as a scheduled task, as you, with logon type S4U: it runs
 with nobody signed in, Windows stores no password for it, and it gets no network
@@ -1339,11 +1340,9 @@ The one-line installers, [install.sh](https://ovenlight.app/install.sh) and
 in `allowed_signers` written into them (a test keeps them the same). They compare no
 serial, so on a computer the connector already runs on, they also take an older index and
 its release. The verified steps, with the serial `status` shows, rule that out. On a new
-computer there's no serial to compare, so whoever took over the download server could
-have that computer install any release we once signed as the latest, even a pulled one or
-one with a known security problem, and `status` and `doctor` would show nothing wrong
-while that index stays. After a first install, check that `ovenlight version` prints the
-version of the
+computer there's no serial to compare, so `status` and `doctor` can't tell whether the
+release it installed is the latest. After a first install, check that `ovenlight version`
+prints the version of the
 [latest Connector release](https://github.com/snowy-ghost/ovenlight/releases/latest) on
 GitHub. That catches an older release and a pulled one. Where `ssh-keygen` can't read the
 release keys, the installers say so. `install.sh` then installs nothing, while
