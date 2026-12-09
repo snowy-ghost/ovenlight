@@ -272,13 +272,26 @@ jobs:
       run:
         working-directory: android
         shell: bash
+    # A throttled download gets 6 tries, 5 s apart and doubling, before Gradle stops using its
+    # repository for the build. These are Gradle's internal names: a rename only drops the job
+    # back to Gradle's own 3 tries.
+    env:
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=5000
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      # Gradle's downloads. After a Gradle file changes, the newest older cache comes back, so
+      # only what changed downloads.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
       - uses: actions/setup-go@v7
         with:
           go-version-file: android/core/go.mod
@@ -314,13 +327,23 @@ jobs:
       run:
         working-directory: android
         shell: bash
+    # Gradle's tries for a throttled download, as in the android job.
+    env:
+      GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=6 -Dorg.gradle.internal.repository.initial.backoff=5000
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+      # Gradle's downloads, as in the android job.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
       - uses: actions/setup-go@v7
         with:
           go-version-file: android/core/go.mod
