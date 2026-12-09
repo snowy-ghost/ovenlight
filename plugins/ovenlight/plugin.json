@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "ovenlight",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Bring the web apps on your computer to your phone, and share them with family and friends. Send someone an invite link, and they install Ovenlight, tap Join and open your app on their phone. Your app stays off the public internet and reaches them over a private connection built into Ovenlight. Codex can build each app and put it on your phone for you. It needs a Tailscale account and the Ovenlight connector on your computer. Ovenlight works with Tailscale and is not affiliated with it.",
   "author": {
     "name": "Snowy Ghost",
