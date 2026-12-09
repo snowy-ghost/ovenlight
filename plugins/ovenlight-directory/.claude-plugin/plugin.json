@@ -1,0 +1,19 @@
+{
+  "name": "ovenlight",
+  "displayName": "Ovenlight",
+  "description": "Bring the web apps on your computer to your phone, and share them with family and friends. Send someone an invite link, and they install Ovenlight, tap Join and open your app on their phone. Your app stays off the public internet and reaches them over a private connection built into Ovenlight. Claude Code can build each app and put it on your phone for you. It needs a Tailscale account and the Ovenlight connector on your computer.",
+  "version": "1.0.6",
+  "icon": "./.claude-plugin/icon.png",
+  "author": {
+    "name": "Snowy Ghost",
+    "email": "team@snowyghost.com",
+    "url": "https://ovenlight.app"
+  },
+  "homepage": "https://ovenlight.app",
+  "documentationUrl": "https://ovenlight.app/docs",
+  "supportUrl": "https://ovenlight.app/support",
+  "privacyPolicyUrl": "https://ovenlight.app/privacy",
+  "repository": "https://github.com/snowy-ghost/ovenlight",
+  "license": "Apache-2.0",
+  "keywords": ["ovenlight", "iphone", "android", "web-apps", "self-hosted", "share", "family", "localhost", "home-screen", "mcp"]
+}

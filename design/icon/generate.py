@@ -335,7 +335,9 @@ def android_icons():
     play.alpha_composite(front)
     play = play.resize((512, 512), Image.LANCZOS).convert("RGBA")
     play.save(os.path.join(HERE, "play-icon-512.png"), optimize=True)
-    # The Claude Code plugin's listing icon is the same square.
-    play.save(os.path.join(HERE, "../../plugins/ovenlight/.claude-plugin/icon.png"), optimize=True)
+    # The Claude Code plugin's listing icon is the same square, in the full plugin and in
+    # the copy for Claude's plugin directory.
+    for folder in ("ovenlight", "ovenlight-directory"):
+        play.save(os.path.join(HERE, "../../plugins", folder, ".claude-plugin/icon.png"), optimize=True)
 
 android_icons()
