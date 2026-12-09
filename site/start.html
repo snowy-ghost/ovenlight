@@ -68,11 +68,11 @@
     </nav>
 
     <article class="prose">
-      <p>Your apps run on your own computer, and Ovenlight opens them on your phone and the phones of the people you share them with. Set it up on the computer your apps will run on: a Mac with macOS&nbsp;13 or later, a Linux computer with systemd, or a Windows&nbsp;11 PC. Your apps open wherever your phone is online, at home or away, while that computer is on, awake and online. Your apps on a server at home, and your agent on your laptop? <a href="/docs/always-on#choose-your-setup">Your own server</a> has that setup.</p>
+      <p>Your apps run on your own computer, and Ovenlight opens them on your phone and the phones of the people you share them with. Set it up on the computer your apps will run on: a Mac with macOS&nbsp;13 or later, a Linux computer with systemd, or a Windows&nbsp;11 PC. Your apps open wherever your phone is online, at home or away, while that computer is on, awake and online. The people you share with only install Ovenlight on their phone. Your apps on a server at home, and your agent on your laptop? <a href="/docs/always-on#choose-your-setup">Your own server</a> has that setup.</p>
       <p>Reading this on your phone? Open ovenlight.app/start on that computer, or <a href="mailto:?subject=Set%20up%20Ovenlight&amp;body=https%3A%2F%2Fovenlight.app%2Fstart">email yourself the link</a>.</p>
 
       <h2 id="agent"><a href="#agent">With your coding agent</a></h2>
-      <p>Claude Code or Codex can set up Ovenlight for you and put a web app from this computer on your phone, or a welcome app to start with. Open your agent on this computer and paste in this prompt. The agent asks you which app to use, and for the steps only you can do, such as signing in to Tailscale (or making an account there) and installing Ovenlight on your phone. In Codex, first choose Ask for approval or Approve for me in <code>/permissions</code>.</p>
+      <p>Claude Code or Codex can set up Ovenlight for you and put a web app from this computer on your phone, or a welcome app to start with. No coding agent yet? Install <a href="https://code.claude.com/docs/en/setup">Claude Code</a> or <a href="https://github.com/openai/codex">Codex</a> first. Open your agent on this computer and paste in this prompt. The agent asks you which app to use, and for the steps only you can do, such as signing in to Tailscale (or making an account there) and installing Ovenlight on your phone. In Codex, first choose Ask for approval or Approve for me in <code>/permissions</code>.</p>
 <pre><code>Set up Ovenlight on this computer and put a web app on my phone,
 following https://ovenlight.app/docs/agent-setup.md. Ovenlight opens web
 apps that run on my own computer in the Ovenlight app on my phone,
@@ -102,7 +102,7 @@ and any other step the page leaves to me.
 If you can't reach the internet, ask me to change your permissions so
 you can (in Codex, that's Ask for approval in /permissions), then
 continue.</code></pre>
-      <p><a href="/docs/agent-setup">The page your agent follows</a> is there to read too.</p>
+      <p>On Windows, your agent asks you to run <a href="/docs/connector#install">the Windows install</a> in an administrator PowerShell instead. <a href="/docs/agent-setup">The page your agent follows</a> is there to read too.</p>
 
       <h2 id="by-hand"><a href="#by-hand">Without an agent</a></h2>
       <p>Prefer to do it yourself? <a href="/support#own-computer">The setup steps</a> need a terminal and your phone. No Tailscale account yet? You can make one when you first sign in.</p>
