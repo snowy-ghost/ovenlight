@@ -14611,8 +14611,8 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 
 // restartCopies is a restart for the app's Keep Warm copies: saved as its node's close
 // saves them, or, after a crash, not at all, then read back from disk. copies.Open hands
-// out the store cached in the process until that one is deleted, so the folder steps aside
-// while Delete drops it, its members and their timers with it.
+// out the store cached in the process until that one is dropped, so CloseForTests drops it,
+// its members and their timers with it, and leaves its files as a process's exit would.
 func (s *scene) restartCopies(slug string, crash bool) {
 	s.t.Helper()
 	n, dir := s.d.nodes[slug], copiesDir(s.d.stateDir, slug)
@@ -14620,19 +14620,7 @@ func (s *scene) restartCopies(slug string, crash bool) {
 		n.copies.Flush()
 	}
 	now := n.copies.Now
-	aside := dir + ".restart"
-	moved := os.Rename(dir, aside) // nothing to step aside before the store first saves
-	if moved != nil && !errors.Is(moved, os.ErrNotExist) {
-		s.t.Fatal(moved)
-	}
-	if err := n.copies.Delete(); err != nil {
-		s.t.Fatal(err)
-	}
-	if moved == nil {
-		if err := os.Rename(aside, dir); err != nil {
-			s.t.Fatal(err)
-		}
-	}
+	n.copies.CloseForTests()
 	n.copies = copies.Open(dir)
 	n.copies.Now = now
 	n.copies.SetMaxAge(n.App().maxAge()) // as a restart's newAppNode does

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
@@ -1123,13 +1124,34 @@ func (m *member) forgotten() bool {
 
 // Delete removes every copy of the app, for good: the app was unpublished.
 func (s *Store) Delete() error {
+	s.stop()
+	defer s.files.Unlock()
+	defer s.bodies.Unlock()
+	return os.RemoveAll(s.dir)
+}
+
+// CloseForTests stops the store as Delete does and leaves its files, as a process's exit
+// leaves them, so a test can open the folder again for a restart. It panics outside a test
+// binary.
+func (s *Store) CloseForTests() {
+	if !testing.Testing() {
+		panic("copies.CloseForTests called outside a test binary")
+	}
+	s.stop()
+	s.bodies.Unlock()
+	s.files.Unlock()
+}
+
+// stop drops the store from the process's cache and stops it for good: no member builds,
+// saves or collects again. It returns holding the file and body locks, so no writer is
+// mid-write.
+func (s *Store) stop() {
 	stores.Lock()
 	if stores.open[s.dir] == s {
 		delete(stores.open, s.dir)
 	}
 	stores.Unlock()
 	s.files.Lock()
-	defer s.files.Unlock()
 	s.mu.Lock()
 	s.deleted = true
 	for _, m := range s.members {
@@ -1144,8 +1166,6 @@ func (s *Store) Delete() error {
 	}
 	s.mu.Unlock()
 	s.bodies.Lock()
-	defer s.bodies.Unlock()
-	return os.RemoveAll(s.dir)
 }
 
 // Flush saves the members whose paths or copy changed. One that can't be saved is tried
