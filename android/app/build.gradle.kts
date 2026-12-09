@@ -357,6 +357,23 @@ kotlin {
     }
 }
 
+// Robolectric's Android runtimes, the jars alone (see robolectricJars). Each is another
+// version of one module, of which a configuration keeps only the newest, so each SDK has its
+// own.
+val robolectricRuntimes = mapOf(
+    29 to libs.robolectric.sdk29,
+    30 to libs.robolectric.sdk30,
+    34 to libs.robolectric.sdk34,
+    35 to libs.robolectric.sdk35,
+    36 to libs.robolectric.sdk36,
+).map { (sdk, runtime) ->
+    configurations.create("robolectricRuntime$sdk") {
+        isCanBeConsumed = false
+        isTransitive = false
+        dependencies.addLater(runtime)
+    }
+}
+
 dependencies {
     implementation(files("libs/ovenlight-core.aar"))
     implementation(libs.androidx.core.ktx)
@@ -400,6 +417,15 @@ dependencies {
     androidTestImplementation(libs.androidx.test.espresso.core)
 }
 
+// Robolectric's Android runtimes come through Gradle, which the CI cache keeps, and the unit
+// tests run them offline from build/robolectric, where they keep their Maven names. A test
+// run downloads nothing, and an SDK missing from the list fails with "Unable to locate
+// dependency".
+val robolectricJars = tasks.register<Sync>("robolectricJars") {
+    from(robolectricRuntimes)
+    into(layout.buildDirectory.dir("robolectric"))
+}
+
 // The connector's wire fixtures, which the wire test decodes, its push and mailbox vectors,
 // whose messages, manifests and body the push and mailbox tests take, and its mailbox
 // simulator's traces, which they replay, so a connector change that breaks Android fails the
@@ -417,6 +443,9 @@ tasks.withType<Test>().configureEach {
     val traces = rootProject.layout.projectDirectory.file("../connector/testdata/mailbox/traces.json")
     inputs.file(traces).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("ovenlight.mailboxTraces", traces.asFile.absolutePath)
+    inputs.files(robolectricJars).withPathSensitivity(PathSensitivity.NAME_ONLY)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric").get().asFile.absolutePath)
     // Robolectric reaches into FileDescriptor to fake Android's shared memory.
     jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED", "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
     // -Povenlight.clockShiftDays=365 runs them a year ahead on java.time's clock (clockshift).
