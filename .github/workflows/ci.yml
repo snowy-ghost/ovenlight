@@ -283,15 +283,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # Gradle's downloads. After a Gradle file changes, the newest older cache comes back, so
-      # only what changed downloads.
+      # Gradle's downloads, one cache per job, since the emulator job's tests need more. After a
+      # Gradle file changes, the job's newest older cache comes back, or failing that another
+      # job's, so only what changed downloads.
       - uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
+          key: gradle-${{ github.job }}-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ github.job }}-${{ runner.os }}-
+            gradle-
       - uses: actions/setup-go@v7
         with:
           go-version-file: android/core/go.mod
@@ -342,8 +345,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: gradle-${{ runner.os }}-
+          key: gradle-${{ github.job }}-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ github.job }}-${{ runner.os }}-
+            gradle-
       - uses: actions/setup-go@v7
         with:
           go-version-file: android/core/go.mod
