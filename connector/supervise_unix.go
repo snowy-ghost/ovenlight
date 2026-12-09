@@ -64,6 +64,14 @@ var loginEnvTimeout = 10 * time.Second
 // The shell runs in a process group of its own, which is ended as a whole once the read
 // is done or times out, so nothing the profile starts or hangs in is left running.
 func loginEnv(env []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), loginEnvTimeout)
+	defer cancel()
+	return loginEnvUntil(ctx, env)
+}
+
+// loginEnvUntil is loginEnv with the read ended once ctx is done, by loginEnv's timer or by
+// a test.
+func loginEnvUntil(ctx context.Context, env []string) ([]string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -72,8 +80,6 @@ func loginEnv(env []string) ([]string, error) {
 	if slices.Contains(unreadShells, filepath.Base(shell)) {
 		return nil, errors.New(shell + ": reading this login shell's environment isn't supported")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), loginEnvTimeout)
-	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-lc", line)
 	if base := filepath.Base(shell); base == "csh" || base == "tcsh" { // -c can't follow -l, so the line comes on stdin
 		cmd.Args = []string{shell, "-l"}

@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -668,19 +669,39 @@ func TestCommandEnvHasLocalBin(t *testing.T) {
 	}
 }
 
-// A profile that hangs leaves nothing running once the read times out.
-func TestLoginEnvEndsAProfileThatHangs(t *testing.T) {
+// The read gives up once loginEnvTimeout has passed, whether or not the profile has run.
+func TestLoginEnvGivesUpOnAProfileThatHangs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SHELL", "/bin/sh")
 	timeout := loginEnvTimeout
 	loginEnvTimeout = 300 * time.Millisecond
 	t.Cleanup(func() { loginEnvTimeout = timeout })
-	child := filepath.Join(home, "child")
-	os.WriteFile(filepath.Join(home, ".profile"), []byte(`sleep 30 & echo $! > "$HOME/child"; wait`+"\n"), 0o644)
+	os.WriteFile(filepath.Join(home, ".profile"), []byte("sleep 30\n"), 0o644)
 	if got, err := loginEnv([]string{"HOME=" + home, "PATH=/usr/bin:/bin"}); err == nil || !strings.HasSuffix(err.Error(), "took over 300ms to start") {
 		t.Errorf("%q, %v", got, err)
 	}
+}
+
+// A profile that hangs leaves nothing running once the read times out. The test ends the
+// read itself once the profile has started its child, since a short timer could end the
+// shell before the profile started.
+func TestLoginEnvEndsAProfileThatHangs(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SHELL", "/bin/sh")
+	child := filepath.Join(home, "child")
+	os.WriteFile(filepath.Join(home, ".profile"), []byte(`sleep 30 & echo $! > "$HOME/child"; wait`+"\n"), 0o644)
+	ctx, timeUp := context.WithCancel(context.Background())
+	defer timeUp()
+	var got []string
+	var err error
+	read := make(chan struct{})
+	go func() { got, err = loginEnvUntil(ctx, []string{"HOME=" + home, "PATH=/usr/bin:/bin"}); close(read) }()
 	pid := readPID(t, child)
+	timeUp()
+	<-read
+	if err == nil || !strings.HasSuffix(err.Error(), "took over "+loginEnvTimeout.String()+" to start") {
+		t.Errorf("%q, %v", got, err)
+	}
 	waitFor(t, func() bool { return gone(t, pid) }, "the profile's sleep to be ended")
 }
 
