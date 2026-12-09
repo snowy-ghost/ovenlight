@@ -14,9 +14,10 @@ send from their phones.
 - The Ovenlight connector, on the computer where you run Claude Code: a Mac with macOS 13
   or later, a Linux computer with systemd, or a Windows 11 PC. That computer stays on and
   awake while anyone uses your apps, and a Mac stays logged in.
-  [ovenlight.app/support](https://ovenlight.app/support#own-computer) has every step of
-  the setup. The connector can instead go on an always-on Linux computer of yours that
-  Claude Code reaches over `ssh`, as
+  [With your coding agent](https://ovenlight.app/start#agent) has the prompt that sets it
+  up with Claude Code or Codex on that computer, and the Install section below has the
+  steps by hand. The connector can instead go on an always-on Linux computer of yours
+  that Claude Code reaches over `ssh`, as
   [always-on.md](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md)
   describes.
 - A Tailscale account. Its free Personal plan is for non-commercial use. With connector
@@ -27,12 +28,15 @@ send from their phones.
   [Google Play](https://play.google.com/store/apps/details?id=com.snowyghost.ovenlight), on
   an iPhone with iOS 18.1 or later or a phone with Android 10 or later.
 
+The people you share with only install Ovenlight on their phone.
+
 The plugin works in Claude Code. In claude.ai chat, the skill loads but the MCP server
-doesn't. In Codex, the plugin adds the skill alone, which runs the connector's commands in
-the shell. Another agent that supports local MCP servers can use the connector's MCP
-server directly. The
-[README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows how to set up
-both.
+doesn't. In Codex, the plugin adds only the skill, which runs the connector's commands in
+the shell, and you add the connector's MCP server by hand. Later,
+`codex plugin marketplace upgrade snowy-ghost` brings a newer plugin. Another agent that
+supports local MCP servers can use the connector's MCP server directly. The
+[README](https://github.com/snowy-ghost/ovenlight#with-a-coding-agent) shows how to set
+up each.
 
 ## Install
 
@@ -58,27 +62,29 @@ irm https://ovenlight.app/install.ps1 | iex
 On Linux, if it prints a `sudo loginctl enable-linger` command, run that too, so the
 connector keeps serving with nobody logged in and after a restart.
 
-For the plugin, start Claude Code in a new terminal window. If you found the plugin in
-Claude Code's plugin directory, install it from there. Otherwise, run:
+For the plugin, open a new terminal window and run:
 
-```
-/plugin marketplace add snowy-ghost/ovenlight
-```
-
-then:
-
-```
-/plugin install ovenlight@snowy-ghost
+```sh
+claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
 ```
 
-If you install the connector after the plugin, reconnect the `ovenlight` server in `/mcp`.
+If that says it doesn't know `--marketplace`, or there's no `claude` command, start
+Claude Code and type `/plugin marketplace add snowy-ghost/ovenlight`, then
+`/plugin install ovenlight@snowy-ghost`. In the Claude desktop app's Code tab, `/plugin`
+says where to add plugins. Either way, once the plugin is installed, run
+`claude mcp remove ovenlight` if you added Ovenlight's MCP server by hand before, so
+Claude Code doesn't run two. Then start a new Claude Code session. The plugin doesn't
+update by itself: `claude plugin update ovenlight@snowy-ghost` brings a newer one, which
+takes effect when Claude Code next starts.
+
+If you install the connector after the plugin, reconnect Ovenlight's server in `/mcp`.
 
 When you send apps to an always-on computer, finish by pasting the note under
 [Let your agent send your apps](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md#let-your-agent-send-your-apps)
 into Claude Code on your laptop. Only that note tells the skill where your server is and
-how to send your apps there. The plugin's `ovenlight` MCP server won't connect on your laptop,
-since the connector isn't there. Leave it: the note has Claude Code run the connector on
-your server over `ssh`.
+how to send your apps there. The plugin's MCP server won't connect on your laptop, since
+the connector isn't there. Leave it: the note has Claude Code run the connector on your
+server over `ssh`.
 
 ## Try it
 
@@ -117,11 +123,14 @@ The MCP server can't set the command an app runs, share an app or let anyone in.
 ## What it runs and connects to
 
 - The plugin's MCP server entry runs `scripts/mcp`, or `scripts/mcp.cmd` on Windows. It
-  starts `ovenlight mcp` from where the connector's install script put it, or stops with a
-  message saying how to install the connector. The plugin downloads nothing.
+  starts `ovenlight mcp` from where the connector's install script put it, or stops with
+  a message saying how to install the connector. Neither script downloads anything.
 - The skill has Claude Code run the connector's own commands in its shell, where you
   approve each one: `ovenlight new` to start an app, and `ovenlight publish` with `--run`
   to set the command that keeps an app running.
+- When the connector isn't installed, the skill has Claude Code download Ovenlight's
+  setup steps from https://ovenlight.app/docs/agent-setup.md with `curl` in its shell,
+  where you approve it, and follow them.
 - When you send apps to an always-on computer of yours, the skill has Claude Code reach it
   over `ssh`, run the connector's commands there and copy each app to it, as
   [always-on.md](https://github.com/snowy-ghost/ovenlight/blob/master/docs/always-on.md)
@@ -164,5 +173,5 @@ Light](https://ovenlight.app/privacy#pilot-light) says what its relay keeps.
 See [ovenlight.app/support](https://ovenlight.app/support), ask in
 [Discussions](https://github.com/snowy-ghost/ovenlight/discussions), email
 team@snowyghost.com, or open an [issue](https://github.com/snowy-ghost/ovenlight/issues).
-The plugin is Apache-2.0, from Snowy Ghost. Ovenlight works with Tailscale and isn't
-affiliated with Tailscale Inc.
+The plugin is Apache-2.0, from Snowy Ghost. Ovenlight works with Tailscale and is not
+affiliated with it.
