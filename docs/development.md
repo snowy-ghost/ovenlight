@@ -12,11 +12,25 @@
 - `scripts/release-connector.sh`: builds a connector release, and
   `scripts/publish-connector.sh` publishes it.
 - `design/icon/generate.py`: writes the iPhone and Android app icons, the Google Play
-  icon, and the site's `icon.svg` and `icon-180.png`.
+  icon, the site's `icon.svg` and `icon-180.png`, and both plugins' `icon.png`.
 - `.claude-plugin/marketplace.json`, `plugins/ovenlight/`: the Claude Code plugin (the
-  MCP server and a skill that points to `ovenlight guide`). Check it with
-  `claude plugin validate .`. Raise `version` in its `plugin.json` with every change to
-  the plugin: Claude Code keeps people on their cached copy until it changes.
+  MCP server and a skill that points to `ovenlight guide`). Its `.mcp.json` starts the
+  server in Claude Code. Check it with `claude plugin validate .`, and the directory's
+  copy with `claude plugin validate plugins/ovenlight-directory`. Raise `version` in all
+  three manifests with every change to either plugin folder:
+  `plugins/ovenlight/.claude-plugin/plugin.json`, `plugins/ovenlight/plugin.json`
+  (Codex's) and `plugins/ovenlight-directory/.claude-plugin/plugin.json`. Claude Code
+  keeps people on their cached copy until the version changes.
+- `plugins/ovenlight-directory/`: the copy submitted to Claude's plugin directory, with
+  only the skill (no MCP server and no scripts). Neither
+  `.claude-plugin/marketplace.json` nor `.agents/plugins/marketplace.json` lists it. CI
+  checks that its manifest and icon match the full plugin's, that the two skills' front
+  matter and step 1 are the same, and that all three manifests have the same version. The
+  cloud hand-off lives in three places: step 1 of both skills and the opening of
+  `docs/agent-setup.md`. From "Give more only when" through the line for a person on
+  their phone, agent setup's copy matches the skills' word for word. CI doesn't compare
+  agent setup's copy, so keep it the same by hand. Agent setup's stop paragraph and scope
+  sentence differ from the skills' on purpose.
 - `design/og/generate.py`: writes the link preview images, `site/og.jpg` for the site and
   `site/og-invite.jpg` for invite links.
 
