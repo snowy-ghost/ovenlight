@@ -455,6 +455,30 @@ jobs:
         working-directory: scripts/sitedocs
     steps:
       - uses: actions/checkout@v7
+      # The copy for Claude's plugin directory keeps the full plugin's manifest, icon,
+      # skill front matter and skill step 1. Codex's manifest has the same version. So
+      # all three manifests move to a new version together, both skills load for the same
+      # requests, and a cloud session gets the same hand-off from either.
+      - name: plugin directory copy
+        working-directory: .
+        run: |
+          for f in .claude-plugin/plugin.json .claude-plugin/icon.png; do
+            cmp "plugins/ovenlight/$f" "plugins/ovenlight-directory/$f"
+          done
+          same() { diff -u --label "$2" --label "$3" <("$1" "$2") <("$1" "$3"); }
+          frontmatter() { sed -n '2,/^---$/p' "$1"; }
+          step1() { awk '/^2\. \*\*/ { exit } /^1\. \*\*/ { f = 1 } f' "$1"; }
+          version() { grep '"version":' "$1"; }
+          # diff doesn't see a command inside <( ) fail, and two empty outputs match.
+          # So the tests below stop a file or a step 1 that's gone from both sides.
+          test -s plugins/ovenlight/skills/ovenlight/SKILL.md
+          test -s plugins/ovenlight-directory/skills/ovenlight/SKILL.md
+          same frontmatter plugins/ovenlight/skills/ovenlight/SKILL.md plugins/ovenlight-directory/skills/ovenlight/SKILL.md
+          test -n "$(step1 plugins/ovenlight/skills/ovenlight/SKILL.md)"
+          test -n "$(step1 plugins/ovenlight-directory/skills/ovenlight/SKILL.md)"
+          same step1 plugins/ovenlight/skills/ovenlight/SKILL.md plugins/ovenlight-directory/skills/ovenlight/SKILL.md
+          version plugins/ovenlight/.claude-plugin/plugin.json
+          same version plugins/ovenlight/.claude-plugin/plugin.json plugins/ovenlight/plugin.json
       - uses: actions/setup-go@v7
         with:
           go-version-file: scripts/sitedocs/go.mod
