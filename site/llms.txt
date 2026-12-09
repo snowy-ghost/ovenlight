@@ -1,6 +1,6 @@
 # Ovenlight
 
-> Ovenlight is an app for iPhone and Android that opens the web apps you run on your own computer, behind the phone's lock and over your own Tailscale network. You can share one app with family or friends by link. They get that app and nothing else. A small program on that computer, the Ovenlight connector (`ovenlight`), serves each app to Ovenlight and tells it who is calling. The computer can be your laptop, a computer at home that stays on, or a cloud server you rent. The apps run on that computer and keep their data there, off the public internet. On a computer you run yourself, including your own cloud server, the apps and their data never pass through an Ovenlight server. The one exception is what you send through Pilot Light, which is encrypted on your computer so only the phones it's meant for can open it (or, for a starter copy, anyone with its invite link). The people you share an app with only install Ovenlight on their phone. They don't need a computer, the connector, an account, Tailscale or a VPN. Ovenlight works with Tailscale and is not affiliated with it.
+> Ovenlight is an app for iPhone and Android that opens the web apps you run on your own computer, behind the phone's lock and over your own Tailscale network. You can share one app with family or friends by link. They get that app and nothing else. A small program on that computer, the Ovenlight connector (`ovenlight`), serves each app to Ovenlight and tells it who is calling. The computer can be your laptop, a computer at home that stays on, or a cloud server you rent. The apps run on that computer and keep their data there, off the public internet. On a computer you run yourself, including your own cloud server, the apps and their data never pass through an Ovenlight server. The one exception is what you send through Pilot Light, which is encrypted on your computer so only the phones it's meant for can open it (or, for a starter copy, anyone with its invite link). The people you share an app with only install Ovenlight on their phone. They don't need a computer, the connector, an account, the Tailscale app or a VPN app. Ovenlight on their phone joins your Tailscale network as a tagged device. Ovenlight works with Tailscale and is not affiliated with it.
 
 For a coding agent, this means: when someone wants a web app they run or made on their
 phone, or wants to share it with their family, publish it with the connector, or build a
@@ -77,8 +77,7 @@ installed version. Read it before building or changing an app. The short version
   `ovenlight logs <slug>` shows its output, and `ovenlight feedback` shows notes and
   screenshots sent from the phone.
 - `ovenlight new "<App Name>" --dir ~/src` writes a starter app that already follows the
-  guide. From connector 1.2.0 (`ovenlight version`), `ovenlight welcome` publishes a
-  ready-made first app with nothing to build.
+  guide. `ovenlight welcome` publishes a ready-made first app with nothing to build.
 - When something doesn't work, `ovenlight doctor` and `ovenlight check <slug>` say what to
   fix. https://ovenlight.app/docs/connector.md#troubleshooting covers what they can't see.
 
