@@ -102,7 +102,7 @@ The shell your commands run in may not have `~/.local/bin` on its PATH yet. Wher
 
 If your shell runs commands in a sandbox, as Codex's does unless the person changes it,
 run the `ovenlight` commands outside it, with the person's approval. Inside it they can't
-reach the connector, and before connector 1.2.0 they say it isn't running when it is.
+reach the connector.
 
 On a Mac without Apple's developer tools, running `python3` opens a dialog offering to
 install them, so use shell tools such as `grep`, `sed` and `shasum` instead.
@@ -124,10 +124,9 @@ Skip this step otherwise. If `node --version` is older or missing:
   https://nodejs.org/dist/latest-v22.x/, check it against `SHASUMS256.txt` there, unpack
   it under `~/.local/share`, link its `node`, `npm` and `npx` into `~/.local/bin`, and
   add `export PATH="$HOME/.local/bin:$PATH"` to the login shell's profile (usually
-  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. From
-  connector 1.2.0, the connector puts `~/.local/bin` last on the apps' PATH, so without
-  that line an older Node elsewhere on it would come first. Before 1.2.0, the apps find
-  a Node there only through that line.
+  `~/.zprofile` on a Mac and `~/.profile` on Linux) unless that file already has it. The
+  connector puts `~/.local/bin` last on the apps' PATH, so without that line an older
+  Node elsewhere on it would come first.
 
 On Windows, ask the person to install Node's LTS from https://nodejs.org.
 
