@@ -95,15 +95,6 @@ class PageDownloadsTests {
         override fun dispatch(context: CoroutineContext, block: Runnable) { tasks.add(block) }
     }
 
-    /** Runs the page's thread a task at a time until [done] holds (or for 5 seconds). */
-    private fun runUntil(done: () -> Boolean) {
-        repeat(500) {
-            if (done()) return
-            queued.tasks.poll()?.run() ?: Thread.sleep(10)
-        }
-        assertTrue(done())
-    }
-
     @After
     fun cleanUp() {
         scope.cancel()
@@ -370,11 +361,16 @@ class PageDownloadsTests {
             app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
             client = { server }, freeBytes = { free }, failed = failed, now = { clock },
         )
+        // Named already, so the job's first turn goes straight to the file's work.
+        downloads.clicked("https://$host/export.csv", "export.csv")
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
-        runUntil { DownloadShelf.waiting.value[app].orEmpty().isNotEmpty() }
-        // Back from the file's work, the job ends, and its letting go waits its turn.
-        runUntil { queued.tasks.isNotEmpty() }
         queued.tasks.poll()!!.run()
+        // The page's thread runs nothing while the file's work finishes, so the job's end is
+        // the next task.
+        repeat(500) { if (queued.tasks.isEmpty()) Thread.sleep(10) }
+        // Back from the file's work, the job ends, and its letting go waits its turn.
+        queued.tasks.poll()!!.run()
+        assertEquals("the file is on the shelf", 1, shelf().size)
         assertEquals("only the letting go waits", 1, queued.tasks.size)
         downloads.left()
         downloads.returned()
