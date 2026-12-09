@@ -254,8 +254,8 @@ ovenlight publish --slug recipe-box --keep-warm everyone
 
 Each app also has a limit on how long a phone keeps its copy: 30 days, or as few as 2 if
 you choose. Every new copy starts the days again. A phone gets one each time it reaches
-the app, and with Pilot Light at least daily while your computer is awake and the app
-answers, so the days run out only on a phone that has gone that long without one:
+the app, and with Pilot Light usually at least daily while your computer is awake and the
+app answers, so the days run out on a phone that has gone that long without one:
 
 ```sh
 ovenlight publish --slug recipe-box --keep-warm-days 7
@@ -301,7 +301,9 @@ given a command when it has none (a new app, or one after `--run=`) takes the cu
 directory, and keeps it until `--dir` changes it. Keep projects out of `/tmp`, which a
 restart empties, and out of Desktop, Documents, Downloads, iCloud Drive, cloud storage
 folders and external drives: macOS asks on the Mac's screen before the connector may use
-those, and the app waits until you click Allow.
+those, and the app waits until you click Allow. An app kept elsewhere that uses an
+external drive while it runs gets the same question, so publish it and open it once while
+you're at the Mac.
 
 A project's own tools aren't on the command's `PATH`: run them through `npx` (`npx vite`)
 or an npm script, and a Python virtual environment's tools by path (`.venv/bin/uvicorn`,
@@ -870,19 +872,20 @@ it off.
 
 `--purge` deletes node state, the config, the stored API access token, guest records, the
 feedback inbox, the policy backups, Pilot Light's records (your phones' notification
-registrations), the updater's record and settings, and the logs.
-Without it, all of that stays, so a reinstall needs no new logins and keeps updates off
-if you turned them off. Either way, the Keep Warm copies on this computer go, since only
-a running connector deletes them as they age, and a reinstall needs none of them. The
-connector replaces the uninstall script in `~/ovenlight-connector` (where the install
-command and Install by hand put it) with its release's own, within a minute of the
-update's 10-minute trial passing (with updates off, the old script may still be there),
-so after that it deletes the copies. An uninstall script older than the running connector
-also brings the offline alert, so turn the offline alert off first
-([Notifications](#notifications)), or use the current release's script. If you ran the
-script from another folder, or from a clone, and it is older than the current release,
-use the current release's, or delete the `copies` folder yourself: in
-`~/Library/Application Support/ovenlight` on a Mac, in
+registrations), the updater's record and settings, and the logs. Without it, all of that
+stays, so a reinstall needs no new logins and keeps updates off if you turned them off.
+Either way, the Keep Warm copies on this computer go, since only a running connector
+deletes them as they age, and a reinstall needs none of them. The connector replaces the
+uninstall script in `~/ovenlight-connector` (where the install command and Install by
+hand put it) with its release's own, within a minute of the update's 10-minute trial
+passing (with updates off, the old script may still be there), so after that it deletes
+the copies. An uninstall script older than the running connector also brings the offline
+alert, so turn the offline alert off first ([Notifications](#notifications)), or use the
+current release's script. If you install the connector again,
+`ovenlight pilot-light alerts default` puts the alert back on its default (or `alerts on`
+turns it on). If you ran the script from another folder, or from a clone, and it is older
+than the current release, use the current release's, or delete the `copies` folder
+yourself: in `~/Library/Application Support/ovenlight` on a Mac, in
 `${XDG_STATE_HOME:-~/.local/state}/ovenlight` on Linux, and in `%LOCALAPPDATA%\ovenlight`
 on Windows. Neither deletes `~/ovenlight-connector`, the unpacked release the uninstall
 script runs from. Afterwards, `rm -r ~/ovenlight-connector` deletes it, or on Windows,
@@ -1225,8 +1228,10 @@ in `allowed_signers` as it was at that release's tag. The release you updated fr
 `ovenlight status`'s Last update line. To install an older release and stay on it, first
 run `ovenlight update off`, or the connector may move to the newest again. To go back to
 a release before Pilot Light, also turn the offline alert off first
-([Notifications](#notifications)), or it stays armed. Check the download on a Mac or
-Linux with its version in place of `1.0.9`, and the Linux changes above:
+([Notifications](#notifications)), or it stays armed. Once you're back on a current
+release, `ovenlight pilot-light alerts default` puts the alert back on its default (or
+`alerts on` turns it on). Check the download on a Mac or Linux with its version in place
+of `1.0.9`, and the Linux changes above:
 
 ```sh
 mkdir -p ~/ovenlight-connector && cd ~/ovenlight-connector
