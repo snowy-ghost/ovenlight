@@ -43,8 +43,39 @@
   if (-not $system) { throw "there's no release for $cpu" }
   $archive = "ovenlight-connector-$system.zip"
 
-  $tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
-  New-Item -ItemType Directory $tmp | Out-Null
+  # The working folder is made in Windows' own Temp folder, where no unelevated program may
+  # move or remove another's folder, with its access list in place: SYSTEM and the
+  # Administrators group may use it, Administrators own it, and it takes nothing from the
+  # folder it's in. So a program this account runs unelevated, in a sandbox or not, can't
+  # write into it, rename it or remove it while the steps below use it. Groups go by
+  # identifier, since their names change with Windows' language.
+  $locked = New-Object Security.AccessControl.DirectorySecurity
+  $locked.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
+  $locked.SetAccessRuleProtection($true, $false)
+  foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+    $locked.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier $sid), 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+  }
+  $noFolder = "couldn't make a working folder that only administrators can use, so nothing was installed. Try again, and if it keeps failing, write to team@snowyghost.com"
+  # Windows' folder comes from the system, not from an environment variable, and nothing is
+  # made if it can't be read.
+  $windows = [Environment]::GetFolderPath('Windows')
+  if (-not [IO.Path]::IsPathRooted($windows)) { throw $noFolder }
+  $tmp = Join-Path (Join-Path $windows 'Temp') ([IO.Path]::GetRandomFileName())
+  if ($PSVersionTable.PSEdition -eq 'Core') {
+    [IO.FileSystemAclExtensions]::CreateDirectory($locked, $tmp) | Out-Null
+  } else {
+    [IO.Directory]::CreateDirectory($tmp, $locked) | Out-Null
+  }
+  # Both calls hand back a folder that was already there, so this checks that it came out as
+  # asked and holds nothing. If not, the script stops and leaves that folder as it is.
+  $made = Get-Acl -LiteralPath $tmp
+  $entries = $made.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { "$($_.IdentityReference) $($_.AccessControlType) $($_.FileSystemRights) $($_.InheritanceFlags) $($_.PropagationFlags)" }
+  if (-not $made.AreAccessRulesProtected -or $made.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne 'S-1-5-32-544' -or
+      ((@($entries) | Sort-Object) -join '; ') -ne 'S-1-5-18 Allow FullControl ContainerInherit, ObjectInherit None; S-1-5-32-544 Allow FullControl ContainerInherit, ObjectInherit None' -or
+      (Get-ChildItem -Force -LiteralPath $tmp)) {
+    throw $noFolder
+  }
+  $oldTMP, $oldTEMP = $env:TMP, $env:TEMP
   Push-Location $tmp
   try {
     curl.exe -fsS --fail-early --proto =https -o latest.json "$base/latest.json" -o latest.json.sig "$base/latest.json.sig"
@@ -58,7 +89,7 @@
     # a program's input, and /d keeps it from running the user's AutoRun commands first. No
     # program here writes to its error output unless it fails: a PowerShell without a
     # console, such as the ISE, turns that into an error that stops this.
-    $keygen = Get-Command ssh-keygen -ErrorAction SilentlyContinue
+    $keygen = Get-Command ssh-keygen -CommandType Application -ErrorAction SilentlyContinue
     $indexChecked = $keygen -and @(cmd /d /c 'ssh-keygen -l -f keys.pub 2>nul').Count -eq $signers.Count
     if ($indexChecked) {
       cmd /d /c 'ssh-keygen -Y verify -f allowed_signers -I team@snowyghost.com -n ovenlight-latest -s latest.json.sig < latest.json'
@@ -132,10 +163,16 @@
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item -Recurse -Force (Join-Path $release '*') $dir
     Write-Output "unpacked into $dir"
+    # The release's install.ps1 runs from the copy checked here. The files Windows
+    # PowerShell writes when it compiles code for Add-Type go here too, not into %TEMP%.
+    $env:TMP = $tmp
+    $env:TEMP = $tmp
+    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'install.ps1')
+    if ($LASTEXITCODE) { throw 'the install script stopped: its message is above' }
   } finally {
+    $env:TMP = $oldTMP
+    $env:TEMP = $oldTEMP
     Pop-Location
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $tmp
   }
-  powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'install.ps1')
-  if ($LASTEXITCODE) { throw 'the install script stopped: its message is above' }
 }

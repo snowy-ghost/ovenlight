@@ -80,6 +80,27 @@ func TestSiteInstallerKnowsScriptsFirstLines(t *testing.T) {
 	}
 }
 
+// The site's Windows installer makes its working folder in Windows' own Temp folder, and
+// checks its owner and entries by identifier, since Windows in another language names the
+// groups otherwise.
+func TestSiteInstallerChecksItsFolderByIdentifier(t *testing.T) {
+	site, err := os.ReadFile("../site/install.ps1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []string{"GetOwner([Security.Principal.SecurityIdentifier])", "GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])"} {
+		if !strings.Contains(string(site), read) {
+			t.Errorf("site/install.ps1 doesn't read its working folder with %s", read)
+		}
+	}
+	if name := regexp.MustCompile(`(?i)BUILTIN\\|NT AUTHORITY\\|NTAccount|\.Owner\b`).FindString(string(site)); name != "" {
+		t.Errorf("site/install.ps1 goes by the name %q, not an identifier", name)
+	}
+	if regexp.MustCompile(`(?i)GetTempPath`).MatchString(string(site)) {
+		t.Error("site/install.ps1 makes its working folder in the person's temp folder, not in Windows' own Temp folder")
+	}
+}
+
 func TestParseKeys(t *testing.T) {
 	pub, err := os.ReadFile("testdata/releasekey/test-key.pub")
 	if err != nil {
