@@ -368,4 +368,4 @@ first time, it asks for a Tailscale API access token, which they paste there, ne
 you. Once the app is shareable, they can also touch and hold it in Ovenlight and choose
 Share. Never run `share` yourself, and no MCP tool shares.
 [Share an app](connector.md#share-an-app) has the rest, and `ovenlight guide` lists the
-other later steps.
+other later steps. Ovenlight works with Tailscale and is not affiliated with it.
