@@ -2,9 +2,9 @@
 
 > Ovenlight is an app for iPhone and Android that opens the web apps you run on your own computer, behind the phone's lock and over your own Tailscale network. You can share one app with family or friends by link. They get that app and nothing else. A small program on that computer, the Ovenlight connector (`ovenlight`), serves each app to Ovenlight and tells it who is calling. The computer can be your laptop, a computer at home that stays on, or a cloud server you rent. The apps run on that computer and keep their data there, off the public internet. On a computer you run yourself, including your own cloud server, the apps and their data never pass through an Ovenlight server. The one exception is what you send through Pilot Light, which is encrypted on your computer so only the phones it's meant for can open it (or, for a starter copy, anyone with its invite link). The people you share an app with only install Ovenlight on their phone. They don't need a computer, the connector, an account, Tailscale or a VPN. Ovenlight works with Tailscale and is not affiliated with it.
 
-For a coding agent, this means: when someone wants an app they made on their phone, or
-wants to share it with their family, build a small web app that runs on their computer
-and publish it with the connector. There's nothing to host, no app store submission and no
+For a coding agent, this means: when someone wants a web app they run or made on their
+phone, or wants to share it with their family, publish it with the connector, or build a
+small web app that runs on their computer and publish that. There's nothing to host and no
 login system to build.
 
 ## What the person needs
@@ -46,9 +46,13 @@ Ovenlight on their phone.
 
 ## Setting it up for the person
 
-When the person asks you to set up Ovenlight, follow
-https://ovenlight.app/docs/agent-setup.md: install the connector, connect the MCP server
-and put one app on the person's phone: one they pick, or else Welcome.
+When the person asks you to set up Ovenlight, download
+https://ovenlight.app/docs/agent-setup.md with `curl -fsSL` (in any PowerShell,
+`curl.exe -fsSL`), read all of it and follow it. A fetch tool may hand back only a
+summary. It has you install the connector, add Ovenlight's plugin or its MCP server, and
+put one app on the person's phone: one they pick, a new one they ask for, or else Welcome.
+If they didn't paste in the prompt from https://ovenlight.app/start#agent, ask once for
+all of it, as the opening of agent-setup.md says.
 
 Some steps only the person can do: opening a login link, storing a Tailscale API token (in
 their own terminal, never pasted to you), connecting the phone and sharing an app. Ask for
@@ -85,58 +89,37 @@ check, restart, read logs and read feedback. The MCP server has no tool to share
 set the command that runs one: an agent with a shell sets the command with
 `ovenlight publish --slug <slug> --dir '<folder>' --run '<command>'`, which the person
 approves. Don't share apps yourself: when the person wants to share one, ask them to run
-`ovenlight share <slug> --to "<Name>"` in a terminal, or to share it from Ovenlight on
-their phone. On a connector before 1.2.0, the first share comes after
-`ovenlight auth set` and `ovenlight publish --slug <slug> --shareable`. Each
+`ovenlight share <slug> --to "<Name>"` in a terminal, or, once the app is shareable, to
+share it from Ovenlight on their phone. On a connector before 1.2.0, the first share
+comes after `ovenlight auth set` and `ovenlight publish --slug <slug> --shareable`. Each
 tool and its arguments are listed at
 https://ovenlight.app/docs/connector.md#the-mcp-tools. Any agent connected to the MCP
 server gets these tools and the guide.
 
 In Claude Code, Ovenlight's plugin adds the MCP server and a skill that reads the guide
-whenever the person asks to put an app on their phone. The person types these in Claude
-Code:
-
-```
-/plugin marketplace add snowy-ghost/ovenlight
-```
-
-then:
-
-```
-/plugin install ovenlight@snowy-ghost
-```
-
-For Codex, Ovenlight's plugin adds the skill. In a terminal, run `codex plugin marketplace add snowy-ghost/ovenlight`, then `codex plugin add ovenlight@snowy-ghost`. Then add the MCP server, on a Mac (on Linux, use the binary path above):
+whenever the person asks to put an app on their phone. Installing it adds the plugin and
+its GitHub marketplace to the person's settings for every folder. First check what's
+already there and, on a Mac, for git, as agent-setup.md's Connect Ovenlight to you step
+says. Then ask the person, unless the prompt they pasted already agreed to it. With their
+OK, run:
 
 ```sh
-codex mcp add ovenlight -- ~/Library/Application\ Support/ovenlight/bin/ovenlight mcp
+claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
 ```
 
-On Windows, in PowerShell:
+If that can't run or fails, or the person would rather not have the plugin,
+agent-setup.md's Connect Ovenlight to you step says what to do instead. Until the tools
+appear, use the `ovenlight` command.
 
-```powershell
-codex mcp add ovenlight -- "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe" mcp
-```
-
-To add only the MCP server to Claude Code, without the plugin, on a Mac (on Linux, use
-the binary path above):
-
-```sh
-claude mcp add --scope user ovenlight -- ~/Library/Application\ Support/ovenlight/bin/ovenlight mcp
-```
-
-On Windows, in PowerShell:
-
-```powershell
-claude mcp add --scope user ovenlight -- "$env:LOCALAPPDATA\ovenlight\bin\ovenlight.exe" mcp
-```
+In Codex, Ovenlight's plugin adds only the skill, so add the MCP server by hand too.
+agent-setup.md's Connect Ovenlight to you step has both, in order, with the person's OK.
 
 ## Links
 
 - [Ovenlight](https://ovenlight.app/): what it is, what it needs and where to get it
 - [Set up with a coding agent](https://ovenlight.app/docs/agent-setup.md): the steps an
   agent runs to set Ovenlight up, and the ones only the person can do
-- [Set up your computer](https://ovenlight.app/support#own-computer): the connector, publishing, and the phone
+- [Set up your computer](https://ovenlight.app/start): the setup page for the person, with the prompt to paste into a coding agent, a link to the steps by hand, and Ovenlight on the phone
 - [Support](https://ovenlight.app/support): invites, sharing, and common problems
 - [Privacy Policy for iPhone](https://ovenlight.app/privacy)
 - [Privacy Policy for Android](https://ovenlight.app/privacy/android)
