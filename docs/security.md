@@ -1071,10 +1071,12 @@ administrators, can't read them:
   as you at medium integrity with a write-restricted token, as Codex's unelevated one
   does, can still read the state folder, like your other files, and can delete files in
   it and in `bin`: so it can stop the connector or keep it from starting, but it can't
-  command it or stand in for it. The `bin` folder, which holds only the connector's
-  release binaries, gets Windows' default label, so a program below medium integrity can
-  still find and run `ovenlight.exe`. A config file you name with `--config` keeps the
-  label of the folder you put it in.
+  command it or stand in for it. That holds while the folders the sandbox can write to
+  leave out your home folder itself, as they do when you start the agent in a project's
+  folder. The `bin` folder, which holds only the connector's release binaries, gets
+  Windows' default label, so a program below medium integrity can still find and run
+  `ovenlight.exe`. A config file you name with `--config` keeps the label of the folder
+  you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system, Windows
   included, and only you can use it. On macOS and Linux its mode is 600. On Windows,
