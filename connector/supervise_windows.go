@@ -28,11 +28,9 @@ const noFollow = 0
 // $PORT and $HOST become cmd's %PORT% and %HOST%, so a command written for sh, as in the
 // guide, works here too. /v:off keeps a ! as typed, even inside quotes, on a computer
 // whose registry turns on delayed expansion, as a path with a ! in an account's name needs.
+// cmd is the system folder's, not one %ComSpec% or PATH names.
 func shellCommand(run string) *exec.Cmd {
-	cmd := exec.Command(os.Getenv("ComSpec"))
-	if cmd.Path == "" {
-		cmd = exec.Command("cmd.exe")
-	}
+	cmd := exec.Command(filepath.Join(systemDir, "cmd.exe"))
 	run = shVars.ReplaceAllString(run, "%${1}${2}%")
 	token, err := appToken()
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `/d /v:off /s /c "` + run + `"`, Token: syscall.Token(token)}

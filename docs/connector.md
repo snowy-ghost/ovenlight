@@ -7,7 +7,7 @@ version. This page has the full one, from installing to uninstalling, then
 [Troubleshooting](#troubleshooting), [every command](#commands), and for reference,
 [installing by hand](#install-by-hand) and [what it installs](#what-it-installs).
 
-This page describes connector 1.2.0, and `ovenlight version` shows yours. Before 1.2.0
+This page describes connector 1.2.1, and `ovenlight version` shows yours. Before 1.2.0
 there's no `welcome`, `notify` or `pilot-light`, no Keep Warm, no `share --group`,
 `guests --move` or `new --slug`, and sharing starts differently
 ([Share an app](#share-an-app)).
@@ -45,7 +45,8 @@ install Ovenlight on their phone.
 
 Closing a laptop's lid puts it to sleep and takes your apps offline, until you change one
 setting. Then it stays fully awake with the lid closed, so keep it plugged in, and never
-put it in a bag while it's on, where it can overheat.
+put it in a bag while it's on, where it can overheat. `ovenlight doctor` says so while
+closing the lid would still put the computer to sleep (on Windows and Linux, from 1.2.1).
 
 - **On a Mac,** turn off sleep in Terminal:
 
@@ -54,13 +55,12 @@ put it in a bag while it's on, where it can overheat.
   ```
 
   The Mac then never sleeps, lid open or closed, even on battery. The same command with
-  `0` in place of `1` turns sleep back on. `ovenlight doctor` says so when closing the
-  lid would still put the Mac to sleep. On an Apple Silicon laptop, the Amphetamine app's
-  Power Protect add-on can turn this setting on for a session and off again when it ends.
+  `0` in place of `1` turns sleep back on. On an Apple Silicon laptop, the Amphetamine
+  app's Power Protect add-on can turn this setting on for a session and off again when it
+  ends.
 - **On Windows 11,** set what closing the lid does to Do nothing when plugged in. It's in
   Control Panel, under Power Options > Choose what closing the lid does, and on Windows
-  11 24H2 or later also in Settings, under System > Power & battery. `ovenlight doctor`
-  doesn't check this one.
+  11 24H2 or later also in Settings, under System > Power & battery.
 - **On Linux,** the commands under
   [A computer you have](always-on.md#a-computer-you-have) turn suspend off, so the
   computer stays awake, lid open or closed.
@@ -158,12 +158,14 @@ it. On Windows, in an administrator PowerShell,
 address in a browser isn't the same: the site could send your terminal another one.
 
 The script takes the [verified steps](#check-a-download-first) for you, all but comparing
-the index's serial with the one your connector holds. Then it unpacks the archive into
-`~/ovenlight-connector` (`$HOME\ovenlight-connector` on Windows) and runs its install
-script. On a Mac or Linux, when `~/.local/bin` isn't on your `PATH`, it adds the line
-that puts it there to your zsh or bash profile and names the file, or prints the line for
-another shell. Running it again installs the latest release over yours, keeping your
-apps, node state and update settings.
+the index's serial with the one your connector holds. Then it unpacks the archive, into
+`~/ovenlight-connector` on a Mac or Linux and into a temporary folder it deletes
+afterwards on Windows, and runs its install script. On Windows, it then copies the
+release's license notices beside the connector, in `%LOCALAPPDATA%\ovenlight\bin`. On a
+Mac or Linux, when `~/.local/bin` isn't on your `PATH`, it adds the line that puts it
+there to your zsh or bash profile and names the file, or prints the line for another
+shell. Running it again installs the latest release over yours, keeping your apps, node
+state and update settings.
 
 Checking the signature needs an `ssh-keygen` that can read the release key: macOS 14 or
 later, or OpenSSH 8.2 or later on Linux and 8.9 or later on Windows. Without one, the
@@ -211,14 +213,16 @@ greets you by name. It adds one device to your tailnet.
 offline, until you remove it in the admin console (Machines).
 
 An app's sign-in expires on your tailnet's key expiry schedule (180 days by default), and
-`doctor` warns 30 days ahead. A stored API access token ([Share an app](#share-an-app))
-turns key expiry off and lets later apps sign in as you without the browser (the first
-still needs its login link).
+`status` and `doctor` warn 30 days ahead. Once it has expired, `status` shows a new login
+link within a few minutes. If you removed an app's device in the admin console, restart the
+connector first ([Start and stop](#start-and-stop)): only then does `status` show the link.
+A stored API access token ([Share an app](#share-an-app)) turns key expiry off and lets
+later apps sign in as you without the browser (the first still needs its login link).
 
 These commands help along the way, and [Commands](#commands) lists every one:
 
-- `ovenlight status`: apps, node state, URL, owner, whether each app answers, and any
-  login link.
+- `ovenlight status`: apps, node state, URL, owner, whether each app answers, any login
+  link, and whether this computer has lost its connection to Tailscale.
 - `ovenlight doctor`: checks, each with its fix. It exits 1 on any failure.
 - `ovenlight check recipe-box`: how the app will look and work on the phone, with fixes.
 - `ovenlight unpublish recipe-box`: stops serving it (see [Unpublish](#unpublish)).
@@ -273,16 +277,19 @@ current copy came with.
 `status` shows any app that isn't on the default setting or limit, and `share` says with
 each invite whose phones keep a copy. `check` warns, and says why, when no phone can keep
 a copy of the app's start page ([app-contract.md](app-contract.md#keep-warm-copies) lists
-what a copy never keeps). The connector keeps each person's copy, and the paths they
-used, in the `copies` folder of its state directory. It deletes both when the person is
-removed, when the setting no longer covers them, when you unpublish the app, or when you
-uninstall the connector (see [Uninstall](#uninstall)). A copy also goes once it's 30 days
-old, a path once the person hasn't used it for 30 days, and both once the person hasn't
-opened the app for 30 days. Each phone keeps its copy, yours as well as a guest's, until
-Ovenlight there next goes online and learns of it, and never past the limit that copy
-came with, by that phone's own clock ([security.md](security.md#keep-warm)). So a guest
-you remove while their phone is offline can keep their copy that long, and shortening the
-limit first doesn't change that.
+what a copy never keeps), and when the app has its own login: Keep Warm keeps no copy
+while the app's start page answers 401 or leads to a page that asks for a password. The
+connector keeps each person's copy, and the paths they used, in the `copies` folder of its
+state directory. It deletes both when the person is removed, when the setting no longer
+covers them, when you unpublish the app, or when you uninstall the connector (see
+[Uninstall](#uninstall)). A
+copy also goes once it's 30 days old, a path once the person hasn't used it for 30 days,
+and both once the person hasn't opened the app for 30 days. Each phone keeps its copy,
+yours as well as a guest's, until Ovenlight there next goes online and learns of it, and
+never past the limit that copy came with, by that phone's own clock
+([security.md](security.md#keep-warm)). So a guest you remove while their phone is
+offline can keep their copy that long, and shortening the limit first doesn't change
+that.
 
 ### Keep an app running
 
@@ -306,7 +313,8 @@ restart empties, and out of Desktop, Documents, Downloads, iCloud Drive, cloud s
 folders and external drives: macOS asks on the Mac's screen before the connector may use
 those, and the app waits until you click Allow. An app kept elsewhere that uses an
 external drive while it runs gets the same question, so publish it and open it once while
-you're at the Mac.
+you're at the Mac. On Windows, keep projects in a folder on the PC's own drive, such as
+`~\src`, not in OneDrive or in a network or WSL folder, even one with a letter of its own.
 
 A project's own tools aren't on the command's `PATH`: run them through `npx` (`npx vite`)
 or an npm script, and a Python virtual environment's tools by path (`.venv/bin/uvicorn`,
@@ -324,11 +332,23 @@ connector's administrator rights. [Keep it running](building-apps.md#keep-it-run
 the building guide has the rest: quoting, virtual environments and Windows.
 
 Whenever the command exits, the connector starts it again, waiting longer each time, up
-to a minute. Once a run has lasted a minute and served on the app's port, the wait starts
-over. Output goes to `<slug>.log` in `~/Library/Logs/ovenlight` on macOS, and in the
-`logs` folder of the [state directory](#what-it-installs) on Linux and Windows. `status`
-shows whether the command runs. Publishing the app again keeps the command and folder,
-and `--run=` or `unpublish` stops running it.
+to a minute, or up to as long as the app took to serve if that's longer. Once a run has
+served on the app's port for a minute, the wait starts over. After a run that took long
+and never served, such as a build that failed, it waits five times as long as the run, up
+to 15 minutes, or up to 5 when something else answered on the port, such as a container
+the command started. `ovenlight restart` starts it at once.
+
+A command can also outlive its app, as `node --watch` does when the app crashes. Once the
+app has served, the connector starts the command again after three minutes in which
+nothing listened on the port and the command printed nothing.
+
+Output goes to `<slug>.log` in `~/Library/Logs/ovenlight` on macOS, and in the `logs`
+folder of the [state directory](#what-it-installs) on Linux and Windows. The connector
+sets `PYTHONUNBUFFERED=1`, so a Python app's output gets there as it prints, and on
+Windows `PYTHONIOENCODING=:backslashreplace`, unless your own environment sets them.
+`status` shows whether the command runs, and names a folder that has moved. Publishing
+the app again keeps the command and folder, and leaves a running copy running, so use
+`ovenlight restart` for new code. `--run=` or `unpublish` stops running it.
 
 ### Unpublish
 
@@ -345,11 +365,12 @@ after the app has left your phone: deleted first, the app stays on your phone un
 remove it. A shareable app stays on your phone once its node is deleted, since the phone
 then can't tell it from an app that moved to another computer. So does the computer's
 only app, with nothing left to tell the phone. Remove either yourself: touch and hold it,
-then choose Remove App. Its copy still goes as [Keep Warm](#keep-warm) says, and with
-Pilot Light the removal reaches the phone through our servers and deletes the copy. An
-app you added by its address with Ovenlight 1.1.0 or later also stays until you remove
-it, and one you removed doesn't come back on its own, even when you publish it again: add
-it with Add App, under the More button.
+then choose Remove App. If you're moving the app to another computer, see
+[Move to a new computer](#move-to-a-new-computer). Its copy still goes as
+[Keep Warm](#keep-warm) says, and with Pilot Light the removal reaches the phone through our
+servers and deletes the copy. An app you added by its address with Ovenlight 1.1.0 or
+later also stays until you remove it, and one you removed doesn't come back on its own,
+even when you publish it again: add it with Add App, under the More button.
 
 ## Connect a coding agent
 
@@ -425,7 +446,7 @@ whose one argument is `mcp`. Write the binary's path out in full, with no `~` or
 ([What it installs](#what-it-installs) has the path on each system).
 
 Then ask your agent to put your app on your phone. It publishes and checks the app, and
-asks you for what only you can do, such as opening the login link and connecting your
+asks you for what only you can do, such as signing in to Tailscale and connecting your
 phone.
 
 ### The MCP tools
@@ -453,11 +474,13 @@ An agent with a shell can run the commands too. `ovenlight doctor --json` and
 a list of `checks`. Each check has an `id`, the `app` it's about when there is one, a
 `status` of `ok`, `warn` or `fail`, and a `message`. Most problems also have a `fix` and
 an `actor`, which says who applies it: `agent` or `person`. A fix the person makes on a
-web page, such as the Tailscale admin console, comes with its `url`. Both commands exit 1
-when a check fails. Like the other answers an agent reads, they fence what the app served
-in `<untrusted-...>` tags wherever a message quotes it, such as a status line, a path or
-the viewport. `doctor` fences Tailscale logins other than yours the same way. A notice on
-stderr names the tag whenever they fence anything, so stdout stays the JSON object.
+web page, such as the Tailscale admin console, comes with its `url`. A sign-in to
+Tailscale doesn't: its fix says to run `ovenlight status` in a terminal, which shows the
+link. Both commands exit 1 when a check fails. Like the other answers an agent reads,
+they fence what the app served in `<untrusted-...>` tags wherever a message quotes it,
+such as a status line, a path or the viewport. `doctor` fences Tailscale logins other
+than yours the same way. A notice on stderr names the tag whenever they fence anything,
+so stdout stays the JSON object.
 
 ## Share an app
 
@@ -482,8 +505,8 @@ ovenlight share recipe-box --to "Sam"
 Without `--to`, it asks who the invite is for. It prints a link, a QR code and a message
 to send.
 
-The first share sets sharing up. With no API access token stored, it asks for one, and
-opens the Tailscale admin console's
+The first share sets sharing up, which takes an owner or admin of your Tailscale network.
+With no API access token stored, it asks for one, and opens the Tailscale admin console's
 [Settings, Keys](https://console.tailscale.com/admin/settings/keys) page in your browser
 when it can: create one there and paste it, with input hidden. It stays stored for later
 shares. Tokens expire after at most 90 days. From two weeks before, `ovenlight status`
@@ -496,10 +519,15 @@ your tailnet policy, and changes nothing until you type `yes`. Only one connecto
 tailnet can share apps, so it refuses while a node in the tailnet is tagged for an app
 and isn't one of this connector's own, and says what to do.
 [security.md](security.md#the-policy-change) explains what it changes and what it refuses
-to touch. Your guests' phones keep no copy of the app until you choose
-[Keep Warm](#keep-warm)'s `everyone`, and `share` names the command after the invite.
-`ovenlight publish --slug recipe-box --shareable` makes an app shareable without inviting
-anyone, and asks about guests' copies as it does.
+to touch. Before you share it, run `ovenlight check recipe-box` and fix what it reports.
+From 1.2.1, `share` looks too. If the app shows its own files (such as `.env`) or a debug
+page, or listens beyond `127.0.0.1`, `share` says so and makes the invite only when you
+type `yes`. If the app doesn't answer, or fails another check while `share` sets it up,
+`share` warns you and makes the invite all the same. Your guests' phones keep no copy of
+the app until you choose [Keep Warm](#keep-warm)'s `everyone`, apart from the starter
+copy an invite can carry while Pilot Light is on, and `share` names the command after the
+invite. `ovenlight publish --slug recipe-box --shareable` makes an app shareable without
+inviting anyone, and asks about guests' copies as it does.
 
 Before connector 1.2.0, `share` sets nothing up and needs `--to`. Store the token with
 `ovenlight auth set`, make the app shareable with
@@ -526,8 +554,8 @@ The other sharing commands:
   Anyone who sees the link can join until it's full, so cancel it once everyone's in.
   Removing someone who joined with it cancels it, and `revoke` says how to make a new one
   for whoever hasn't joined yet. If more strangers' phones join your tailnet with it than
-  there are places left on it and on the app's open invites that aren't group links, the
-  connector cancels it for you ([security.md](security.md#invites)).
+  there's room for on it and on the app's open invites, the connector cancels it for you
+  ([security.md](security.md#invites)).
 - `ovenlight guests --move <device ID> --to "Annie"`: when an invite was opened on
   someone else's phone (a link for Eugene that Annie tapped first), puts that phone, with
   every app it holds, under someone new, or with `--existing` (or `--person <ID>`
@@ -650,16 +678,22 @@ On Windows, a computer restart or shutdown sends that last check-in too, but a S
 the connector with none, so after a Stop the alert comes on the usual schedule.
 Uninstalling the connector ends the watch, so no alert follows, and so does an update
 that fails its trial and goes back, until a release with Pilot Light checks in again.
-`ovenlight pilot-light` says when the relay turns this computer away, and
-`ovenlight doctor` warns when this computer's clock is more than a day behind the
+`ovenlight pilot-light` says when the relay turns this computer away. When the computer
+has been awake for half an hour and the relay has taken no check-in from it, as behind a
+firewall or while the relay has trouble of its own, `ovenlight pilot-light`, `status` and
+`ovenlight doctor` say since when the alert isn't watching. The connector keeps trying by
+itself. `doctor` also warns when this computer's clock is more than a day behind the
 relay's, since the alert can then reach your phone with no sound or banner.
-`ovenlight pilot-light` also says how many of your phones take the alert, and within how
-many days each last told this computer so, which a phone does each time Ovenlight opens
-there with this computer reachable. A phone can stop showing alerts without telling it:
-Ovenlight's notifications turned off in the phone's settings, the app force stopped, or
-the phone's system pausing or offloading it. Opening Ovenlight on that phone tells the
-computer again, and once one has been quiet for over two months, `ovenlight pilot-light`
-suggests it.
+
+`ovenlight pilot-light` also says how many of your phones take the alert, which a phone
+tells the computer each time Ovenlight opens there with this computer reachable. A phone
+can stop showing alerts without telling it: Ovenlight's notifications turned off in the
+phone's settings, the app force stopped, or the phone's system pausing or offloading it.
+Opening Ovenlight on that phone tells the computer again, and once one has been quiet for
+over two months, `ovenlight pilot-light` suggests it. A phone whose Tailscale sign-in
+ends (after 180 days, unless your tailnet sets another time) gets no notifications and no
+alert until you sign in again in Ovenlight on it. To keep a phone signed in, choose
+Disable key expiry for it on the Machines page of the Tailscale admin console.
 
 The alert is on unless the computer runs on a battery and sleeps when its lid closes, as
 a laptop does. The connector checks this hourly:
@@ -686,7 +720,8 @@ this computer's Offline Alert), or here:
 ovenlight pilot-light alerts off
 ```
 
-Give an off two minutes to reach the relay before you stop or uninstall the connector.
+An off usually reaches the relay at once, and within two minutes when the last check-in
+just failed.
 
 Quiet hours are one daily window, in this computer's own time, when it can sleep without
 an alert, as overnight. If it still can't be reached when they end, the alert comes
@@ -709,10 +744,13 @@ One Pilot Light purchase covers 10 computers. A phone with your purchase hands i
 computers on the Tailscale account it's signed in to. Sign that phone in to another
 account, and that account's computers get it too, for as long as your subscription lasts.
 A computer takes a place the first time it uses the purchase, and the place frees 30 days
-after that computer last reached the relay. Nothing frees one sooner: a computer you
-uninstall the connector from frees its place a month later. A reinstall that keeps the
-connector's data keeps its place, and one after `--purge` takes a new one. When the relay
-turns a computer away for this, Pilot Light is off on that computer: `ovenlight
+after that computer last reached the relay. A computer you uninstall the connector from
+frees its place a month later. To free places sooner, send support the codes `ovenlight
+pilot-light` shows on the computers to keep. Support closes the purchase to those
+computers, and every other place frees at once. Buying Pilot Light again isn't a sure way
+to free them, since a renewed purchase usually keeps its computers. A reinstall that keeps
+the connector's data keeps its place, and one after `--purge` takes a new one. When the
+relay turns a computer away for this, Pilot Light is off on that computer: `ovenlight
 pilot-light` says why, and your phones show it as off. Its apps' notifications get the
 same answer. The connector keeps asking the relay, at least weekly, and at most hourly
 when one of your phones opens Ovenlight, and its first request the relay takes after a
@@ -806,12 +844,23 @@ days.
 To move, if the old computer still has the connector, run its
 [uninstall script](#uninstall) there without `--purge`, which stops it for good and keeps
 its data, all but the Keep Warm copies. Skip that section's first step, which unpublishes
-shareable apps. Then copy the folders to the new computer and install the connector
-there: every app and guest carries over. An app the connector runs needs its project
+shareable apps. Copy both folders, the app list and the state folder, and start the
+connector only when both are in place. Then install the connector there: every
+app and guest carries over. Phones keep the Keep Warm copies they have, and each is
+replaced once its person next opens the app. An app the connector runs needs its project
 folder at the same path on the new computer, and the tools its command uses; otherwise
-publish it again from its new folder with `--dir`. Run
-`ovenlight guests` after a restore, revoke anyone who shouldn't be there, and cancel any
-invite you had canceled since the backup. Anyone who joined after it needs a new invite.
+publish it again from its new folder with `--dir`.
+
+To move one app, run `ovenlight unpublish <slug>` on the old computer. If it says the
+app's node stays in your tailnet, delete the node in the admin console (Machines) before
+you next open Ovenlight. Otherwise the app gets a new address on the new computer, and
+your phone may remove the old one with what it stored there. Then publish the app on the
+new computer with the same slug, and leave it on your phone, which opens it from there.
+Guests of a shareable app need new invites.
+
+After you restore from a backup, run `ovenlight guests`: someone you removed since that
+backup is listed again, so remove them again. Cancel any invite you had canceled since
+the backup, too. Anyone who joined after it needs a new invite.
 
 Each time it starts, the connector sends a guest's device nothing of an app (its Keep
 Warm copies or notifications) until the tailnet shows the device is still that app's
@@ -852,7 +901,8 @@ Tailscale account. Apps shared with you don't move: ask for a new invite.
 
 Uninstalling changes nothing in your tailnet. So first, with the connector still running,
 run `ovenlight unpublish <slug>` for each shareable app, which
-[takes it out of your tailnet](#share-an-app). Other app nodes stay in your tailnet,
+[takes it out of your tailnet](#share-an-app). If another computer serves these apps now,
+skip `unpublish` and just run the script. Other app nodes stay in your tailnet,
 offline, until you remove them in the admin console, and the API access token works until
 you revoke it there.
 
@@ -860,18 +910,38 @@ you revoke it there.
 ~/ovenlight-connector/uninstall.sh
 ```
 
-Add `--purge` to delete the connector's data too.
+Add `--purge` to delete the connector's data too, but first move any files of your own
+out of its folders ([What it installs](#what-it-installs)). Without it, the script says
+how to delete the data later. On a Mac and on Windows the script waits for the connector
+to stop, and if it's still stopping after 10 seconds, it says so and deletes nothing: run
+it again in a moment. If a Windows PC says it again, restart the PC, then run it again.
 
-On Windows, run this in an administrator PowerShell, adding `--purge` to the second line
-to delete the data too:
+If you have Pilot Light, uninstalling doesn't cancel it. Cancel it in the store you bought
+it from. The apps stay on your phone, and work again if you install the connector again
+without having used `--purge`. If you're done with them, on your phone, touch and hold each
+app and choose Remove App.
+
+On Windows, run this in an administrator PowerShell (not the one marked x86), adding
+`--purge` at the end to delete the data too:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:ProgramFiles\Ovenlight Connector\uninstall.ps1"
+```
+
+From 1.2.1, the connector keeps that script under Program Files and keeps it current. The
+`uninstall.ps1` in `$HOME\ovenlight-connector`, left by an install before 1.2.1 or by
+Install by hand, isn't kept current, so use the one above. If you don't have it, run the
+one in your home folder instead:
 
 ```powershell
 cd $HOME\ovenlight-connector
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 ```
 
-If you installed from another folder, run the uninstall script beside the install script
-you ran (`connector/uninstall.sh`, or `connector\uninstall.ps1` on Windows, in a clone).
+On a Mac or Linux, if you installed from another folder, run the uninstall script beside
+the install script you ran (`connector/uninstall.sh` in a clone). On Windows, the command
+above serves any install from 1.2.1, a clone's included. Before 1.2.1, run
+`connector\uninstall.ps1` in the clone you installed from.
 
 `uninstall.ps1` also takes the bin folder out of your `PATH`. On Linux, linger stays on,
 since other services of yours may need it: `sudo loginctl disable-linger "$USER"` turns
@@ -879,25 +949,30 @@ it off.
 
 `--purge` deletes node state, the config, the stored API access token, guest records, the
 feedback inbox, the policy backups, Pilot Light's records (your phones' notification
-registrations), the updater's record and settings, and the logs. Without it, all of that
-stays, so a reinstall needs no new logins and keeps updates off if you turned them off.
-Either way, the Keep Warm copies on this computer go, since only a running connector
-deletes them as they age, and a reinstall needs none of them. The connector replaces the
-uninstall script in `~/ovenlight-connector` (where the install command and Install by
-hand put it) with its release's own, within a minute of the update's 10-minute trial
-passing (with updates off, the old script may still be there), so after that it deletes
-the copies. An uninstall script older than the running connector also brings the offline
-alert, so turn the offline alert off first ([Notifications](#notifications)), or use the
-current release's script. If you install the connector again,
-`ovenlight pilot-light alerts default` puts the alert back on its default (or `alerts on`
-turns it on). If you ran the script from another folder, or from a clone, and it is older
-than the current release, use the current release's, or delete the `copies` folder
-yourself: in `~/Library/Application Support/ovenlight` on a Mac, in
+registrations), the updater's record and settings, the logs, and on Windows the uninstall
+script under Program Files.
+
+Without `--purge`, all of that stays, so a reinstall needs no new logins and keeps updates
+off if you turned them off. Either way, the Keep Warm copies on this computer go, since
+only a running connector deletes them as they age, and a reinstall needs none of them. The
+connector replaces the uninstall script (in `~/ovenlight-connector` on a Mac or Linux,
+under Program Files on Windows) with its release's own, within a minute of the update's
+10-minute trial passing (with updates off, the old script may still be there), so after
+that it deletes the copies. An uninstall script older than the running connector also
+brings the offline alert, so turn the offline alert off first
+([Notifications](#notifications)), or use the current release's script. If you install the
+connector again, `ovenlight pilot-light alerts default` puts the alert back on its default
+(or `alerts on` turns it on). If you ran the script from another folder, or from a clone,
+and it is older than the current release, use the current release's, or delete the
+`copies` folder yourself: in
+`~/Library/Application Support/ovenlight` on a Mac, in
 `${XDG_STATE_HOME:-~/.local/state}/ovenlight` on Linux, and in `%LOCALAPPDATA%\ovenlight`
 on Windows. Neither deletes `~/ovenlight-connector`, the unpacked release the uninstall
-script runs from. Afterwards, `rm -r ~/ovenlight-connector` deletes it, or on Windows,
-`cd ~` and then `Remove-Item -Recurse -Force $HOME\ovenlight-connector`. The `PATH` line
-the one-line installer added stays in the profile it named, since other tools may use
+script runs from on a Mac or Linux, and afterwards `rm -r ~/ovenlight-connector` deletes
+it. On Windows, a `$HOME\ovenlight-connector` left by an install before 1.2.1 or by
+Install by hand stays too: `cd ~` and then
+`Remove-Item -Recurse -Force $HOME\ovenlight-connector` deletes it. The `PATH` line the
+one-line installer added stays in the profile it named, since other tools may use
 `~/.local/bin` too.
 
 If you connected a coding agent, remove its `ovenlight` server too, or the agent reports
@@ -923,7 +998,11 @@ found, or neither finds the problem, look here.
 - **The connector isn't running.** `ovenlight status` gives the command that starts it,
   the same as in [Start and stop](#start-and-stop). If it starts and then stops again,
   the end of its log says why, or after a crash the stderr log beside it (the user
-  journal on Linux). [What it installs](#what-it-installs) says where each is.
+  journal on Linux). [What it installs](#what-it-installs) says where each is. On a Mac,
+  also open System Settings and look under General > Login Items (the name can differ
+  between macOS versions) for "Snowy Ghost LLC", which is how macOS lists the connector.
+  If it's off, switch it on and the connector starts by itself. Until you do, starting
+  or installing it again lasts only until the next restart.
 - **A command isn't allowed to reach the connector.** The system kept it from the
   connector, as a coding agent's sandbox does, so the command changed nothing. The
   connector may well be running, so there's nothing to start: let the agent run the
@@ -950,17 +1029,19 @@ found, or neither finds the problem, look here.
 - **Ovenlight says it can't reach one of your apps.** The computer has to be on, awake
   and online ([What the computer needs](#what-the-computer-needs) covers a Mac's login
   and a laptop's lid). Once it is, `ovenlight status` says whether the connector is
-  running. If it's running and `doctor` finds nothing wrong, tap the More button in
-  Ovenlight on the phone, then Settings, then Your Computers, and tap Reconnect
-  (Ovenlight 1.1.0 or later).
+  running, and whether the computer has lost its connection to Tailscale. If the
+  connector is running and `doctor` finds nothing wrong, tap the More button in Ovenlight
+  on the phone, then Settings, then Your Computers, and tap Reconnect (Ovenlight 1.1.0 or
+  later).
 - **The phone shows an error page from the app, such as 400, 403 or Vite's "Blocked
   request", though it works at `127.0.0.1`.** Usually the app turns away its tailnet
   name, which the phone sends as `Host` with every request and as `Origin` with a form.
   Servers that check hosts need to allow `.ts.net`, as
   [the building guide](building-apps.md#serve-plain-http-on-127001) shows for Vite's dev
   server and Django. `ovenlight check <slug>` tests `Host` but sends no form. An app you
-  already self-host may need more, which `check` can miss: Home Assistant answers 400
-  until it trusts the connector as a proxy. Follow the app's recipe in
+  already self-host may need more: Home Assistant answers 400 until it trusts the
+  connector as a proxy, and an app that answers 403 to addresses not on its list needs
+  your tailnet's there. `check` names both. Follow the app's recipe in
   [Apps you already run](apps-you-run.md), or [Any app](apps-you-run.md#any-app) for one
   without a recipe.
 - **An app's output in `ovenlight logs <slug>` says command not found.** A project's own
@@ -983,6 +1064,16 @@ found, or neither finds the problem, look here.
   its first guest sync, then hourly, and before each new invite, and makes no new invites
   until the policy changes. `doctor` names each finding and the edit to make in the admin
   console (Access controls).
+- **`status` or `doctor` says your tailnet policy no longer has Ovenlight's rules for an
+  app.** An edit, or a push of a policy you keep in git, took them out, so guests can't open
+  the app and no new invite to it is made. Run `ovenlight setup-sharing` in a terminal, and
+  copy the new policy to git if you keep it there.
+- **`doctor` says an app's device is still set up for sharing, but your app list says it's
+  private.** The app was shareable before the list was lost or edited, so its guests can't
+  open it, and you may not be able to either. `doctor` gives a command for each way out:
+  publish it with `--shareable`, which gives it back to the guests still on record once you
+  say yes, or `unpublish` it to stop sharing it. After that you can publish it again for
+  yourself.
 - **A guest stopped getting an app's notifications or copies.** `ovenlight guests` warns
   when the app's node can't see their device, and says what to check.
 - **A friend can't open an app you shared.** See
@@ -1038,8 +1129,9 @@ into, and the connector refuses such a folder for the app list too
 - `ovenlight restart <slug>`: stops an app the connector runs and starts it again.
 - `ovenlight unpublish <slug>`: stops serving an app ([Unpublish](#unpublish)).
 - `ovenlight status [--json]`: whether the connector runs, each app's address and
-  whether it answers, any login link, sharing, feedback, updates, Keep Warm and Pilot
-  Light.
+  whether it answers, any login link (not with `--json`), sharing, feedback, updates,
+  Keep Warm and Pilot Light, with a warning when this computer or an app has lost its
+  connection to Tailscale, or an app's sign-in there ends soon or is another account's.
 - `ovenlight doctor [--json]`: checks the whole setup, with a fix for each problem.
 - `ovenlight check <slug> [--json]`: checks how one app will look and work on the phone,
   with a fix for each problem.
@@ -1065,6 +1157,9 @@ into, and the connector refuses such a folder for the app list too
   someone you already share with, add `--existing`, or give `--person <ID>` in place of
   `--to`. `--review` makes one for an app store's review. `--owner <login>` and
   `--owner-label <name>` name the owner on a first share that can't tell who it is.
+  For someone you share with who named themselves on a group link, it also needs
+  `--confirm <ID>`, their person ID. Its refusal gives the command with it, to run if
+  it's who you mean.
 - `ovenlight share <slug> --group "<Label>"`: one link for a group chat, where each
   person types their name as they join ([Share an app](#share-an-app)).
 - `ovenlight share --cancel <id>`: withdraws an open invite.
@@ -1075,6 +1170,10 @@ into, and the connector refuses such a folder for the app list too
 - `ovenlight guests --move <device ID> --to "<Name>"`: puts a phone that opened someone
   else's invite under the right person. `--existing`, or `--person <ID>` in place of
   `--to`, names someone you already share with ([Share an app](#share-an-app)).
+  A move onto someone who named themselves on a group link, or of their device onto
+  someone already shared with, also needs `--confirm <ID>`, the ID of the person the
+  device goes to. Its refusal gives the command with it, and `ovenlight guests` marks
+  each person who named themselves (self-named).
 - `ovenlight revoke <name | device ID | invite ID> [--app <slug>]`: removes a guest from
   every app, or from one with `--app`
   ([If something goes wrong](security.md#if-something-goes-wrong) says when to use a
@@ -1226,8 +1325,8 @@ A release that changes what the install script sets up can't come as an update: 
 and `doctor` say when yours needs its install script. To install it, or the latest
 release at any time, run the [install command](#install) again. To also check that the
 index is no older than the one your connector holds, take the
-[verified steps](#check-a-download-first) yourself instead. Either replaces the files in
-`~/ovenlight-connector`, and the install script reinstalls the connector.
+[verified steps](#check-a-download-first) yourself instead. Either unpacks the release
+and runs its install script, which reinstalls the connector.
 
 Each release from 1.0.1 on also stays in its own folder, such as
 `https://downloads.ovenlight.app/connector/1.0.9/`, with its checksums signed by the keys
@@ -1321,8 +1420,14 @@ On Linux, `$XDG_CONFIG_HOME` and `$XDG_STATE_HOME` take the place of `~/.config`
 `~/.local/state` when set. At 20 MB the log moves to `ovenlight.log.1` beside it,
 replacing the one before. What bypasses the log, such as a crash, goes to
 `ovenlight.stderr.log` beside the log on macOS and Windows, and to the user journal on
-Linux (`journalctl --user -eu ovenlight`). The updater keeps a few files of its own in
-the state directory and the bin folder ([security.md](security.md#the-files-it-keeps)).
+Linux (`journalctl --user -eu ovenlight`).
+
+The updater keeps a few files of its own in the state directory and the bin folder
+([security.md](security.md#the-files-it-keeps)).
+
+On most Linux computers, an app that runs out of memory doesn't take the connector or your
+other apps down with it. An install from before 1.2.1 gets this once you run the install
+script again.
 
 On macOS and Linux, `install.sh` links `ovenlight` in `~/.local/bin`, never replacing a
 file it didn't make. When `~/.local/bin` isn't on your `PATH`, it prints the

@@ -127,16 +127,23 @@ export GOTOOLCHAIN="$GO_TOOLCHAIN"
 # Every module the iPhone links is at android/core's version, so a version raised there
 # raises both phones. ship-testflight's govulncheck of the framework (.shipit.conf) finds what
 # only the iPhone reaches. A module android/core lacks, or one libtailscale needs above
-# android/core's version, stops the build until android/core requires it.
+# android/core's version, stops the build until android/core requires it. A module android/core
+# replaces with another version is replaced the same way here, and go get asks for the version
+# android/core requires.
 linked() {
   (cd "$src" && GOOS=ios GOARCH=arm64 CGO_ENABLED=1 go list -deps -tags "$BUILD_TAGS" \
-    -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}}{{end}}{{end}}' . | LC_ALL=C sort -u)
+    -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}{{end}}{{end}}' . | LC_ALL=C sort -u)
 }
 core_modules="$(cd "$root/android/core" && go list -m -f '{{.Path}}@{{with .Replace}}{{.Version}}{{else}}{{.Version}}{{end}}' all)"
-at_core() { awk -F@ 'NR == FNR { v[$1] = $2; next } { print $1 "@" ($1 in v ? v[$1] : "none") }' <(echo "$core_modules") -; }
-want_modules="$(linked | at_core)"
+core_required="$(cd "$root/android/core" && go list -m -f '{{.Path}}@{{.Version}}' all)"
+core_replaces="$(cd "$root/android/core" && go list -m -f '{{with .Replace}}{{if .Version}}-replace={{$.Path}}={{.Path}}@{{.Version}}{{end}}{{end}}' all | sed '/^$/d')"
+at_core() { awk -F@ 'NR == FNR { v[$1] = $2; next } { print $1 "@" ($1 in v ? v[$1] : "none") }' <(echo "$1") -; }
+want_modules="$(linked | at_core "$core_required")"
 missing="$(sed -n 's/@none$//p' <<<"$want_modules")"
 [ -z "$missing" ] || { printf 'the iPhone links modules outside the module graph of android/core, which no scan of android/core covers; make android/core import them (a require alone goes at the next go mod tidy):\n%s\n' "$missing" >&2; exit 1; }
+# shellcheck disable=SC2086
+[ -z "$core_replaces" ] || (cd "$src" && go mod edit $core_replaces) ||
+  { echo "couldn't replace android/core's replaced modules in libtailscale's go.mod" >&2; exit 1; }
 # shellcheck disable=SC2086
 got="$(cd "$src" && go get $want_modules 2>&1)" || { echo "$got" >&2; exit 1; }
 [ -z "$got" ] || echo "$got" >&2
@@ -145,8 +152,8 @@ if grep -q '^go: downgraded' <<<"$got"; then
   exit 1
 fi
 now="$(linked)"
-[ "$now" = "$(at_core <<<"$now")" ] ||
-  { echo "the iPhone still links modules at other versions than android/core's:" >&2; diff <(echo "$now") <(at_core <<<"$now") >&2; exit 1; }
+[ "$now" = "$(at_core "$core_modules" <<<"$now")" ] ||
+  { echo "the iPhone still links modules at other versions than android/core's:" >&2; diff <(echo "$now") <(at_core "$core_modules" <<<"$now") >&2; exit 1; }
 # The device slice is arm64 and the simulator's arm64 and x86_64; they link the same modules.
 for arch in arm64 amd64; do
   (cd "$src" && GOOS=ios GOARCH="$arch" CGO_ENABLED=1 \

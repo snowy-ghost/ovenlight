@@ -73,15 +73,12 @@ func TestSandboxedClient(t *testing.T) {
 			}
 			defer ln.Close()
 			requests := make(chan string, 10)
-			go func() {
-				for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
-					var req controlRequest
-					json.NewDecoder(conn).Decode(&req)
-					requests <- req.Cmd
-					json.NewEncoder(conn).Encode(controlReply{OK: true})
-					conn.Close()
-				}
-			}()
+			serveEach(ln, func(conn net.Conn) {
+				var req controlRequest
+				json.NewDecoder(conn).Decode(&req)
+				requests <- req.Cmd
+				json.NewEncoder(conn).Encode(controlReply{OK: true})
+			})
 			said, wait := startChild(t, c, "TestSandboxedClient", "OVENLIGHT_TEST_SANDBOXED_DIAL="+state)
 			out, _ := io.ReadAll(said)
 			wait()
@@ -685,6 +682,9 @@ func TestInstalledBinaryFoundFromLow(t *testing.T) {
 		t.Errorf("the low client said:\n%s\nwant:\n%s", out, want)
 	}
 }
+
+// modeFixFor is "": Windows judges access lists, which name no command.
+func modeFixFor(string) string { return "" }
 
 // openToOthers lets every account write into dir, and returns how CheckFolderOf says so.
 func openToOthers(t *testing.T, dir string) string {

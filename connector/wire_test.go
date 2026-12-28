@@ -109,6 +109,7 @@ func wireFixture(t *testing.T) *daemon {
 				Screenshot: "f2a3b4c5d6.png", ScreenshotBytes: 48213},
 		},
 		OpenedSince: wireT0.Add(-30 * day),
+		SelfNamed:   map[string]selfNaming{"8e9f0a1b2c": {Link: group.ID, At: wireT0.Add(3*day + time.Hour)}}, // Annie
 	}
 	guest := []string{policy.GuestTag("coach")}
 	f.Devices = []tsapi.Device{{ID: "5550001", NodeID: "nSamPad", Tags: guest, Authorized: true}} // for the move's retag
@@ -187,7 +188,7 @@ func TestWireFiles(t *testing.T) {
 		}}, "play:example-purchase-token"})
 
 	// Last, as it changes the records: Sam's iPad is Annie's.
-	got["guest-moved"] = adminCall(n, "POST", "/v1/guests/nSamPad/move", `{"to": "annie", "existing": true}`)
+	got["guest-moved"] = adminCall(n, "POST", "/v1/guests/nSamPad/move", `{"to": "annie", "existing": true, "confirm": "8e9f0a1b2c"}`)
 	var moved moveView
 	if err := json.Unmarshal(got["guest-moved"].Body.Bytes(), &moved); err != nil {
 		t.Fatal(err)
@@ -232,7 +233,7 @@ func appsAnswer(t *testing.T, d *daemon) *httptest.ResponseRecorder {
 	n.mu.Unlock()
 	notes := App{Name: "Notes", Slug: "notes", Port: down.Addr().(*net.TCPAddr).Port}
 	d.cfg.Apps = []App{coach, notes}
-	d.nodes["notes"] = newAppNode(notes, d.stateDir, devOptions{}, d)
+	d.nodes["notes"] = newAppNode(notes, d.stateDir, d.root, devOptions{}, d)
 	d.nodes["notes"].backend = "NeedsLogin"
 	return adminCall(n, "GET", "/v1/apps", "")
 }
@@ -320,6 +321,14 @@ func wireErrors(t *testing.T) map[string]*httptest.ResponseRecorder {
 	whoIsAs(n, wireOwner)
 	out["error-"+codeNotFound] = adminCall(n, "DELETE", "/v1/invites/0000000000", "")
 	out["error-"+codeBadRequest] = adminCall(n, "POST", "/v1/invites", "Sam")
+	// Annie named herself on the Family chat link at noon on 28 Sep 2026 where the test runs, so
+	// the refusal, which dates it in the reader's own zone, reads that day in every zone.
+	group := sentInvite("a7b8c9d0e1", "Family chat", "coach", "key-group")
+	group.Person, group.Group, group.Reusable = "", true, true
+	d.sh.st.Groups = []Invite{group}
+	d.sh.st.Guests = []Guest{{DeviceID: "nAnniePhone", Person: "8e9f0a1b2c", Name: "Annie", App: "coach", DeviceName: "annie-pixel", InviteID: group.ID, ClaimedAt: t0}}
+	d.sh.st.SelfNamed = map[string]selfNaming{"8e9f0a1b2c": {Link: group.ID, At: time.Date(2026, 9, 28, 12, 0, 0, 0, time.Local)}}
+	out["error-"+codeSelfNamed] = adminCall(n, "POST", "/v1/invites", `{"person": "8e9f0a1b2c", "app": "coach"}`)
 	feedback := func(note string) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(feedbackRequest{Note: note})
 		rec := httptest.NewRecorder()

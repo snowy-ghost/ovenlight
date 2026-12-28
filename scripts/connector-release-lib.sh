@@ -66,7 +66,13 @@ else
 fi
 
 tmp="$(mktemp -d)"
-trap 'rm -r "$tmp"' EXIT
+# droptmp: removes this run's folder. It can hold read-only files, such as the loose objects
+# of checkbuild's clone, which rm without -f asks about one by one when stdin is a terminal,
+# as it is when signing, so its stdin is not. Their modes stay: a local clone's objects are
+# hard links to the repository's own. No folder in it is read-only.
+# shellcheck disable=SC2217 # rm reads whether stdin is a terminal
+droptmp() { /bin/rm -r "${tmp:?}" < /dev/null; }
+trap droptmp EXIT
 
 # pack <folder> <archive>: archives the folder under its own name, as a .tar.gz or a .zip at
 # a new absolute path, the same way every time, so a build of one commit is the same bytes

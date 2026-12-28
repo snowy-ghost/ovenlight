@@ -22,8 +22,10 @@ tested with the connector's own proxy code and the app in Docker Engine on Linux
   A bare `-p 3000:3000` listens on every address, so anyone on your network could reach
   the app without Ovenlight.
 - **Start the app, then publish it.** `ovenlight publish --port 3000 --name "Grafana"`
-  gives it its own address, `https://grafana.<your-tailnet>.ts.net`. Docker keeps the
-  container running, so there's no `--run`.
+  gives it its own address, `https://grafana.<your-tailnet>.ts.net`. Choose a name you
+  don't mind people seeing: once the app has its HTTPS certificate, public Certificate
+  Transparency logs list its full address, which includes your tailnet's name. Docker
+  keeps the container running, so there's no `--run`.
 - **Give the app its address.** The connector passes the app's tailnet name as `Host`
   and sends `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. An app that
   builds links or checks its host name needs `https://<slug>.<your-tailnet>.ts.net` as

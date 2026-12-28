@@ -75,22 +75,21 @@ func checkPublished(p *paths, slug string, quote func(string) string) ([]Check, 
 	if refusedReach(p.state) != nil {
 		return unreachableChecks(), nil
 	}
-	host, status, problem := tailnetHost(p, app)
+	host, status, problem, err := tailnetHost(p, app)
 	checks := withPortChoice(checkApp(withOwner(app, cfg, status), host, quote), app, quote)
-	if c := heldByOther(app, status, problem != nil && problem.ID == "daemon", p.state, quote); c != nil {
+	if c := heldByOther(app, status, errors.Is(err, errDaemonDown), p.state, quote); c != nil {
 		checks = append([]Check{*c}, checks...)
 	}
 	if c := certificateFinding(p, app.Slug, status); c != nil {
 		checks = append(checks, *c)
 	}
+	connectorDownFix(checks, app, err)
+	downReason(checks, app, status)
 	if problem == nil {
 		return checks, nil
 	}
-	if problem.ID == "daemon" {
-		connectorDownFix(checks, app)
-		if reached(checks) {
-			problem.Message += ". Host checks used the placeholder name " + host + ", since the real one isn't known until the connector runs"
-		}
+	if errors.Is(err, errDaemonDown) && reached(checks) {
+		problem.Message += ". Host checks used the placeholder name " + host + ", since the real one isn't known until the connector runs"
 	}
 	return append([]Check{*problem}, checks...), nil
 }
@@ -109,28 +108,34 @@ func reached(checks []Check) bool {
 }
 
 // tailnetHost asks the running connector for the app node's tailnet name, and returns
-// its status reply too, nil when it isn't running. Without a name, a finding says why,
-// and the name is a placeholder, <slug>.example.ts.net, which a dev server refuses as it
-// would the real one. Without a connector, nothing is served, and the finding fails.
-func tailnetHost(p *paths, app App) (string, *controlReply, *Check) {
+// its status reply too, nil when it isn't running, and the error asking it came to.
+// Without a name, a finding says why, and the name is a placeholder,
+// <slug>.example.ts.net, which a dev server refuses as it would the real one. Without a
+// connector, nothing is served, and the finding fails, as it does for a state folder the
+// connector refuses, which doctor's daemon finding gives too.
+func tailnetHost(p *paths, app App) (string, *controlReply, *Check, error) {
 	placeholder := app.Slug + ".example.ts.net"
 	reply, err := callDaemon(p.state, "status", 10*time.Second)
 	if errors.Is(err, errDaemonDown) {
 		return placeholder, nil, &Check{ID: "daemon", App: app.Slug, Status: statusFail,
 			Message: err.Error() + ", so the phone can't open the app",
-			Fix:     startFix(p), Actor: actorPerson}
+			Fix:     startFix(p), Actor: actorPerson}, err
 	}
 	if err != nil {
-		return placeholder, nil, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn,
-			Message: err.Error() + ", so this checked the app with a placeholder for its tailnet name, " + placeholder + ", which a dev server that refuses other host names refuses too",
-			Fix:     daemonFix(p, err), Actor: actorPerson}
+		id, status := "tailnet-name", statusWarn
+		if errors.As(err, new(stateFolderError)) {
+			id, status = "daemon", statusFail
+		}
+		return placeholder, nil, &Check{ID: id, App: app.Slug, Status: status,
+			Message: err.Error() + ". Until that's fixed, this checked the app with a placeholder for its tailnet name, " + placeholder + ", which a dev server that refuses other host names refuses too",
+			Fix:     daemonFix(p, err), Actor: actorPerson}, err
 	}
 	if host := nodeHost(app, reply); host != "" {
-		return host, reply, nil
+		return host, reply, nil, nil
 	}
 	return placeholder, reply, &Check{ID: "tailnet-name", App: app.Slug, Status: statusWarn,
 		Message: "the app's node has no tailnet name yet, so this checked the app with a placeholder for it, " + placeholder + ", which a dev server that refuses other host names refuses too",
-		Fix:     "Run ovenlight doctor, which says what the node needs, then check again.", Actor: actorAgent}
+		Fix:     "Run ovenlight doctor, which says what the node needs, then check again.", Actor: actorAgent}, nil
 }
 
 // checkApp inspects how app will look and work in Ovenlight. host is the app node's
@@ -151,12 +156,13 @@ func checkApp(app App, host string, quote func(string) string) []Check {
 			viewport, hrefs := parseLayout(body)
 			sheets := readStylesheets(app, host, page, hrefs)
 			checks = append(checks, layoutChecks(viewport, body, sheets, quote)...)
-			for _, c := range []*Check{overscrollCheck(body, sheets, quote), loginCheck(page, body, quote)} {
+			for _, c := range []*Check{colorSchemeCheck(body, sheets), overscrollCheck(body, sheets, quote), loginCheck(page, body, quote)} {
 				if c != nil {
 					checks = append(checks, *c)
 				}
 			}
-			checks = append(checks, localURLCheck(body, quote))
+			checks = append(checks, localURLCheck(body, quote), Check{ID: "on-the-phone", Status: statusOK,
+				Message: "check can't see text size in fields (an iPhone zooms in under 16px) or scrolling: try both on the phone"})
 		}
 		checks = append(checks, discoveryChecks(app, host, quote)...)
 	}
@@ -263,9 +269,9 @@ func (s *series) unchecked(id, what string) *Check {
 // unanswered is the finding of a check that wasn't made because the app didn't answer
 // request.
 func unanswered(id, what, request string) Check {
-	return Check{ID: id, Status: statusWarn, Actor: actorAgent,
+	return Check{ID: id, Status: statusWarn, Actor: actorAgent, unanswered: request,
 		Message: "the app didn't answer " + request + ", so " + what + " wasn't checked",
-		Fix:     "Check the app's own log: it accepts connections but doesn't answer requests. Then check again."}
+		Fix:     "Check the app's own log, then check again."}
 }
 
 // What the checks that send a series of requests find out, for unchecked.
@@ -441,9 +447,11 @@ func servedFilesCheck(app App, host string, page *url.URL, body []byte, quote fu
 		switch {
 		case servesFile(s, "/.env", envLine.Match):
 			c.Message = "GET /.env returns a .env file, so the app serves its folder" + exposed
+			c.shows = showsFiles(".env")
 		// Express hides dotfiles, so there /.env answers 404 though the folder is served.
 		case servesFile(s, "/package.json", isPackage):
 			c.Message = "GET /package.json returns a package.json, so the app serves its folder" + exposed
+			c.shows = showsFiles("package.json")
 		default:
 			if u := s.unchecked(c.ID, servedFilesWhat); u != nil {
 				return *u
@@ -477,10 +485,11 @@ func servedFilesCheck(app App, host string, page *url.URL, body []byte, quote fu
 	if resp, got, ok := s.get(http.MethodGet, "/ovenlight-check-"+strings.ToLower(rand.Text()), nil); ok && resp.StatusCode == http.StatusOK {
 		anyPath = got
 	}
-	var served []string
+	var served, names []string
 	for _, a := range order[:min(len(order), maxServedProbes)] {
 		resp, got, ok := s.get(http.MethodGet, (&url.URL{Path: a.path}).EscapedPath(), nil)
 		if ok && resp.StatusCode == http.StatusOK && a.file.serves(got) && !bytes.HasPrefix(anyPath, a.file.head) {
+			names = append(names, a.file.rel)
 			if served = append(served, "GET "+quote(clip(a.path, 80))+" returns "+quote(clip(a.file.rel, 80))); len(served) == 3 {
 				break
 			}
@@ -495,7 +504,21 @@ func servedFilesCheck(app App, host string, page *url.URL, body []byte, quote fu
 		return c
 	}
 	c.Message = strings.Join(served, "; ") + ", from the app's folder" + exposed
+	c.shows = showsFiles(names...)
 	return c
+}
+
+// plainName matches a file's name that reads as nothing but one, in a question to a person.
+var plainName = regexp.MustCompile(`^[\w./-]{1,60}$`)
+
+// showsFiles is Check.shows for an app that serves these files of its own.
+func showsFiles(names ...string) string {
+	slices.Sort(names)
+	names = slices.DeleteFunc(slices.Compact(names), func(n string) bool { return !plainName.MatchString(n) })
+	if len(names) == 0 {
+		return "shows its own files to anyone who can open it."
+	}
+	return "shows its own files, " + strings.Join(names, ", ") + " included, to anyone who can open it."
 }
 
 // fileHead returns up to n of the file's first bytes, none when it can't be read.
@@ -538,6 +561,7 @@ func debugCheck(app App, host string, quote func(string) string) Check {
 		for _, page := range debugPages {
 			if page.pattern.Match(body) {
 				return Check{ID: "debug-mode", Status: statusFail, Actor: actorAgent,
+					shows:   "shows anyone who can open it " + page.name + ", with its source code and settings.",
 					Message: "GET " + path + " shows " + page.name + ", so an error shows whoever opens the app its source code and settings",
 					Fix:     `Turn debug mode off. In Django, set DEBUG = False and ALLOWED_HOSTS = [".ts.net", "127.0.0.1", "localhost"]. In Flask, pass debug=False to app.run, and drop --debug and FLASK_DEBUG=1.`}
 			}
@@ -669,7 +693,8 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 
 		body, err := io.ReadAll(io.LimitReader(resp.Body, copies.MaxBody+1)) // all a copy keeps, to tell one too long
 		resp.Body.Close()
-		if err != nil {
+		sending := os.IsTimeout(err) && len(body) > 0 // a page that streams is judged on what came
+		if err != nil && !sending {
 			return nil, nil, unkeptAt, unkept, []Check{{ID: "home-page", Status: statusFail, Message: "reading " + quote(clip(page.RequestURI(), 80)) + " failed: " + quote(clip(err.Error(), 200)),
 				Fix: "Check the app's own log.", Actor: actorAgent}}
 		}
@@ -709,6 +734,11 @@ func fetchHome(app App, host string, quote func(string) string) (_ *url.URL, _ [
 				Message: fmt.Sprintf("the home page, %s, is %s, not HTML, so its layout wasn't checked", quote(clip(page.RequestURI(), 80)), orDash(quote(clip(mediaType, 80)))),
 				Fix:     "Ovenlight opens the app at /, so / should lead to a web page.", Actor: actorAgent})
 		}
+		if sending {
+			checks = append(checks, Check{ID: "home-page", Status: statusWarn, Actor: actorAgent,
+				Message: fmt.Sprintf("the home page, %s, hadn't finished its reply after %s, and the phone shows a page as loading until it ends", quote(clip(page.RequestURI(), 80)), humanDuration(appClient.Timeout)),
+				Fix:     "Send the whole page first, and stream updates from another path."})
+		}
 		return page, body, unkeptAt, unkept, checks
 	}
 }
@@ -730,7 +760,7 @@ func redirectCheck(page, next, home *url.URL, quote func(string) string) *Check 
 		c.Fix = "Redirect to a relative path, such as /app, or build the URL from the request's Host."
 	default:
 		c.Message = fmt.Sprintf("GET %s redirects to %s, another website, which Ovenlight opens in a browser that doesn't come back to the app", from, target)
-		c.Fix = "Keep / on the app. If this is a sign-in, drop it: the connector already says who is calling in the Ovenlight-User-Id header."
+		c.Fix = "Keep / on the app. That website may be a sign-in. " + loginFix
 	}
 	return c
 }
@@ -862,6 +892,20 @@ func safeAreaCheck(body []byte, sheets []stylesheet, quote func(string) string) 
 	return c
 }
 
+// colorScheme matches what a page or stylesheet that has a dark look mentions.
+var colorScheme = regexp.MustCompile(`(?i)color-scheme|light-dark\(`)
+
+// colorSchemeCheck warns when neither the page nor the stylesheets it links mention a color
+// scheme. One that didn't load may, which safeAreaCheck names.
+func colorSchemeCheck(body []byte, sheets []stylesheet) *Check {
+	if colorScheme.Match(body) || slices.ContainsFunc(sheets, func(s stylesheet) bool { return s.failed != "" || colorScheme.Match(s.css) }) {
+		return nil
+	}
+	return &Check{ID: "color-scheme", Status: statusWarn, Actor: actorAgent,
+		Message: "neither the home page nor the stylesheets it links from the app mention a color scheme (prefers-color-scheme, color-scheme or light-dark()), so it may look the same in light and dark",
+		Fix:     "Give the page colors for light and dark. CSS that a script loads isn't read here: if it has both, nothing needs to change. In an app you didn't write, leave it."}
+}
+
 // overscrollNone matches overscroll-behavior (or -y) set to none on html, body or :root,
 // in a style rule or a style attribute.
 var overscrollNone = regexp.MustCompile(`(?i)(?:(?:^|[\s{}>/,])(?:html|body|:root)(?:[.#:\[][^\s,{]*)?\s*(?:,\s*(?:html|body|:root)(?:[.#:\[][^\s,{]*)?\s*)*\{[^}]*?|<(?:html|body)\b[^>]*?\bstyle\s*=\s*(?:"[^"]*?|'[^']*?))overscroll-behavior(?:-y)?\s*:\s*none\b`)
@@ -883,26 +927,32 @@ func overscrollCheck(body []byte, sheets []stylesheet, quote func(string) string
 	}
 	return &Check{ID: "overscroll", Status: statusWarn, Actor: actorAgent,
 		Message: where + " sets overscroll-behavior: none on html or body, so the page doesn't move when pulled down at the top",
-		Fix:     "Remove it: pulling down at the top is how people reach Ovenlight's menu (Reload, Send Feedback)."}
+		Fix:     "Remove it: pulling down at the top is how people reach Ovenlight's menu (Reload, Send Feedback). In an app you didn't write, leave it: the handle at the top opens the menu."}
 }
 
-// passwordField matches a password input.
-var passwordField = regexp.MustCompile(`(?i)<input\b[^>]*\btype\s*=\s*["']?password\b`)
+// loginFix is for an app with a sign-in of its own. Only one made for Ovenlight and opened
+// nowhere else can go without: any other needs it for those who don't come through the connector.
+const loginFix = "Keep the sign-in of an app that came with one, such as Grafana, and of any app that also opens without Ovenlight (https://ovenlight.app/docs/apps-you-run). " +
+	"An app made for Ovenlight that opens only in Ovenlight doesn't need one: Ovenlight-User-Id, a header the connector sends with each request, says who is asking."
 
 // loginCheck warns when the home page is a sign-in, by where / redirects or a password
 // field on the page it lands on: Ovenlight says who is calling already.
 func loginCheck(page *url.URL, body []byte, quote func(string) string) *Check {
 	what := ""
-	if path := strings.ToLower(page.Path); path != "/" && (strings.Contains(path, "login") || strings.Contains(path, "signin") || strings.Contains(path, "sign-in")) {
+	if copies.IsSignIn(page.Path) {
 		what = "GET / redirects to " + quote(clip(page.Path, 80)) + ", a sign-in page"
-	} else if passwordField.Match(body) {
+	} else if copies.AsksPassword(page.Path, body) {
 		what = "the home page, " + quote(clip(page.Path, 80)) + ", asks for a password"
 	} else {
 		return nil
 	}
+	what += ", though only people the owner shares the app with reach it through Ovenlight, and the connector says who each one is"
+	if page.RequestURI() != "/" && copies.AsksPassword(page.Path, body) {
+		what += ". Keep Warm keeps no copy of the app"
+	}
 	return &Check{ID: "login", Status: statusWarn, Actor: actorAgent,
-		Message: what + ", though only people the owner shares the app with reach it, and the connector says who each one is",
-		Fix:     "Ovenlight already says who is calling; drop the login and use Ovenlight-User-Id, the header the connector sends with each request (Ovenlight-User has the person's name)."}
+		Message: what,
+		Fix:     loginFix}
 }
 
 // localURL matches an absolute URL naming this computer's loopback, which on the phone is

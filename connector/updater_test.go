@@ -304,6 +304,27 @@ func TestUpdaterRefreshesTheUninstallScript(t *testing.T) {
 	}
 }
 
+// Where the connector keeps the uninstall script's folder itself (Windows), a release an
+// update swapped in makes the folder when it's missing and gives it the script, from an
+// archive downloaded into that folder, not the bin folder.
+func TestUpdaterMakesTheKeptUninstallFolder(t *testing.T) {
+	srv := newReleaseServer(t)
+	srv.publish("1.2.0", "1.1.0", "1.1.0", 1)
+	tu := newTestUpdater(t, srv, t.TempDir(), "1.2.0", at(0, 12, 0), false)
+	tu.st.Updated, tu.st.Minute = &updateEvent{From: "1.1.2", To: "1.2.0"}, 12*60
+	tu.unpacked = filepath.Join(t.TempDir(), uninstallFolderName)
+	made := 0
+	tu.makeUnpacked = func(dir string) error { made++; return os.Mkdir(dir, 0o700) }
+	// The bin folder's download can't be written, so only a download elsewhere works.
+	os.MkdirAll(filepath.Join(tu.bin(), "ovenlight.download", "held"), 0o700)
+	tu.pollAt(at(0, 12, 1))
+	b, err := os.ReadFile(filepath.Join(tu.unpacked, uninstallScript()))
+	left, _ := os.ReadDir(tu.unpacked)
+	if made != 1 || string(b) != "uninstall 1.2.0" || len(left) != 1 || tu.st.Unpacked != "1.2.0" || tu.st.UnpackTries != 0 {
+		t.Errorf("made %d times, script %q (%v), %d files, record %q, %d tries", made, b, err, len(left), tu.st.Unpacked, tu.st.UnpackTries)
+	}
+}
+
 // A release given its script once gives it again when it comes back after another ran,
 // such as an installer's older release whose own script went into the folder.
 func TestUpdaterRefreshesTheUninstallScriptAfterAnotherReleaseRan(t *testing.T) {
@@ -1253,6 +1274,11 @@ func TestUpdateFinding(t *testing.T) {
 			pending(u)
 			u.Failure = &updateFailure{Version: "1.2.0", Count: 3, Error: "swap not implemented"}
 		}), "1.1.5", true, statusWarn, "If it then keeps stopping, install 1.1.5 again with the steps for an older release in " + olderDocs},
+		{"failed three times, state folder refused", view(func(u *updateView) {
+			pending(u)
+			u.SelfUpdating, u.folderRefused = false, true // as doctor finds it
+			u.Failure = &updateFailure{Version: "1.2.0", Count: 3, Error: "swap not implemented"}
+		}), "1.1.5", false, statusWarn, "the next night's update installs 1.2.0"},
 		{"doesn't run here", view(func(u *updateView) {
 			pending(u)
 			u.Failure = &updateFailure{Version: "1.2.0", Count: 3, Error: "the downloaded 1.2.0 " + notRunnable + ": exec format error"}
@@ -1281,7 +1307,7 @@ func TestUpdateFinding(t *testing.T) {
 		if c.name == "below secure, waiting, not running" && got.Fix != "" {
 			t.Errorf("%s: %q, though it installs nothing while down", c.name, got.Fix)
 		}
-		if c.name == "doesn't run here" && strings.Contains(got.Fix, installDocs) {
+		if (c.name == "doesn't run here" || c.name == "failed three times, state folder refused") && strings.Contains(got.Fix, installDocs) {
 			t.Errorf("%s: offers an install by hand, which fails the same way", c.name)
 		}
 		// The verified steps take an older index too, whatever the checks failed on.

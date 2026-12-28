@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	maxScreenshot    = 5 << 20   // decoded PNG
-	maxNote          = 4000      // characters
-	maxFeedbackStore = 500 << 20 // the inbox keeps the newest feedback up to this many bytes
-	maxFeedbackItems = 1000      // and this many items
-	feedbackPerHour  = 30        // per person
+	maxScreenshot    = 5 << 20         // decoded PNG
+	maxNote          = 4000            // characters
+	maxFeedbackStore = 500 << 20       // the inbox keeps the newest feedback up to this many bytes
+	maxFeedbackItems = 1000            // and this many items
+	feedbackPerHour  = 30              // per person
+	feedbackAgain    = 5 * time.Minute // the same feedback within this is one whose answer was lost
 	maxFeedbackBody  = maxScreenshot*4/3 + 64<<10
 	// A small PNG can decode to a huge image, so its size is capped before decoding.
 	maxScreenshotSide   = 8192
@@ -162,21 +163,35 @@ func (l *feedbackLimiter) begin(who string) (done func(), ok bool) {
 
 // makeRoomLocked drops feedback until fb fits: its sender's oldest item first, so one
 // person filling the inbox pushes out only their own, and the oldest overall once the
-// sender has none. It returns the dropped items, whose screenshots the caller deletes.
-// The caller holds sh.mu.
+// sender has none. Past the byte limit only items with a screenshot go, since notes alone
+// never reach it. A guest's item never pushes out the owner's: with only those left, it is
+// kept past the limit, and the next guest's takes its place. It returns the dropped items,
+// whose screenshots the caller deletes. The caller holds sh.mu.
 func (st *sharingState) makeRoomLocked(fb Feedback) []Feedback {
 	total := fb.size()
 	for _, f := range st.Feedback {
 		total += f.size()
 	}
 	var dropped []Feedback
-	for len(st.Feedback) > 0 && (len(st.Feedback) >= maxFeedbackItems || total > maxFeedbackStore) {
-		// Items are appended in order, so the oldest come first.
-		i := max(0, slices.IndexFunc(st.Feedback, func(f Feedback) bool { return f.UserID == fb.UserID }))
-		dropped = append(dropped, st.Feedback[i])
-		total -= st.Feedback[i].size()
-		st.Feedback = slices.Delete(st.Feedback, i, i+1)
+	drop := func(full func() bool, goes func(Feedback) bool) {
+		for full() {
+			// Items are appended in order, so the oldest come first.
+			i := slices.IndexFunc(st.Feedback, func(f Feedback) bool { return f.UserID == fb.UserID && goes(f) })
+			if i < 0 {
+				i = slices.IndexFunc(st.Feedback, func(f Feedback) bool {
+					return goes(f) && (fb.Role == string(RoleOwner) || f.Role != string(RoleOwner))
+				})
+			}
+			if i < 0 {
+				return
+			}
+			dropped = append(dropped, st.Feedback[i])
+			total -= st.Feedback[i].size()
+			st.Feedback = slices.Delete(st.Feedback, i, i+1)
+		}
 	}
+	drop(func() bool { return total > maxFeedbackStore }, func(f Feedback) bool { return f.Screenshot != "" })
+	drop(func() bool { return len(st.Feedback) >= maxFeedbackItems }, func(Feedback) bool { return true })
 	return dropped
 }
 
@@ -199,7 +214,8 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 	// uploads cost more than one read of up to maxFeedbackBody at a time.
 	done, ok := limiter.begin(c.userID())
 	if !ok {
-		writeError(w, http.StatusTooManyRequests, codeRateLimited, "your last feedback is still being sent")
+		// The phones answer a 429 with words of their own about the hour's limit.
+		writeError(w, http.StatusConflict, codeRateLimited, "your last feedback is still being sent. Try again in a minute")
 		return
 	}
 	defer done()
@@ -233,11 +249,10 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 	fb := Feedback{ID: newID(), At: time.Now(), App: app.Slug, From: c.displayName(), Role: string(role), UserID: c.userID(),
 		Device: c.DeviceName, DeviceID: c.DeviceID, PageURL: pageAddress(req.PageURL), Note: note}
 	if img != nil {
-		dir := feedbackDir(d.stateDir)
 		fb.Screenshot, fb.ScreenshotBytes = fb.ID+".png", len(img)
-		path := filepath.Join(dir, fb.Screenshot)
-		if err := jsonfile.MkdirPrivate(dir); err != nil || os.WriteFile(path, img, 0o600) != nil {
-			os.Remove(path)
+		name, _ := screenshotName(fb)
+		if err := jsonfile.MkdirPrivate(feedbackDir(d.stateDir)); err != nil || d.root.WriteFile(name, img, 0o600) != nil {
+			d.root.Remove(name)
 			writeError(w, http.StatusInternalServerError, codeInternal, "couldn't store the screenshot")
 			return
 		}
@@ -251,17 +266,32 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 			fb.From, fb.UserID = g.Name, g.UserID()
 		}
 	}
+	// Someone whose phone lost the answer sends the same thing again.
+	if i := slices.IndexFunc(d.sh.st.Feedback, func(f Feedback) bool {
+		return f.UserID == fb.UserID && f.App == fb.App && f.Note == fb.Note && f.PageURL == fb.PageURL && f.ScreenshotBytes == fb.ScreenshotBytes &&
+			fb.At.Sub(f.At).Abs() < feedbackAgain
+	}); i >= 0 {
+		first := d.sh.st.Feedback[i].ID
+		d.sh.mu.Unlock()
+		d.removeScreenshots(fb)
+		writeJSON(w, http.StatusOK, feedbackSentView{ID: first})
+		return
+	}
+	before := slices.Clone(d.sh.st.Feedback) // makeRoomLocked changes the list in place
 	dropped := d.sh.st.makeRoomLocked(fb)
 	d.sh.st.Feedback = append(d.sh.st.Feedback, fb)
-	if err := d.sh.saveLocked(); err != nil {
-		log.Printf("[%s] feedback %s: saving: %v", app.Slug, fb.ID, err)
+	err = d.sh.saveLocked()
+	if err != nil {
+		d.sh.st.Feedback = before // so the phone keeps the note and offers to send it again
 	}
 	d.sh.mu.Unlock()
-	for _, f := range dropped {
-		if path, ok := screenshotPath(d.stateDir, f); ok {
-			os.Remove(path)
-		}
+	if err != nil {
+		log.Printf("[%s] feedback %s: saving: %v", app.Slug, fb.ID, err)
+		d.removeScreenshots(fb)
+		writeError(w, http.StatusInternalServerError, codeInternal, "couldn't save the feedback")
+		return
 	}
+	d.removeScreenshots(dropped...)
 	if len(dropped) > 0 {
 		log.Printf("[%s] feedback inbox full: dropped %d older items", app.Slug, len(dropped))
 	}
@@ -269,26 +299,42 @@ func (d *daemon) handleFeedback(w http.ResponseWriter, r *http.Request, c caller
 	writeJSON(w, http.StatusOK, feedbackSentView{ID: fb.ID})
 }
 
-// sweepScreenshots removes the files in the feedback folder that no record in st names: a
-// screenshot is written before its record is saved, so a crash in between, or a save that
-// failed, leaves one the inbox's bound doesn't count. Only the connector's start runs it,
-// before any feedback can arrive, and only when it read the records file.
-func sweepScreenshots(stateDir string, st *sharingState) {
-	entries, _ := os.ReadDir(feedbackDir(stateDir))
-	for _, e := range entries {
-		if !slices.ContainsFunc(st.Feedback, func(f Feedback) bool { return f.Screenshot == e.Name() }) {
-			os.Remove(filepath.Join(feedbackDir(stateDir), e.Name()))
+func (d *daemon) removeScreenshots(items ...Feedback) {
+	for _, f := range items {
+		if name, ok := screenshotName(f); ok {
+			d.root.Remove(name)
 		}
 	}
 }
 
-// screenshotPath returns where a feedback item's screenshot is stored, refusing names
-// that aren't plain file names.
-func screenshotPath(stateDir string, fb Feedback) (string, bool) {
+// sweepScreenshots removes the files in the feedback folder that no record in st names: a
+// screenshot is written before its record is saved, so a crash in between, or a save that
+// failed, leaves one the inbox's bound doesn't count. Only the connector's start runs it,
+// before any feedback can arrive, and only when it read the records file. It goes through
+// root, the state folder's.
+func sweepScreenshots(root *os.Root, st *sharingState) {
+	for _, e := range readDirIn(root, feedbackFolder) {
+		if !slices.ContainsFunc(st.Feedback, func(f Feedback) bool { return f.Screenshot == e.Name() }) {
+			root.Remove(filepath.Join(feedbackFolder, e.Name()))
+		}
+	}
+}
+
+// screenshotName returns where a feedback item's screenshot is stored in the state folder,
+// refusing names that aren't plain file names.
+func screenshotName(fb Feedback) (string, bool) {
 	if fb.Screenshot == "" || fb.Screenshot != filepath.Base(fb.Screenshot) || strings.HasPrefix(fb.Screenshot, ".") {
 		return "", false
 	}
-	return filepath.Join(feedbackDir(stateDir), fb.Screenshot), true
+	return filepath.Join(feedbackFolder, fb.Screenshot), true
+}
+
+// screenshotPath is screenshotName's path under stateDir.
+func screenshotPath(stateDir string, fb Feedback) (string, bool) {
+	if name, ok := screenshotName(fb); ok {
+		return filepath.Join(stateDir, name), true
+	}
+	return "", false
 }
 
 // readFeedback lists feedback from the state file, newest first, optionally for one

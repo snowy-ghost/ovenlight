@@ -2,17 +2,20 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -37,6 +40,9 @@ type App struct {
 	// KeepWarmDays is how many days phones keep a copy of the app without a new one, 0 for
 	// the default, keepWarmMaxDays. It's kept beside KeepWarm.
 	KeepWarmDays int `json:"-"`
+	// keepWarmUnread is that the Keep Warm file can't be read, so KeepWarm is off, which
+	// no one set.
+	keepWarmUnread bool
 	// Run is a shell command the connector keeps running in Dir, with PORT and HOST set
 	// (see supervise.go). An app without one is started some other way. They are kept in
 	// the commands file beside the config (see commandsPath), not in it.
@@ -58,6 +64,19 @@ type Config struct {
 	Owner string `json:"owner,omitempty"`
 	// OwnerLabel is how invites and guests see the owner, for example "Sam".
 	OwnerLabel string `json:"ownerLabel,omitempty"`
+	// Unpublished is when the owner unpublished each app that isn't listed since. An app
+	// missing with no time here is only missing from the list, as from one lost, put back
+	// from a backup or edited: it's refused to everyone and keeps all its people have. It's
+	// kept in a file of its own (see unpublishedPath).
+	Unpublished map[string]time.Time `json:"-"`
+	// left is what the files beside the config still hold of apps missing from it.
+	left map[string]leftSettings
+}
+
+// leftSettings are an app's entries beside the config, where it isn't listed.
+type leftSettings struct {
+	appCommand
+	keepWarmEntry
 }
 
 // defaultConfigPath is the app list: under ~/.config on macOS and Linux (or
@@ -89,6 +108,11 @@ func commandsPath(configPath string) string { return besideConfig(configPath, "c
 // keepWarmPath keeps the apps' Keep Warm settings beside the config, as commandsPath
 // does: keep-warm.json beside config.json.
 func keepWarmPath(configPath string) string { return besideConfig(configPath, "keep-warm.json") }
+
+// unpublishedPath keeps when apps were unpublished beside the config, as commandsPath
+// does: unpublished.json beside config.json, where the save of a connector that doesn't
+// know the records leaves them.
+func unpublishedPath(configPath string) string { return besideConfig(configPath, "unpublished.json") }
 
 // keepWarmEntry is an app's Keep Warm setting, as the Keep Warm file keeps it by slug,
 // with the name and port of the app it was set for. A connector rolled back to 1.1.4
@@ -131,12 +155,20 @@ func besideConfig(configPath, file string) string {
 // refuses whatever it then reads there (madeAfterCheck).
 func configFolderPrivate(configPath string) (missing bool, err error) {
 	dir := filepath.Dir(configPath)
+	refuse := refusedKept
+	if filepath.Clean(configPath) != filepath.Clean(defaultConfigPath()) {
+		// One named with --config may be kept open to others on purpose (see
+		// readyConfigFolder), so its refusal names no chmod go-w, and for an access list
+		// only the removal of the entry it refused, leaving the rest of the list and the
+		// lists of what the folder holds as they are.
+		refuse = func(err error, advice, dir string) error { return refused(err, advice, dir, "") }
+	}
 	err = jsonfile.CheckFolderOf(dir, os.Geteuid())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, configFolderError{refused(err, configFolderAdvice, dir, "-RN")}
+		return false, configFolderError{refuse(err, configFolderAdvice(configPath), dir)}
 	} else if err == nil {
 		if err := jsonfile.CheckUnreadable(dir); err != nil {
-			return false, configFolderError{refused(err, ", so another account could read your API credential: make the folder yours alone, or choose another with --config", dir, "-RN")}
+			return false, configFolderError{refuse(err, ", so another account could read your API credential: make the folder yours alone, or choose another with --config", dir)}
 		}
 	}
 	afterConfigCheck()
@@ -162,7 +194,7 @@ var afterConfigCheck = func() {}
 // account that can write into its parent. A folder the connector makes is there before
 // the load that reads it.
 func madeAfterCheck(configPath string) error {
-	return configFolderError{fmt.Errorf("%s appeared after the connector checked it%s", filepath.Dir(configPath), configFolderAdvice)}
+	return configFolderError{fmt.Errorf("%s appeared after the connector checked it%s", filepath.Dir(configPath), configFolderAdvice(configPath))}
 }
 
 // readyConfigFolder is each load's check of the config folder. The default one is made the
@@ -180,11 +212,19 @@ type configFolderError struct{ error }
 
 func (e configFolderError) Unwrap() error { return e.error }
 
-const configFolderAdvice = ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config" + changedAdvice
+// configFolderAdvice says nothing of removing a folder named with --config, which may hold
+// other work.
+func configFolderAdvice(configPath string) string {
+	changed := ". Another account may have changed its files"
+	if filepath.Clean(configPath) == filepath.Clean(defaultConfigPath()) {
+		changed = changedAdvice
+	}
+	return ", so another program could change the commands the connector runs: make the folder yours alone, or choose another with --config" + changed
+}
 
 // changedAdvice follows the advice in each refusal of a folder others can write into: the
 // connector leaves such a folder as found, and making it private keeps what was put there.
-const changedAdvice = ". If you didn't open it up, another account may have changed its files: remove it and set up again"
+const changedAdvice = ". Before you use or remove what's in it, see Security in the docs"
 
 // refused ends err, a folder check's refusal, with advice, which starts ", so", and for
 // an access list (see jsonfile.AccessListError) the command that shows the list and the
@@ -214,6 +254,24 @@ func refused(err error, advice, dir, flags string) error {
 		fix = fmt.Sprintf("chmod '-a#' %d %s removes entry %d", e.Entry, shellQuote(dir), e.Entry)
 	}
 	return fmt.Errorf("%w%s. ls -led %s shows the list, and %s", err, advice, shellQuote(e.Path), fix)
+}
+
+// refusedKept is refused for a folder the connector keeps, the state, app log or config
+// folder, which CheckFolderOf requires its owner to own. One refused for its mode (see
+// jsonfile.ModeError) ends with modeFix, the command for it.
+func refusedKept(err error, advice, dir string) error {
+	r := refused(err, advice, dir, "-RN")
+	if m, ok := errors.AsType[*jsonfile.ModeError](err); ok {
+		return fmt.Errorf("%w%s", r, modeFix(m.Path))
+	}
+	return r
+}
+
+// modeFix is what refusedKept adds for a folder whose mode gives its group or everyone
+// write: chmod go-w takes that write away, which is all the folder check asks, and leaves
+// the rest of its mode as it is.
+func modeFix(dir string) string {
+	return ". To make it yours alone: chmod go-w " + shellQuote(dir)
 }
 
 // appCommand is an app's command and the directory it runs in, as the commands file
@@ -258,11 +316,19 @@ func LoadConfig(path string) (*Config, error) {
 }
 
 // loadConfigFile is LoadConfig, also reporting whether the file exists. It reads the
-// config and its apps' commands and Keep Warm settings.
+// config, its apps' commands and Keep Warm settings, and the unpublishes on record, which
+// it reads last: Save writes one before the list that lacks its app.
 func loadConfigFile(path string) (c *Config, found bool, err error) {
 	data, err := jsonfile.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &Config{}, false, nil
+		c = &Config{}
+		c.readUnpublished(path)
+		commands, keepWarm := map[string]appCommand{}, map[string]keepWarmEntry{}
+		if err := errors.Join(readBeside(commandsPath(path), &commands), readBeside(keepWarmPath(path), &keepWarm)); err != nil {
+			log.Printf("%v: %s", err, besideAdvice)
+		}
+		c.setLeft(commands, keepWarm)
+		return c, false, nil
 	}
 	if err != nil {
 		return nil, false, err
@@ -273,10 +339,12 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 	}
 	commands, keepWarm := map[string]appCommand{}, map[string]keepWarmEntry{}
 	if err := readBeside(commandsPath(path), &commands); err != nil {
-		return nil, true, err
+		return nil, true, fmt.Errorf("%w: %s", err, besideAdvice)
 	}
-	if err := readBeside(keepWarmPath(path), &keepWarm); err != nil {
-		return nil, true, err
+	unread := readBeside(keepWarmPath(path), &keepWarm)
+	if unread != nil {
+		keepWarm = nil
+		log.Printf("%v: Keep Warm is off for every app, and phones keep the copies they have: %s", unread, besideAdvice)
 	}
 	apps := c.Apps[:0]
 	for _, app := range c.Apps {
@@ -287,30 +355,13 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 		cmd := commands[app.Slug]
 		app.Run, app.Dir = cmd.Run, cmd.Dir
 		if err := app.Validate(); err != nil {
-			return nil, true, fmt.Errorf("%s: %w", commandsPath(path), err)
+			return nil, true, fmt.Errorf("%s: %w: %s", commandsPath(path), err, besideAdvice)
 		}
-		// A setting that doesn't apply leaves the default, as a hand edit gone wrong must
-		// not stop every app.
 		if kw, ok := keepWarm[app.Slug]; ok {
-			set := app
-			set.KeepWarm, set.KeepWarmDays = kw.KeepWarm, kw.Days
-			switch {
-			case set.Validate() != nil:
-				app.KeepWarm = keepWarmOff
-				what := fmt.Sprintf("setting %q, which isn't %s, %s or %s", kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff)
-				if keepWarmSetting(kw.KeepWarm) {
-					what = fmt.Sprintf("limit of %d days, which isn't %d to %d", kw.Days, keepWarmMinDays, keepWarmMaxDays)
-				}
-				log.Printf("%s: %s: ignoring the Keep Warm %s, so Keep Warm is off for %s until publish --keep-warm sets it", keepWarmPath(path), app.Slug, what, app.Slug)
-			case kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff:
-				app = set
-			default:
-				// A limit stays, as an off does, so an entry that holds only a limit ignores nothing.
-				app.KeepWarmDays = kw.Days
-				if kw.KeepWarm != "" || kw.Days == 0 {
-					log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)
-				}
-			}
+			app = kw.applyTo(app, path)
+		}
+		if unread != nil {
+			app.KeepWarm, app.keepWarmUnread = keepWarmOff, true
 		}
 		// Only a hand edit lists a slug twice, since every write replaces an app by its
 		// slug. 1.1.2 served such a config with the last of them, so it still loads, and
@@ -323,8 +374,92 @@ func loadConfigFile(path string) (c *Config, found bool, err error) {
 		apps = append(apps, app)
 	}
 	c.Apps = apps
+	c.readUnpublished(path)
+	c.setLeft(commands, keepWarm)
 	return c, true, nil
 }
+
+// readUnpublished reads the unpublishes on record. A damaged file says nothing was
+// unpublished, so it takes nothing away. The record of a listed app is out of date, from a
+// save cut short or an older connector's publish, so it's dropped here, and from the file
+// at the next save. If the list is lost before that, it counts again, for what is older.
+func (c *Config) readUnpublished(path string) {
+	if err := readBeside(unpublishedPath(path), &c.Unpublished); err != nil {
+		c.Unpublished = nil
+		log.Printf("%v: what unpublished apps left behind stays: %s", err, besideAdvice)
+	}
+	for _, app := range c.Apps {
+		delete(c.Unpublished, app.Slug)
+	}
+}
+
+// applyTo is app with the entry's setting, or, where that doesn't apply, the default, as a
+// hand edit gone wrong must not stop every app. path is the config's, for the log.
+func (kw keepWarmEntry) applyTo(app App, path string) App {
+	set := app
+	set.KeepWarm, set.KeepWarmDays = kw.KeepWarm, kw.Days
+	switch {
+	case set.Validate() != nil:
+		app.KeepWarm = keepWarmOff
+		what := fmt.Sprintf("setting %q, which isn't %s, %s or %s", kw.KeepWarm, keepWarmOwner, keepWarmEveryone, keepWarmOff)
+		if keepWarmSetting(kw.KeepWarm) {
+			what = fmt.Sprintf("limit of %d days, which isn't %d to %d", kw.Days, keepWarmMinDays, keepWarmMaxDays)
+		}
+		log.Printf("%s: %s: ignoring the Keep Warm %s, so Keep Warm is off for %s until publish --keep-warm sets it", keepWarmPath(path), app.Slug, what, app.Slug)
+	case kw.Name == app.Name && kw.Port == app.Port || kw.KeepWarm == keepWarmOff:
+		return set
+	default:
+		// A limit stays, as an off does, so an entry that holds only a limit ignores nothing.
+		app.KeepWarmDays = kw.Days
+		if kw.KeepWarm != "" || kw.Days == 0 {
+			log.Printf("%s: %s: ignoring the Keep Warm setting, which was set for an app with another name or port", keepWarmPath(path), app.Slug)
+		}
+	}
+	return app
+}
+
+// setLeft notes the entries of apps neither listed nor unpublished: only an app that was
+// published has one, so it's missing from the list. One in the old shape says nothing.
+func (c *Config) setLeft(commands map[string]appCommand, keepWarm map[string]keepWarmEntry) {
+	left := map[string]leftSettings{}
+	for slug, cmd := range commands {
+		left[slug] = leftSettings{appCommand: cmd}
+	}
+	for slug, kw := range keepWarm {
+		if validName(kw.Name, "") != nil {
+			kw.Name = ""
+		}
+		left[slug] = leftSettings{commands[slug], kw}
+	}
+	maps.DeleteFunc(left, func(slug string, l leftSettings) bool {
+		return l == (leftSettings{}) || !slugPattern.MatchString(slug) || !c.missing(slug)
+	})
+	c.left = left
+}
+
+// lost is the command and Keep Warm setting an app that isn't listed had, the setting where
+// it applies to app, which is about to be published there.
+func (c *Config) lost(app App, path string) App {
+	left := c.left[app.Slug]
+	was := App{Run: left.Run, Dir: left.Dir}
+	if left.keepWarmEntry != (keepWarmEntry{}) {
+		app.KeepWarm, app.KeepWarmDays = "", 0
+		app = left.applyTo(app, path)
+		was.KeepWarm, was.KeepWarmDays = app.KeepWarm, app.KeepWarmDays
+	}
+	return was
+}
+
+// missing is whether the app is neither listed nor unpublished.
+func (c *Config) missing(slug string) bool {
+	_, listed := c.Find(slug)
+	_, gone := c.Unpublished[slug]
+	return !listed && !gone
+}
+
+// besideAdvice ends an error in a file beside the config. One in the commands file stops the
+// load: without it the connector would stop every app it runs.
+const besideAdvice = "fix the file or put back a copy"
 
 // readBeside reads a file beside the config into v. A missing one leaves v as it is.
 func readBeside(path string, v any) error {
@@ -341,13 +476,14 @@ func readBeside(path string, v any) error {
 	return nil
 }
 
-// Save writes the config, the commands file and the Keep Warm file atomically, readable
-// only by the owner. The loader reads the files beside the config only for the apps the
+// Save writes the config and the files beside it, each atomically and readable only by the
+// owner. The loader applies the files beside the config only to the apps the
 // config lists, so writing the config commits the save: entries for apps it doesn't list
-// yet are set before it, and the others change after it. A save that fails partway loads
-// as the old config or the new one, except that one changing both an app's name or port
-// and its command or Keep Warm setting can load the new name or port with the old command
-// or setting.
+// yet are set before it, and put back if it can't be written, and the others change after
+// it. A save that fails partway loads as the old config or the new one, except that one
+// changing both an app's name or port and its command or Keep Warm setting can load the
+// new name or port with the old command or setting. An unpublish goes on record before the
+// config, where the loader skips it while the app is listed, and off it after.
 func (c *Config) Save(path string) error {
 	if c.Apps == nil {
 		c.Apps = []App{}
@@ -365,50 +501,90 @@ func (c *Config) Save(path string) error {
 	if err := readBeside(path, &saved); err != nil {
 		return err
 	}
-	listed := map[string]bool{}
-	for _, app := range saved.Apps {
-		listed[app.Slug] = true
-	}
-	if err := addBeside(commandsPath(path), commands, listed); err != nil {
+	saveCommands, err := planBeside(commandsPath(path), commands, c, &saved)
+	if err != nil {
 		return err
 	}
-	if err := addBeside(keepWarmPath(path), keepWarm, listed); err != nil {
+	saveKeepWarm, err := planBeside(keepWarmPath(path), keepWarm, c, &saved)
+	if err != nil {
 		return err
 	}
-	if err := saveFile(path, c); err != nil {
+	saveUnpublished := besideSave[time.Time]{path: unpublishedPath(path), then: map[string]time.Time{}}
+	if err := readBeside(saveUnpublished.path, &saveUnpublished.was); err != nil {
+		return fmt.Errorf("%w: %s", err, besideAdvice)
+	}
+	for slug, when := range c.Unpublished {
+		if _, listed := c.Find(slug); !listed {
+			saveUnpublished.then[slug] = when
+		}
+	}
+	saveUnpublished.mid = maps.Clone(saveUnpublished.then)
+	for slug, when := range saveUnpublished.was {
+		if _, ok := saveUnpublished.mid[slug]; !ok {
+			saveUnpublished.mid[slug] = when
+		}
+	}
+	err = cmp.Or(saveCommands.before(), saveKeepWarm.before(), saveUnpublished.before())
+	if err == nil {
+		err = saveFile(path, c)
+	}
+	if err != nil {
+		saveCommands.undo()
+		saveKeepWarm.undo()
+		saveUnpublished.undo()
 		return err
 	}
-	if err := saveBeside(commandsPath(path), commands); err != nil {
-		return err
-	}
-	return saveBeside(keepWarmPath(path), keepWarm)
+	return cmp.Or(saveCommands.after(), saveKeepWarm.after(), saveUnpublished.after())
 }
 
-// addBeside sets, in a file beside the config, the entries of apps the saved config doesn't
-// list, which the loader skips until it does: it adds the new ones and deletes the others,
-// which only a save that failed can have left.
-func addBeside[T comparable](path string, byApp map[string]T, listed map[string]bool) error {
-	saved := map[string]T{}
-	if err := readBeside(path, &saved); err != nil {
-		return err
+// besideSave is a file beside the config as it was, as it is while the config is written,
+// and as it is after.
+type besideSave[T comparable] struct {
+	path           string
+	was, mid, then map[string]T
+}
+
+// planBeside has the file at path hold byApp for the apps c lists, with the entries of
+// apps missing from the list, which say what was published until an unpublish does. saved
+// is the config as it was: the loader skips an app's entry until that lists it.
+func planBeside[T comparable](path string, byApp map[string]T, c, saved *Config) (besideSave[T], error) {
+	b := besideSave[T]{path: path, was: map[string]T{}, then: byApp}
+	if err := readBeside(path, &b.was); err != nil {
+		return b, fmt.Errorf("%w: %s", err, besideAdvice)
 	}
-	changed := false
-	for slug, entry := range byApp {
-		if !listed[slug] && saved[slug] != entry {
-			saved[slug], changed = entry, true
+	b.mid = maps.Clone(b.was)
+	for _, app := range c.Apps {
+		if _, listed := saved.Find(app.Slug); listed {
+			continue
+		}
+		if entry, ok := byApp[app.Slug]; ok {
+			b.mid[app.Slug] = entry
+		} else {
+			delete(b.mid, app.Slug)
 		}
 	}
-	for slug := range saved {
-		if _, ok := byApp[slug]; !ok && !listed[slug] {
-			delete(saved, slug)
-			changed = true
+	for slug, entry := range b.was {
+		if entry != *new(T) && c.missing(slug) {
+			b.then[slug] = entry
 		}
 	}
-	if !changed {
+	return b, nil
+}
+
+func (b besideSave[T]) before() error {
+	if maps.Equal(b.mid, b.was) {
 		return nil
 	}
-	return saveBeside(path, saved)
+	return saveBeside(b.path, b.mid)
 }
+
+func (b besideSave[T]) undo() {
+	if !maps.Equal(b.mid, b.was) {
+		saveBeside(b.path, b.was) // what fails here is an entry of an app that isn't listed
+	}
+}
+
+func (b besideSave[T]) after() error { return saveBeside(b.path, b.then) }
 
 // saveFile saves the config's files: jsonfile.Save, which tests replace to fail a write.
 var saveFile = jsonfile.Save
@@ -482,9 +658,10 @@ func askYes(prompt string) bool {
 	return strings.EqualFold(strings.TrimSpace(line), "yes")
 }
 
-// Upsert adds the app, or replaces the one with the same slug. It reports whether an
-// existing app was replaced.
+// Upsert adds the app, or replaces the one with the same slug, and its unpublish is
+// forgotten. It reports whether an existing app was replaced.
 func (c *Config) Upsert(app App) bool {
+	delete(c.Unpublished, app.Slug)
 	for i := range c.Apps {
 		if c.Apps[i].Slug == app.Slug {
 			c.Apps[i] = app
@@ -495,8 +672,12 @@ func (c *Config) Upsert(app App) bool {
 	return false
 }
 
-// Remove deletes the app with this slug and reports whether it was there.
+// Remove unpublishes the app with this slug, on record, and reports whether it was listed.
 func (c *Config) Remove(slug string) bool {
+	if c.Unpublished == nil {
+		c.Unpublished = map[string]time.Time{}
+	}
+	c.Unpublished[slug] = time.Now()
 	for i := range c.Apps {
 		if c.Apps[i].Slug == slug {
 			c.Apps = append(c.Apps[:i], c.Apps[i+1:]...)
@@ -505,6 +686,19 @@ func (c *Config) Remove(slug string) bool {
 	}
 	return false
 }
+
+// unpublished reports whether the owner unpublished the app since at, when what it's asked
+// about was made: a guest's claim, say, or a copy. It's the one test for taking anything
+// away because an app isn't listed. What is newer than the record is of a later app under
+// the slug, which a list put back from before it doesn't know.
+func (c *Config) unpublished(slug string, at time.Time) bool {
+	_, listed := c.Find(slug)
+	when, ok := c.Unpublished[slug]
+	return !listed && ok && !at.After(when)
+}
+
+// always is a time after anything an app has, for one unpublished while the connector ran.
+var always = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // appInfo is an app as outputs show it, so a field added to the config record never
 // reaches them unasked.
@@ -516,13 +710,14 @@ type appInfo struct {
 	KeepWarm  string `json:"keepWarm,omitempty"`
 	// KeepWarmDays is the app's Keep Warm limit in days, shown only when it isn't the
 	// default, keepWarmMaxDays.
-	KeepWarmDays int    `json:"keepWarmDays,omitempty"`
-	Run          string `json:"run,omitempty"`
-	Dir          string `json:"dir,omitempty"`
+	KeepWarmDays   int    `json:"keepWarmDays,omitempty"`
+	Run            string `json:"run,omitempty"`
+	Dir            string `json:"dir,omitempty"`
+	keepWarmUnread bool
 }
 
 func (a App) view() appInfo {
-	v := appInfo{Name: a.Name, Slug: a.Slug, Port: a.Port, Shareable: a.Shareable, KeepWarm: a.KeepWarm, Run: a.Run, Dir: a.Dir}
+	v := appInfo{Name: a.Name, Slug: a.Slug, Port: a.Port, Shareable: a.Shareable, KeepWarm: a.KeepWarm, keepWarmUnread: a.keepWarmUnread, Run: a.Run, Dir: a.Dir}
 	if d := a.keepWarmDays(); d != keepWarmMaxDays {
 		v.KeepWarmDays = d
 	}
@@ -590,8 +785,9 @@ func validName(name, was string) error {
 const slugRule = "must be lowercase letters, digits and dashes (a DNS label, at most 63 characters)"
 
 // Validate checks the name isn't blank, the slug is a usable DNS label (it becomes the
-// node's MagicDNS name), the port is a real TCP port, and a command comes with an
-// absolute directory.
+// node's MagicDNS name), the port is a real TCP port, and a directory comes with a
+// command. A directory that isn't one on this computer stops only its own app's command
+// (see noFolder).
 func (a App) Validate() error {
 	if strings.TrimSpace(a.Name) == "" {
 		return errors.New("app name is empty")
@@ -605,9 +801,6 @@ func (a App) Validate() error {
 	}
 	if a.Port < 1 || a.Port > 65535 {
 		return fmt.Errorf("port %d is out of range", a.Port)
-	}
-	if a.Run != "" && !filepath.IsAbs(a.Dir) {
-		return fmt.Errorf("%s runs a command, so it needs an absolute directory to run it in, not %q", a.Slug, a.Dir)
 	}
 	if a.Run == "" && a.Dir != "" {
 		return fmt.Errorf("%s has a directory but no command to run in it", a.Slug)

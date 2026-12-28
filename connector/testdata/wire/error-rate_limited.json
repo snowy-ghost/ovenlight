@@ -1,4 +1,4 @@
 {
-  "error": "your last feedback is still being sent",
+  "error": "your last feedback is still being sent. Try again in a minute",
   "code": "rate_limited"
 }

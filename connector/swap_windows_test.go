@@ -5,12 +5,42 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
+	"golang.org/x/sys/windows"
 )
+
+// The kept uninstall script's folder is made protected, owned by Administrators, with full
+// control for SYSTEM and Administrators alone, as install.ps1 checks it; one already there
+// is kept. Program Files comes from the system, so the environment doesn't move it.
+func TestMakeLockedFolder(t *testing.T) {
+	t.Setenv("ProgramFiles", t.TempDir())
+	if dir, mk := uninstallFolder(); mk == nil || strings.HasPrefix(dir, os.Getenv("ProgramFiles")) || filepath.Base(dir) != uninstallFolderName {
+		t.Errorf("the folder is %q", dir)
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("only an administrator may make a folder owned by Administrators")
+	}
+	dir := filepath.Join(t.TempDir(), uninstallFolderName)
+	if err := makeLockedFolder(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeLockedFolder(dir); err != nil {
+		t.Errorf("a folder already there: %v", err)
+	}
+	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Windows may add the auto-inherited mark (AI), which changes nothing install.ps1 checks.
+	if got := sd.String(); !regexp.MustCompile(`^O:BAD:P(AI)?\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)$`).MatchString(got) {
+		t.Errorf("%s reads %s", dir, got)
+	}
+}
 
 // TestMain lets the swap's tests run the test binary as a release, and runs the tests
 // with the privileges the installed connector holds enabled. supervise_test.go has the
@@ -24,6 +54,7 @@ func TestMain(m *testing.M) {
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // as on Unix (see supervise_test.go's TestMain)
 	noPortMapping()
+	noBrowser()
 	os.Exit(m.Run())
 }
 

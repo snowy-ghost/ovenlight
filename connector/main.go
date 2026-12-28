@@ -4,12 +4,13 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/user"
@@ -62,12 +63,15 @@ Sharing (share sets it up: a Tailscale API access token the first time, then a y
   ovenlight share <slug> ... --owner <login> [--owner-label <name>]   a first share that can't tell who owns the apps
   ovenlight share <slug> --to "<Name>" --existing  another app or device for someone you share with
   ovenlight share <slug> --person <ID>            the same, by person ID (see guests)
+  ovenlight share <slug> ... --confirm <ID>       for someone who named themselves on a group link
   ovenlight share <slug> --to "<Name>" --review   invite for an app store's review (90 days, 10 devices)
   ovenlight share <slug> --group "<Label>"        one link for a group chat (3 days, 10 phones, each types their name)
   ovenlight share --cancel <id>                   withdraw an unused invite, or stop more joins on a group's
   ovenlight guests [--all] [--sync] [--json]
   ovenlight guests --move <device ID> (--to "<Name>" [--existing] | --person <ID>)
                                                   a guest device is someone else's: move it, with its apps
+  ovenlight guests --move <device ID> ... --confirm <ID>
+                                                  a move when either person named themselves on a group link
   ovenlight revoke <name | device ID | invite ID> [--app <slug>]
   ovenlight revoke --person <ID> [--app <slug>]   every device and open invite of that person
   ovenlight feedback [--app <slug>] [-n <count>] [--json]
@@ -148,8 +152,23 @@ func commandUsage(name string) string {
 	return b.String()
 }
 
+// logTo has the log write to w, but for what Tailscale's proxy helper says, for our requests
+// and for Tailscale's own: it names the proxy, with any password its address holds.
+func logTo(w io.Writer) { log.SetOutput(proxyQuiet{w}) }
+
+type proxyQuiet struct{ io.Writer }
+
+func (q proxyQuiet) Write(line []byte) (int, error) {
+	said := line[min(len(line), len("2006/01/02 15:04:05 ")):] // past the log's time (LstdFlags)
+	if bytes.HasPrefix(said, []byte("tshttpproxy: ")) || bytes.HasPrefix(said, []byte("failed to get proxy Auth header")) {
+		return len(line), nil
+	}
+	return q.Writer.Write(line)
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags)
+	logTo(os.Stderr)
 	// Before anything else, so a release that fails while starting is caught.
 	if serviceStart(os.Args[1:]) {
 		startTrial()
@@ -167,6 +186,8 @@ func main() {
 		"revoke": cmdRevoke, "feedback": cmdFeedback, "mcp": cmdMCP, "logs": cmdLogs,
 		"new": cmdNew, "welcome": cmdWelcome, "guide": cmdGuide, "restart": cmdRestart, "update": cmdUpdate, "notify": cmdNotify, "pilot-light": cmdPilotLight,
 		"version": func([]string) error { fmt.Println(version()); return nil },
+		// The install scripts', and in no usage.
+		stateFolderCommand: cmdStateFolder,
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == env0Command {
@@ -198,10 +219,12 @@ func exitCode(err error) int {
 }
 
 // runCommand runs a command, refusing root with another account's HOME before any but
-// guide and version, and a sandboxed caller before any of those but mcp (whose tools each
-// say why), so it says why before reading the connector's files.
+// guide, version and the install scripts' folder check, and a sandboxed caller before any
+// of those but mcp (whose tools each say why), so it says why before reading the
+// connector's files. The folder check reads none of them and judges the folder it's
+// given whatever HOME is, so an install script gets as far as it did before it had one.
 func runCommand(cmd string, run func([]string) error, args []string) error {
-	if cmd == "guide" || cmd == "version" {
+	if cmd == "guide" || cmd == "version" || cmd == stateFolderCommand {
 		return run(args)
 	}
 	if err := rootWithAnotherHome(os.Geteuid()); err != nil {
@@ -319,7 +342,7 @@ func cmdRun(args []string) error {
 		if err := f.open(0); err != nil {
 			return err
 		}
-		log.SetOutput(f)
+		logTo(f)
 	}
 	log.Printf("ovenlight %s", version())
 	if os.Getenv("OVENLIGHT_DEV") != "1" {
@@ -400,6 +423,7 @@ type publishResult struct {
 	Notice    string  `json:"notice,omitempty"`
 
 	node *NodeStatus // the node as last read, for the CLI
+	kept bool        // the connector's copy was up already, and publish left it running
 }
 
 // runsTagged reports whether the connector says slug's node is running with its app tag,
@@ -480,6 +504,9 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		if err := validName(app.Name, existing.Name); err != nil {
 			return err
 		}
+		if !ok {
+			existing = cfg.lost(app, p.config)
+		}
 		var err error
 		if app.Run, app.Dir, err = resolveRun(existing, run, dir); err != nil {
 			return err
@@ -487,7 +514,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 		if err := portTaken(cfg, app); err != nil {
 			return err
 		}
-		hadRun, changedRun = existing.Run != "", existing.Run != app.Run || existing.Dir != app.Dir
+		hadRun, changedRun = existing.Run != "", !ok || existing.Run != app.Run || existing.Dir != app.Dir
 		switch {
 		case app.KeepWarm == "":
 			app.KeepWarm = existing.KeepWarm // republishing keeps it
@@ -507,8 +534,15 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			app.KeepWarmDays = 0 // the default
 		}
 		if !ok {
-			if err := checkRetired(p, app.Slug); err != nil {
+			// Its guests from before get it back, which only the owner decides.
+			if left, err := stillOnRecord(p, cfg, app.Slug); err != nil {
 				return err
+			} else if left != (onRecord{}) && !(shareable && fromTerminal()) {
+				command := publishAgain(p, app)
+				if run != nil && app.Run == "" {
+					command += " --run=" // else it gets the command it had
+				}
+				return left.publishAgainRefusal(app.Slug, command)
 			}
 		}
 		if ok && existing.Shareable {
@@ -578,13 +612,30 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 			}
 			return res, nil
 		}
+		if reply == nil {
+			err = notConfirmedError{err}
+		}
 		return res, err
 	}
 	add(reply.CommandFound)
 	res.Daemon = true
 	switch {
-	case app.Run != "": // the reload has just started it
+	case app.Run != "": // the reload has just started it, or left it running
+		if status, err := callDaemon(p.state, "status", 10*time.Second); err == nil {
+			pr := status.Processes[app.Slug]
+			res.kept = pr.Running && pr.StartedAt.Before(began)
+		}
+		say := func() {}
+		if waiting != nil {
+			line := "Starting %s, waiting for it to listen on 127.0.0.1:%d..."
+			if res.kept {
+				line = "Waiting for %s to listen on 127.0.0.1:%d..."
+			}
+			say = func() { waiting(fmt.Sprintf(line, app.Name, app.Port)) }
+		}
+		stop := sayLate(say)
 		waitListening(p, app, before, began)
+		stop()
 		status, err := callDaemon(p.state, "status", 10*time.Second)
 		if err != nil {
 			status = nil
@@ -614,7 +665,7 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 	for i := 0; i < 20; i++ {
 		reply, err := callDaemon(p.state, "status", 10*time.Second)
 		if err != nil {
-			return res, err
+			return res, notConfirmedError{err}
 		}
 		for _, st := range reply.Apps {
 			if st.Slug != app.Slug {
@@ -626,6 +677,14 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 				return res, nil
 			}
 			if (st.State == "needs-login" && (st.LoginURL != "" || st.Shareable)) || st.State == "serving" {
+				for _, c := range offlineChecks(reply.Apps, p) {
+					if c.App == "" || c.App == app.Slug {
+						res.Problems = append(res.Problems, c)
+					}
+				}
+				if c := wrongAccountCheck(st, p, quote); c != nil {
+					res.Problems = append(res.Problems, *c)
+				}
 				return res, nil
 			}
 		}
@@ -633,6 +692,10 @@ func publishApp(p *paths, app App, run, dir *string, shareable bool, quote func(
 	}
 	return res, nil
 }
+
+// notConfirmedError is publishApp's error for an app that is saved when the connector
+// gave no answer in time, or the connection to it was lost.
+type notConfirmedError struct{ error }
 
 // certWait bounds how long publish waits for a serving node's certificate. The first one
 // can take a minute.
@@ -724,30 +787,42 @@ func waitHTTPS(p *paths, res *publishResult, link func(url string, wait bool)) {
 
 // ownerWatching reports whether a person runs publish, or share: its input and output are
 // both a terminal. A coding agent's shell often hands back output only when the command
-// ends, so publish waits, and either opens a link in the browser, only for a person. Tests
-// stub it.
+// ends, so publish waits, and prints a node's login link, only for a person; for anyone
+// else it prints signInStep, which opens the link in the browser when there is one.
+// Tests stub it.
 var ownerWatching = func() bool { return fromTerminal() && term.IsTerminal(int(os.Stdout.Fd())) }
 
 // waitForOwner waits, when a person runs publish, for a new node's owner to sign in and
 // turn HTTPS on, opening each link in the browser as it prints it, so the first publish
-// ends with the app on the phone. For an agent it
-// prints nothing and waits for nothing: it gets the login link as before, and doctor gives
-// it the HTTPS link once the node signs in. It reports whether it waited for each.
+// ends with the app on the phone. For an agent it prints nothing and waits for nothing:
+// publish then gives signInStep, which opens the login link and says so without it, or
+// says the link isn't ready yet, and doctor gives it the HTTPS link once the node signs
+// in. It reports whether it waited for each.
 func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
 	if !res.Daemon || res.node == nil || !ownerWatching() {
 		return false, false
 	}
-	if res.State == "needs-login" && res.LoginURL != "" && !res.App.Shareable && noLinkCheck(*res.node, p) == nil {
+	if res.LoginURL != "" && res.needsSignIn(p) {
 		fmt.Printf("\n%s\n  %s\nWaiting for you to sign in...\n", signInLine, res.LoginURL)
 		openBrowser(res.LoginURL)
 		signIn = true
 		waitLogin(p, res)
+		if res.State != "needs-login" && res.State != "starting" {
+			fmt.Println("Signed in.")
+		}
 	}
 	if res.State == "running" {
 		httpsWaited = true
-		waitHTTPS(p, res, showHTTPSLink)
+		waited := false
+		waitHTTPS(p, res, func(link string, wait bool) {
+			waited = wait
+			showHTTPSLink(link, wait)
+		})
+		if waited && res.State == "serving" {
+			fmt.Println("HTTPS is on.")
+		}
 	}
-	if c := cmp.Or(noLinkCheck(*res.node, p), lockedOutCheck(*res.node)); signIn && c != nil {
+	if c := cmp.Or(noLinkCheck(*res.node, p), lockedOutCheck(*res.node), wrongAccountCheck(*res.node, p, strings.TrimSpace)); signIn && c != nil {
 		res.Problems = append(res.Problems, *c)
 		fmt.Println()
 		printChecks([]Check{*c}, true)
@@ -755,15 +830,25 @@ func waitForOwner(p *paths, res *publishResult) (signIn, httpsWaited bool) {
 	return signIn, httpsWaited
 }
 
+// needsSignIn reports whether publish leaves the person to sign the app's node in, with
+// its login link once the node has one: not for a shareable app, which logs in again with
+// reshareCommand, nor for a node that can't get a login (noLinkCheck).
+func (res *publishResult) needsSignIn(p *paths) bool {
+	return res.State == "needs-login" && !res.App.Shareable && res.node != nil && noLinkCheck(*res.node, p) == nil
+}
+
 // httpsFallback is the finding for a node publish waited on that runs but can't serve
-// HTTPS, with no link or one the owner didn't accept: the admin console's DNS page, as
-// doctor gives it. It is nil for a node that may still be starting.
-func httpsFallback(res *publishResult) *Check {
+// HTTPS: the admin console's DNS page, as doctor gives it, or Tailscale's link when there
+// is one that the owner wasn't shown. It is nil for a node that may still be starting.
+func httpsFallback(res *publishResult, shown bool) *Check {
 	st := res.node
 	if res.State != "running" || st == nil || (st.HTTPS != httpsOff && st.HTTPS != httpsLink) {
 		return nil
 	}
 	c := certificateCheck(res.App.Slug, st.DNSName, certFailed, cmp.Or(st.Error, "HTTPS certificates are off for your tailnet"))
+	if !shown {
+		c.offerHTTPSLink(st.HTTPSURL)
+	}
 	return &c
 }
 
@@ -786,30 +871,10 @@ func daemonFix(p *paths, err error) string {
 	return restartFix(p)
 }
 
-// restartLoginFix restarts the connector so a node that lost its login asks for a new
-// login link, which tsnet does only as it starts.
+// restartLoginFix restarts the connector so a node that lost its login, and got no link by
+// asking for one, asks again from the start (see noLinkLocked).
 func restartLoginFix(p *paths) string {
 	return restartFix(p) + ". Then ovenlight status shows the link"
-}
-
-// checkRetired refuses to publish a slug the config doesn't list while the sharing state
-// still has guests or open invites (group ones included) for it: the connector retires
-// those when it loads a config without the slug (see retireUnpublished), and with the
-// slug back it never would.
-// Without a config file nothing was unpublished, and the connector retires nothing.
-func checkRetired(p *paths, slug string) error {
-	if _, err := os.Stat(p.config); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	st, err := loadSharingState(sharingPath(p.state))
-	if err != nil {
-		return err
-	}
-	if slices.ContainsFunc(st.Guests, func(g Guest) bool { return g.Active() && g.App == slug }) ||
-		slices.ContainsFunc(slices.Concat(st.Invites, st.Groups), func(inv Invite) bool { return inv.open() && inv.App == slug }) {
-		return fmt.Errorf("the connector hasn't removed %s's earlier guests yet. Start it (or wait for it) and run this again", slug)
-	}
-	return nil
 }
 
 func cmdPublish(args []string) error { return publish(args, true) }
@@ -881,10 +946,35 @@ func publish(args []string, askKeepWarm bool) error {
 		return errors.New(`--name is required for a new app, such as --name "Brand New". To change an existing app, pass its --slug`)
 	}
 	app := App{Name: strings.TrimSpace(*name), Slug: *slug, Port: *port, KeepWarm: *keepWarm, KeepWarmDays: *keepWarmDays}
+	if !found {
+		existing = cfg.lost(app, p.config)
+	}
 	// For what the owner is shown; publishApp applies --run and --dir again, under the lock.
 	if app.Run, app.Dir, err = resolveRun(existing, run, dir); err != nil {
 		return err
 	}
+	if !found || *shareable && !existing.Shareable {
+		left, err := stillOnRecord(p, cfg, app.Slug)
+		if err != nil {
+			return err
+		}
+		if left != (onRecord{}) {
+			if err := cmp.Or(app.Validate(), validName(app.Name, existing.Name), portTaken(cfg, app)); err != nil {
+				return err
+			}
+			if !fromTerminal() {
+				return left.publishAgainRefusal(app.Slug, terminalCommand("publish", args))
+			}
+			if !askYes(left.publishAgainPrompt(app, cmp.Or(existing.Name, cfg.left[app.Slug].Name), found)) {
+				fmt.Printf("Nothing changed. To publish it without them, run ovenlight unpublish %s%s first.\n", app.Slug, pathFlags(p))
+				return nil
+			}
+			*shareable = true // as it was, since only a shareable app has guests
+		}
+	}
+	f, who := newFence(servedNotice), newFence(othersChose) // who for the account the node signed in to
+	defer f.noticeTo(os.Stderr)
+	defer who.noticeTo(os.Stderr)
 	if (*ownerFlag != "" || *labelFlag != "") && (!*shareable || cfg.Owner != "") {
 		return errors.New("--owner and --owner-label record the first owner, with --shareable, while none is recorded: `ovenlight setup-sharing --owner` changes a recorded one")
 	}
@@ -895,11 +985,6 @@ func publish(args []string, askKeepWarm bool) error {
 		if err := cmp.Or(app.Validate(), validName(app.Name, existing.Name)); err != nil {
 			return err
 		}
-		if !found {
-			if err := checkRetired(p, app.Slug); err != nil {
-				return err // before the policy change, which would be for nothing
-			}
-		}
 		if err := portTaken(cfg, app); err != nil {
 			return err
 		}
@@ -909,6 +994,14 @@ func publish(args []string, askKeepWarm bool) error {
 			from = " (the port it is published with now)"
 		}
 		fmt.Printf("Guests you invite to %s will reach whatever listens on 127.0.0.1:%d%s%s.\n", app.Name, app.Port, from, startedWith(app))
+		if !existing.Shareable {
+			fmt.Println("Guests can do whatever the app lets them, so decide what that is before you invite anyone.")
+		}
+		if found { // a config that can't be saved stops this before the policy changes
+			if err := UpdateConfig(p.config, func(*Config) error { return nil }); err != nil {
+				return err
+			}
+		}
 		// The policy has to define the app's tags before its node can carry one.
 		err := changeAppPolicy(p, cfg, "publish --shareable", terminalCommand("publish", args), shareableSlugs(cfg, app.Slug), nil, *ownerFlag, *labelFlag)
 		if errors.Is(err, errNotConfirmed) {
@@ -932,10 +1025,14 @@ func publish(args []string, askKeepWarm bool) error {
 				app.Slug, policy.AppTag(app.Slug), humanDuration(tagWait))
 		}
 	}
-	f, who := newFence(servedNotice), newFence(othersChose) // who for the account the node signed in to
-	defer f.noticeTo(os.Stderr)
-	defer who.noticeTo(os.Stderr)
 	res, err := publishApp(p, app, run, dir, *shareable, f.quote, func(line string) { fmt.Println(line) })
+	if err == nil && *shareable && !existing.Shareable && askKeepWarm { // share asks about these itself
+		for _, c := range exposure(p, cfg, app, f.quote) {
+			if c.Status != statusOK && findID(res.Problems, c.ID) == nil {
+				res.Problems = append(res.Problems, c)
+			}
+		}
+	}
 	if res != nil {
 		f.sawChecks(res.Problems)
 		verb := "Published"
@@ -945,12 +1042,17 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Printf("%s %s as %q -> 127.0.0.1:%d\n", verb, res.App.Name, res.App.Slug, res.App.Port)
 		if res.App.Run != "" {
 			fmt.Printf("The connector runs `%s` in %s and starts it again when it stops; its output: ovenlight logs %s\n", res.App.Run, res.App.Dir, res.App.Slug)
+			if res.kept && !*shareable && *keepWarm == "" && !daysGiven { // else the person came to change those, not the code
+				fmt.Printf("%s was already running and wasn't restarted. For new code, run: ovenlight restart %s\n", res.App.Name, res.App.Slug)
+			}
 		}
 		if *keepWarm != "" {
 			fmt.Println(keepWarmLine(res.App.Name, res.App.KeepWarm))
 			if existing.KeepWarm == keepWarmEveryone && res.App.KeepWarm == keepWarmOwner {
 				fmt.Println(guestCopiesGoLine)
 			}
+		} else if !res.Replaced && res.App.KeepWarm != "" {
+			fmt.Println(keepWarmLine(res.App.Name, res.App.KeepWarm)) // as it was before it left the list
 		} else if !res.Replaced && askKeepWarm {
 			fmt.Println(keepWarmOnLine(res.App.Name, republish(p, res.App.Slug)+" --keep-warm off"))
 		}
@@ -966,7 +1068,7 @@ func publish(args []string, askKeepWarm bool) error {
 		return err
 	}
 	signIn, httpsWaited := waitForOwner(p, res)
-	switch c := httpsFallback(res); {
+	switch c := httpsFallback(res, httpsWaited); {
 	case !res.Daemon:
 		fmt.Printf("\nThe connector isn't running, so nothing is served yet. %s.\n", startFix(p))
 	case res.node != nil && noLinkCheck(*res.node, p) != nil, res.State == "locked-out": // a problem above
@@ -976,14 +1078,14 @@ func publish(args []string, askKeepWarm bool) error {
 		fmt.Println("\nNot signed in yet. Run `ovenlight status` to see the sign-in link and what comes next.")
 	case httpsWaited && res.State == "running" && res.node.HTTPS == httpsLink && res.node.HTTPSNoWait:
 		fmt.Println("\nHTTPS isn't on yet. Run `ovenlight status` to see the link and what comes next.")
-	case httpsWaited && c != nil:
+	case c != nil:
 		res.Problems = append(res.Problems, *c)
 		fmt.Println()
 		printChecks([]Check{*c}, true)
-	case res.State == "needs-login" && res.LoginURL != "":
-		fmt.Printf("\n%s\n  %s\n", signInLine, res.LoginURL)
+	case res.needsSignIn(p) && !ownerWatching(): // a person at a terminal got waitForOwner's link, or with none yet the default line
+		fmt.Printf("\n%s\n", res.signInStep(p))
 		if !res.Replaced { // nothing waits for the sign-in, so the phone step comes now
-			fmt.Println(phoneStepLine)
+			fmt.Println(phoneStepNote)
 		}
 	case res.State == "needs-approval":
 		fmt.Printf("\nYour%s\n", approveSteps(res.App.Slug))
@@ -997,15 +1099,19 @@ func publish(args []string, askKeepWarm bool) error {
 			printChecks([]Check{*c}, true)
 		} else {
 			fmt.Printf("\nServing at %s\n", res.URL)
-			if !res.Replaced {
+			// Signed in as someone else, the phone can't find it, which the check above says.
+			wrong := res.node != nil && wrongAccount(*res.node)
+			if !res.Replaced && !wrong {
 				var login string
 				if res.node != nil {
 					login = who.login(res.node.Owner, res.node.Owner, cfg.Owner)
 				}
 				fmt.Println(openOnPhoneLine(login))
 			}
-			fmt.Println("Ovenlight on your phone finds the app on its own, so you won't need this address. " +
-				"A browser opens it only on a device with the Tailscale app signed in to your account, so not on this computer unless Tailscale runs here too.")
+			if !wrong {
+				fmt.Println("Ovenlight on your phone finds the app by itself. If you removed it there before, add it back with Add App and this address. " +
+					"A browser opens it only on a device with the Tailscale app signed in to your account, so not on this computer unless Tailscale runs here too.")
+			}
 			if !res.Replaced {
 				printAwake("\n")
 			}
@@ -1022,10 +1128,14 @@ func publish(args []string, askKeepWarm bool) error {
 		}
 	}
 	if !checksOK(res.Problems) {
-		return fmt.Errorf("%s is saved in the config, but it fails a check above", res.App.Name)
+		return fmt.Errorf("%s is saved in the config, but %w", res.App.Name, errFailsCheck)
 	}
 	return nil
 }
+
+// errFailsCheck is publish's error for an app that is saved, and all of publish done,
+// though a check fails.
+var errFailsCheck = errors.New("it fails a check above")
 
 // phoneAccount is the Tailscale account an app's node signs in to: the one its phone uses.
 // A person may set up the computer before the phone, so it's the one they'll use.
@@ -1041,7 +1151,7 @@ func approveSteps(slug string) string {
 }
 
 // openOnPhoneLine is a new app's lines on opening it on the phone, which name login, the
-// Tailscale account its node signed in to, fenced unless it's the recorded owner (see
+// app's owner, the only one it lets in as such, fenced unless it's the recorded one (see
 // fence.login), or "" when that isn't known, and say where to get Ovenlight.
 func openOnPhoneLine(login string) string {
 	line := "Open it in Ovenlight on your phone, signed in to your own Tailscale account (the first time, tap Connect My Computer and sign in)."
@@ -1063,28 +1173,67 @@ func startedWith(app App) string {
 // unpublishApp takes the app out of the config and has the connector reload. err is
 // set only when nothing changed; reloadErr is why the connector didn't confirm the
 // reload (errDaemonDown when it isn't running), which leaves the app's guests to be
-// removed when it next loads the config (see retireUnpublished).
-func unpublishApp(p *paths, slug string) (reloadErr, err error) {
+// removed when it next loads the config (see retireUnpublished); and saveErr is what
+// failed after the app was out of the config.
+func unpublishApp(p *paths, slug string) (saveErr, reloadErr, err error) {
 	if err := refusedReach(p.state); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	shared := !fromTerminal() && maybeShared(p.state, slug) // in a terminal, cmdUnpublish has asked
+	began := time.Now().Round(0)
 	err = UpdateConfig(p.config, func(cfg *Config) error {
-		app, err := cfg.Published(slug)
+		app, err := unpublishable(p, cfg, slug)
 		if err != nil {
 			return err
 		}
 		// It removes the guests and deletes their devices, which only the owner decides.
-		if app.Shareable && !fromTerminal() {
-			return fmt.Errorf("%s is shareable, so it can only be unpublished in a terminal: ovenlight unpublish %s", app.Name, slug)
+		if (app.Shareable || shared) && !fromTerminal() {
+			is := "may still be shared"
+			if listed, _ := cfg.Published(slug); listed.Shareable {
+				is = "is shareable"
+			}
+			return fmt.Errorf("%s %s, so it can only be unpublished in a terminal: ovenlight unpublish %s", app.Name, is, slug)
 		}
 		cfg.Remove(slug)
+		// With the clock set back since, what it has can be newer than now, and goes too.
+		if st, err := loadSharingState(sharingPath(p.state)); err == nil {
+			if at := latestOnRecord(&st, savedRegistrations(p.state), slug); at.After(cfg.Unpublished[slug]) {
+				cfg.Unpublished[slug] = at
+			}
+		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		cfg, loadErr := LoadConfig(p.config)
+		if loadErr != nil || !cfg.unpublished(slug, began) {
+			return nil, nil, err
+		}
+		saveErr = err // the app is out, and only the files beside the config didn't follow
 	}
-	_, reloadErr = callDaemon(p.state, "reload", 30*time.Second)
-	return reloadErr, nil
+	_, reloadErr = callDaemonWith(p.state, controlRequest{Cmd: "reload", Unpublished: slug}, 30*time.Second)
+	return saveErr, reloadErr, nil
+}
+
+// unpublishable is the app an unpublish of slug takes out: the published one, or one lost
+// from the list (see unlistedApp), a node folder included. One guests still have counts as
+// shared, and so does any while the guest list can't be read.
+func unpublishable(p *paths, cfg *Config, slug string) (App, error) {
+	app, err := cfg.Published(slug)
+	st, loadErr := loadSharingState(sharingPath(p.state))
+	if err == nil {
+		app.Shareable = app.Shareable || loadErr != nil || cfg.onRecord(&st, slug) != (onRecord{})
+		return app, nil
+	}
+	app = App{Name: slug, Slug: slug, Shareable: loadErr != nil}
+	unlisted := cfg.unlistedIn(&st, p.state)
+	if i := slices.IndexFunc(unlisted, func(u unlistedApp) bool { return u.Slug == slug }); i >= 0 {
+		app.Shareable = app.Shareable || unlisted[i].onRecord != (onRecord{})
+		return app, nil
+	}
+	if cfg.missing(slug) && slugPattern.MatchString(slug) && exists(nodeDir(p.state, slug)) {
+		return app, nil
+	}
+	return App{}, cmp.Or(loadErr, err)
 }
 
 func cmdUnpublish(args []string) error {
@@ -1101,13 +1250,37 @@ func cmdUnpublish(args []string) error {
 	if err != nil {
 		return err
 	}
-	app, _ := cfg.Find(slug)
-	reloadErr, err := unpublishApp(p, slug)
+	app, err := unpublishable(p, cfg, slug)
 	if err != nil {
 		return err
 	}
+	if !app.Shareable && fromTerminal() && maybeShared(p.state, slug) {
+		if !askYes(fmt.Sprintf("%s may still be shared. Unpublishing deletes its node from your tailnet, and publishing it again logs in a new one. Type yes to unpublish: ", app.Name)) {
+			fmt.Println("Nothing changed.")
+			return nil
+		}
+		app.Shareable = true // its node goes as a shared app's does
+	} else if app.Shareable && fromTerminal() {
+		prompt := fmt.Sprintf("Unpublishing %s removes its guests and cancels its open invites, and each guest needs a new invite to come back. Type yes to unpublish: ", app.Name)
+		st, err := loadSharingState(sharingPath(p.state))
+		has := cfg.onRecord(&st, slug)
+		if err == nil {
+			prompt = has.unpublishPrompt(app.Name)
+		}
+		if (err != nil || has != (onRecord{})) && !askYes(prompt) {
+			fmt.Println("Nothing changed.")
+			return nil
+		}
+	}
+	saveErr, reloadErr, err := unpublishApp(p, slug)
+	if err != nil {
+		return err
+	}
+	if saveErr != nil {
+		fmt.Fprintf(os.Stderr, "Warning: %s is unpublished, but Ovenlight couldn't save one of its own files: %v\n", slug, saveErr)
+	}
 	stuck := reloadErr != nil && !errors.Is(reloadErr, errDaemonDown)
-	others := len(cfg.Apps) > 1
+	others := slices.ContainsFunc(cfg.Apps, func(a App) bool { return a.Slug != slug })
 	if !app.Shareable {
 		// No device of its name ever joined, so no phone made a tile of it.
 		loggedIn := nodeLoggedIn(nodeDir(p.state, slug))
@@ -1130,39 +1303,78 @@ func cmdUnpublish(args []string) error {
 		fmt.Printf("Unpublished %s. Its node stays in your tailnet, offline, so publishing it again needs no new login.%s%s\n", slug, forget, phone)
 		return nil
 	}
+	// forget deletes its node and says what became of it, and what the phone does: nothing
+	// of either when no device ever joined.
+	forget := func() (said string) {
+		dir := nodeDir(p.state, slug)
+		joined := nodeLoggedIn(dir) || loginUnread(dir)
+		node, deleted := forgetAppNode(p, slug)
+		if node != "" {
+			said = " " + node
+		}
+		if joined {
+			said += " " + unpublishedOnPhone(app.Name, others, !deleted)
+		}
+		return said
+	}
 	later := fmt.Sprintf("Its tags and guest rule stay in your tailnet policy; `ovenlight setup-sharing --remove %s` takes them out later.", slug)
 	guests := "Its guests are removed."
 	switch {
 	case stuck:
 		// The policy change would wait on the connector too, so it's left for later.
-		node, deleted := forgetAppNode(p, slug)
-		fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); its guests are removed once it does, or when it next starts. %s %s\n%s\n",
-			slug, reloadErr, node, unpublishedOnPhone(app.Name, others, !deleted), later)
+		fmt.Printf("Unpublished %s. The connector didn't confirm it (%v); its guests are removed once it does, or when it next starts.%s\n%s\n",
+			slug, reloadErr, forget(), later)
 		return nil
 	case reloadErr != nil:
 		guests = "Its guests are removed when the connector next starts."
 	}
-	node, deleted := forgetAppNode(p, slug)
-	phone := unpublishedOnPhone(app.Name, others, !deleted)
-	fmt.Printf("Unpublished %s. %s %s %s\nIts tags and guest rule can go from your tailnet policy too.\n\n", slug, guests, node, phone)
+	if st, err := loadSharingState(sharingPath(p.state)); reloadErr == nil && err == nil {
+		if left := (&Config{}).onRecord(&st, slug); left != (onRecord{}) {
+			guests = fmt.Sprintf("It still has %s on record. Run `ovenlight guests` in a few minutes, and take out any still there with `ovenlight revoke`.", left)
+		}
+	}
+	nodes := nodeIDs(nodeDir(p.state, slug)) // forgetting the node forgets them
+	node := forget()
+	fmt.Printf("Unpublished %s. %s%s\nIts tags and guest rule can go from your tailnet policy too.\n\n", slug, guests, node)
 	cfg.Remove(slug)
 	// Stopping sharing never records an owner, so with none recorded it leaves this for later.
 	if cfg.Owner == "" {
 		fmt.Println(later)
 		return nil
 	}
-	err = changeAppPolicy(p, cfg, "unpublish", terminalCommand("unpublish", args), shareableSlugs(cfg), []string{slug}, "", "")
-	// The app is unpublished either way. A refused token is said once, as the node's
-	// deletion may have said it already.
-	if hint := withAuthHint(err, p.config); tsapi.IsUnauthorized(err) && !strings.Contains(node, hint.Error()) {
-		fmt.Println(hint)
+	err = changeAppPolicy(p, cfg, "unpublish", terminalCommand("unpublish", args), shareableSlugs(cfg), map[string][]string{slug: nodes}, "", "")
+	// The app is unpublished either way. A refused or missing token is said once, as the
+	// node's deletion may have said it already.
+	token := tokenHint(err, p)
+	if !strings.Contains(node, token) {
+		fmt.Println(token)
 	}
-	if errors.Is(err, errNotConfirmed) || tsapi.IsUnauthorized(err) {
-		fmt.Println(later)
+	if err != nil && !errors.Is(err, errPolicyUnread) { // that one names the way on itself
+		fmt.Println(later) // the same command has nothing left to unpublish
+	}
+	if errors.Is(err, errNotConfirmed) || token != "" {
 		return nil
 	}
 	return err
 }
+
+// tokenHint is what to do about a refused or missing API token, and "" for any other error.
+func tokenHint(err error, p *paths) string {
+	switch {
+	case errors.Is(err, tsapi.ErrNoCredentials):
+		return "Ovenlight has no Tailscale API access token. Make one at " + consoleKeys + " and run `ovenlight auth set" + pathFlags(p) + "`."
+	case tsapi.IsUnauthorized(err):
+		return withAuthHint(err, p.config).Error()
+	}
+	return ""
+}
+
+// movingApp and movingKept are for an app its owner unpublishes to publish it on another
+// computer, with its node deleted and with it kept, which holds its address in the tailnet.
+const (
+	movingApp  = "If you're moving it to another computer, leave it on your phone: it opens from there once you publish it."
+	movingKept = "If you're moving it to another computer, first delete its node in the Tailscale admin console (Machines), or it gets a new address there. Then leave the app on your phone: it opens from there once you publish it."
+)
 
 // unpublishedOnPhone says what Ovenlight on the owner's phone does with an unpublished app.
 // The phone learns of it from this computer's other apps, so with none left it keeps it.
@@ -1171,27 +1383,52 @@ func cmdUnpublish(args []string) error {
 func unpublishedOnPhone(name string, others, nodeKept bool) string {
 	switch {
 	case !others:
-		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it.", name)
+		moving := movingApp
+		if nodeKept {
+			moving = movingKept
+		}
+		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there (touch and hold it, then choose Remove App), since no other app on this computer is left to tell it. "+moving, name)
 	case !nodeKept:
-		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there (touch and hold it, then choose Remove App): with its node deleted, your phone can't tell an unpublished app from one that moved to another computer.", name)
+		return fmt.Sprintf("Ovenlight on your phone keeps %s until you remove it there (touch and hold it, then choose Remove App): with its node deleted, your phone can't tell an unpublished app from one that moved to another computer. "+movingApp, name)
 	}
-	return fmt.Sprintf("Ovenlight on your phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, usually when you next open Ovenlight. "+
+	return fmt.Sprintf("If you're moving it to another computer, delete its node in the Tailscale admin console (Machines) before you next open Ovenlight. "+
+		"The app then stays on your phone, and opens from there once you publish it. "+
+		"If you're not moving it, Ovenlight on your phone removes %s and everything it stored there, its copy included, once it next hears from another app on this computer, usually when you next open Ovenlight. "+
 		"Published again, it comes back without what it stored on the phone. Delete its node in the Tailscale admin console only after that, or %s stays on your phone until you remove it there.", name, name)
 }
 
 // forgetAppNode deletes an unpublished shareable app's node from the tailnet, and its
-// state here, and says what became of it. Its guests and invites are retired already;
-// left there, the node would keep publish --shareable from making another app shareable.
+// state here, and says what became of it, if it ever had one. Its guests and invites are retired
+// already; left there, the node would keep publish --shareable from making another app shareable.
 func forgetAppNode(p *paths, slug string) (said string, deleted bool) {
-	if err := deleteAppNode(p, slug); tsapi.IsUnauthorized(err) {
+	joined, unread := nodeLoggedIn(nodeDir(p.state, slug)), loginUnread(nodeDir(p.state, slug))
+	err := deleteAppNode(p, slug)
+	if token := tokenHint(err, p); token != "" {
 		return "Its node stays in your tailnet, offline: delete it in the Tailscale admin console (Machines), since no other app can be made shareable while it's there. " +
-			withAuthHint(err, p.config).Error(), false
+			token + " Until you do, the app can stay on your guests' phones, where it won't open.", false
 	} else if err != nil {
 		return fmt.Sprintf("Its node stays in your tailnet, offline, as Ovenlight couldn't delete it (%v): delete it in the Tailscale admin console (Machines), "+
 			"since no other app can be made shareable while it's there.", err), false
 	}
-	if err := clearNodeState(nodeDir(p.state, slug)); err != nil {
+	root, err := recordFolder(p.state)
+	if err == nil {
+		err = clearNodeState(root, slug)
+		root.Close()
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) { // no state folder, no node state
+		if unread {
+			return fmt.Sprintf("Ovenlight couldn't read which node it had, nor clear its state here (%v): if one is left in your tailnet, delete it in the Tailscale admin console (Machines), and delete %s before publishing it again.", err, nodeDir(p.state, slug)), false
+		}
+		if !joined {
+			return fmt.Sprintf("Its state here couldn't be cleared (%v): delete %s before publishing it again.", err, nodeDir(p.state, slug)), false
+		}
 		return fmt.Sprintf("Its node is deleted from your tailnet, but not its state here (%v): delete %s before publishing it again.", err, nodeDir(p.state, slug)), true
+	}
+	if unread {
+		return "Ovenlight couldn't read which node it had: if one is left in your tailnet, delete it in the Tailscale admin console (Machines).", false
+	}
+	if !joined {
+		return "", false
 	}
 	return "Its node is deleted from your tailnet; publishing it again logs in a new one.", true
 }
@@ -1244,22 +1481,23 @@ type appStatus struct {
 
 // sharingSummary is the sharing part of `status`.
 type sharingSummary struct {
-	Owner          string         `json:"owner,omitempty"`
-	OwnerLabel     string         `json:"ownerLabel,omitempty"`
-	Credential     string         `json:"credential,omitempty"`      // type and fingerprint, never the secret
-	CredentialErr  string         `json:"credentialError,omitempty"` // why a stored credential can't be used
-	Guests         int            `json:"guests"`
-	Invites        int            `json:"pendingInvites"`
-	ReviewInvites  int            `json:"reviewInvites"` // of the invites out, those for a store's review
-	GroupInvites   int            `json:"groupInvites"`  // open group links, apart from the invites
-	Feedback       int            `json:"feedback"`
-	LatestFeedback []feedbackView `json:"latestFeedback,omitempty"`
-	SyncError      string         `json:"syncError,omitempty"`     // the running connector's last guest sync
-	TokenExpires   time.Time      `json:"tokenExpires,omitzero"`   // when the API access token expires, as that sync read it
-	PolicyWarning  string         `json:"policyWarning,omitempty"` // the running connector's last policy check
-	Away           []awayGuest    `json:"away,omitempty"`          // guests absent from their apps' node maps
-	AwayWarning    string         `json:"awayWarning,omitempty"`   // the warning of them, from the names as fenced (see fenceStatus)
-	StateError     string         `json:"stateError,omitempty"`    // sharing.json couldn't be read
+	Owner          string               `json:"owner,omitempty"`
+	OwnerLabel     string               `json:"ownerLabel,omitempty"`
+	Credential     string               `json:"credential,omitempty"`      // type and fingerprint, never the secret
+	CredentialErr  string               `json:"credentialError,omitempty"` // why a stored credential can't be used
+	Guests         int                  `json:"guests"`
+	Invites        int                  `json:"pendingInvites"`
+	ReviewInvites  int                  `json:"reviewInvites"` // of the invites out, those for a store's review
+	GroupInvites   int                  `json:"groupInvites"`  // open group links, apart from the invites
+	Feedback       int                  `json:"feedback"`
+	LatestFeedback []latestFeedbackView `json:"latestFeedback,omitempty"`
+	SyncError      string               `json:"syncError,omitempty"`     // the running connector's last guest sync
+	TokenExpires   time.Time            `json:"tokenExpires,omitzero"`   // when the API access token expires, as that sync read it
+	PolicyWarning  string               `json:"policyWarning,omitempty"` // the running connector's last policy check
+	Away           []awayGuest          `json:"away,omitempty"`          // guests absent from their apps' node maps
+	AwayWarning    string               `json:"awayWarning,omitempty"`   // the warning of them, from the names as fenced (see fenceStatus)
+	StateError     string               `json:"stateError,omitempty"`    // sharing.json couldn't be read
+	Unlisted       []unlistedApp        `json:"unlisted,omitempty"`      // apps missing from the list
 }
 
 type statusOut struct {
@@ -1270,6 +1508,7 @@ type statusOut struct {
 	Dev           bool           `json:"dev,omitempty"`
 	LoginEnvError string         `json:"loginEnvError,omitempty"` // see controlReply.EnvError
 	Update        *updateView    `json:"update,omitempty"`        // the running connector's, or with none running this binary's
+	Warnings      []string       `json:"warnings,omitempty"`      // on the connection to Tailscale and the apps' sign-ins (see signInWarnings)
 	Apps          []appStatus    `json:"apps"`
 	Sharing       sharingSummary `json:"sharing"`
 	PilotLight    *pilotView     `json:"pilotLight,omitempty"` // the running connector's
@@ -1298,6 +1537,7 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 		out.Sharing.SyncError, out.Sharing.PolicyWarning, out.Sharing.Away = reply.SyncError, reply.PolicyWarning, reply.Away
 		out.Sharing.TokenExpires = reply.TokenExpires
 		out.PilotLight = reply.PilotLight
+		out.Warnings = signInWarnings(reply.Apps, time.Now(), p, quote)
 		for _, st := range reply.Apps {
 			live[st.Slug] = st
 		}
@@ -1350,9 +1590,11 @@ func collectStatus(p *paths, quote func(string) string) (*statusOut, error) {
 				s.GroupInvites++
 			}
 		}
+		s.Unlisted = cfg.unlistedIn(&st, p.state)
 		s.Feedback = len(st.Feedback)
 		for i := len(st.Feedback) - 1; i >= 0 && len(s.LatestFeedback) < 3; i-- {
-			s.LatestFeedback = append(s.LatestFeedback, st.Feedback[i].view())
+			f := st.Feedback[i]
+			s.LatestFeedback = append(s.LatestFeedback, latestFeedbackView{ID: f.ID, At: f.At, App: f.App, From: f.From, Role: f.Role, UserID: f.UserID})
 		}
 	}
 	return out, nil
@@ -1383,16 +1625,17 @@ func cmdStatus(args []string) error {
 		return err
 	}
 	if *asJSON {
+		hideStatusLoginLinks(out) // plain status shows them
 		fenceStatus(out, f)
 		f.noticeTo(os.Stderr)
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		return enc.Encode(out)
+		return printJSON(out)
 	}
 	defer f.noticeTo(os.Stderr)
 	for _, a := range out.Apps {
 		f.saw(a.Upstream.Message)
+	}
+	for _, line := range out.Warnings {
+		f.saw(line)
 	}
 	if !out.Daemon {
 		fmt.Printf("Connector: not running. %s.\n", startFix(p))
@@ -1405,6 +1648,9 @@ func cmdStatus(args []string) error {
 			mode = " (DEV control server)"
 		}
 		fmt.Printf("Connector: running, pid %d, version %s%s\n", out.PID, orDash(out.DaemonVersion), mode)
+		for _, line := range out.Warnings {
+			fmt.Println(line)
+		}
 		if v := out.PilotLight; v != nil && v.TwoOwners != nil {
 			fmt.Println(twoOwnersLine(v.TwoOwners.fenced(f)))
 		}
@@ -1432,8 +1678,15 @@ func cmdStatus(args []string) error {
 			fmt.Printf("  %s%s\n  Fix%s: %s\n", strings.ToUpper(c.Message[:1]), c.Message[1:], who, c.Fix)
 		}
 	}
-	if len(out.Apps) == 0 {
+	for _, u := range out.Sharing.Unlisted {
+		c := u.check(p)
+		fmt.Printf("%s.\n  Fix (you, not an agent): %s.\n", c.Message, c.Fix)
+	}
+	if len(out.Apps) == 0 && len(out.Sharing.Unlisted) > 0 {
+		fmt.Println("No apps published.")
+	} else if len(out.Apps) == 0 {
 		fmt.Println("No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.")
+		fmt.Println("Already run a web app on this computer? Put it on your phone: https://ovenlight.app/docs/apps-you-run")
 	} else {
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(w, "\nAPP\tSLUG\tPORT\tNODE\tSHARE\tURL\tOWNER\tUPSTREAM")
@@ -1465,7 +1718,7 @@ func cmdStatus(args []string) error {
 		}
 		sep = "\n"
 		for _, a := range out.Apps {
-			if a.KeepWarm == keepWarmEveryone || a.KeepWarm == keepWarmOff {
+			if a.KeepWarm == keepWarmEveryone || a.KeepWarm == keepWarmOff && !a.keepWarmUnread {
 				fmt.Printf("%s%s\n", sep, keepWarmLine(a.Name, a.KeepWarm))
 				sep = ""
 			}
@@ -1481,13 +1734,19 @@ func cmdStatus(args []string) error {
 		}
 		for _, a := range out.Apps {
 			switch {
+			case startingNowhere(a.NodeStatus): // said once above, but for a cause of its own
+				if fix := noServerFix(a.LoginErr); fix == clockFix {
+					fmt.Printf("\n%s: its node %s.\n  Fix (you, not an agent): %s.\n", a.Name, unreachableText(a.LoginErr), fix)
+				}
 			case a.NoServer:
-				fmt.Printf("\nNO LOGIN LINK for %s: its node %s. Check this computer's network connection, and any VPN or firewall.\n", a.Name, unreachableText(a.LoginErr))
+				fmt.Printf("\nNO LOGIN LINK for %s: its node %s. %s.\n", a.Name, unreachableText(a.LoginErr), noServerFix(a.LoginErr))
+			case a.Shareable && loginRefused(a.NodeStatus):
+				fmt.Printf("\n%s. %s.\n", refusedText(a.Name, a.LoginErr), refusedFix(a.Slug))
 			case a.State == "needs-login" && a.Shareable:
 				fmt.Printf("\nLOGIN NEEDED for %s: run `%s`\n", a.Name, reshareCommand(a.Slug))
 			case a.Restart:
 				fmt.Printf("\nLOGIN NEEDED for %s: its node lost its login.\n  Fix (you, not an agent): %s.\n", a.Name, restartLoginFix(p))
-			case a.LoginErr != "":
+			case a.State == "needs-login" && a.LoginErr != "":
 				fmt.Printf("\nLOGIN FAILED for %s: %s\n", a.Name, a.LoginErr)
 			case a.LoginURL != "":
 				fmt.Printf("\nLOGIN NEEDED for %s: open this link and sign in to Tailscale with %s\n  %s\n", a.Name, phoneAccount, a.LoginURL)
@@ -1530,8 +1789,8 @@ func cmdStatus(args []string) error {
 		case s.SyncError != "":
 			fmt.Printf("  Not synced with the tailnet: %s\n", s.SyncError)
 		}
-		if line := tokenExpiryWarning(s.TokenExpires, time.Now()); line != "" {
-			fmt.Printf("  %s\n", line)
+		if ends := tokenEnds(s.TokenExpires, time.Now()); ends != "" {
+			fmt.Printf("  %s. %s.\n", ends, newTokenFix)
 		}
 		if s.PolicyWarning != "" {
 			fmt.Printf("  Warning: %s (ovenlight doctor says what to change).\n", s.PolicyWarning)
@@ -1554,7 +1813,7 @@ func cmdStatus(args []string) error {
 		// Who and when, not what they wrote, which ovenlight feedback prints fenced. Anyone but
 		// the owner is "a guest", since one joining with a group invite typed their own name.
 		who := "a guest"
-		if f.byOwner(s.Owner) {
+		if byOwner(f.Role, f.UserID, s.Owner) {
 			who = f.From
 		}
 		fmt.Printf("\n  %s %s (%s)", f.At.Local().Format("2 Jan 15:04"), who, f.App)

@@ -3439,6 +3439,13 @@ final class AdminAPITests: XCTestCase {
             case "error-name_taken":
                 XCTAssertEqual(Claim.interpret(status: 409, body: data, group: true), .nameTaken)
                 XCTAssertNotNil(AdminAPI.errorMessage(data))
+            case "error-self_named":
+                // The refusal for someone who named themselves on a group link: a code this version
+                // doesn't know yet, so it's an unknown failure, and the invite and move screens show
+                // the connector's own sentence.
+                XCTAssertNil(ConnectorError(header: nil, body: data))
+                let sentence = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String)
+                XCTAssertEqual(AdminAPI.errorMessage(data), sentence)
             case _ where name.hasPrefix("error-"):
                 XCTAssertEqual(ConnectorError(header: nil, body: data)?.rawValue, String(name.dropFirst("error-".count)))
                 XCTAssertNotNil(AdminAPI.errorMessage(data))

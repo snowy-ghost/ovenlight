@@ -12,6 +12,7 @@ import (
 	"go/build"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"image"
 	"image/png"
 	"io"
@@ -167,13 +168,15 @@ func TestDecideRole(t *testing.T) {
 }
 
 func TestProxyRewriteSetsIdentityAndTheTailnetHost(t *testing.T) {
-	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{}, nil)
+	n := nodeIn(t, App{Name: "Coach", Slug: "coach", Port: 4317}, devOptions{})
 	n.dnsName = "coach.tail1.ts.net"
 	in := httptest.NewRequest("GET", "https://Coach.Tail1.ts.net.:443/cards?x=1", nil) // a spelling sameHost lets in
 	in.Header.Set("Ovenlight-Role", "owner")
 	in.Header.Set("X-Real-Ip", "10.0.0.1")
 	in.Header.Set("Forwarded", "for=10.0.0.1")
 	in.Header.Set("X-Forwarded-Prefix", "/evil")
+	in.Header.Set("X-Forwarded-For", "10.0.0.1")
+	in.RemoteAddr = "[fd7a:115c:a1e0::1]:41641"
 	in.Header["X_Forwarded_Host"] = []string{"evil.example.com"} // WSGI/CGI alias
 	addressed := []string{"True-Client-Ip", "Client-Ip", "Cf-Connecting-Ip", "X-Client-Ip", "X-Cluster-Client-Ip", "Fastly-Client-Ip"}
 	for _, name := range addressed {
@@ -200,8 +203,8 @@ func TestProxyRewriteSetsIdentityAndTheTailnetHost(t *testing.T) {
 			t.Errorf("%s passed through", name)
 		}
 	}
-	if out.Header.Get("X-Forwarded-Proto") != "https" {
-		t.Errorf("X-Forwarded-Proto = %q", out.Header.Get("X-Forwarded-Proto"))
+	if out.Header.Get("X-Forwarded-Proto") != "https" || out.Header.Get("X-Forwarded-For") != "fd7a:115c:a1e0::1" {
+		t.Errorf("X-Forwarded-Proto = %q, X-Forwarded-For = %q", out.Header.Get("X-Forwarded-Proto"), out.Header.Get("X-Forwarded-For"))
 	}
 }
 
@@ -1009,7 +1012,7 @@ func TestAFailedManifestReadIsRetried(t *testing.T) {
 				fmt.Fprint(w, `{"share_target": {"action": "/share", "params": {"text": "text"}}}`)
 			}
 		})
-		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		n := nodeIn(t, app, devOptions{})
 		t.Cleanup(n.cancel)
 		n.refreshMeta()
 		failing.Store(false)
@@ -1039,7 +1042,7 @@ func TestASlowRereadHoldsOvenlightJSONBriefly(t *testing.T) {
 			close(release)
 		}
 	})
-	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	n := nodeIn(t, app, devOptions{})
 	t.Cleanup(n.cancel)
 	n.refreshMeta()
 	for range 2 {
@@ -1081,7 +1084,7 @@ func TestAnOlderManifestReadDoesNotReplaceANewerOne(t *testing.T) {
 		}
 	})
 	app.Name = "Old Name"
-	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	n := nodeIn(t, app, devOptions{})
 	t.Cleanup(n.cancel)
 	oldDone := make(chan struct{})
 	go func() {
@@ -1115,7 +1118,7 @@ func TestIsGETShareReadsTheLastManifest(t *testing.T) {
 		}
 		http.Error(w, "sign in", http.StatusUnauthorized)
 	})
-	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	n := nodeIn(t, app, devOptions{})
 	t.Cleanup(n.cancel)
 	n.refreshMeta()
 	n.isGETShare(&url.URL{Path: "/notes", RawQuery: "x=1"})
@@ -1145,7 +1148,7 @@ func TestAFailedReadLeavesTheShareTargetOut(t *testing.T) {
 				fmt.Fprint(w, tc.manifest)
 			}
 		})
-		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		n := nodeIn(t, app, devOptions{})
 		t.Cleanup(n.cancel)
 		n.refreshMeta()
 		data, err := json.Marshal(n.lastManifest())
@@ -1190,6 +1193,10 @@ func TestBindAddressParsing(t *testing.T) {
 	}
 	if own, others := appListeners(parseListeners(airplay)); own != nil || len(others) != 1 {
 		t.Errorf("AirPlay alone: own %v, others %v", own, others)
+	}
+	// AirPlay Receiver in a process of its own, as on macOS 27.3.
+	if own, others := appListeners(parseListeners("p999999992\ncAirPlay Receiver\nf8\nn*:5000\n")); own != nil || len(others) != 1 {
+		t.Errorf("AirPlay alone, in its own process: own %v, others %v", own, others)
 	}
 	// Another program on every address with nothing on 127.0.0.1 is what a connection reaches.
 	const other = "p999999993\ncnode\nf3\nn*:5000\n"
@@ -1280,10 +1287,30 @@ func TestWindowsSleepCheck(t *testing.T) {
 		translated:                                       {statusWarn, "the computer sleeps after 30 minutes idle, and your apps are offline while it does"},
 		"Invalid Parameters -- try \"/?\" for help.\r\n": {statusWarn, "couldn't find the sleep setting in powercfg's output"},
 	} {
-		c := windowsSleepCheck(out)
+		c := windowsSleepCheck(out, "")
 		wantFix := strings.Contains(want.message, "sleeps after")
 		if c.Status != want.status || c.Message != want.message || strings.Contains(c.Fix, "powercfg /change standby-timeout-ac 0") != wantFix || (c.Actor == actorPerson) != wantFix {
 			t.Errorf("%q: %+v", out, c)
+		}
+	}
+	const sleepFix, hibernateFix = "powercfg /change standby-timeout-ac 0", "powercfg /change hibernate-timeout-ac 0"
+	for _, tc := range []struct {
+		standby, hibernate, message string
+		fixes                       []string
+	}{
+		{"0x00000000", "0x00002a30", "the computer hibernates after 3 hours idle, and your apps are offline while it does", []string{hibernateFix}},
+		{"0x00000708", "0x0000012c", "the computer hibernates after 5 minutes idle, and your apps are offline while it does", []string{sleepFix, hibernateFix}},
+		{"0x00000708", "0x00002a30", "the computer sleeps after 30 minutes idle, and your apps are offline while it does", []string{sleepFix, hibernateFix}},
+		{"0x00000000", "0x00000000", "the computer doesn't sleep on its own while plugged in", nil},
+	} {
+		c := windowsSleepCheck(powercfg(tc.standby, "0x00000000"), powercfg(tc.hibernate, "0x00000000"))
+		if c.Message != tc.message || (c.Status == statusWarn) != (tc.fixes != nil) || (c.Actor == actorPerson) != (tc.fixes != nil) {
+			t.Errorf("sleep %s, hibernate %s: %+v", tc.standby, tc.hibernate, c)
+		}
+		for _, fix := range []string{sleepFix, hibernateFix} {
+			if strings.Contains(c.Fix, fix) != slices.Contains(tc.fixes, fix) {
+				t.Errorf("sleep %s, hibernate %s: %q", tc.standby, tc.hibernate, c.Fix)
+			}
 		}
 	}
 }
@@ -1392,9 +1419,15 @@ func TestCommandsLiveBesideTheConfig(t *testing.T) {
 	if err := (&Config{Apps: []App{coach, notes}}).Save(path); err != nil || exists(filepath.Join(dir, "keep-warm.json")) {
 		t.Errorf("keep-warm.json with no setting: %v", err)
 	}
+	// A damaged commands file stops the load, which would stop every app's command without
+	// it. A folder from another system stops only its own app's (see noFolder).
+	os.WriteFile(commandsPath(path), []byte(`{"coach": `), 0o600)
+	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), commandsPath(path)+": ") || !strings.HasSuffix(err.Error(), ": fix the file or put back a copy") {
+		t.Errorf("a damaged commands file: %v", err)
+	}
 	os.WriteFile(commandsPath(path), []byte(`{"coach": {"run": "npm start", "dir": "rel"}}`), 0o600)
-	if _, err := LoadConfig(path); err == nil || !strings.HasPrefix(err.Error(), commandsPath(path)+": ") {
-		t.Errorf("a relative directory: %v", err)
+	if cfg, err := LoadConfig(path); err != nil || len(cfg.Apps) != 2 || cfg.Apps[0].Dir != "rel" {
+		t.Errorf("a folder from another system: %+v, %v", cfg, err)
 	}
 	// Another config gets its own.
 	if got := commandsPath(filepath.Join("x", "test.json")); got != filepath.Join("x", "test.commands.json") {
@@ -1805,6 +1838,23 @@ func TestDoctorCredentialAndKeyExpiry(t *testing.T) {
 		t.Errorf("expired credential: %+v", c)
 	}
 
+	// Only a refusal is the credential's fault. Any other failure says nothing of it, so it
+	// is a warning and asks for no new one.
+	for status, refused := range map[int]bool{401: true, 403: true, 404: false, 429: false, 500: false, 0: false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "{}", status) }))
+		if status == 0 { // nothing answers
+			srv.Close()
+		}
+		if err := tsapi.SaveCredentials(credentialsPath(d.configPath), tsapi.Credentials{Type: tsapi.TypeToken, Token: "tskey-api-k-fine", BaseURL: srv.URL}); err != nil {
+			t.Fatal(err)
+		}
+		c := credential()
+		srv.Close()
+		if (c.Status == statusFail) != refused || (c.Status == statusWarn) == refused || strings.Contains(c.Message+c.Fix, "new API access token") != refused || strings.Contains(c.Message, "doesn't work") != refused {
+			t.Errorf("an answer of %d: %+v", status, c)
+		}
+	}
+
 	soon, later := time.Now().Add(10*24*time.Hour), time.Now().Add(60*24*time.Hour)
 	for expiry, warn := range map[*time.Time]bool{&soon: true, &later: false, nil: false} {
 		reply := &controlReply{Apps: []NodeStatus{{appInfo: cfg.Apps[0].view(), State: "serving", KeyExpiry: expiry}}}
@@ -2021,6 +2071,8 @@ func TestPhoneMatchesErrorText(t *testing.T) {
 			t.Errorf("%s: %d %s, %s %q", path, rec.Code, rec.Body, errorHeader, rec.Header().Get(errorHeader))
 		}
 	}
+	removed := time.Now()
+	d.sh.st.Guests = []Guest{{DeviceID: kimDev.DeviceID, Person: "p-kim", Name: "Kim", App: "coach", RemovedAt: &removed}}
 	for _, path := range []string{"/", whoamiPath} {
 		refused(kimDev, path, "not invited", codeNotInvited)
 		refused(Identity{Login: "lee@example.com", DeviceID: "nLee"}, path, "private to its owner", codeOwnerOnly)
@@ -2254,8 +2306,12 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 		}
 	}
 	// share asks who an invite is for, so its usage has --to as optional, as the help does.
-	if err := cmdShare(paths); err == nil || err.Error() != `usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--review], or ovenlight share <slug> --group "Label"` {
+	if err := cmdShare(paths); err == nil || err.Error() != `usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--confirm <id>] [--review], or ovenlight share <slug> --group "Label"` {
 		t.Errorf("share: %v", err)
+	}
+	// --confirm is for an invite to one person, so a group link's share refuses it.
+	if err := cmdShare(slices.Concat([]string{"coach", "--group", "Book club", "--confirm", "p1"}, paths)); err == nil || !strings.HasPrefix(err.Error(), "usage: ovenlight share ") || exitCode(err) != 2 {
+		t.Errorf("share --group --confirm: %v", err)
 	}
 	if code := exitCode(fmt.Errorf("publish: %w", errDaemonDown)); code != 1 {
 		t.Errorf("another error exits %d", code)
@@ -2292,7 +2348,7 @@ func TestStrayArgumentsAreRefused(t *testing.T) {
 // can delete the node's directory (Windows refuses while the file is open), and a line
 // tsnet logs afterwards is dropped rather than opening it again.
 func TestNodeCloseClosesItsLog(t *testing.T) {
-	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{ControlURL: "http://127.0.0.1:9"}, nil)
+	n := nodeIn(t, App{Name: "Coach", Slug: "coach", Port: 4317}, devOptions{ControlURL: "http://127.0.0.1:9"})
 	if err := n.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -2311,7 +2367,7 @@ func TestNodeCloseClosesItsLog(t *testing.T) {
 // A node never starts on a network map saved to disk, whatever the build links.
 func TestNodeStartsOnNoSavedNetworkMap(t *testing.T) {
 	t.Setenv("TS_USE_CACHED_NETMAP", "")
-	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{ControlURL: "http://127.0.0.1:9"}, nil)
+	n := nodeIn(t, App{Name: "Coach", Slug: "coach", Port: 4317}, devOptions{ControlURL: "http://127.0.0.1:9"})
 	if err := n.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -2326,7 +2382,7 @@ func TestNodeStartsOnNoSavedNetworkMap(t *testing.T) {
 // than asking Let's Encrypt for another; a node without one leaves nothing behind.
 func TestClearNodeStateKeepsCertificates(t *testing.T) {
 	state := t.TempDir()
-	dir := nodeDir(state, "coach")
+	root, dir := stateRoot(t, state), nodeDir(state, "coach")
 	for name, data := range map[string]string{
 		"tailscaled.state": "{}", "backend.log": "x",
 		"certs/coach.tail1.ts.net.crt": "cert", "certs/coach.tail1.ts.net.key": "key", "certs/acme-account.key.pem": "account",
@@ -2338,7 +2394,7 @@ func TestClearNodeStateKeepsCertificates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := clearNodeState(dir); err != nil {
+	if err := clearNodeState(root, "coach"); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 || entries[0].Name() != "certs" {
@@ -2354,14 +2410,41 @@ func TestClearNodeStateKeepsCertificates(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(dir, "certs")); err != nil {
 		t.Fatal(err)
 	}
-	if err := clearNodeState(dir); err != nil {
+	if err := clearNodeState(root, "coach"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a node without certificates left its folder: %v", err)
 	}
-	if err := clearNodeState(dir); err != nil {
+	if err := clearNodeState(root, "coach"); err != nil {
 		t.Errorf("clearing it again: %v", err)
+	}
+}
+
+// A link at nodes, a junction on Windows, that leads out of the state folder is refused:
+// what is where it leads stays, beside a certs folder or not.
+func TestClearNodeStateDeletesNothingThroughALink(t *testing.T) {
+	for _, certs := range []bool{true, false} {
+		state, outside := t.TempDir(), t.TempDir()
+		if err := os.MkdirAll(filepath.Join(outside, "notes"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if certs {
+			if err := os.Mkdir(filepath.Join(outside, "notes", "certs"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		keep := filepath.Join(outside, "notes", "keep.txt")
+		writeFile(t, keep, "x")
+		if err := plantLink(outside, filepath.Join(state, "nodes")); err != nil {
+			t.Fatal(err)
+		}
+		if err := clearNodeState(stateRoot(t, state), "notes"); err == nil {
+			t.Errorf("certs %v: cleared through a link at nodes", certs)
+		}
+		if !exists(keep) {
+			t.Errorf("certs %v: deleted a file through a link at nodes", certs)
+		}
 	}
 }
 
@@ -2410,7 +2493,7 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	const refused = "fetch control key: Get \"http://127.0.0.1:9/key?v=142\": dial tcp 127.0.0.1:9: connect: connection refused"
 	app := App{Name: "Coach", Slug: "coach", Port: 4317}
 	waited := func(app App, before *ipnstate.Status, self *ipnstate.PeerStatus, loginErr string) (*appNode, NodeStatus) {
-		n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+		n := nodeIn(t, app, devOptions{})
 		if before != nil {
 			n.applyStatus(before)
 			n.setServing(true, "") // tsnet keeps serving once the login is gone
@@ -2450,12 +2533,12 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 	shared := app
 	shared.Shareable = true
 	_, st = waited(shared, nil, fresh, invalid)
-	if c := check(shared, st); c.Fix != reshareCommand("coach") {
+	if c := check(shared, st); c.Fix != "Once that's settled, run `"+reshareCommand("coach")+"`" {
 		t.Errorf("refused, shareable: %+v", c)
 	}
 	// Once the node has run (and served), or its key has expired, nothing blames the
-	// network, and the owner's node says to restart the connector, which asks for a link as
-	// it starts.
+	// network, and the owner's node, which asking has brought no link, says to restart the
+	// connector.
 	running := &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{InNetworkMap: true}}
 	for name, tc := range map[string]struct {
 		before *ipnstate.Status
@@ -2468,9 +2551,11 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 				t.Errorf("%s %q: %+v %+v", name, loginErr, st, c)
 			}
 		}
-		_, st := waited(shared, tc.before, tc.self, "")
-		if c := check(shared, st); st.Restart || c.Fix != reshareCommand("coach") {
-			t.Errorf("%s, shareable: %+v %+v", name, st, c)
+		for _, loginErr := range []string{"", refused} { // no answer isn't a refusal
+			_, st := waited(shared, tc.before, tc.self, loginErr)
+			if c := check(shared, st); st.Restart || c.Fix != reshareCommand("coach") {
+				t.Errorf("%s, shareable, %q: %+v %+v", name, loginErr, st, c)
+			}
 		}
 	}
 	if fix := restartLoginFix(installed); !strings.Contains(fix, serviceCommands[runtime.GOOS].restart) || strings.Contains(fix, "install script") {
@@ -2485,7 +2570,7 @@ func TestNoLoginLinkSaysWhy(t *testing.T) {
 // approves it.
 func TestNodeWaitingForApproval(t *testing.T) {
 	app := App{Name: "Coach", Slug: "coach", Port: 4317}
-	n := newAppNode(app, t.TempDir(), devOptions{}, nil)
+	n := nodeIn(t, app, devOptions{})
 	n.applyStatus(&ipnstate.Status{BackendState: "NeedsMachineAuth"})
 	st := n.status()
 	if st.State != "needs-approval" {
@@ -2529,7 +2614,7 @@ func TestKeyExpiryNote(t *testing.T) {
 }
 
 // Status counts guests, invites and group links in words: "1 guest", never "1 guests".
-// With no apps, it points to welcome and new.
+// With no apps, it points to welcome, new and the page on a web app you already run.
 func TestStatusCountsSharingInWords(t *testing.T) {
 	dir := t.TempDir()
 	config, state := filepath.Join(dir, "config.json"), filepath.Join(dir, "state")
@@ -2540,7 +2625,7 @@ func TestStatusCountsSharingInWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, data := range map[string]string{
-		sharingFileName: `{"invites": [{"id": "i1", "state": "sent"}], "guests": [{"person": "p1"}]}`,
+		sharingFileName: `{"invites": [{"id": "i1", "state": "sent"}], "guests": [{"person": "p1", "app": "coach"}]}`,
 		groupsFileName:  `{"groups": [{"id": "g1", "state": "sent"}, {"id": "g2", "state": "sent"}]}`,
 	} {
 		if err := os.WriteFile(filepath.Join(state, name), []byte(data), 0o600); err != nil {
@@ -2552,17 +2637,51 @@ func TestStatusCountsSharingInWords(t *testing.T) {
 		"  No Tailscale API access token: invites and removing guests need one (ovenlight auth set).\n"; err != nil || !strings.Contains(out, want) {
 		t.Errorf("status: %v\n%s\nwant %s", err, out, want)
 	}
-	if want := "No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.\n"; !strings.Contains(out, want) {
-		t.Errorf("status with no apps:\n%s\nwant %s", out, want)
+	out, _, err = captureOutput(t, func() error { return cmdStatus([]string{"--config", config, "--state", t.TempDir()}) })
+	if want := "No apps published. Try `ovenlight welcome`, or start one with `ovenlight new \"My App\"`.\n" +
+		"Already run a web app on this computer? Put it on your phone: https://ovenlight.app/docs/apps-you-run\n"; err != nil || !strings.Contains(out, want) {
+		t.Errorf("status with no apps: %v\n%s\nwant %s", err, out, want)
 	}
 }
 
-// Code that builds for Windows starts nothing by a Unix path, such as /bin/sh. The paths
-// counted here are ones only macOS reaches. The test reads the code, since on Windows
-// publish and reload answer the same either way.
-func TestWindowsCodeStartsNothingByAUnixPath(t *testing.T) {
-	counts := map[string]int{"browser.go /usr/bin/open": 1, "doctor.go /usr/bin/pmset": 2, "pilot.go /usr/sbin/scutil": 1}
-	unixPath := regexp.MustCompile(`^/(usr|bin|sbin|opt|Library|System|Applications)(/|$)`)
+// On Windows an app's command runs in the system folder's cmd, whatever %ComSpec% or PATH
+// name. The test reads the code, since only Windows can run it.
+func TestWindowsAppShellIsTheSystemFoldersCmd(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "supervise_windows.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var programs []string
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "shellCommand" {
+			ast.Inspect(fn, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok && slices.Contains([]string{"exec.Command", "exec.CommandContext"}, types.ExprString(call.Fun)) {
+					programs = append(programs, types.ExprString(call.Args[0]))
+				}
+				return true
+			})
+		}
+	}
+	if want := []string{`filepath.Join(systemDir, "cmd.exe")`}; !slices.Equal(programs, want) {
+		t.Errorf("shellCommand starts %q, want %q", programs, want)
+	}
+}
+
+// Code that builds for Windows starts or reads nothing by a Unix path, such as /bin/sh or
+// /proc/sys/kernel/random/boot_id: on Windows a rooted path is on the current drive. The
+// paths counted here are ones only macOS or Linux reaches, each with why. The test reads
+// the code, since on Windows what it does answers the same either way. It reads string
+// literals only.
+func TestWindowsCodeStartsOrReadsNothingByAUnixPath(t *testing.T) {
+	counts := map[string]int{
+		"browser.go /usr/bin/open":  1, // in openBrowser's darwin case
+		"doctor.go /usr/bin/pmset":  2, // only when doctorGOOS is darwin
+		"pilot.go /usr/sbin/scutil": 1, // only when runtime.GOOS is darwin
+		"cmd_run.go /Volumes":       1, // protectedFolder returns first unless runtime.GOOS is darwin
+		"cmd_run.go /tmp":           1, // temporaryFolder returns first when doctorGOOS is windows
+		"pilot_alerts.go /dev/null": 1, // compared with a link read through the fs.FS only pilot_alerts_linux.go makes
+	}
+	unixPath := regexp.MustCompile(`^/(usr|bin|sbin|opt|Library|System|Applications|Users|Volumes|private|proc|sys|dev|etc|tmp|var|run|home|root|mnt|lib|boot|snap|nix|srv)(/|$)|^/\.dockerenv$`)
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -2601,7 +2720,7 @@ func TestWindowsCodeStartsNothingByAUnixPath(t *testing.T) {
 			if s, _ := strconv.Unquote(lit.Value); unixPath.MatchString(s) {
 				name := filepath.ToSlash(path) + " " + s
 				if counts[name]--; counts[name] < 0 {
-					t.Errorf("%s: %q names a Unix path, and this file builds for Windows: move what uses it to a file that doesn't, as supervise_unix.go's commandMissing is, and give Windows its own version, as supervise_windows.go has. Count it in this test only when macOS alone reaches it", files.Position(lit.Pos()), s)
+					t.Errorf("%s: %q names a Unix path, and this file builds for Windows: move what uses it to a file that doesn't, as supervise_unix.go's commandMissing and bootid_linux.go's bootID are, and give Windows its own version, as supervise_windows.go and bootid_other.go have. Count it in this test only when macOS or Linux alone reaches it", files.Position(lit.Pos()), s)
 				}
 			}
 			return true

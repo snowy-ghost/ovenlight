@@ -310,7 +310,7 @@ send each a new invite.
 
 With a coding agent, [connect it](#with-a-coding-agent) and ask it to put your app on your
 phone. It puts the app on your phone and asks you for the steps only you can do, such as
-opening the login link.
+signing in to Tailscale.
 
 To publish it yourself, run your app on the same computer, on a port nothing else uses. It
 must serve plain HTTP on `127.0.0.1`, and serve static files only from a public folder,

@@ -71,7 +71,7 @@ func TestWriteStarterFillsInTheApp(t *testing.T) {
 		t.Errorf("server.js lacks the port")
 	}
 	// The name is quoted for this OS's shell, as quoteFor's own test checks.
-	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --slug zoes-list --port 23456 --name `+shellQuote(app.Name)+` --run 'npm start'`) {
+	if got := read("README.md"); !strings.Contains(got, `ovenlight publish --slug zoes-list --port 23456 --name `+shellQuote(app.Name)+` --run "npm start"`) {
 		t.Errorf("README lacks the publish command:\n%s", got)
 	}
 
@@ -356,6 +356,33 @@ func TestStarterListensOnlyOnLoopback(t *testing.T) {
 	for _, l := range found {
 		if l.host() != "127.0.0.1" {
 			t.Errorf("the starter listens on %s", l.addr)
+		}
+	}
+}
+
+// The starter believes identity headers only under the name the connector sends, which
+// carries no port.
+func TestStarterTakesTheConnectorsHostOnly(t *testing.T) {
+	port := runStarter(t)
+	for host, want := range map[string]int{
+		"list.example.ts.net":      http.StatusOK,
+		"list.example.ts.net:4317": http.StatusForbidden,
+		"list.example.com":         http.StatusForbidden,
+	} {
+		req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/api/items", port), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Host = host
+		req.Header.Set("Ovenlight-User-Id", "guest:sam")
+		req.Header.Set("Ovenlight-Role", "guest")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("Host %s: %d, want %d", host, res.StatusCode, want)
 		}
 	}
 }

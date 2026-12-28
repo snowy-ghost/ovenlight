@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"maps"
 	"net"
@@ -75,12 +74,12 @@ func (d *daemon) notifyEnv(slug string) []string {
 	return []string{"OVENLIGHT_NOTIFY_URL=" + p.notifyURL, "OVENLIGHT_NOTIFY_TOKEN=" + token}
 }
 
-// keepTokens drops the notify token of every app not in want, so an app published again
-// under its slug gets another, whether or not its node ever started.
-func (p *pilot) keepTokens(want map[string]App) {
+// dropTokens drops the notify token of every app unpublished says was, so an app published
+// again under its slug gets another, whether or not its node ever started.
+func (p *pilot) dropTokens(unpublished func(slug string) bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	maps.DeleteFunc(p.tokens, func(_, slug string) bool { _, ok := want[slug]; return !ok })
+	maps.DeleteFunc(p.tokens, func(_, slug string) bool { return unpublished(slug) })
 }
 
 // tokenApp is the app a notify token belongs to.
@@ -123,7 +122,11 @@ func (d *daemon) notifyHandler(addr string) http.Handler {
 			Body  string          `json:"body"`
 			Path  string          `json:"path"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 16<<10)).Decode(&body); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
+			if big := (*http.MaxBytesError)(nil); errors.As(err, &big) {
+				writeError(w, http.StatusRequestEntityTooLarge, codeTooLarge, "the notification is too large: 1 MB at most")
+				return
+			}
 			writeError(w, http.StatusBadRequest, codeBadRequest, `send {"to": ["<user ID>"] or "everyone", "title", "body", "path"}`)
 			return
 		}

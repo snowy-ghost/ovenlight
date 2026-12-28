@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
@@ -48,16 +50,34 @@ func printEnv0() { os.Stdout.WriteString(envMark + strings.Join(os.Environ(), "\
 type superviseTimings struct {
 	minBackoff time.Duration // before the first restart; doubles after each exit but a working run's
 	maxBackoff time.Duration
-	// A run is working when it was up stableAfter and was seen accepting connections on
-	// its port, which it is asked every dialEvery until it is: then the wait starts over.
-	// A command that builds for minutes and then fails doesn't count.
+	// longBackoff bounds the longer wait after a failed run that took long, such as a build,
+	// and elsewhereBackoff that wait when something else answered on the app's port (see
+	// restartIn).
+	longBackoff, elsewhereBackoff time.Duration
+	// A run is working once it has served stableAfter, counted from when it was first seen
+	// accepting connections on its port, which it is asked every dialEvery (see askAgain):
+	// then the wait starts over. The time a command builds before it serves doesn't count.
 	stableAfter time.Duration
 	dialEvery   time.Duration
 	grace       time.Duration // between SIGTERM and SIGKILL when stopping
+	probeWait   time.Duration // before a probe of the app's folder that hasn't returned counts as waiting
 	// envRetry is how long a start again waits after the last read of the login shell's
 	// environment before it reads it once more, while none has worked (see readEnvAgain).
 	envRetry time.Duration
+	// goneEvery is how often an app that has served is asked whether its port still has
+	// something on it (see watchGone).
+	goneEvery time.Duration
 }
+
+// goneAfter is how long nothing has to answer on the port of an app that had served, and
+// the app to print nothing, before it's started again. A watch command that restarts the
+// app, such as node --watch, leaves the port empty for as long as the app takes to start,
+// which is seconds, or a minute or so for a slow one, often with nothing printed. It's
+// counted in goneAsks asks in a row, so the computer's sleep doesn't count.
+const (
+	goneAfter = 3 * time.Minute
+	goneAsks  = 12
+)
 
 // stopGrace is how long a stop, a restart or an unpublish gives an app's process group
 // after SIGTERM before SIGKILL. It stays under the 5 seconds launchd gives the connector
@@ -65,8 +85,8 @@ type superviseTimings struct {
 // is ended first: in a process group of its own, it would outlive the connector.
 const stopGrace = 4 * time.Second
 
-var defaultTimings = superviseTimings{minBackoff: time.Second, maxBackoff: time.Minute, stableAfter: time.Minute, dialEvery: 2 * time.Second, grace: stopGrace,
-	envRetry: 5 * time.Minute}
+var defaultTimings = superviseTimings{minBackoff: time.Second, maxBackoff: time.Minute, longBackoff: 15 * time.Minute, elsewhereBackoff: 5 * time.Minute, stableAfter: time.Minute, dialEvery: 2 * time.Second, grace: stopGrace,
+	probeWait: time.Second, envRetry: 5 * time.Minute, goneEvery: goneAfter / goneAsks}
 
 // maxAppLog is where an app's log moves to <slug>.log.1, so an app keeps at most twice it.
 const maxAppLog = 5 << 20
@@ -95,9 +115,32 @@ type ProcessStatus struct {
 	// why the command couldn't start.
 	LastExit   string    `json:"lastExit,omitempty"`
 	LastExitAt time.Time `json:"lastExitAt,omitzero"`
+	// Reason is what kept the last run from starting the app, when the connector knows:
+	// folderMissing or programMissing. See reason.
+	Reason string `json:"reason,omitempty"`
+	// Waiting is whether the command hasn't started because opening its folder takes long,
+	// as it does on a Mac until the person clicks Allow (see protectedFolder).
+	Waiting bool `json:"waiting,omitempty"`
+	// StartsAt is when the connector starts the command again, while it waits to.
+	StartsAt time.Time `json:"startsAt,omitzero"`
 	// EnvError is why the running process has the connector's own environment: the login
 	// shell's couldn't be read when it started. It keeps that one until it starts again.
 	EnvError string `json:"envError,omitempty"`
+}
+
+// ProcessStatus's reasons.
+const (
+	folderMissing  = "folder-missing"
+	programMissing = "program-missing"
+)
+
+// reason is pr's Reason until the command has run a moment again: the shell that looks for
+// a missing program runs that long each time.
+func (pr ProcessStatus) reason() string {
+	if pr.Running && time.Since(pr.StartedAt) > 2*time.Second {
+		return ""
+	}
+	return pr.Reason
 }
 
 // supervisors are the running apps' processes, by slug.
@@ -293,8 +336,16 @@ func profileName(shell string) string {
 	switch filepath.Base(shell) {
 	case "zsh":
 		return "~/.zprofile"
-	case "bash":
-		return "~/.bash_profile"
+	case "bash": // reads the first of these there is
+		home, _ := os.UserHomeDir()
+		for _, name := range []string{".bash_profile", ".bash_login", ".profile"} {
+			if _, err := os.Stat(filepath.Join(home, name)); err == nil {
+				return "~/" + name
+			}
+		}
+		if runtime.GOOS == "darwin" {
+			return "~/.bash_profile"
+		}
 	case "fish":
 		return "~/.config/fish/config.fish"
 	case "csh", "tcsh":
@@ -541,8 +592,11 @@ func (p *supervisor) stop() {
 		<-p.done
 		return
 	}
-	p.logf("stopped without waiting for the app's command, which hasn't started yet: macOS may be asking on this Mac's screen "+
-		"to let the connector use %s. Once it answers, this copy doesn't start", p.app.Dir)
+	why := "opening its folder, " + p.app.Dir + ", takes long. Once it opens"
+	if runtime.GOOS == "darwin" {
+		why = "macOS may be asking on this Mac's screen to let the connector use " + p.app.Dir + ". Once it answers"
+	}
+	p.logf("stopped without waiting for the app's command, which hasn't started yet: %s, this copy doesn't start", why)
 }
 
 // note writes a line of the connector's own into the app's log, among the app's output,
@@ -551,30 +605,99 @@ func (p *supervisor) note(format string, args ...any) {
 	fmt.Fprintf(p.out, "[ovenlight %s] %s\n", time.Now().Format(time.DateTime), fmt.Sprintf(format, args...))
 }
 
+// restartIn is how long a command waits before it starts again after a run of length ran
+// that served for the last served of it, 0 when it was never seen to, and the wait the next
+// run has. A working run waits the least, and one that served less, wait, which doubles each
+// time up to maxBackoff, or to as long as the run didn't serve if that's longer, so a build
+// whose app keeps crashing isn't run most of the time. Nor is one that keeps failing: a run
+// that never served waits 5 times its length. The app of one that saw something else answer
+// on its port may well have worked, such as in a container, so it waits less, as does one
+// longer than longBackoff.
+func (t superviseTimings) restartIn(wait, ran, served time.Duration, elsewhere bool) (pause, next time.Duration) {
+	if served >= t.stableAfter {
+		wait = t.minBackoff
+	}
+	limit := t.maxBackoff
+	if served > 0 {
+		limit = max(limit, ran-served)
+	}
+	pause = min(wait, limit)
+	next = min(pause*2, limit)
+	most := t.longBackoff
+	if elsewhere {
+		most = t.elsewhereBackoff
+	}
+	if long := min(5*ran, most); served == 0 && long > pause && ran <= t.longBackoff {
+		pause = long.Round(time.Second)
+	}
+	return pause, next
+}
+
+// askAgain is how long after one ask whether a copy serves the next comes, for one up for
+// ran: dialEvery, so a run is seen to serve soon after a long build. While something else
+// answers on its port, each ask looks up what that is, so from maxBackoff on the next comes
+// twice as late each time, up to maxBackoff.
+func (t superviseTimings) askAgain(every, ran time.Duration, elsewhere bool) time.Duration {
+	if !elsewhere || ran < t.maxBackoff {
+		return t.dialEvery
+	}
+	return min(every*2, t.maxBackoff)
+}
+
 func (p *supervisor) loop() {
 	wait := p.t.minBackoff
 	for {
 		started := time.Now()
-		why, served, stopped := p.runOnce()
+		why, served, elsewhere, stopped := p.runOnce()
 		if stopped {
 			return
 		}
-		if served && time.Since(started) >= p.t.stableAfter {
-			wait = p.t.minBackoff
+		var ran time.Duration // how long the command itself did, not a wait for its folder
+		p.mu.Lock()
+		if p.st.StartedAt.After(started) {
+			ran = p.st.LastExitAt.Sub(p.st.StartedAt)
 		}
-		p.note("%s; starting it again in %s", why, wait)
-		p.logf("the app %s; starting it again in %s", why, wait)
+		var pause time.Duration
+		pause, wait = p.t.restartIn(wait, ran, served, elsewhere)
+		p.st.StartsAt = time.Now().Add(pause)
+		p.mu.Unlock()
+		p.note("%s; starting it again in %s", why, pause)
+		p.logf("the app %s; starting it again in %s", why, pause)
 		select {
 		case <-p.quit:
 			return
-		case <-time.After(wait):
+		case <-time.After(pause):
 		}
 		p.again()
-		wait = min(wait*2, p.t.maxBackoff)
 		p.mu.Lock()
 		p.st.Restarts++
+		p.st.StartsAt = time.Time{}
 		p.mu.Unlock()
 	}
+}
+
+// noFolder says that the app's folder isn't one on this computer, as when its config came
+// from another, and is "" when it is one.
+func noFolder(app App) string {
+	if filepath.IsAbs(app.Dir) {
+		if info, err := os.Stat(app.Dir); err == nil && info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "" // starting the command says what else is wrong
+		}
+	}
+	return folderGone(app.Dir) + ". " + folderFix(app.Slug)
+}
+
+// pythonEnv is what an app's environment starts from, so the person's own values win. A
+// Python app's output reaches its log as it prints, not in blocks a stop would lose. On
+// Windows, where Python writes to a log in the system's old code page, a name or an emoji
+// outside it is written as its code and no longer ends the app. The code page itself stays,
+// since a program that reads a Python helper's output expects it.
+func pythonEnv(goos string) []string {
+	env := []string{"PYTHONUNBUFFERED=1"}
+	if goos == "windows" {
+		env = append(env, "PYTHONIOENCODING=:backslashreplace")
+	}
+	return env
 }
 
 // quitting is whether stop has come, so the command doesn't start.
@@ -588,27 +711,38 @@ func (p *supervisor) quitting() bool {
 }
 
 // runOnce runs the command until it exits or stop is called, and ends whatever it left
-// running in its process group. It returns how the process ended, whether it served (was
-// seen accepting connections on its port), and whether stop ended it.
-func (p *supervisor) runOnce() (why string, served, stopped bool) {
+// running in its process group. It returns how the process ended, how long it served (from
+// when it was first seen accepting connections on its port until it ended or left nothing
+// there, 0 when it wasn't), whether something else was seen doing so instead, and whether
+// stop ended it.
+func (p *supervisor) runOnce() (why string, served time.Duration, elsewhere, stopped bool) {
 	cmd := p.command(p.app.Run)
 	cmd.Dir = p.app.Dir
 	env, failed := p.env()
-	cmd.Env = append(env, "PWD="+p.app.Dir, "PORT="+strconv.Itoa(p.app.Port), "HOST=127.0.0.1", // the last of a name wins
+	cmd.Env = append(append(pythonEnv(runtime.GOOS), env...), "PWD="+p.app.Dir, "PORT="+strconv.Itoa(p.app.Port), "HOST=127.0.0.1", // the last of a name wins
 		"NPM_CONFIG_UPDATE_NOTIFIER=false") // keeps npm's update notice out of the app's log
 	cmd.Env = append(cmd.Env, p.extraEnv...)
-	cmd.Stdout, cmd.Stderr = p.out, p.out
+	out := &countedWriter{w: p.out}
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = time.Second // what it started may hold the output pipe after it exits
 	newProcessGroup(cmd)
 	p.mu.Lock()
 	p.starting = true
 	p.mu.Unlock()
-	p.probe(p.app.Dir)
+	p.probeOrWait()
 	if p.quitting() { // after starting is set, so stop either sees it set or this sees quit
 		p.mu.Lock()
 		p.starting = false
 		p.mu.Unlock()
-		return "", false, true
+		return "", 0, false, true
+	}
+	if why := noFolder(p.app); why != "" { // after the probe, which waits out macOS's question
+		p.mu.Lock()
+		p.starting = false
+		abandoned := p.abandoned
+		p.mu.Unlock()
+		p.ended("couldn't start: "+why, folderMissing)
+		return fmt.Sprintf("couldn't start (%s)", why), 0, false, abandoned
 	}
 	p.note("starting %q in %s (PORT=%d)", p.app.Run, p.app.Dir, p.app.Port) // before the command can print
 	if failed != "" {
@@ -631,8 +765,8 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 	abandoned := p.abandoned
 	p.mu.Unlock()
 	if startErr != nil {
-		p.ended("couldn't start: " + startErr.Error())
-		return fmt.Sprintf("couldn't start (%v)", startErr), false, abandoned
+		p.ended("couldn't start: "+startErr.Error(), "")
+		return fmt.Sprintf("couldn't start (%v)", startErr), 0, false, abandoned
 	}
 	pid := cmd.Process.Pid
 	holdGroup(pid)
@@ -654,51 +788,149 @@ func (p *supervisor) runOnce() (why string, served, stopped bool) {
 		err = cmd.Wait()
 		close(exited)
 	}()
-	var serving atomic.Bool
+	var serving atomic.Pointer[time.Time]
+	var gone atomic.Pointer[time.Time]
+	var other atomic.Bool
+	other.Store(held)
+	portGone := make(chan struct{})
 	if !held {
-		go p.watchServing(&serving, pid, exited)
+		go func() {
+			p.watchServing(&serving, &other, pid, exited)
+			if serving.Load() != nil && p.watchGone(&out.n, *serving.Load(), &gone, exited) {
+				close(portGone)
+			}
+		}()
 	}
 	select {
 	case <-exited:
+	case <-portGone:
+		p.note("nothing has answered on port %d for %d minutes, so it's starting again", p.app.Port, goneAfter/time.Minute)
 	case <-p.quit:
 		stopped = true
 	}
+	ended := time.Now()
 	// Ends the rest of the group too: a dev server's child can outlive its parent and keep
 	// the port, so the next start would fail.
 	endGroup(pid, p.t.grace, exited)
 	if abandoned {
-		return "", false, true
+		return "", 0, false, true
 	}
 	os.Remove(p.record)
 	why = "exit status 0"
 	if err != nil {
 		why = err.Error()
 	}
-	p.ended(why)
+	reason := ""
+	if !stopped && noProgram(runtime.GOOS, why, p.app, cmd.Env) {
+		reason = programMissing
+	}
+	p.ended(why, reason)
 	if stopped {
 		p.note("stopped (%s)", why)
 	}
-	return "exited (" + why + ")", serving.Load(), stopped
+	if since := serving.Load(); since != nil {
+		if last := gone.Load(); last != nil { // it had stopped serving before the command ended
+			ended = *last
+		}
+		served = max(ended.Sub(*since), 1)
+	}
+	return "exited (" + why + ")", served, other.Load(), stopped
 }
 
-// watchServing sets serving once the copy whose leader is leader serves on its port (see
-// copyServes), asking every dialEvery until it does or exits. runOnce doesn't ask it
+// watchServing sets serving to when the copy whose leader is leader first serves on its port
+// (see copyServes), asking until it does or exits (see askAgain), and other once something
+// answers there that isn't in the copy, such as a container. runOnce doesn't ask it
 // while something lsof can't name answered on the port when the command started, so a
 // copy that fails there backs off.
-func (p *supervisor) watchServing(serving *atomic.Bool, leader int, exited <-chan struct{}) {
-	tick := time.NewTicker(p.t.dialEvery)
-	defer tick.Stop()
-	for {
+func (p *supervisor) watchServing(serving *atomic.Pointer[time.Time], other *atomic.Bool, leader int, exited <-chan struct{}) {
+	began := time.Now()
+	for every := p.t.dialEvery; ; {
 		select {
 		case <-exited:
 			return
-		case <-tick.C:
+		case <-time.After(every):
 			if copyServes(p.app.Port, leader) {
-				serving.Store(true)
+				now := time.Now()
+				serving.Store(&now)
 				return
+			}
+			elsewhere := accepts("127.0.0.1", p.app.Port)
+			if elsewhere {
+				other.Store(true)
+			}
+			every = p.t.askAgain(every, time.Since(began), elsewhere)
+		}
+	}
+}
+
+// watchGone waits for the copy, which has served, to leave nothing on its port for long
+// while it prints nothing, as when a watch command outlives the app it runs, and reports
+// whether it did before it exited. An app that takes connections and doesn't answer is
+// left alone: slow and stuck look the same, and a restart could cut off a write. While
+// nothing is on the port, gone is when something last was, seen at first.
+func (p *supervisor) watchGone(printed *atomic.Int64, seen time.Time, gone *atomic.Pointer[time.Time], exited <-chan struct{}) bool {
+	var g portGone
+	for {
+		select {
+		case <-exited:
+			return false
+		case <-time.After(p.t.goneEvery):
+			empty := nothingListens(p.app.Port)
+			if last := seen; empty {
+				gone.Store(&last)
+			} else {
+				seen = time.Now()
+				gone.Store(nil)
+			}
+			if g.ask(empty, printed.Load()) {
+				return true
 			}
 		}
 	}
+}
+
+// portGone counts the asks in a row that found nothing on an app's port and nothing new
+// printed.
+type portGone struct {
+	asks    int
+	printed int64
+}
+
+// ask counts one ask, by which the app had printed so many bytes, and reports whether
+// there have been goneAsks in a row.
+func (g *portGone) ask(gone bool, printed int64) bool {
+	if !gone || printed != g.printed {
+		g.asks, g.printed = 0, printed
+		return false
+	}
+	g.asks++
+	return g.asks >= goneAsks
+}
+
+// nothingListens reports whether 127.0.0.1 refuses a connection on the port. A stuck app
+// whose queue is full lets one wait instead. Windows tries a refused one again for longer
+// than accepts waits, so there the listeners themselves are read, which is cheap.
+func nothingListens(port int) bool {
+	if runtime.GOOS == "windows" {
+		all, err := listeners(port)
+		return err == nil && !slices.ContainsFunc(all, func(l listener) bool { return l.host() == "127.0.0.1" || l.host() == "*" })
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), acceptTimeout)
+	if err == nil {
+		conn.Close()
+	}
+	return errors.Is(err, syscall.ECONNREFUSED)
+}
+
+// countedWriter counts the bytes written to w.
+type countedWriter struct {
+	w io.Writer
+	n atomic.Int64
+}
+
+func (c *countedWriter) Write(p []byte) (int, error) {
+	c.n.Add(int64(len(p)))
+	return c.w.Write(p)
 }
 
 // copyServes reports whether the copy whose leader is leader accepts connections on
@@ -734,10 +966,45 @@ func probeFolder(dir string) {
 	}
 }
 
-func (p *supervisor) ended(why string) {
+// probeOrWait probes the app's folder. Once that takes longer than probeWait, the status
+// and the app's log say what it waits for.
+func (p *supervisor) probeOrWait() {
+	probed := false
+	waiting := time.AfterFunc(p.t.probeWait, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !probed {
+			p.st.Waiting = true
+			p.note("%s", waitingFor(p.app.Dir))
+		}
+	})
+	p.probe(p.app.Dir)
+	waiting.Stop()
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.st.Running, p.st.PID, p.st.LastExit, p.st.LastExitAt, p.st.EnvError = false, 0, why, time.Now(), ""
+	probed, p.st.Waiting = true, false
+}
+
+// waitingFor is what an app whose folder takes long to open waits for.
+func waitingFor(dir string) string {
+	if runtime.GOOS == "darwin" {
+		return "waiting for its folder to open. macOS may be asking on this Mac's screen: click Allow."
+	}
+	return "waiting for its folder, " + dir + ", to open"
+}
+
+// folderGone says that an app's folder isn't there.
+func folderGone(dir string) string { return "its folder, " + dir + ", isn't there" }
+
+// folderFix is what to do about it.
+func folderFix(slug string) string {
+	return fmt.Sprintf("Put the folder back, or publish the app from where it is now: ovenlight publish --slug %s --dir <folder>", slug)
+}
+
+func (p *supervisor) ended(why, reason string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.st.Running, p.st.PID, p.st.LastExit, p.st.LastExitAt, p.st.EnvError, p.st.Reason = false, 0, why, time.Now(), "", reason
 }
 
 // endGroup asks the process group to exit, and kills what is left of it after grace. It
@@ -797,14 +1064,6 @@ func writeGroupRecord(path string, pid int) error {
 	}
 	_, err = f.Write(data)
 	return errors.Join(err, f.Close())
-}
-
-// bootID names this boot on Linux, whose start times count from the boot, so a record
-// from before a reboot can't match a process now. Elsewhere it's "": the start times
-// tell boots apart.
-var bootID = func() string {
-	id, _ := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	return strings.TrimSpace(string(id))
 }
 
 // endOrphans ends the process groups a connector that didn't stop cleanly (a panic, a
@@ -900,17 +1159,14 @@ func readRecord(root *os.Root, name string) (rec groupRecord, owned bool, err er
 }
 
 // recordFolder opens the app log folder, whose records name process groups for the
-// connector to end, refusing it as jsonfile.OpenFolderOf does where another account could
-// write into it, inside the state folder or outside it: that account could plant a record
-// to have the connector end the owner's programs. A link is followed first, as the start,
-// logs and the records' writes follow it, so the judgment falls on the folder it leads
-// to. The records are read through what it returns, the folder judged.
+// connector to end, refusing it, as jsonfile.CheckFolderOf judges a folder, where another
+// account could write into it, inside the state folder or outside it: no record is read
+// from such a folder. A link, or on Windows a junction, anywhere in dir is followed, as
+// the start, logs and the records' writes follow it, so the judgment falls on the folder
+// it leads to (see jsonfile.OpenFolderFollowing). The records are read through what it
+// returns, the folder judged. The state folder is opened the same way (see daemon.root).
 func recordFolder(dir string) (*os.Root, error) {
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return nil, err
-	}
-	f, err := jsonfile.OpenFolderOf(dir, os.Geteuid())
+	f, dir, err := jsonfile.OpenFolderFollowing(dir, os.Geteuid())
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tailscale.com/net/tshttpproxy"
 )
 
 // DefaultRelay is Pilot Light's relay. OVENLIGHT_RELAY_URL replaces it, for development.
@@ -246,9 +248,38 @@ func requestTimeout(size int) time.Duration {
 	return 20*time.Second + time.Duration(size)*time.Second/(32<<10)
 }
 
+// NewTransport is Go's default transport for the connector's own requests to the internet,
+// with two changes. An HTTP/2 connection that hears nothing for 15 seconds is asked whether
+// it's still there and closed 30 later with no answer, as after a network change that left
+// it dead: a request would otherwise wait on it until the system gives it up, many minutes.
+// The 30 leave the question time to get past an upload on a slow line. And it takes the
+// proxy Tailscale does, signing in to it as Tailscale does: on Windows, the system's when
+// the environment names none. The log keeps neither its address nor its sign-in from the
+// lookup or a CONNECT, though main's logTo has to drop the line Tailscale's own lookup
+// writes. The error of a dial, or of a connection that breaks, can name the address, never
+// the sign-in.
+func NewTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 30 * time.Second}
+	tr.Proxy = func(req *http.Request) (*url.URL, error) {
+		if proxy, err := http.ProxyFromEnvironment(req); proxy != nil || err != nil {
+			return proxy, err
+		}
+		// The network's proxy script gets the URL, so a mailbox object's name stays out of it.
+		host := &http.Request{URL: &url.URL{Scheme: req.URL.Scheme, Host: req.URL.Host}}
+		return tshttpproxy.ProxyFromEnvironment(host.WithContext(req.Context()))
+	}
+	tshttpproxy.SetTransportGetProxyConnectHeader(tr)
+	tr.OnProxyConnectResponse = nil // it logs each CONNECT, with the proxy and part of its sign-in
+	return tr
+}
+
 // relayClient follows no redirect, so the proof in a request's body goes to the relay
 // alone: a redirect is an answer like any other.
-var relayClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var relayClient = &http.Client{
+	Transport:     NewTransport(),
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
 
 // do sends one request carrying proof, reads up to max of the answer, hands Dated its
 // time, Answered what it says of the proof, and Done how it ended.

@@ -805,15 +805,20 @@ func (s *scene) addApp(slug string) *copyApp {
 // send is a request to the app's node, at its name while it has one, from who: to the
 // app, as its page in a phone's web view sends it, with Fetch Metadata, and to the
 // connector's own paths as Ovenlight does, without.
-func (s *scene) send(slug string, who Identity, method, path, body string) *httptest.ResponseRecorder {
+func (s *scene) send(slug string, who Identity, method, path, body string) (rec *httptest.ResponseRecorder) {
 	n := s.d.node(slug)
 	whoIsAs(n, who)
 	host := cmp.Or(n.DNSName(), slug+".tail1.ts.net")
-	rec := httptest.NewRecorder()
+	rec = httptest.NewRecorder()
 	req := httptest.NewRequest(method, "https://"+host+path, strings.NewReader(body))
 	if !strings.HasPrefix(path, "/__ovenlight/") {
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 	}
+	defer func() { // the server a request comes through ends it on this panic (see noAnswer)
+		if p := recover(); p != nil && p != http.ErrAbortHandler {
+			panic(p)
+		}
+	}()
 	n.ServeHTTP(rec, req)
 	return rec
 }
@@ -1336,7 +1341,7 @@ func TestMailboxScenarios(t *testing.T) {
 			tablet := s.phone("coach", samDev, "Sam", "b2", true)
 			s.round(0)
 			s.d.mu.Lock()
-			s.d.cfg.Apps = nil
+			unpublish(s.d)
 			delete(s.d.nodes, "coach")
 			s.d.mu.Unlock()
 			s.d.sweepPush(nil)
@@ -9274,6 +9279,12 @@ func TestPilotCounts(t *testing.T) {
 		!strings.Contains(lines[0], "--keep-warm everyone") || !strings.Contains(lines[0], "Pilot Light's relay didn't deliver 2 notifications to phones past the 15 a computer may notify") {
 		t.Errorf("status: %q", lines)
 	}
+	off := d.cfg.Apps[0].view()
+	off.KeepWarm = keepWarmOff
+	if lines := countLines(&v, []appStatus{{NodeStatus: NodeStatus{appInfo: off}}}); len(lines) != 1 ||
+		!strings.Contains(lines[0], "with no copy, since Keep Warm is off for it (free to change: --keep-warm owner for your phones, everyone for guests' too)") {
+		t.Errorf("status with Keep Warm off: %q", lines)
+	}
 
 	// The next day it counts again.
 	clock.add(24 * time.Hour)
@@ -9309,6 +9320,8 @@ func TestPilotCounts(t *testing.T) {
 func TestPilotCountsNoWaitForARetaggedDevice(t *testing.T) {
 	d, _, _, _ := mailboxDaemon(t)
 	lee := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("notes")}, DeviceID: "nLee", DeviceName: "lee-iphone"}
+	// Taken off notes, whose tag its device still has.
+	d.sh.st.Guests = append(d.sh.st.Guests, Guest{DeviceID: "nLee", Person: "p-lee", Name: "Lee", App: "notes", RemovedAt: &t0, RemovedWhy: "owner"})
 	claimers := []struct {
 		to  string
 		who Identity
@@ -9330,6 +9343,37 @@ func TestPilotCountsNoWaitForARetaggedDevice(t *testing.T) {
 	}
 	if apps := d.pilotView().Apps; len(apps) != 1 || len(apps[0].Waits) != 1 || apps[0].Waits[0].Name != "Kim" {
 		t.Errorf("counts: %+v", apps)
+	}
+}
+
+// Counts in a file holding null start over, as unreadable ones do, rather than panic at the
+// first count.
+func TestPilotCountsFromANullFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pilot-counts.json"), []byte("null"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := openCounts(dir, time.Now)
+	defer c.close()
+	c.refused("coach")
+	if got := c.view([]string{"coach"}); got[0].Refused != 1 {
+		t.Errorf("counts after a null file: %+v", got)
+	}
+}
+
+// A day holding null in the file is dropped, and the app's other days stay.
+func TestPilotCountsFromANullDay(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	today, yesterday := now.Format(time.DateOnly), now.AddDate(0, 0, -1).Format(time.DateOnly)
+	data := fmt.Sprintf(`{"coach":{%q:null,%q:{"refused":2}},"notes":{%q:null}}`, today, yesterday, today)
+	if err := os.WriteFile(filepath.Join(dir, "pilot-counts.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := openCounts(dir, func() time.Time { return now })
+	defer c.close()
+	if got := c.view([]string{"coach", "notes"}); got[0].Refused != 2 || got[1].Refused != 0 {
+		t.Errorf("counts after a null day: %+v", got)
 	}
 }
 
@@ -9641,6 +9685,33 @@ func TestNoStarterForAnUnsignedInvite(t *testing.T) {
 	if got := s.relay.objects(push.BoxStarter); len(got) != 1 || s.putsTo(signed.object) == 0 {
 		t.Errorf("starters %v, want only Sam's", got)
 	}
+}
+
+// A person whose phone already has another of the owner's apps opens this one there with
+// no starter, so their invite carries no key and promises none, unless they have this app
+// too: then it's for a new phone. One with a key says when the owner has no copy to make a
+// starter from.
+func TestAnInvitePromisesOnlyAStarterThatWillBe(t *testing.T) {
+	s := newScene(t, "")
+	guest := func(device, app string) {
+		s.d.sh.mu.Lock()
+		s.d.sh.st.Guests = append(s.d.sh.st.Guests, Guest{DeviceID: device, Person: "p-sam", Name: "Sam", App: app})
+		s.d.sh.mu.Unlock()
+	}
+	invite := func(ref guestRef, signed bool, starter string) {
+		t.Helper()
+		res, err := s.d.createInvite(ref, "coach", "terminal", false)
+		if err != nil || res.Invite.Signed != signed || (linkField(t, res.Link, "sign") != "") != signed || res.Starter != starter {
+			t.Errorf("signed %v, starter %q, %v; want %v, %q", res.Invite.Signed, res.Starter, err, signed, starter)
+		}
+	}
+	invite(guestRef{To: "Kim"}, true, starterUnopened)
+	getAs(s.d.nodes["coach"], ownerID, "/")
+	invite(guestRef{To: "Lee"}, true, starterReady)
+	guest("nSamPhone", "recipes")
+	invite(guestRef{Person: "p-sam"}, false, "")
+	guest("nSamTablet", "coach")
+	invite(guestRef{Person: "p-sam"}, true, starterReady)
 }
 
 // Someone holding two links to one app can seal one's signed starter again under the
@@ -10464,7 +10535,7 @@ func TestMailboxAnAppThatStopsKeepingWarmIsntLeftOut(t *testing.T) {
 		"Keep Warm off": func(s *scene) { s.keepWarm("coach", keepWarmOff) },
 		"unpublished": func(s *scene) {
 			s.d.mu.Lock()
-			s.d.cfg.Apps = nil
+			unpublish(s.d)
 			delete(s.d.nodes, "coach")
 			s.d.mu.Unlock()
 			s.d.sweepPush(nil)
@@ -11793,6 +11864,333 @@ func TestMailboxBudgetFloorGoesToAGuestsPhoneBeforeAStarter(t *testing.T) {
 		if !slices.Contains(s.manifestPuts(from), sam) {
 			t.Fatalf("pace %d: Sam's copy didn't go, Lee's starter took %d tries", pace, s.putsTo(lee.object)-starters)
 		}
+	}
+}
+
+// capScene is a scene for guestDayWrites, from at into a relay day: the owner's phone, Sam's
+// and Kim's on coach, with the day's writes to spare. Kim has used paths of her own,
+// /mine/<n>.js, each answered with 8 KiB that name her and change when she's bumped, so her
+// copy takes paths+2 writes, her bodies and manifest each over 4 KiB. Sam has used
+// /mine/0.js, a line that changes when he's bumped.
+type capScene struct {
+	*scene
+	day             time.Time
+	owner, sam, kim *phone
+	person          string       // Kim's
+	mine            atomic.Int64 // the PUTs of Kim's bodies and manifests the relay was sent
+	mu              sync.Mutex
+	gen             map[string]int // by user
+}
+
+// newCapScene is a capScene from at into the next relay day. Kim joins through the group
+// link "Book club" when group is set, else through an invite of her own.
+func newCapScene(t *testing.T, at time.Duration, paths int, group bool) *capScene {
+	s := newScene(t, keepWarmEveryone)
+	sp := &capScene{scene: s, gen: map[string]int{}}
+	pad := bytes.Repeat([]byte("x"), 8<<10)
+	a := s.apps["coach"]
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, ok := strings.CutPrefix(r.URL.Path, "/mine/")
+		if !ok {
+			a.ServeHTTP(w, r)
+			return
+		}
+		io.Copy(io.Discard, r.Body)
+		user := r.Header.Get("Ovenlight-User")
+		sp.mu.Lock()
+		gen := sp.gen[user]
+		sp.mu.Unlock()
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprintf(w, "// %s %s v%d\n", n, user, gen)
+		if user == "Kim" {
+			w.Write(pad)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	n := s.d.node("coach")
+	app := n.App()
+	app.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	n.setApp(app)
+	s.d.mu.Lock()
+	for i := range s.d.cfg.Apps {
+		if s.d.cfg.Apps[i].Slug == "coach" {
+			s.d.cfg.Apps[i] = app
+		}
+	}
+	s.d.mu.Unlock()
+	sp.day = s.clock.now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	s.clock.add(sp.day.Add(at).Sub(s.clock.now()))
+	s.relay.mu.Lock()
+	s.relay.date, s.relay.writes = s.clock.now, 100_000
+	s.relay.putHook = func(name, _ string, object []byte) {
+		if len(object) > 4<<10 && (strings.HasPrefix(name, push.BoxBody+"/") || strings.HasPrefix(name, push.BoxManifest+"/")) {
+			sp.mine.Add(1)
+		}
+	}
+	s.relay.mu.Unlock()
+	sp.owner = s.phone("coach", ownerID, "Alex", "a1", true)
+	s.guest("coach", "Sam", samDev)
+	sp.sam = s.phone("coach", samDev, "Sam", "5a01", true)
+	s.send("coach", samDev, http.MethodGet, "/mine/0.js", "")
+	if group {
+		res, err := s.d.createGroupInvite("Book club", "coach", "terminal")
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, _ := parseInviteLink(res.Link)
+		if code, out := claimAs(t, s.d, kimDev, link.Key, "Kim", app); code != 200 {
+			t.Fatalf("Kim's claim: %d %v", code, out)
+		}
+		s.d.sh.mu.Lock()
+		sp.person = s.d.sh.st.activeGuest(kimDev.DeviceID, "coach").Person
+		s.d.sh.mu.Unlock()
+	} else {
+		sp.person = s.guest("coach", "Kim", kimDev)
+	}
+	sp.kim = s.phone("coach", kimDev, "Kim", "3a11", true)
+	for i := range paths {
+		s.send("coach", kimDev, http.MethodGet, fmt.Sprintf("/mine/%d.js", i+1), "")
+	}
+	s.live(time.Hour)
+	if !s.current(sp.owner) || !s.current(sp.sam) || !sp.bumped(sp.kim) {
+		t.Fatalf("setup: the first copies went to the owner %v, Sam %v, Kim %v", s.current(sp.owner), s.current(sp.sam), sp.bumped(sp.kim))
+	}
+	return sp
+}
+
+// bump changes what the app answers each of who's /mine paths, as a change of hers or his
+// alone, and the mailbox hears that copies may have changed, as after a write.
+func (sp *capScene) bump(who ...string) {
+	sp.mu.Lock()
+	for _, name := range who {
+		sp.gen[name]++
+	}
+	sp.mu.Unlock()
+	n := sp.d.node("coach")
+	n.copies.Wrote()
+	sp.d.pilot.pokeMailboxSoon("coach")
+}
+
+// bumped is whether the relay holds the phone's copy of its /mine paths as the app answers
+// them now.
+func (sp *capScene) bumped(p *phone) bool {
+	sp.t.Helper()
+	sp.mu.Lock()
+	want := fmt.Sprintf(" %s v%d\n", p.name, sp.gen[p.name])
+	sp.mu.Unlock()
+	for _, e := range sp.manifest(p).Entries {
+		if strings.HasPrefix(e.Path, "/mine/") {
+			return strings.Contains(bodyOf(sp.t, sp.relay, e), want)
+		}
+	}
+	return false
+}
+
+// short leaves left of the relay's day's writes, which a pace's copies then hear.
+func (sp *capScene) short(left int) {
+	sp.relay.mu.Lock()
+	sp.relay.writes = sp.relay.wrote[sp.day] + left
+	sp.relay.mu.Unlock()
+	sp.write("coach")
+	sp.live(mailboxPace)
+}
+
+// spent is what the connector counts of Kim's copies' writes in the relay's day.
+func (sp *capScene) spent() int {
+	box := sp.d.pilot.box
+	return box.guestDay().writes["guest:"+sp.person]
+}
+
+// capLines are the app's lines saying the day's cap holds a guest's copies, each after its
+// prefix.
+func capLines(logs *strings.Builder) []string {
+	var out []string
+	for line := range strings.Lines(logs.String()) {
+		if _, rest, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "[coach] Pilot Light: "); ok && strings.HasPrefix(rest, "Keep Warm copies for ") {
+			out = append(out, rest)
+		}
+	}
+	return out
+}
+
+// capLine is the app's line, after its prefix, when the day's cap holds who's copies, via
+// being the group link clause, at Kim's count now, with 00:00 UTC on this computer's clock
+// as it reads at at.
+func (sp *capScene) capLine(who, via string, at time.Time) string {
+	return fmt.Sprintf("Keep Warm copies for %s%s wait until 00:00 UTC (%s here), since this guest's copies sent at least %d writes to the relay on this computer today and the next would take them past a guest's daily most", who, via, clockAt(sp.day.Add(24*time.Hour), at), sp.spent())
+}
+
+// One guest's copies take at most guestDayWrites of the relay's day on this computer, however
+// often they change: the owner's and other guests' copies keep landing through the evening.
+// Each pace Kim's phone takes a new key, her paths answer new bytes, or her phone is removed
+// and registers again. Her copy takes 202 writes of its own.
+func TestMailboxGuestsCopiesTakeAtMostTheirShareOfTheDay(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		each func(sp *capScene, i int)
+	}{
+		{"a new key each pace", func(sp *capScene, i int) {
+			sp.kim = sp.phone("coach", kimDev, "Kim", fmt.Sprintf("%04x", 0xa000+i), true)
+		}},
+		{"new bytes each pace", func(sp *capScene, i int) { sp.bump("Kim") }},
+		{"removed and registered again each pace", func(sp *capScene, i int) {
+			body := fmt.Sprintf(`{"key": %q, "remove": true}`, sp.kim.key)
+			if rec := sp.send("coach", kimDev, http.MethodPost, pushPath, body); rec.Code != 200 {
+				sp.t.Fatalf("removing: %d %s", rec.Code, rec.Body)
+			}
+			sp.live(time.Minute)
+			sp.kim = sp.phoneWith("coach", kimDev, "Kim", sp.kim.device, sp.kim.device.body(true))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var logs strings.Builder
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			sp := newCapScene(t, 19*time.Hour, 200, false)
+			from := sp.clock.now()
+			sp.short(2_000)
+			for i := range 13 { // to 23:43 UTC at the latest
+				c.each(sp, i)
+				sp.write("coach")
+				sp.live(mailboxPace)
+			}
+			if !sp.current(sp.owner) || !sp.current(sp.sam) {
+				t.Errorf("at the day's last pace, the owner's copy is current %v, Sam's %v", sp.current(sp.owner), sp.current(sp.sam))
+			}
+			if mine := sp.mine.Load(); mine > guestDayWrites {
+				t.Errorf("Kim's copies took %d of the day's writes, more than %d", mine, guestDayWrites)
+			}
+			// The line shows 00:00 UTC on this computer's clock, with its date when it isn't
+			// that day here, and the hold's day here is the scene's start's or its end's.
+			want := []string{sp.capLine("Kim (kim-iphone, nKim)", "", from), sp.capLine("Kim (kim-iphone, nKim)", "", sp.clock.now())}
+			if lines := capLines(&logs); len(lines) != 1 || !slices.Contains(want, lines[0]) {
+				t.Errorf("the app's lines on Kim's held copies: %q, want one of %q", lines, want)
+			}
+		})
+	}
+}
+
+// A guest's copies held for the day's cap go again in the relay's next day's first pace, and
+// not before.
+func TestMailboxGuestsCopiesHeldForTheDayGoAtMidnight(t *testing.T) {
+	sp := newCapScene(t, 21*time.Hour, 200, false)
+	for range 5 {
+		sp.bump("Kim")
+		sp.live(mailboxPace)
+	}
+	if sp.bumped(sp.kim) {
+		t.Fatalf("setup: Kim's sixth copy of the day went, at %d writes", sp.spent())
+	}
+	sp.bump("Kim")
+	puts := sp.mine.Load()
+	sp.live(relayDayEnd(sp.clock.now()).Add(-time.Minute).Sub(sp.clock.now()))
+	if got := sp.mine.Load(); got != puts {
+		t.Errorf("%d of Kim's writes went before 00:00 UTC", got-puts)
+	}
+	sp.live(mailboxPace)
+	if !sp.bumped(sp.kim) {
+		t.Error("Kim's copy didn't go in the next day's first pace")
+	}
+	if spent := sp.spent(); spent == 0 || spent > 202 {
+		t.Errorf("the next day counts %d of Kim's writes, want her one copy's", spent)
+	}
+}
+
+// A guest held for the day's cap leaves the guests' floor to the next guest in the same pace.
+func TestMailboxBudgetFloorPassesOverAGuestHeldForTheDay(t *testing.T) {
+	sp := newCapScene(t, 0, 120, false)
+	for range 7 {
+		sp.bump("Kim")
+		sp.live(mailboxPace)
+	}
+	if spent := sp.spent(); spent <= guestDayWrites-121 || spent > guestDayWrites {
+		t.Fatalf("setup: Kim's copies took %d writes, want her next one past %d", spent, guestDayWrites)
+	}
+	sp.relay.mu.Lock()
+	sp.relay.writes = sp.relay.wrote[sp.day] + 130
+	sp.relay.mu.Unlock()
+	pace := func(who ...string) []string {
+		sp.clock.add(relayPace(sp.clock.now()).Add(mailboxPace).Sub(sp.clock.now()))
+		from := sp.requests()
+		sp.bump(who...)
+		sp.round(mailboxAfterWrite)
+		return sp.manifestPuts(from)
+	}
+	if puts := pace("Sam"); !slices.Contains(puts, slotOf(t, sp.sam.device)) {
+		t.Fatalf("setup: Sam's copy didn't go to hear the writes left: %v", puts)
+	}
+	// Kim's last copy is older than Sam's, so the floor's next turn is hers.
+	puts := pace("Sam", "Kim")
+	if !slices.Contains(puts, slotOf(t, sp.sam.device)) || slices.Contains(puts, slotOf(t, sp.kim.device)) {
+		t.Errorf("with Kim's copy past the day's cap, Sam's went %v and hers %v", slices.Contains(puts, slotOf(t, sp.sam.device)), slices.Contains(puts, slotOf(t, sp.kim.device)))
+	}
+}
+
+// The cap counts a guest, not a phone: Kim's two devices share it, and both wait once
+// either's copy would pass it. An invite's starter for her isn't held. The app's line says
+// so once, naming the group link she joined through.
+func TestMailboxGuestsDevicesShareTheDaysCap(t *testing.T) {
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	sp := newCapScene(t, 0, 200, true)
+	from := sp.clock.now()
+	ipad := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nKim2", DeviceName: "kim-ipad"}
+	res, err := sp.d.createInvite(guestRef{Person: sp.person, Confirm: sp.person}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, _ := parseInviteLink(res.Link)
+	app, _ := sp.d.cfg.Find("coach")
+	if code, out := claimApp(t, sp.d, ipad, link.Key, app); code != 200 {
+		t.Fatalf("Kim's iPad's claim: %d %v", code, out)
+	}
+	waitFor(t, func() bool { return keyDeleted(sp.d, res.Invite.ID) }, "the spent key to be deleted")
+	tablet := sp.phone("coach", ipad, "Kim", "3a12", true)
+	slots := []string{slotOf(t, sp.kim.device), slotOf(t, tablet.device)}
+	held := false
+	for range 8 {
+		from := sp.requests()
+		sp.bump("Kim")
+		sp.live(mailboxPace)
+		puts := sp.manifestPuts(from)
+		went := []bool{slices.Contains(puts, slots[0]), slices.Contains(puts, slots[1])}
+		if held && (went[0] || went[1]) {
+			t.Errorf("after the cap held one of Kim's devices, a copy went to her phone %v, her iPad %v", went[0], went[1])
+		}
+		held = held || !went[0] || !went[1]
+	}
+	if !held || sp.mine.Load() > guestDayWrites {
+		t.Errorf("Kim's two devices: held %v, after %d writes", held, sp.mine.Load())
+	}
+	via := ", who joined through the group link " + `"Book club"`
+	var want []string
+	for _, who := range []string{"Kim (kim-iphone, nKim)", "Kim (kim-ipad, nKim2)"} {
+		want = append(want, sp.capLine(who, via, from), sp.capLine(who, via, sp.clock.now()))
+	}
+	if lines := capLines(&logs); len(lines) != 1 || !slices.Contains(want, lines[0]) {
+		t.Errorf("the app's lines on Kim's held copies: %q, want one of %q", lines, want)
+	}
+	st := sp.inviteFor("coach", guestRef{Person: sp.person, Confirm: sp.person}, "Kim")
+	sp.live(mailboxPace)
+	if !sp.starterCurrent(st) {
+		t.Errorf("an invite's starter for Kim, held for the day's cap: %+v", sp.starterOf(st))
+	}
+}
+
+// A guest's largest copy, every path its own, lands three times in a day: the first, and
+// after each of two changes.
+func TestMailboxGuestsLargestCopyLandsThreeTimesADay(t *testing.T) {
+	sp := newCapScene(t, 0, 256, false)
+	for i := range 2 {
+		sp.bump("Kim")
+		sp.live(mailboxPace)
+		if !sp.bumped(sp.kim) {
+			t.Fatalf("Kim's copy, changed %d times, after %d writes", i+1, sp.spent())
+		}
+	}
+	if mine := sp.mine.Load(); mine < 3*257 {
+		t.Errorf("Kim's three copies took %d writes of her own, want %d", mine, 3*257)
 	}
 }
 
@@ -14615,13 +15013,13 @@ func TestMailboxRetriesAFailedOffWhileTheNodeIsDown(t *testing.T) {
 // its members and their timers with it, and leaves its files as a process's exit would.
 func (s *scene) restartCopies(slug string, crash bool) {
 	s.t.Helper()
-	n, dir := s.d.nodes[slug], copiesDir(s.d.stateDir, slug)
+	n := s.d.nodes[slug]
 	if !crash {
 		n.copies.Flush()
 	}
 	now := n.copies.Now
 	n.copies.CloseForTests()
-	n.copies = copies.Open(dir)
+	n.copies = openCopies(s.d.root, s.d.stateDir, slug)
 	n.copies.Now = now
 	n.copies.SetMaxAge(n.App().maxAge()) // as a restart's newAppNode does
 }
@@ -17098,7 +17496,7 @@ func TestMailboxACrashDuringAMoveLeavesTheOldPersonsPathsGone(t *testing.T) {
 	t.Cleanup(func() { saveSharing = jsonfile.Save })
 	saveSharing = func(path string, v any) error {
 		if atSave == nil {
-			rs, _ := copies.Open(copiesDir(s.d.stateDir, "coach")).Requests(old)
+			rs, _ := openCopies(s.d.root, s.d.stateDir, "coach").Requests(old)
 			atSave = append([]string{}, paths(rs)...)
 		}
 		return errors.New("the computer went off")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -172,25 +173,31 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	host, status, msg := n.checkRequest(r)
 	if status != 0 {
+		if name := n.DNSName(); status == http.StatusMisdirectedRequest && name != "" {
+			msg = "Open this app at its full address, https://" + name + "/."
+		}
 		textError(rec, status, codeBadRequest, msg)
 		return
 	}
 	var ok bool
 	if c, ok = n.whois(r); !ok {
+		if r.Context().Err() != nil { // the node closes, or the caller left
+			n.noAnswer(rec, r, nil)
+		}
 		textError(rec, http.StatusForbidden, codeUnknownCaller, "Unknown caller.")
 		return
 	}
 	c.host = host
-	// Track a guest device's request before its role is decided: a revoke that races it
-	// either removes the guest first (the request is refused) or finds this request and
-	// ends it.
+	// Track a request before its caller's role is decided: a revoke, or a new owner, that
+	// races it either comes first (the request is refused) or finds this request and ends it.
+	key := loginKey + c.Login
 	if c.Tagged {
-		var done func()
-		r, done = n.trackGuest(r, c.DeviceID)
-		defer done()
-		if n.host != nil && n.host.sh.vouch(n.host.sh.now(), n.App().Slug, c.DeviceID) { // the node's map holds it (see sharing.doubted)
-			n.host.pilot.pokeMailbox()
-		}
+		key = c.DeviceID
+	}
+	r, done := n.trackGuest(r, key)
+	defer done()
+	if c.Tagged && n.host != nil && n.host.sh.vouch(n.host.sh.now(), n.App().Slug, c.DeviceID) { // the node's map holds it (see sharing.doubted)
+		n.host.pilot.pokeMailbox()
 	}
 	n.decide(&c)
 	if n.host != nil && (c.Role == RoleOwner || c.Role == RoleGuest) {
@@ -200,11 +207,15 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == claimPath && (c.Role == RoleUnclaimed || c.Role == RoleGuest) && n.host != nil:
 		n.host.handleClaim(rec, r, c.Identity, n.App())
 		return
+	case c.Role == RoleUnclaimed && n.host != nil && !n.host.sh.removalOnRecord(c.DeviceID, n.App().Slug):
+		// A phone deletes the app on codeNotInvited, so only a removal says that.
+		textError(rec, http.StatusForbidden, codeUnknownCaller, "This computer has no record of your invite. Ask the person who shared this app.")
+		return
 	case c.Role == RoleUnclaimed:
 		textError(rec, http.StatusForbidden, codeNotInvited, "You're not invited to this app.")
 		return
 	case c.Role == RoleDenied:
-		textError(rec, http.StatusForbidden, codeOwnerOnly, "This app is private to its owner.")
+		textError(rec, http.StatusForbidden, codeOwnerOnly, "This app is private to its owner. If it's yours, sign in to Tailscale on this device with the account the app uses.")
 		return
 	}
 	// Until the node has read its own ID it can't tell another's, and answers as an app still
@@ -275,7 +286,50 @@ func (n *appNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (n *appNode) answer(resp *http.Response) error {
 	stripOwnAnswerHeaders(resp.Header)
 	stripOwnAnswerHeaders(resp.Trailer)
+	keepOnApp(resp)
 	return n.recordForCopy(resp)
+}
+
+// keepOnApp makes an answer's Location a path when the app wrote the address it listens on
+// here (http://localhost:3000/x), which on a phone is the phone, or its tailnet name over
+// plain http, which the node doesn't serve. Any other Location stays as written, as does
+// one whose path a browser would read as another host, or one back to the page just asked
+// for: an app that sends other names to localhost would have the phone ask for ever. It
+// reads the app's port and the name from the request the connector sent.
+func keepOnApp(resp *http.Response) {
+	to := resp.Header.Get("Location")
+	u, err := url.Parse(to)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || strings.HasPrefix(u.EscapedPath(), "//") || strings.Contains(to, `\`) {
+		return
+	}
+	asked := resp.Request
+	here := isLocalHost(u.Hostname()) && u.Port() == asked.URL.Port()
+	plainHTTP := u.Scheme == "http" && (u.Port() == "" || u.Port() == "80") && sameHost(u.Host, asked.Host)
+	again := asked.Method == http.MethodGet && u.RequestURI() == asked.URL.RequestURI()
+	if !here && !plainHTTP || again {
+		return
+	}
+	_, to, _ = strings.Cut(to, "//")
+	if i := strings.IndexAny(to, "/?#"); i >= 0 {
+		to = to[i:]
+	} else {
+		to = ""
+	}
+	if !strings.HasPrefix(to, "/") {
+		to = "/" + to
+	}
+	resp.Header.Set("Location", to)
+}
+
+// onApp asks an app through its RoundTripper as a phone would find its answer (keepOnApp).
+type onApp struct{ http.RoundTripper }
+
+func (t onApp) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := t.RoundTripper.RoundTrip(r)
+	if err == nil {
+		keepOnApp(resp)
+	}
+	return resp, err
 }
 
 // inOwnNamespace reports whether an app that routes on the raw path or the cleaned one,
@@ -308,6 +362,7 @@ func (n *appNode) whoami(c caller) whoamiView {
 // with identity headers the caller wrote into it.
 func (n *appNode) rewrite(pr *httputil.ProxyRequest) {
 	pr.SetURL(n.upstream())
+	pr.Out.URL.RawQuery = pr.In.URL.RawQuery // as written: the proxy drops what Go can't parse, such as ?q=50%
 	pr.Out.Host = n.DNSName()
 	if pr.In.ContentLength != 0 {
 		pr.Out.Close = true
@@ -316,8 +371,7 @@ func (n *appNode) rewrite(pr *httputil.ProxyRequest) {
 	applyIdentity(pr.Out.Header, c)
 	// A trailer the guest declares is a header the app may merge in, so reserved ones go too.
 	stripReservedHeaders(pr.Out.Trailer)
-	pr.SetXForwarded() // after applyIdentity, which drops every client-sent copy
-	pr.Out.Header.Set("X-Forwarded-Host", pr.Out.Host)
+	setForwarded(pr.Out.Header, pr.Out.Host, pr.In.RemoteAddr)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -336,10 +390,14 @@ type statusRecorder struct {
 }
 
 // WriteHeader notes the final code: the reverse proxy passes on a 100 or 103 first,
-// which carries none of the connector's own names from the app.
+// which carries none of the connector's own names from the app. An answer whose app named
+// no type goes on without one, where Go would guess it: a style sheet guessed to be plain
+// text is one the browser refuses.
 func (s *statusRecorder) WriteHeader(code int) {
 	if code < 200 {
 		stripOwnAnswerHeaders(s.Header())
+	} else if _, ok := s.Header()["Content-Type"]; !ok && code != http.StatusNoContent && code != http.StatusNotModified {
+		s.Header()["Content-Type"] = nil
 	}
 	if s.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		s.status = code

@@ -5,6 +5,8 @@ package jsonfile
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,6 +44,19 @@ func (e *AccessListError) Error() string {
 }
 
 func (*AccessListError) Is(target error) bool { return target == ErrNotPrivate }
+
+// ModeError is a check's refusal of Path, a folder whose mode lets users other than its
+// owner write into it, Mode being its permission bits. Only macOS and Linux judge modes.
+type ModeError struct {
+	Path string
+	Mode fs.FileMode
+}
+
+func (e *ModeError) Error() string {
+	return fmt.Sprintf("%s is a folder other users can write into (mode %v)", e.Path, e.Mode)
+}
+
+func (*ModeError) Is(target error) bool { return target == ErrNotPrivate }
 
 // syncFile flushes a file or folder to disk: F_FULLFSYNC on macOS.
 var syncFile = (*os.File).Sync

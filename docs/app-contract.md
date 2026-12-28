@@ -3,7 +3,7 @@
 What a web app behind Ovenlight must do, and what it may rely on. The connector sits in
 front of the app as an HTTPS reverse proxy on the app's own tailnet node.
 
-This page describes connector 1.2.0 and Ovenlight 1.1.0 (`ovenlight version` and
+This page describes connector 1.2.1 and Ovenlight 1.1.0 (`ovenlight version` and
 Ovenlight's Settings show yours). Earlier versions lack some of it, such as Keep Warm
 copies and notifications.
 
@@ -27,14 +27,14 @@ network reaches, as a copy started with `--host 0.0.0.0` can on a Mac beside the
 
 Loopback still lets in what runs on the computer, a web page in its browser included,
 and those requests don't pass the connector. Trust identity headers only when `Host` is
-the app's `ts.net` name (which the connector always sends) or `127.0.0.1`/`localhost`,
-since a website that points its own name at `127.0.0.1` sends its own `Host`. Send no
-CORS headers: they would let another website attach identity headers of its own. Treat a
-request without identity headers as the owner, if at all, only with a `127.0.0.1` or
-`localhost` `Host` and from the app's own pages or from no page at all
-(`Sec-Fetch-Site` of `same-origin` or `none`, or, without it, no `Origin` or the app's
-own).
-[building-apps.md](building-apps.md#who-is-calling) has the code, in Node and Python.
+the app's `ts.net` name with no port, as the connector always sends it, or
+`127.0.0.1`/`localhost`, since a website that points its own name at `127.0.0.1` sends
+its own `Host`. Send no CORS headers: they would let another website attach identity
+headers of its own. Treat a request without identity headers as the owner, if at all,
+only with a `127.0.0.1` or `localhost` `Host` and from the app's own pages or from no
+page at all (`Sec-Fetch-Site` of `same-origin` or `none`, or, without it, no `Origin` or
+the app's own). [building-apps.md](building-apps.md#who-is-calling) has the code, in Node
+and Python.
 
 ### Read each request body
 
@@ -124,15 +124,13 @@ too.
 Incoming `X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `True-Client-IP`, `Client-IP`,
 `CF-Connecting-IP`, `X-Client-IP`, `X-Cluster-Client-IP` and `Fastly-Client-IP` are
 dropped (spelled with any punctuation for a hyphen too), and the connector sets
-`X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto`, except on Keep Warm's
-requests for a copy, which carry no `X-Forwarded-For` ([Keep Warm
-copies](#keep-warm-copies)). The request carries the app's tailnet name as `Host`
-(`<slug>.<tailnet>.ts.net`), however the caller spelled it. Its target always reaches the
-app as a path starting with exactly one `/`. A request for a path starting with `//` gets
-400 before it reaches the app, where connectors before 1.2.0 pass it on. A page
-that builds a URL as its origin plus a path already starting with `/`, such as
-`${location.origin}/${path}` with a path of `/api`, asks for `//api`, so build each URL
-with a single leading slash.
+`X-Forwarded-For`, `X-Forwarded-Host` and `X-Forwarded-Proto`. The request carries the
+app's tailnet name as `Host` (`<slug>.<tailnet>.ts.net`), however the caller spelled it.
+Its target always reaches the app as a path starting with exactly one `/`. A request for
+a path starting with `//` gets 400 before it reaches the app, where connectors before
+1.2.0 pass it on. A page that builds a URL as its origin plus a path already starting
+with `/`, such as `${location.origin}/${path}` with a path of `/api`, asks for `//api`,
+so build each URL with a single leading slash.
 
 ### HTTPS, streaming and WebSockets
 
@@ -203,7 +201,10 @@ None of this is required: an app without it is still listed, by name.
   page needs no tap to start one. Up to three run at once, and ten in all counting the
   finished files waiting for their sheet: past that, a new one is refused. A download
   whose stated size would leave the phone less than 256 MB free doesn't start, and one
-  that gets there anyway stops, deleting what it wrote.
+  that gets there anyway stops, deleting what it wrote. A copy doesn't keep an answer
+  served as an attachment (`Content-Disposition` other than `inline`), so while the
+  computer can't be reached, a link to one opens the copy's Not in the Copy page until
+  the app is live again.
 - **No service workers.** WebKit runs service workers in an app like Ovenlight only on
   domains it lists when it's built, and an owner's tailnet can't be known in advance.
   While the app's computer can't be reached, Ovenlight shows its Keep Warm copy instead,
@@ -322,14 +323,14 @@ None of this is required: an app without it is still listed, by name.
 ## Keep Warm copies
 
 While an app's computer can't be reached, Ovenlight opens a read-only copy of the app at
-its own address, so the page finds the storage it left on the phone. The
-connector makes each person's copy by sending the GET requests their devices made through
-it again, as that person, so each copy is that person's own view. The owner gets one, and
-guests get theirs once the owner allows it ([connector.md](connector.md#keep-warm)).
-With Pilot Light, the connector also makes copies on the mailbox's own schedule, and a
-starter copy for each open invite by name sent while Pilot Light is on, unless Keep Warm
-is off, asked for as the person invited before they join, even when the app's copies are
-the owner's alone: the start page, and the owner's paths without a query that its answers
+its own address, so the page finds the storage it left on the phone. The connector makes
+each person's copy by sending the GET requests their devices made through it again, as
+that person, so each copy is that person's own view. The owner gets one, and guests get
+theirs once the owner allows it ([connector.md](connector.md#keep-warm)). With Pilot
+Light, the connector also makes copies on the mailbox's own schedule, and a starter copy
+for each open invite by name sent while Pilot Light is on, unless Keep Warm is off,
+asked for as the person invited before they join, even when the app's copies are the
+owner's alone: the start page, and the owner's paths without a query that its answers
 name, such as its scripts and the data they load
 ([security.md](security.md#in-the-mailbox)). It asks the app for a person's pages again
 when anyone writes to the app, when one of the person's phones asks this computer for
@@ -354,50 +355,74 @@ What a copy keeps:
   relay's next 00:00 UTC.
 - **The start page (`/`):** once the person has opened it, it doesn't drop out when the
   app refuses it, as other paths do. Opened means the app answered it with a 2xx (but
-  206), a redirect or a 304, `no-store` or not, even one too large for any copy, so
-  opening a start page the app refuses doesn't count. When the app refuses it, or answers
-  it with something a copy can't keep or too large for any copy, and still does 10
-  minutes later, the person has no copy, and their phone deletes the one it has. Until
-  then it keeps its last answer, and so does every path the app refuses meanwhile. With
-  no last answer to keep, there's no new copy, and the last one stands. With Pilot Light,
-  the relay's copy for the person usually ends within half an hour of the connector first
-  finding the start page refused, while the computer is awake, its clock isn't set back
-  and the relay takes its writes. The app failing its builds meanwhile, a large upload
-  already under way over a slow connection, and other removals queued ahead each stretch
-  that, past an hour at the worst.
+  206), a redirect or a 304, even one marked `no-store`, served as a download or too
+  large for any copy, so opening a start page the app refuses doesn't count. When the app
+  refuses it, or answers it with something a copy can't keep or too large for any copy,
+  and still does 10 minutes later, the person has no copy, and their phone deletes the
+  one it has. Until then it keeps its last answer, and so does every path the app refuses
+  meanwhile. With no last answer to keep, there's no new copy, and the last one stands.
+  With Pilot Light, the relay's copy for the person usually ends within half an hour of
+  the connector first finding the start page refused, while the computer is awake, its
+  clock isn't set back and the relay takes its writes. The app failing its builds
+  meanwhile, a large upload already under way over a slow connection, and other removals
+  queued ahead each stretch that, past an hour at the worst.
+- **An app that asks the person to sign in:** only the start page decides. A 401 there,
+  or a redirect from it to a page with a password field, counts as a refused start page:
+  once it's been so for 10 minutes the person has no copy, and a new one comes once the
+  app shows them its page again. A field whose name, `id`, `placeholder`, `aria-label`
+  or label says it's for a key or token doesn't count, unless the page's address holds
+  `login`, `signin`, `sign-in` or `sign_in`. A 401 on any other path, such as a page
+  behind a PIN, drops that path alone, as a 403 does. So an app that shows its page to
+  everyone, and only its data after a sign-in, can leave a copy with no data in it:
+  publish it with `--keep-warm off`.
+- **After a new build of the app:** when the page a copy opens on names scripts, style
+  sheets or `modulepreload` links it didn't name in the last copy, the new copy holds
+  those too, even ones the person's devices haven't asked for yet. When a script or
+  style sheet the last copy holds is missing, or its replacement is, the person keeps
+  their last whole copy, for a day at most (less if phones keep the app's copies for
+  less). A page that comes in place of such a file counts as missing. They don't keep it
+  when the app answers any path with a 403, or refuses or redirects anything else that
+  copy holds but a font. Files that a script loads aren't found this way, so a copy holds
+  those once the person has opened the new build.
 - **Never:** answers marked `Cache-Control: no-store`, streams (`text/event-stream`),
   range requests, WebSocket upgrades, paths over 2,048 bytes with their query, and paths
   whose query has a parameter that may hold a secret (any whose name holds `key`, `code`,
   `auth`, `sess`, `pass`, `signature`, `cred`, `token` or `secret`, so `invite_code` and
   `author` alike, and `state`, `sig`, `pin` and the like), or that redirect to one, or to
-  a URL with a `#` fragment, which can carry a token too.
+  a URL with a `#` fragment, which can carry a token too. Nor are answers served as a
+  download (a `Content-Disposition` other than `inline`), answers carrying
+  `Clear-Site-Data`, or answers left in an encoding the connector didn't ask for.
 - **Headers:** only `Content-Type`, `Content-Language`, `Location` and the security
   headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, `Permissions-Policy` and the `Cross-Origin-*` three). No cookie is
   sent or kept.
 - **Limits:** each person's start page (`/`) and their 256 most recently used other
-  paths, at most 8 queries of one path, up to 8 MB an answer and 32 MB a copy, its kept
-  headers included, and about 1 MiB of paths and kept headers, the least recently used
-  dropped first, with the start page kept first. A path counts as used each time the
-  person's devices ask for it. Since a browser takes cached answers without asking, a
-  path the app answers for a new copy also counts as used when the person last opened the
-  app. So a path stays while the person keeps opening the app and the app keeps answering
-  it, and drops out 30 days after either stops. Once the person hasn't opened the app for
-  30 days, they have no copy at all, and their phone deletes the one it has. The computer
-  saves an opening up to 30 seconds after it happens, or when the connector stops
-  cleanly, so a crash or power loss in between forgets it. If that was the person's only
-  opening in 30 days, such as a new guest's first, their phones get no copy until they
-  next open the app with the computer reachable. The copy then comes as after any first
-  opening, usually within a minute. A copy holds one answer for each path and query,
-  asked with the `Accept` the person sent last, and answers only those. With Pilot Light,
-  the mailbox also holds at most 64 MiB of one app's copies, and a computer's is full at
-  1 GiB or 155,000 files. The mailbox leaves out an app whose copies pass 64 MiB or would
-  fill the 155,000 files, and `ovenlight status` says so.
+  paths, at most 8 queries of one path, or 64 for pictures, up to 8 MB an answer and 32
+  MB a copy, its kept headers included, and about 1 MiB of paths and kept headers, the
+  least recently used dropped first, pictures before anything else, with the start page
+  kept first. An answer that takes longer than 10 seconds isn't kept. A path counts as
+  used each time the person's devices ask for it. Since a browser takes cached answers
+  without asking, a path the app answers for a new copy also counts as used when the
+  person last opened the app. So a path stays while the person keeps opening the app and
+  the app keeps answering it, and drops out 30 days after either stops. Once the person
+  hasn't opened the app for 30 days, they have no copy at all, and their phone deletes
+  the one it has. The computer saves an opening up to 30 seconds after it happens, or
+  when the connector stops cleanly, so a crash or power loss in between forgets it. If
+  that was the person's only opening in 30 days, such as a new guest's first, their
+  phones get no copy until they next open the app with the computer reachable. The copy
+  then comes as after any first opening, usually within a minute. A copy holds one
+  answer for each path and query, asked with the `Accept` the person sent last, and
+  answers only those. With Pilot Light, the mailbox also holds at most 64 MiB of one
+  app's copies, and a computer's is full at 1 GiB or 155,000 files. The mailbox leaves
+  out an app whose copies pass 64 MiB or would fill the 155,000 files, and
+  `ovenlight status` says so.
 
 The connector's requests for a copy carry the usual identity headers, the `Accept` the
 person sent and `Ovenlight-Copy: 1`, so the app can leave them out of anything that
 counts visits. They carry `User-Agent: Ovenlight` in place of the person's, none of the
-person's cookies or `Accept-Language`, and no `X-Forwarded-For`.
+person's cookies or `Accept-Language`, and `192.0.2.1`, an address that belongs to nobody,
+in `X-Forwarded-For`. An app that lets in only the addresses on its list needs that one
+there too, or it gets no copies.
 
 In a copy, every answer carries `Ovenlight-Copy` with when the copy was made and
 `Cache-Control: no-store`. A write (POST, PUT, PATCH, DELETE) gets 503 with the code
@@ -411,8 +436,13 @@ makes sense now, such as an order, a message or a command to a device. A page kn
 a copy from whoami's `copy` field as it starts, or from `Ovenlight-Copy` on its answers.
 The app keeps writes queued while live in the page's storage rather than in memory,
 since the copy can take a live page's place. A page loaded from a copy leaves them there
-unsent, for the live page to send. A WebSocket gets 503 `unavailable`, and a path the
-copy doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
+unsent, for the live page to send. Give each write its own ID, which the server saves
+only once, since an answer can be lost after the change was saved. Take it off the queue
+after a 2xx, or when the app itself refuses it for good, and then show the person it
+wasn't saved: a 4xx other than 401, 408 and 429, with no `Ovenlight-Error` header, which
+every error of the connector's own carries. After anything else, a 502 or 503 included,
+the write stays in the queue. A WebSocket gets 503 `unavailable`, and a path the copy
+doesn't hold gets 404 `not_in_copy`, as a short page for a navigation.
 `GET /__ovenlight/whoami` answers as the connector did, with
 `"copy": {"at": "<when it was made>"}` added.
 
@@ -460,9 +490,12 @@ of it ([security.md](security.md#pilot-light)).
   present when any, is the phones it's for that Pilot Light's relay didn't deliver it to:
   it sends a computer's notifications to at most 15 phones in 30 days, with 5 more places
   kept for its offline alerts, and a phone's place frees up 30 days after its last one,
-  so the owner makes room by removing guests who no longer use the app. 400
-  `bad_request`, 401 for another token, 402 `not_subscribed` while Pilot Light's servers
-  aren't delivering for this computer (the owner subscribes in Ovenlight on their phone),
+  so the owner makes room by removing guests who no longer use the app. `failed`, present
+  when any, is the phones it's for whose push service didn't take it. Nothing sends it to
+  them again, and sending the whole message again would notify the others twice. 400
+  `bad_request`, 413 `too_large` for a request over 1 MB, 401 for another token, 402
+  `not_subscribed` while Pilot Light's servers aren't delivering for this computer (the
+  owner subscribes in Ovenlight on their phone),
   404 `not_found` for an app no longer published, 429 `rate_limited` with `Retry-After`,
   500 `internal` when the connector couldn't send it, and 503 `unavailable` when it can't
   send now. That's while Pilot Light's relay can't be reached or turns the request down
@@ -471,8 +504,9 @@ of it ([security.md](security.md#pilot-light)).
   means it went to none of the phones just now, at least one for a reason that may pass. A 503 because the relay didn't answer can come after the relay delivered the
   message, so an app that sends again may notify someone twice.
 - **Limits:** a title of 120 characters and a body of 1,000, cut with an ellipsis past
-  that, and a `path` on the app's own origin of up to 512 bytes. Each app sends at most
-  60 messages an hour to one person and 600 an hour in all, counting each person a
+  that, a line break in the title shown as a space, and a `path` on the app's own origin
+  of up to 512 bytes, with no backslash and no space at either end. Each app sends at
+  most 60 messages an hour to one person and 600 an hour in all, counting each person a
   message goes to, and reaches at most 1,000 phones in any 24 hours, counting each phone
   a message reaches, so a single message to more than 1,000 phones never goes. A message
   that would cross any of these is refused whole, with 429 `rate_limited` and the wait in

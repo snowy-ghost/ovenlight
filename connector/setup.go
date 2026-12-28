@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/signal"
@@ -50,7 +51,8 @@ type setupRun struct {
 	config   string // the config file, for the line that replaces a refused credential
 	owner    string
 	apps     []string // shareable apps: the policy gets their tags and rules
-	remove   []string // apps no longer shared: their tags and rules go
+	remove   []string // apps no longer shared: their tags and rules go, unless another computer shares them (see plan)
+	nodes    []string // the device IDs of the removed apps' nodes here, beside those still in the state folder
 	// known, set by publish --shareable, is every app this connector publishes: the
 	// change is refused while a device other than their nodes carries an app tag (see
 	// oneConnector).
@@ -147,14 +149,17 @@ func latestBackup(stateDir string) (string, []byte, error) {
 	return path, body, err
 }
 
+// deviceName is a device of the tailnet by the name the Machines page shows, which is
+// Tailscale's, or else the one the device gave itself.
+func deviceName(d tsapi.Device) string {
+	name, _, _ := strings.Cut(d.Name, ".")
+	return logText(cmp.Or(name, d.Hostname), 63)
+}
+
 func policyDevices(devices []tsapi.Device) []policy.Device {
 	out := make([]policy.Device, len(devices))
 	for i, d := range devices {
-		name := d.Hostname
-		if name == "" {
-			name = d.Name
-		}
-		out[i] = policy.Device{Name: name, Tags: d.Tags, Routes: slices.Concat(d.AdvertisedRoutes, d.EnabledRoutes)}
+		out[i] = policy.Device{Name: deviceName(d), Tags: d.Tags, Routes: slices.Concat(d.AdvertisedRoutes, d.EnabledRoutes)}
 	}
 	return out
 }
@@ -162,21 +167,33 @@ func policyDevices(devices []tsapi.Device) []policy.Device {
 // oneConnector refuses a tailnet where a device carries an app tag but isn't this
 // connector's node for an app it publishes (see nodeIDs): another connector's app node,
 // even for an app of the same slug, or one left from an app unpublished without an API
-// credential. Each connector keeps its own guest records while tags and a guest's phone
-// reach across the tailnet, so two would mix up each other's guests.
+// credential. It names them all, so the owner deletes them in one go. Each connector keeps
+// its own guest records while tags and a guest's phone reach across the tailnet, so two
+// would mix up each other's guests.
 func oneConnector(devices []tsapi.Device, known []string, stateDir string) error {
+	var name, slug, tag string
+	var found []string
 	for _, d := range devices {
-		for _, tag := range d.Tags {
-			slug, ok := strings.CutPrefix(tag, policy.AppTagPrefix)
-			if ok && !(slices.Contains(known, slug) && slices.Contains(nodeIDs(nodeDir(stateDir, slug)), d.NodeID)) {
-				name := cmp.Or(d.Name, d.Hostname) // two connectors' nodes for one slug share a hostname
-				return fmt.Errorf("%s in your tailnet is a node for %s (tagged %s), and not this connector's. "+
-					"If nothing runs it any more (say you unpublished %s), delete %s in the Tailscale admin console (Machines) and run this again. "+
-					"If another connector shares %s, make apps shareable on that one: Ovenlight supports one sharing connector per tailnet", name, slug, tag, slug, name, slug)
+		for _, t := range d.Tags {
+			app, ok := strings.CutPrefix(t, policy.AppTagPrefix)
+			if ok && !(slices.Contains(known, app) && slices.Contains(nodeIDs(nodeDir(stateDir, app)), d.NodeID)) {
+				name, slug, tag = logText(cmp.Or(d.Name, d.Hostname), 253), app, t // two connectors' nodes for one slug share a hostname
+				found = append(found, fmt.Sprintf("%s (tagged %s)", name, tag))
+				break
 			}
 		}
 	}
-	return nil
+	switch len(found) {
+	case 0:
+		return nil
+	case 1:
+		return fmt.Errorf("%s in your tailnet is a node for %s (tagged %s), and not this connector's. "+
+			"If nothing runs it any more (say you unpublished %s), delete %s in the Tailscale admin console (Machines) and run this again. "+
+			"If another connector shares %s, make apps shareable on that one: Ovenlight supports one sharing connector per tailnet", name, slug, tag, slug, name, slug)
+	}
+	return fmt.Errorf("%s in your tailnet are nodes for shared apps, and not this connector's. "+
+		"If nothing runs them any more (say you unpublished their apps), delete them in the Tailscale admin console (Machines) and run this again. "+
+		"If another connector shares any of them, make apps shareable on that one: Ovenlight supports one sharing connector per tailnet", andList(found, 0))
 }
 
 // ownsADevice reports whether an untagged device of the tailnet's own belongs to login. A
@@ -194,6 +211,44 @@ func countOwnerPeers(peers []peerInfo, owner string) int {
 		}
 	}
 	return n
+}
+
+// sharedElsewhere names the devices other than this computer's own node for the app that
+// carry its app tag, as another computer's that serves it now does.
+func (s *setupRun) sharedElsewhere(devices []tsapi.Device, slug string) (names []string) {
+	here := slices.Concat(s.nodes, nodeIDs(nodeDir(s.stateDir, slug)))
+	for _, d := range devices {
+		if slices.Contains(d.Tags, policy.AppTag(slug)) && !slices.Contains(here, d.NodeID) {
+			names = append(names, deviceName(d))
+		}
+	}
+	return names
+}
+
+// plan is policy.Plan for this change. The tags and guest rule of an app are the same on
+// every computer that shares it, so an app shared elsewhere keeps them, and a note says so.
+func (s *setupRun) plan(current []byte, devices []tsapi.Device) (proposed []byte, diff string, report policy.Report, err error) {
+	var remove, kept []string
+	for _, slug := range s.remove {
+		if names := s.sharedElsewhere(devices, slug); len(names) > 0 {
+			old := "that device is an old one, delete it"
+			if len(names) > 1 {
+				old = "those devices are old ones, delete them"
+			}
+			// May: with this computer's login for the app unread, one can be its own.
+			kept = append(kept, fmt.Sprintf("%s may also be shared from %s, so its tags and guest rule stay in your policy. "+
+				"If %s on the Machines page, then run `ovenlight setup-sharing --remove %s`.", slug, andList(names, 0), old, slug))
+			continue
+		}
+		remove = append(remove, slug)
+	}
+	proposed = current
+	// With nothing left to remove and no app to add, a plan would be setup-sharing's first.
+	if len(kept) == 0 || len(remove)+len(s.apps) > 0 {
+		proposed, diff, report, err = policy.Plan(current, policyDevices(devices), policy.Config{Owner: s.owner, Apps: s.apps, Remove: remove})
+	}
+	report.Notes = append(kept, report.Notes...)
+	return proposed, diff, report, err
 }
 
 // apply plans the change, shows it, and applies it only after the owner types yes:
@@ -221,8 +276,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 		return false, fmt.Errorf("no device in this tailnet belongs to %s, so nothing changed. Check the spelling, or, if that login has no device here yet, "+
 			"sign in with it to Ovenlight on your phone first (tap Connect My Computer) and run this again", s.owner)
 	}
-	cfg := policy.Config{Owner: s.owner, Apps: s.apps, Remove: s.remove}
-	proposed, diff, report, err := policy.Plan(pol.Body, policyDevices(devices), cfg)
+	proposed, diff, report, err := s.plan(pol.Body, devices)
 	var refusal *policy.Refusal
 	if errors.As(err, &refusal) {
 		s.printf("%s\n", refusal.Error())
@@ -239,6 +293,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 			s.printf("Note: %s\n", n)
 		}
 		if s.confirmOwnerChange && !s.confirm("\nType yes to record "+s.owner+" as the owner: ") {
+			s.printf("Nothing changed.\n")
 			return false, errNotConfirmed
 		}
 		return false, nil
@@ -271,7 +326,7 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 	if devices, err = s.api.Devices(ctx); err != nil {
 		return false, err
 	}
-	again, _, againReport, err := policy.Plan(pol.Body, policyDevices(devices), cfg)
+	again, _, againReport, err := s.plan(pol.Body, devices)
 	if err != nil || !bytes.Equal(again, proposed) || !reflect.DeepEqual(againReport, report) {
 		return false, errors.New("your tailnet's devices changed while you read the plan, so nothing changed; run this again to see the new one")
 	}
@@ -318,17 +373,17 @@ func (s *setupRun) apply(parent context.Context) (bool, error) {
 
 	got, err := s.livePolicy(ctx)
 	if err != nil {
-		return true, s.rollbackTo(ctx, pol.Body, proposed, written.ETag, backup, "couldn't read the policy back: "+err.Error())
+		return true, s.rollbackTo(ctx, pol.Body, proposed, written.ETag, backup, "couldn't read the policy back: "+err.Error(), s.runAgain())
 	}
 	if same, err := policy.Equivalent(got.Body, proposed); err != nil || !same {
-		return true, s.rollbackTo(ctx, pol.Body, proposed, written.ETag, backup, "Tailscale returned a different policy than the one written")
+		return true, s.rollbackTo(ctx, pol.Body, proposed, written.ETag, backup, "Tailscale returned a different policy than the one written", rollBack)
 	}
 	if len(watched) == 0 {
 		s.printf("Done: the policy reads back as written; %s.\n", unchecked)
 		return true, nil
 	}
 	if err := s.healthCheck(ctx, watched); err != nil {
-		return true, s.rollbackTo(ctx, pol.Body, proposed, written.ETag, backup, err.Error())
+		return true, s.rollbackTo(ctx, pol.Body, proposed, written.ETag, backup, err.Error(), rollBack)
 	}
 	s.printf("Done: the policy reads back as written, and your app nodes still see your devices.\n")
 	return true, nil
@@ -345,12 +400,13 @@ func (s *setupRun) afterFailedWrite(ctx context.Context, pol tsapi.Policy, propo
 		os.Remove(pending)
 		return live, false, errors.New("the policy changed since it was read (someone edited it), so nothing changed; run it again to see the new diff")
 	}
-	if errors.As(writeErr, &invalid) {
+	if errors.As(writeErr, &invalid) || tsapi.IsUnauthorized(writeErr) {
 		os.Remove(pending)
-		return live, false, fmt.Errorf("writing the policy failed, nothing changed: %w", writeErr)
+		return live, false, fmt.Errorf("writing the policy failed, nothing changed: %w", withAuthHint(writeErr, s.config))
 	}
 	if live, err = s.livePolicy(ctx); err != nil {
-		return live, true, fmt.Errorf("writing the policy failed (%v), and reading it back failed too (%v), so Ovenlight can't tell whether it changed: check it in the admin console (Access controls); the old policy is saved in %s", writeErr, err, keepBackup(pending))
+		s.printf("Problem: writing the policy failed: %v\n", writeErr)
+		return live, true, s.policyUnread(err, keepBackup(pending), s.runAgain())
 	}
 	if same, _ := policy.Equivalent(live.Body, pol.Body); same {
 		os.Remove(pending)
@@ -362,6 +418,34 @@ func (s *setupRun) afterFailedWrite(ctx context.Context, pol tsapi.Policy, propo
 	}
 	s.printf("The answer to the write was lost (%v), but the policy reads back as written.\n", writeErr)
 	return live, true, nil
+}
+
+// rollBack is what to do about a policy no one could read when the change to it was found
+// wrong: the same command again would leave that change in place. policyUnread fills in what
+// it waits for, here and in runAgain's words.
+const rollBack = "Run `ovenlight setup-sharing --rollback` once %s, to go back to it."
+
+// runAgain is what to do about one when nothing was found wrong with the change. An
+// unpublish has nothing left to unpublish, so a removal names its own command.
+func (s *setupRun) runAgain() string {
+	if len(s.remove) > 0 {
+		return "Run `ovenlight setup-sharing --remove " + s.remove[0] + "` once %s."
+	}
+	return "Run this again once %s."
+}
+
+var errPolicyUnread = errors.New("Ovenlight couldn't read which policy is live")
+
+// policyUnread is a change that ended with no answer to which policy is live: the earlier
+// one, saved at backup, or Ovenlight's change. next is runAgain's words or rollBack. It
+// doesn't unwrap to err: a refused credential here isn't one that changed nothing.
+func (s *setupRun) policyUnread(err error, backup, next string) error {
+	if tsapi.IsUnauthorized(err) {
+		next = withAuthHint(err, s.config).Error() + " " + fmt.Sprintf(next, "the new one is stored")
+	} else {
+		next = fmt.Sprintf(next, "Tailscale answers")
+	}
+	return fmt.Errorf("%w (%v). The earlier one is saved at %s. %s", errPolicyUnread, err, backup, next)
 }
 
 // healthCheck waits for the change to settle, then checks that every app node in
@@ -437,8 +521,9 @@ func (s *setupRun) livePolicy(ctx context.Context) (tsapi.Policy, error) {
 // live policy's, but only while that is still the change. It runs on its own clock, as
 // what brought it here may have run out of time, and retries a write that got no answer:
 // If-Match makes a repeat that lands on its own earlier write fail rather than overwrite.
-// The live policy has the last word, since a write whose answer was lost may have landed.
-func (s *setupRun) rollbackTo(ctx context.Context, backup, proposed []byte, etag, backupPath, reason string) error {
+// The live policy has the last word, since a write whose answer was lost may have landed, and
+// next is what to do when it can't be read either.
+func (s *setupRun) rollbackTo(ctx context.Context, backup, proposed []byte, etag, backupPath, reason, next string) error {
 	s.printf("Problem: %s\nRolling back to the saved policy...\n", reason)
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
 	defer cancel()
@@ -458,16 +543,17 @@ func (s *setupRun) rollbackTo(ctx context.Context, backup, proposed []byte, etag
 		})
 	}
 	live, getErr := s.livePolicy(ctx)
-	if getErr == nil {
-		if same, _ := policy.Equivalent(live.Body, backup); same {
-			return fmt.Errorf("the change was rolled back: %s", reason)
-		}
+	if getErr != nil {
+		return s.policyUnread(getErr, backupPath, next)
+	}
+	if same, _ := policy.Equivalent(live.Body, backup); same {
+		return fmt.Errorf("the change was rolled back: %s", reason)
 	}
 	if tsapi.IsConflict(err) || (err == nil && etag == "") {
 		return fmt.Errorf("%s, and someone else changed the policy after Ovenlight did, so Ovenlight didn't roll back over their edit: compare it with the backup %s and restore by hand in the admin console (Access controls) if needed", reason, backupPath)
 	}
 	if err == nil {
-		err = cmp.Or(getErr, errors.New("the policy read back isn't the backup"))
+		err = errors.New("the policy read back isn't the backup")
 	}
 	return fmt.Errorf("%s, and the rollback failed (%v): restore %s by hand in the admin console (Access controls)", reason, err, backupPath)
 }
@@ -764,12 +850,13 @@ func newSetupRun(p *paths, owner string) (*setupRun, *controlReply, error) {
 }
 
 // changeAppPolicy shows the policy change one app's sharing needs (apps are the
-// shareable apps after it, remove the app that stops being shared) and applies it
+// shareable apps after it, remove the app that stops being shared, with the device IDs its
+// node here had, since unpublish deletes the node's state first) and applies it
 // after the owner types yes. With no owner recorded, it first chooses one (see
 // applyRecordingOwner). Against a development control server (Headscale) the policy is
 // a file, so it changes nothing there.
 // command is the line that ran it, for its refusal without a terminal (see terminalCommand).
-func changeAppPolicy(p *paths, cfg *Config, what, command string, apps, remove []string, ownerFlag, labelFlag string) error {
+func changeAppPolicy(p *paths, cfg *Config, what, command string, apps []string, remove map[string][]string, ownerFlag, labelFlag string) error {
 	reply, _ := callDaemon(p.state, "status", 10*time.Second)
 	dev := reply != nil && reply.Dev
 	if dev {
@@ -792,12 +879,22 @@ func changeAppPolicy(p *paths, cfg *Config, what, command string, apps, remove [
 			return err
 		}
 	}
-	run.apps, run.remove = apps, remove
+	run.apps = apps
+	for slug, nodes := range remove {
+		run.remove, run.nodes = append(run.remove, slug), append(run.nodes, nodes...)
+	}
 	if len(remove) == 0 { // publish --shareable
 		for _, a := range cfg.Apps {
 			run.known = append(run.known, a.Slug)
 		}
 		run.known = append(run.known, apps...)
+		// An app missing from a lost config keeps its guests, and so its node is this
+		// connector's too.
+		st, err := loadSharingState(sharingPath(p.state))
+		if err != nil {
+			return err
+		}
+		run.known = slices.AppendSeq(run.known, maps.Keys(cfg.sharedUnlisted(&st)))
 	}
 	// apply times its own API calls, starting after the owner's yes.
 	return run.applyRecordingOwner(context.Background(), p, cfg, ownerFlag, labelFlag, reply, dev)

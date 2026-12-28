@@ -57,10 +57,11 @@ func (q quietHours) check() error {
 	return nil
 }
 
-// end is when the last window that holds alert, or a moment up to within after it, ends,
-// in alert's location, or zero when none does. Its start and end are resolved on the day
-// each falls on (see wallTime), so a change to summer time can bring two windows within.
-func (q quietHours) end(alert time.Time, within time.Duration) (last time.Time) {
+// window is when the window that holds alert, or a moment up to within after it, begins
+// and ends, in alert's location, or zero when none does. Its start and end are resolved on
+// the day each falls on (see wallTime), so a change to summer time can bring two windows
+// within: it's from the first's start to the last's end.
+func (q quietHours) window(alert time.Time, within time.Duration) (first, last time.Time) {
 	from, _ := clockMinutes(q.From)
 	to, _ := clockMinutes(q.To)
 	y, m, d := alert.Date()
@@ -73,10 +74,12 @@ func (q quietHours) end(alert time.Time, within time.Duration) (last time.Time) 
 		}
 		start, end := wallTime(alert.Location(), y, m, day, from), wallTime(alert.Location(), y, m, endDay, to)
 		if !alert.Add(within).Before(start) && alert.Before(end) && end.After(last) {
-			last = end
+			if last = end; first.IsZero() {
+				first = start
+			}
 		}
 	}
-	return last
+	return first, last
 }
 
 // wallTime is minutes past midnight on y-m-d in loc. A time a change to summer time skips
@@ -438,13 +441,18 @@ func (p *pilot) settleAllClearLocked(id string) {
 // the purchase. A phone stays owed it for a day, until the relay answers for that phone
 // that it went, that the phone is gone, or that the push service failed it for good: one
 // the answer didn't reach, the relay refused, or the push service failed in a way that may
-// pass gets it again 5 minutes on and doubling, and one not reachable yet, as at a start
-// before the config is read, once it is. It skips notify's limiter: it follows a Offline Alert, one a
-// check-in at most. It goes with the Offline Alert turned off too, which leaves the alert
-// sent standing otherwise.
+// pass gets it again 5 minutes on and doubling, or once the relay's Retry-After ends if
+// that's later, and one not reachable yet, as at a start before the config is read, once
+// it is. It skips notify's limiter: it follows a Offline Alert, one a check-in at most. It
+// goes with the Offline Alert turned off too, which leaves the alert sent standing
+// otherwise.
 func (d *daemon) allClear(ctx context.Context) {
 	p := d.pilot
-	now := p.now()
+	// The wall clock, as owed.Until and the relay's Retry-After are, so a sleep counts toward
+	// the wait for the next try. A change of the clock moves that try with it: one set back
+	// delays it as much, though never past the all-clear's day, which owed.Until keeps on
+	// the same clock.
+	now := p.now().Round(0)
 	p.mu.Lock()
 	owed, key, proof, next := p.st.AllClear, p.st.AlertKey, p.st.Proof, p.upNext
 	if owed != nil && (proof == "" || !now.Before(owed.Until)) {
@@ -509,9 +517,22 @@ func (d *daemon) allClear(ctx context.Context) {
 		return // a newer one replaced it
 	}
 	if len(again) > 0 {
-		// The day's last try lands inside it.
+		// No try goes before the relay's Retry-After ends. The day's last lands inside the
+		// day, or as the Retry-After ends if that's later: one that ends past the day leaves
+		// no try, and the all-clear ends with its day.
 		next = now.Add(p.upWait)
-		if last := owed.Until.Add(-allClearWait); now.Before(last) && next.After(last) {
+		after := now
+		if e := (*push.Error)(nil); errors.As(err, &e) && e.RetryAfter > 0 {
+			after = now.Add(e.RetryAfter)
+			if next.Before(after) {
+				next = after
+			}
+		}
+		last := owed.Until.Add(-allClearWait)
+		if last.Before(after) {
+			last = after
+		}
+		if now.Before(last) && next.After(last) {
 			next = last
 		}
 		p.upNext, p.upWait = next, 2*p.upWait

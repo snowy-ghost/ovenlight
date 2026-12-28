@@ -99,8 +99,8 @@ func startTrial() {
 	// on Windows a crash from here on, before cmdRun too, is kept beside the log.
 	if i := slices.Index(os.Args, "--log"); i > 0 && i+1 < len(os.Args) {
 		if f, err := os.OpenFile(os.Args[i+1], os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-			log.SetOutput(f)
-			defer func() { log.SetOutput(os.Stderr); f.Close() }()
+			logTo(f)
+			defer func() { logTo(os.Stderr); f.Close() }()
 		}
 		if runtime.GOOS == "windows" {
 			crash, err := os.OpenFile(filepath.Join(filepath.Dir(os.Args[i+1]), "ovenlight.stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)

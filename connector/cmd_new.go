@@ -168,12 +168,13 @@ func isDir(path string) bool {
 
 // publishCommand is the command that publishes a starter app and has the connector run
 // it, with ovenlight as the binary, such as ovenlightCommand. flags are publish's first,
-// such as pathFlags. It names the slug when publish wouldn't derive it from the name.
+// such as pathFlags. It names the slug when publish wouldn't derive it from the name. The
+// double quotes around npm start work in Windows' cmd too.
 func publishCommand(ovenlight string, app starterApp, flags string) string {
 	if app.Slug != Slugify(app.Name) {
 		flags += " --slug " + app.Slug
 	}
-	return fmt.Sprintf(`%s publish%s --port %d --name %s --run 'npm start'`, ovenlight, flags, app.Port, shellQuote(app.Name))
+	return fmt.Sprintf(`%s publish%s --port %d --name %s --run "npm start"`, ovenlight, flags, app.Port, shellQuote(app.Name))
 }
 
 // shellQuote quotes s for the shell a fix names: PowerShell on Windows, a POSIX shell

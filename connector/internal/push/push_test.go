@@ -157,7 +157,7 @@ func TestCleanCutAndPaths(t *testing.T) {
 	}
 	for p, want := range map[string]bool{
 		"": true, "/": true, "/today?x=1#y": true, "/" + strings.Repeat("a", MaxPath-1): true,
-		"today": false, "//evil.example/": false, "/\\evil.example": false, "/a\nb": false,
+		"today": false, "//evil.example/": false, "/\\evil.example": false, "/files\\bins.txt": false, "/a\nb": false,
 		"/" + strings.Repeat("a", MaxPath): false, "https://evil.example/": false,
 	} {
 		if ValidPath(p) != want {

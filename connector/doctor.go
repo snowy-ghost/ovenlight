@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -35,7 +37,8 @@ type Check struct {
 	Actor   string `json:"actor,omitempty"`
 	URL     string `json:"url,omitempty"`
 
-	unanswered       string // the request the app didn't answer, for checkApp
+	unanswered       string // the request the app didn't answer, for checkApp and inviteAnyway
+	shows            string // what a failed check found, to follow the app's name, for inviteAnyway
 	unkeptAt, unkept string // the first page from / to the start page that no copy keeps, and why (copies.Unkept), for appChecks
 }
 
@@ -74,10 +77,11 @@ func checksOK(checks []Check) bool {
 func reportChecks(checks []Check, asJSON bool) {
 	ok := checksOK(checks)
 	if asJSON {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		enc.SetEscapeHTML(false)
-		enc.Encode(struct {
+		checks = slices.Clone(checks)
+		for i := range checks {
+			hideLoginLink(&checks[i]) // plain doctor gives the link
+		}
+		printJSON(struct {
 			OK     bool    `json:"ok"`
 			Checks []Check `json:"checks"`
 		}{ok, checks})
@@ -87,6 +91,22 @@ func reportChecks(checks []Check, asJSON bool) {
 	if !ok {
 		exit(1)
 	}
+}
+
+// printJSON writes v, indented, as the output of a --json command, which an agent may
+// read whether or not a terminal is attached. Like an MCP answer it carries no login link
+// this process has read (see loginLinks), in any field or sentence; status and doctor
+// first leave out the fields that hold one (hideStatusLoginLinks, hideLoginLink).
+func printJSON(v any) error {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return err
+	}
+	_, err := io.WriteString(os.Stdout, withoutLoginLinks(b.String()))
+	return err
 }
 
 // exit is os.Exit, which the tests stand in for.
@@ -192,10 +212,11 @@ func appListeners(all []listener) (own, others []listener) {
 	return own, others
 }
 
-// airPlay reports whether the listener is macOS's AirPlay Receiver, which ControlCenter
-// runs on every address, on 5000 and 7000.
+// airPlay reports whether the listener is macOS's AirPlay Receiver, which ControlCenter,
+// or on newer macOS a process named AirPlay Receiver, runs on every address, on 5000 and
+// 7000.
 func airPlay(l listener) bool {
-	return strings.HasPrefix(l.name, "ControlCe") && l.host() == "*" // lsof may cut the name to 9 letters
+	return (strings.HasPrefix(l.name, "ControlCe") || strings.HasPrefix(l.name, "AirPlay")) && l.host() == "*" // lsof may cut the name to 9 letters
 }
 
 // airPlayCheck fails when AirPlay Receiver is all that listens on the app's port: it
@@ -206,7 +227,7 @@ func airPlayCheck(app App) *Check {
 		return nil
 	}
 	return &Check{ID: "port-listening", App: app.Slug, Status: statusFail, Actor: actorAgent,
-		Message: fmt.Sprintf("nothing of the app's listens on 127.0.0.1:%d; AirPlay Receiver (ControlCenter) answers on this port", app.Port),
+		Message: fmt.Sprintf("nothing of the app's listens on 127.0.0.1:%d; AirPlay Receiver answers on this port", app.Port),
 		Fix:     otherPortFix(app)}
 }
 
@@ -221,10 +242,13 @@ func appChecks(app App, host string, quote func(string) string) []Check {
 				Message: fmt.Sprintf("nothing is listening on %s, but something listens on [::1]:%d, IPv6's loopback: an app that binds localhost may get only ::1, and the connector reaches apps at 127.0.0.1", addr, app.Port),
 				Fix:     "Bind 127.0.0.1, not localhost: `app.listen(port, '127.0.0.1')` in Node, `-H 127.0.0.1` for Next.js, `--host 127.0.0.1` for Vite and uvicorn."})
 		}
+		if !nothingListens(app.Port) && !accepts("127.0.0.1", app.Port) { // nor has it just started
+			return append(checks, queueFullCheck(app))
+		}
 		fix := fmt.Sprintf("Start %s, or publish the port it really uses: ovenlight publish --slug %s --port <n>", app.Name, app.Slug)
 		if app.Run != "" {
-			fix = fmt.Sprintf("The connector runs %s, and its output says why it isn't listening: ovenlight logs %s. "+
-				"The app must listen on $PORT, which the connector sets; a port hard-coded in the code is the usual cause.", app.Name, app.Slug)
+			fix = fmt.Sprintf("%s hasn't opened its port yet. It may still be building, or its code may have an error: ovenlight logs %s. "+
+				"The app must listen on $PORT, which the connector sets.", app.Name, app.Slug)
 		}
 		return append(checks, Check{ID: "port-listening", App: app.Slug, Status: statusFail,
 			Message: fmt.Sprintf("nothing is listening on %s", addr), Fix: fix, Actor: actorAgent})
@@ -263,7 +287,7 @@ func keepWarmDaysCheck(app App) *Check {
 const noCacheFix = "Send Cache-Control: no-cache instead of no-store for pages and data that hold no secret: they stay as fresh, and each phone's copy keeps them."
 
 // keepableFix is what makes a start page one a copy keeps, for the rest of what copies.Unkept says.
-const keepableFix = "Have / lead to a page a copy can keep: a 200 under 8 MB that isn't a stream. Redirect on the way only with 301, 302, 303, 307 or 308, to a path on the app such as /app, with no # and no query that may hold a secret."
+const keepableFix = "Have / lead to a page a copy can keep: a 200 under 8 MB that isn't a stream or a download, with no Clear-Site-Data and in no encoding the request didn't ask for. Redirect on the way only with 301, 302, 303, 307 or 308, to a path on the app such as /app, with no # and no query that may hold a secret."
 
 // acceptTimeout bounds accepts' dial.
 const acceptTimeout = time.Second
@@ -296,6 +320,7 @@ func bindCheck(app App) Check {
 	default:
 		c.Status = statusFail
 		c.Message = fmt.Sprintf("the app listens on %s, so anyone on your network can reach it without going through Ovenlight and forge the identity headers (Ovenlight-User-Id, Ovenlight-Role)", strings.Join(exposed, ", "))
+		c.shows = "answers anyone on your network without going through Ovenlight, since it listens on " + strings.Join(exposed, ", ") + "."
 		c.Fix = "Bind it to 127.0.0.1 only: `app.listen(port, '127.0.0.1')` in Node, `-H 127.0.0.1` for Next.js, `--host 127.0.0.1` for Vite and uvicorn, `--bind 127.0.0.1` for python -m http.server, " +
 			"`http.ListenAndServe(\"127.0.0.1:\"+os.Getenv(\"PORT\"), mux)` in Go, " +
 			"`gunicorn --bind 127.0.0.1:$PORT` (gunicorn binds 0.0.0.0 when PORT is set), `manage.py runserver 127.0.0.1:$PORT` for Django, " +
@@ -333,13 +358,13 @@ func wildcardFlag(run string) string {
 }
 
 // appClient asks the app directly, following no redirects.
-var appClient = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var appClient = &http.Client{Transport: onApp{http.DefaultTransport}, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // assetClient asks the app for what its page loads, an icon or a stylesheet, as the
 // phones do: it follows the redirects they follow (Go's client follows the statuses
 // copies.Followed does) while each Location stays on the app's origin, asking 127.0.0.1
 // with the first request's Host each time. A redirect that leaves the app is the answer.
-var assetClient = &http.Client{Timeout: appClient.Timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+var assetClient = &http.Client{Transport: onApp{http.DefaultTransport}, Timeout: appClient.Timeout, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 	first := via[0]
 	home := homeURL(0, cmp.Or(first.Host, first.URL.Host))
 	next, err := home.Parse(req.Response.Header.Get("Location"))
@@ -365,9 +390,9 @@ func withOwner(app App, cfg *Config, reply *controlReply) App {
 	return app
 }
 
-// appRequest is a GET for path on the app at 127.0.0.1, with X-Forwarded-Proto: https,
-// as the connector's proxy sends every request. With host, the app node's tailnet name,
-// it carries that Host and X-Forwarded-Host too, as the phone's requests reach the app,
+// appRequest is a GET for path on the app at 127.0.0.1, with the forwarding headers the
+// connector's proxy sends with every request. With host, the app node's tailnet name, it
+// carries that Host and X-Forwarded-Host too, as the phone's requests reach the app,
 // and the owner's identity headers when the owner is known (see withOwner). A made-up
 // owner would be no one the app knows.
 func appRequest(app App, host, path string) (*http.Request, error) {
@@ -380,27 +405,26 @@ func appRequest(app App, host, path string) (*http.Request, error) {
 			applyIdentity(req.Header, caller{Identity: Identity{Login: app.owner, Name: app.ownerName}, Role: RoleOwner})
 		}
 		req.Host = host
-		req.Header.Set("X-Forwarded-Host", host)
 	}
-	req.Header.Set("X-Forwarded-Proto", "https")
+	setForwarded(req.Header, host, noAddress)
 	return req, nil
 }
 
 // probeHome writes the upstream check's GET / (see appRequest) to the app at 127.0.0.1
-// and reads one byte of the answer, returning nil when the app sends one and otherwise
-// what ended the try.
-func probeHome(app App) error {
+// and reads one byte of the answer within wait, returning nil when the app sends one and
+// otherwise what ended the try.
+func probeHome(app App, wait time.Duration) error {
 	req, err := appRequest(app, "", "/")
 	if err != nil {
 		return err
 	}
 	req.Close = true
-	conn, err := net.DialTimeout("tcp", req.URL.Host, appClient.Timeout)
+	conn, err := net.DialTimeout("tcp", req.URL.Host, wait)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(appClient.Timeout))
+	conn.SetDeadline(time.Now().Add(wait))
 	if err = req.Write(conn); err == nil {
 		_, err = conn.Read(make([]byte, 1))
 	}
@@ -423,29 +447,76 @@ func closedUnanswered(err error) bool {
 // call (claude.com/docs/connectors/building).
 var answerWait = 60 * time.Second
 
+// firstPageWait is how long publish and restart give an app that takes a connection to
+// begin its answer, longer than the checks after them do: the first page can wait for a
+// database, a model or a build.
+var firstPageWait = 30 * time.Second
+
 // waitAnswering waits up to answerWait for the app to answer GET / while it accepts
-// connections and closes them unanswered, calling waiting with a line saying so first if
-// it has to wait. An answer, a refused connection or a timeout ends it at once, for the
-// checks to judge.
+// connections and closes them unanswered, and up to firstPageWait while it holds one,
+// calling waiting with a line saying so if it has to wait. An answer, a refused connection
+// or a timeout ends it, for the checks to judge.
 func waitAnswering(app App, waiting func(string)) {
+	say := func() {}
+	if waiting != nil {
+		say = sync.OnceFunc(func() { waiting(fmt.Sprintf("waiting for %s to answer on 127.0.0.1:%d", app.Name, app.Port)) })
+	}
+	defer sayLate(say)()
 	for deadline := time.Now().Add(answerWait); ; time.Sleep(250 * time.Millisecond) {
-		if !closedUnanswered(probeHome(app)) || !time.Now().Before(deadline) {
+		wait := min(firstPageWait, max(time.Until(deadline), appClient.Timeout))
+		if !closedUnanswered(probeHome(app, wait)) || !time.Now().Before(deadline) {
 			return
 		}
-		if waiting != nil {
-			waiting(fmt.Sprintf("waiting for %s to answer on 127.0.0.1:%d", app.Name, app.Port))
-			waiting = nil
-		}
+		say()
 	}
+}
+
+// lateAfter is how long publish and restart wait before they say what for.
+var lateAfter = 2 * time.Second
+
+// sayLate calls say once lateAfter has passed, unless the stop it returns comes first.
+// Nothing says anything after stop.
+func sayLate(say func()) (stop func()) {
+	stopped := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		select {
+		case <-stopped:
+		case <-time.After(lateAfter):
+			say()
+		}
+	})
+	return func() {
+		close(stopped)
+		wg.Wait()
+	}
+}
+
+// queueFullCheck is the finding for an app that has stopped taking connections, so those
+// it was sent wait in its queue, which is full.
+func queueFullCheck(app App) Check {
+	return Check{ID: "upstream", App: app.Slug, Status: statusFail, Actor: actorAgent,
+		Message: fmt.Sprintf("something listens on 127.0.0.1:%d but takes no new connections, so %s is probably stuck", app.Port, app.Name),
+		Fix:     "If it doesn't answer in a minute, " + startAgain(app) + "."}
+}
+
+// startAgain is how an app that is stuck is started again, by whoever has a terminal.
+func startAgain(app App) string {
+	if app.Run == "" {
+		return "stop it and start it again"
+	}
+	return "run ovenlight restart " + app.Slug
 }
 
 func upstreamCheck(app App, host string, quote func(string) string) Check {
 	c := Check{ID: "upstream", App: app.Slug}
+	connected := false
 	answer := func(host string, limit int64) (*http.Response, string, error) {
 		req, err := appRequest(app, host, "/")
 		if err != nil {
 			return nil, "", err
 		}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected = true }}))
 		resp, err := appClient.Do(req)
 		if err != nil {
 			return nil, "", err
@@ -459,8 +530,13 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 		c.Status, c.Message = statusFail, "GET / failed: "+quote(clip(err.Error(), 200))
 		c.Fix, c.Actor = "Check the app's own log; it accepts connections but doesn't answer HTTP.", actorAgent
 		// Only a connection the app accepted can have closed unanswered.
-		var dial *net.OpError
-		if !os.IsTimeout(err) && !(errors.As(err, &dial) && dial.Op == "dial") && closedUnanswered(probeHome(app)) {
+		switch {
+		case os.IsTimeout(err) && !connected:
+			c = queueFullCheck(app)
+		case os.IsTimeout(err):
+			c.Message = fmt.Sprintf("%s took the connection but didn't send its start page within %s", app.Name, humanDuration(appClient.Timeout))
+			c.Fix = "If it's only slow, answer the start page at once and do the slow work after. If it's stuck, " + startAgain(app) + "."
+		case connected && closedUnanswered(probeHome(app, appClient.Timeout)):
 			c.Fix = fmt.Sprintf("It accepted the connection and closed it without answering, as Docker's port forwarding does while a container's app isn't listening yet. "+
 				"If it's starting, run `ovenlight check %s` in a moment. Otherwise check the app's own log.", app.Slug)
 		}
@@ -479,6 +555,15 @@ func upstreamCheck(app App, host string, quote func(string) string) Check {
 	}
 	c.Status, c.Message, c.Actor = statusFail, "GET / returned "+status, actorAgent
 	c.Fix = "Ovenlight opens the app at /, so / must answer with a page or a redirect."
+	if message, fix := proxyRejection(app, host, resp.StatusCode); fix != "" {
+		c.Message, c.Fix = message, fix
+		return c
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		c.Fix = "If the app has a sign-in, let / show a page that asks for it: Ovenlight on the phone doesn't show the browser's own sign-in window. " + loginFix
+		c.Message += withoutOwner(app, host)
+		return c
+	}
 	if host == "" {
 		return c
 	}
@@ -614,27 +699,45 @@ func powercfgValues(powercfgOutput string) []string {
 	return values
 }
 
-// windowsSleepCheck reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` output and
-// warns when the computer sleeps on its own while plugged in. powercfg's labels are in the
-// system's language, so it reads only the values: the last two hex numbers are the setting
-// on power and on battery, in seconds.
-func windowsSleepCheck(powercfgOutput string) Check {
+// windowsSleepCheck reads `powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE` output, and
+// HIBERNATEIDLE's, and warns when the computer sleeps or hibernates on its own while plugged
+// in. powercfg's labels are in the system's language, so it reads only the values: the last
+// two hex numbers are the setting on power and on battery, in seconds. A computer that
+// can't hibernate may give no HIBERNATEIDLE.
+func windowsSleepCheck(standby, hibernate string) Check {
 	c := Check{ID: "sleep", Status: statusWarn}
-	values := powercfgValues(powercfgOutput)
+	values := powercfgValues(standby)
 	if len(values) < 2 {
 		c.Message = "couldn't find the sleep setting in powercfg's output"
 		return c
 	}
 	seconds, err := strconv.ParseUint(values[len(values)-2], 0, 32)
-	switch {
-	case err != nil:
+	if err != nil {
 		c.Message = "couldn't read the sleep setting from powercfg: " + values[len(values)-2]
-	case seconds == 0:
+		return c
+	}
+	var hibernates uint64
+	if values := powercfgValues(hibernate); len(values) >= 2 {
+		hibernates, _ = strconv.ParseUint(values[len(values)-2], 0, 32)
+	}
+	if seconds == 0 && hibernates == 0 {
 		c.Status, c.Message = statusOK, "the computer doesn't sleep on its own while plugged in"
-	default:
-		c.Message = "the computer sleeps after " + humanDuration(time.Duration(seconds)*time.Second) + " idle, and your apps are offline while it does"
-		c.Fix = "Settings > System > Power (Power & battery on a laptop): set sleep when plugged in to Never; or run `powercfg /change standby-timeout-ac 0`"
-		c.Actor = actorPerson
+		return c
+	}
+	c.Actor = actorPerson
+	does, after := "sleeps", seconds
+	if seconds == 0 || hibernates != 0 && hibernates < seconds {
+		does, after = "hibernates", hibernates
+	}
+	c.Message = "the computer " + does + " after " + humanDuration(time.Duration(after)*time.Second) + " idle, and your apps are offline while it does"
+	const hibernateFix = "`powercfg /change hibernate-timeout-ac 0`"
+	if seconds == 0 {
+		c.Fix = "Run " + hibernateFix
+		return c
+	}
+	c.Fix = "Settings > System > Power (Power & battery on a laptop): set sleep when plugged in to Never; or run `powercfg /change standby-timeout-ac 0`"
+	if hibernates != 0 {
+		c.Fix += ". Then run " + hibernateFix + ", since it hibernates on its own too"
 	}
 	return c
 }
@@ -646,8 +749,9 @@ var (
 	doctorOutput = func(name string, arg ...string) ([]byte, error) { return exec.Command(name, arg...).Output() }
 )
 
-// sleepFinding is doctor's sleep check on a Mac or PC, ok false elsewhere, and whether
-// closing a laptop's lid puts it to sleep, which the check counts as ok.
+// sleepFinding is doctor's sleep check, and whether closing a laptop's lid puts it to
+// sleep, which the check counts as ok. On Linux it is only about the lid, and ok is false
+// when that doesn't put the computer to sleep, or can't be read.
 func sleepFinding() (c Check, lid, ok bool) {
 	unread := func(err error) Check {
 		return Check{ID: "sleep", Status: statusWarn, Message: "couldn't read the sleep setting: " + err.Error()}
@@ -659,13 +763,28 @@ func sleepFinding() (c Check, lid, ok bool) {
 			return unread(err), false, true
 		}
 		batt, _ := doctorOutput("/usr/bin/pmset", "-g", "batt")
-		return sleepCheck(string(out), string(batt)), internalBattery(string(batt)) && !sleepDisabled(string(out)), true
+		c, lid := sleepCheck(string(out), string(batt)), internalBattery(string(batt)) && !sleepDisabled(string(out))
+		if lid && c.Status == statusOK {
+			c.Message += ". " + lidSetting
+		}
+		return c, lid, true
 	case "windows":
 		out, err := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE")
 		if err != nil {
 			return unread(err), false, true
 		}
-		return windowsSleepCheck(string(out)), false, true
+		hibernate, _ := doctorOutput(powercfgPath(), "/query", "SCHEME_CURRENT", "SUB_SLEEP", "HIBERNATEIDLE")
+		c := windowsSleepCheck(string(out), string(hibernate))
+		if c.Status != statusOK {
+			return c, false, true
+		}
+		if lid, _ = lidCheck(); lid {
+			c.Message += ", but closing its lid puts it to sleep"
+		}
+		return c, lid, true
+	case "linux":
+		lid, _ = lidCheck()
+		return Check{ID: "sleep", Status: statusOK, Message: "closing the lid puts this computer to sleep and your apps offline"}, lid, lid
 	}
 	return Check{}, false, false
 }
@@ -673,7 +792,7 @@ func sleepFinding() (c Check, lid, ok bool) {
 // awakeChecks is doctor's sleep finding where it matters to someone who just published an
 // app or made an invite: when it warns with a fix, as for a computer that sleeps on its
 // own. lid is for a laptop whose lid puts it to sleep, which doctor counts as ok. Neither
-// comes for a setting it can't read, or on Linux, where doctor has no sleep check.
+// comes for a setting it can't read.
 func awakeChecks() (checks []Check, lid bool) {
 	c, lid, ok := sleepFinding()
 	if !ok {
@@ -685,8 +804,12 @@ func awakeChecks() (checks []Check, lid bool) {
 	return nil, lid && c.Status == statusOK
 }
 
-// lidLine is what publish and share say of a laptop whose lid puts it to sleep.
-const lidLine = "Closing this Mac's lid puts it to sleep, and your apps are offline while it sleeps."
+// lidLine is what publish and share say of a laptop whose lid puts it to sleep, with
+// lidSetting on a Mac, whose Settings don't have it.
+const (
+	lidLine    = "Closing the lid puts this computer to sleep and your apps offline."
+	lidSetting = "One setting changes that: https://ovenlight.app/docs/connector#a-laptop-with-its-lid-closed"
+)
 
 // printAwake says, after a new app's address and in an invite, what awakeChecks found:
 // doctor's finding as doctor prints it, or lidLine, with before printed first.
@@ -698,6 +821,9 @@ func printAwake(before string) {
 	case lid:
 		fmt.Print(before)
 		fmt.Println(lidLine)
+		if doctorGOOS == "darwin" {
+			fmt.Println(lidSetting)
+		}
 	}
 }
 
@@ -718,6 +844,11 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 		return unreachableChecks()
 	}
 	down := errors.Is(err, errDaemonDown)
+	// A state folder the connector refuses keeps this command from asking it (dialDaemon)
+	// and each night's update from installing (swapIn). A running connector never judges
+	// its folder again, so with the folder's mode changed since it started it may still
+	// run, which nothing here can tell without trusting the folder.
+	refusedFolder := errors.As(err, new(stateFolderError))
 	if err != nil {
 		fix := startFix(p)
 		if !down {
@@ -729,6 +860,7 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	}
 	now := time.Now()
 	u, v := daemonUpdate(stateDir, reply, now)
+	u.folderRefused = refusedFolder
 	if c := updateFinding(u, v, reply != nil, now); c != nil {
 		checks = append(checks, *c)
 	}
@@ -752,6 +884,8 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 				Fix:     restartFix(p) + ". The connector labels the folder as it starts, and when it can't, its log says why on a line that starts with \"labeling\""})
 		}
 	}
+	checks = append(checks, unlistedChecks(&paths{config: configPath, state: stateDir}, cfg)...)
+	checks = append(checks, taggedPrivateChecks(&paths{config: configPath, state: stateDir}, cfg, reply)...)
 	if len(cfg.Apps) == 0 {
 		return append(checks, Check{ID: "apps", Status: statusWarn, Message: "no apps are published",
 			Fix: `ovenlight new "<App Name>" --dir ~/src`, Actor: actorAgent})
@@ -773,9 +907,8 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	}
 	for _, app := range cfg.Apps {
 		found := appChecks(withOwner(app, cfg, reply), nodeHost(app, reply), f.wrap)
-		if down {
-			connectorDownFix(found, app)
-		}
+		connectorDownFix(found, app, err)
+		downReason(found, app, status)
 		if c := heldByOther(app, status, down, stateDir, f.wrap); c != nil {
 			found = append([]Check{*c}, found...)
 		}
@@ -796,11 +929,15 @@ func runDoctor(cfg *Config, stateDir, configPath string, f *fence) []Check {
 	if c := tailnetLockCheck(reply); c != nil {
 		checks = append(checks, *c)
 	}
+	if reply != nil {
+		checks = append(checks, offlineChecks(reply.Apps, p)...)
+	}
 	checks = append(checks, sharedPortChecks(cfg)...)
 	if status != nil {
 		checks = append(checks, ownerChecks(status.PilotLight, cfg, p, quote)...)
 		checks = append(checks, mailboxChecks(status.PilotLight, now, stateDir)...)
 		checks = append(checks, clockChecks(status.PilotLight, cfg.Apps)...)
+		checks = append(checks, unheardChecks(status.PilotLight, now)...)
 		if len(status.Away) > 0 {
 			checks = append(checks, Check{ID: "guests-away", Status: statusWarn, Message: awayWarning(status.Away, f.wrap), Actor: actorPerson})
 		}
@@ -862,6 +999,11 @@ func updateFinding(u *updateView, v string, running bool, now time.Time) *Check 
 		}
 		warn(fmt.Sprintf("%s doesn't run on this computer, so updating to it has failed %d times in a row: %s", u.Failure.Version, u.Failure.Count, u.Failure.Error),
 			fix+", the connector installs "+u.Failure.Version+" on its own the next night")
+	case failed && u.folderRefused:
+		// Each night's try stops at the state folder before anything is swapped (swapIn),
+		// and an install by hand refuses it too, so the folder comes first.
+		warn(fmt.Sprintf("updating to %s has failed %d times in a row, last on %s: %s", u.Failure.Version, u.Failure.Count, when(u.Failure.At), u.Failure.Error),
+			"Make the state folder yours alone, as the daemon finding says, and from then on the next night's update installs "+u.Failure.Version)
 	case failed:
 		warn(fmt.Sprintf("updating to %s has failed %d times in a row, last on %s: %s", u.Failure.Version, u.Failure.Count, when(u.Failure.At), u.Failure.Error),
 			"It tries again each night. "+byHand(u.Failure.Version)+". If it then keeps stopping, install "+v+" again with the steps for an older release in "+olderDocs)
@@ -933,22 +1075,40 @@ func sharedPortChecks(cfg *Config) []Check {
 	for i, app := range cfg.Apps {
 		for _, other := range cfg.Apps[:i] {
 			if other.Port == app.Port {
-				checks = append(checks, Check{ID: "shared-port", App: app.Slug, Status: statusWarn, Actor: actorAgent,
+				move, actor := app, actorAgent
+				if app.Shareable { // which only the person can move
+					move = other
+				}
+				if move.Shareable {
+					actor = actorPerson
+				}
+				checks = append(checks, Check{ID: "shared-port", App: move.Slug, Status: statusWarn, Actor: actor,
 					Message: fmt.Sprintf("%s (%s) and %s (%s) are both published on port %d, so both open whatever listens there", other.Name, other.Slug, app.Name, app.Slug, app.Port),
-					Fix:     fmt.Sprintf("Give one a port of its own (ovenlight publish --slug %s --port <n>), or unpublish the one you don't need.", app.Slug)})
+					Fix:     otherPortFix(move)})
 			}
 		}
 	}
 	return checks
 }
 
-// connectorDownFix says, of an app the connector runs that isn't listening while the
-// connector is down, that it isn't running because the connector isn't, rather than
-// pointing at its output.
-func connectorDownFix(checks []Check, app App) {
+// connectorDownFix points an app the connector runs that isn't listening at the daemon
+// finding, rather than at its output or its port, when err, what asking the connector
+// came to, is that it's down or that its state folder is refused. A connector started
+// before its folder's mode changed still runs, so for a refused folder the fix holds
+// either way. Doctor and check both go through it.
+func connectorDownFix(checks []Check, app App, err error) {
+	var fix string
+	switch {
+	case errors.Is(err, errDaemonDown):
+		fix = app.Name + " isn't running because the connector, which runs it, isn't. Once the connector runs, it starts the app (see the daemon finding)."
+	case errors.As(err, new(stateFolderError)):
+		fix = app.Name + " runs only while the connector does, and the connector won't start with its state folder as it is (see the daemon finding)."
+	default:
+		return
+	}
 	for i, c := range checks {
 		if c.ID == "port-listening" && c.Status != statusOK && app.Run != "" {
-			checks[i].Fix = fmt.Sprintf("%s isn't running because the connector, which runs it, isn't. Once the connector runs, it starts the app (see the daemon finding).", app.Name)
+			checks[i].Fix = fix
 			checks[i].Actor = actorPerson
 		}
 	}
@@ -957,16 +1117,14 @@ func connectorDownFix(checks []Check, app App) {
 // credentialCheck is doctor's check of a stored credential that works: OK, with the day an
 // API access token expires when that is known, and a warning from tokenWarnDays before.
 func credentialCheck(creds tsapi.Credentials, expires, now time.Time) Check {
-	in, on, soon, ok := tokenExpiring(expires, now)
-	switch {
-	case soon:
-		return Check{ID: "sharing-credential", Status: statusWarn, Actor: actorPerson, URL: consoleKeys,
-			Message: fmt.Sprintf("the Tailscale API access token expires %s, on %s, and sharing stops working then", in, on),
-			Fix:     "make a new one at " + consoleKeys + " and run ovenlight auth set"}
-	case ok:
-		return Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + "), until " + on}
+	if ends := tokenEnds(expires, now); ends != "" {
+		return Check{ID: "sharing-credential", Status: statusWarn, Actor: actorPerson, URL: consoleKeys, Message: ends, Fix: newTokenFix}
 	}
-	return Check{ID: "sharing-credential", Status: statusOK, Message: "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"}
+	works := "Tailscale API credential works (" + creds.Type + " " + creds.Fingerprint() + ")"
+	if days, ok := tokenDaysLeft(expires, now); ok && days >= 0 {
+		works += ", until " + expires.In(now.Location()).Format("Mon 2 Jan")
+	}
+	return Check{ID: "sharing-credential", Status: statusOK, Message: works}
 }
 
 // nodeHost is the app node's tailnet name as the connector reports it, "" when it
@@ -1016,9 +1174,15 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 		if err != nil {
 			checks = append(checks, refused)
 		} else if devices, pol, err := credentialAccess(creds); err != nil {
-			checks = append(checks, Check{ID: "sharing-credential", Status: statusFail,
-				Message: "the Tailscale API credential (" + creds.Type + " " + creds.Fingerprint() + ") doesn't work: " + err.Error(),
-				Fix:     "ovenlight auth set, with a new API access token if this one expired", Actor: actorPerson, URL: consoleKeys})
+			c := Check{ID: "sharing-credential", Status: statusWarn, Message: "couldn't check the Tailscale API credential: " + err.Error(),
+				Fix: "Run ovenlight doctor again in a few minutes"}
+			// Only a refusal says anything of the token.
+			if e := (*tsapi.APIError)(nil); errors.As(err, &e) && (e.StatusCode == http.StatusUnauthorized || e.StatusCode == http.StatusForbidden) {
+				c = Check{ID: "sharing-credential", Status: statusFail,
+					Message: "the Tailscale API credential (" + creds.Type + " " + creds.Fingerprint() + ") doesn't work: " + err.Error(),
+					Fix:     "ovenlight auth set, with a new API access token if this one expired", Actor: actorPerson, URL: consoleKeys}
+			}
+			checks = append(checks, c)
 		} else {
 			checks = append(checks, credentialCheck(creds, tokenExpires, time.Now()))
 			checks = append(checks, policyChecks(pol.Body, devices, stateDir, cfg, invitee)...)
@@ -1052,19 +1216,24 @@ func sharingChecks(cfg *Config, configPath, stateDir string, reply *controlReply
 	return checks
 }
 
-// policyChecks fail a policy that lets guest devices reach more than their apps, as the
-// connector's own check does (see checkPolicy), with the guest records' keys and the
-// guests the next invite could add. Records it can't read count none: status says why.
+// policyChecks fail a policy that lets guest devices reach more than their apps, and warn of
+// one that lost an app's rules, as the connector's own check does (see checkPolicy), with
+// the guest records' keys and the guests the next invite could add. Records it can't read
+// count none: status says why.
 func policyChecks(body []byte, devices []tsapi.Device, stateDir string, cfg *Config, invitee func(Invite) string) []Check {
 	st, _ := loadSharingState(sharingPath(stateDir))
-	risks, err := policy.GuestExposure(body, policyDevices(devices), st.prospectiveTags(*cfg))
-	switch {
-	case err != nil:
+	found, err := judgePolicy(body, policyDevices(devices), st.prospectiveTags(*cfg), cfg)
+	if err != nil {
 		return []Check{{ID: "sharing-policy", Status: statusWarn, Message: "couldn't check what the tailnet policy lets guest devices reach: " + err.Error()}}
-	case len(risks) > 0:
-		return []Check{{ID: "sharing-policy", Status: statusFail, Message: policyWarning(risks), Fix: policyFix(&st, risks, invitee), Actor: actorPerson}}
 	}
-	return nil
+	var checks []Check
+	if len(found.risks) > 0 {
+		checks = append(checks, Check{ID: "sharing-policy", Status: statusFail, Message: exposureWarning(found.risks), Fix: policyFix(&st, found.risks, invitee), Actor: actorPerson})
+	}
+	for _, app := range found.lost {
+		checks = append(checks, Check{ID: "sharing-rules", App: app.slug, Status: statusWarn, Message: lostRules([]lostApp{app}), Fix: "Run ovenlight setup-sharing in a terminal", Actor: actorPerson})
+	}
+	return checks
 }
 
 // ownerChecks fails each app signed in to a second Tailscale account while that leaves
@@ -1162,7 +1331,7 @@ func clockChecks(v *pilotView, apps []App) []Check {
 		msg += ", and an offline alert can reach your phones with no sound or banner"
 	}
 	return []Check{{ID: "clock", Status: statusWarn, Actor: actorPerson, Message: msg,
-		Fix: "Set this computer's date and time to set themselves automatically"}}
+		Fix: clockFix}}
 }
 
 // publishAgain is the command that publishes app as the config has it now: its name,
@@ -1193,11 +1362,14 @@ func keyExpiryCheck(slug, name string, expiry time.Time) Check {
 
 // keyExpiryNote is what publish says about a new node's key expiry, for a node signed in
 // with expiry set, or one waiting for its sign-in, else "". It's a note, not a check:
-// nothing needs doing yet, and doctor's keyExpiryCheck is the warning.
+// doctor's keyExpiryCheck is the warning.
 func keyExpiryNote(slug, name string, expiry *time.Time, awaitingLogin bool) string {
 	const keep = "To keep it signed in for good, choose Disable key expiry for %s in the Tailscale admin console's Machines page, or store an API access token with `ovenlight auth set` and the connector does it."
+	now := time.Now()
 	switch {
-	case expiry != nil:
+	case expiry != nil && expiry.Sub(now) < keyExpiryWarning && expiry.After(now):
+		return signInEndsLine(slug, *expiry, now)
+	case expiry != nil && expiry.After(now):
 		return slug + "'s node stays signed in until " + expiry.Local().Format("2 Jan 2006") +
 			", then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. " + fmt.Sprintf(keep, orDash(name))
 	case awaitingLogin:
@@ -1211,20 +1383,27 @@ func keyExpiryFix(name string) string {
 	return "In the Tailscale admin console, Machines, choose Disable key expiry for " + orDash(name) + ", or store an API access token (ovenlight auth set) and the connector does it"
 }
 
-// noLinkCheck says why the node has had no login link for loginLinkWait, or is nil: it
-// can't reach Tailscale's login server, or, unless the app is shareable and so logs in
-// again with reshareCommand, it lost its login after running or its login failed. Only
-// the person sees to any of these.
+// noLinkCheck says why the node hasn't signed in and has had no login link for
+// loginLinkWait, or is nil: it can't reach Tailscale's login server, it lost its login after
+// running, or its login failed. A shareable app logs in again with reshareCommand. Only the
+// person sees to any of these.
 func noLinkCheck(st NodeStatus, p *paths) *Check {
 	c := &Check{ID: "node-login", App: st.Slug, Status: statusWarn, Actor: actorPerson}
 	switch {
+	case startingNowhere(st):
+		c.Message, c.Fix = noWayOut, offlineFix
+		if fix := noServerFix(st.LoginErr); fix == clockFix {
+			c.Message, c.Fix = noWayOut+": "+st.LoginErr, fix
+		}
 	case st.NoServer:
 		c.Message = fmt.Sprintf("the node has had no login link for over %v: it %s", loginLinkWait, unreachableText(st.LoginErr))
-		c.Fix = "Check this computer's network connection, and any VPN or firewall that may block Tailscale; the node keeps trying, and ovenlight status shows the link once it comes"
+		c.Fix = noServerFix(st.LoginErr) + "; the node keeps trying, and ovenlight status shows the link once it comes"
 	case st.Restart:
-		c.Message = "the node lost its login (removed from the tailnet, or its key expired), and gets a new login link only when the connector restarts"
+		c.Message = "the node lost its login, and asking for a new login link has brought none"
 		c.Fix = restartLoginFix(p)
-	case st.LoginErr != "" && !st.Shareable:
+	case st.Shareable && loginRefused(st):
+		c.Message, c.Fix = refusedText(st.Name, st.LoginErr), refusedFix(st.Slug)
+	case st.LoginErr != "" && st.State != "starting" && !st.Shareable:
 		c.Message = "the node's last login failed: " + st.LoginErr
 		c.Fix = "Act on that error; the node keeps trying, and ovenlight status shows a login link once one comes"
 	default:
@@ -1290,7 +1469,11 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 	login := Check{ID: "node-login", App: app.Slug}
 	switch st.State {
 	case "serving", "running":
-		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, reachable at %s", orDash(quote(st.Owner)), orDash(st.URL))
+		as := strings.Join(st.Tags, ", ") // a tagged node is no one's
+		if as == "" {
+			as = quote(st.NodeUser)
+		}
+		login.Status, login.Message = statusOK, fmt.Sprintf("logged in as %s, its address is %s", orDash(as), orDash(st.URL))
 	case "locked-out":
 		login = *lockedOutCheck(*st)
 		login.Status = statusFail
@@ -1314,11 +1497,20 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 		login.Fix = "Approve " + app.Slug + " in the Tailscale admin console (Machines page)"
 		login.Actor, login.URL = actorPerson, consoleMachines
 	default:
-		login.Status, login.Message = statusWarn, "the node is "+st.State+" ("+st.Backend+")"
+		login.Status, login.Message = statusWarn, "the node is "+st.State
+		if st.Backend != "" {
+			login.Message += " (" + st.Backend + ")"
+		}
+		if c := noLinkCheck(*st, p); c != nil {
+			login = *c
+		}
 	}
 	checks := []Check{login}
-	if st.KeyExpiry != nil && time.Until(*st.KeyExpiry) < keyExpiryWarning {
-		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *st.KeyExpiry))
+	if ends := signInEnds(*st, time.Now()); ends != nil {
+		checks = append(checks, keyExpiryCheck(app.Slug, st.DNSName, *ends))
+	}
+	if c := wrongAccountCheck(*st, p, quote); c != nil {
+		checks = append(checks, *c)
 	}
 	if certErr, ok := reply.Certs[app.Slug]; ok && (st.State == "serving" || st.State == "running") {
 		state := certReady
@@ -1329,12 +1521,20 @@ func nodeChecks(app App, reply *controlReply, p *paths, quote func(string) strin
 			state = certFailed
 		}
 		c := certificateCheck(app.Slug, st.DNSName, state, certErr)
-		if state == certFailed && st.HTTPSURL != "" { // see noteHTTPS
-			c.Fix, c.URL = "Open this link to turn on HTTPS for your tailnet (Ovenlight never uses the Funnel the page also offers, so you can turn it off)", st.HTTPSURL
+		if state == certFailed {
+			c.offerHTTPSLink(st.HTTPSURL)
 		}
 		checks = append(checks, c)
 	}
 	return checks
+}
+
+// offerHTTPSLink gives a failed certificate check Tailscale's link that turns HTTPS on,
+// when the node has one (see noteHTTPS), in place of the admin console's page.
+func (c *Check) offerHTTPSLink(link string) {
+	if link != "" {
+		c.Fix, c.URL = "Open this link to turn on HTTPS for your tailnet (Ovenlight never uses the Funnel the page also offers, so you can turn it off)", link
+	}
 }
 
 // certificateFinding is the finding on the app node's HTTPS certificate from a status

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -75,27 +76,49 @@ func captureOutput(t *testing.T, fn func() error) (stdout, stderr string, err er
 	return got[0], got[1], err
 }
 
-// A command that ended as its shell does when it doesn't find the program, sh's 127 or
-// cmd's 9009 on Windows, gets the fix for a missing program, worded for that shell.
-func TestStillStartingNamesAMissingProgram(t *testing.T) {
-	app := App{Name: "Coach", Slug: "coach"}
-	exit := map[bool]string{false: "exit status 127", true: "exit status 9009"}[runtime.GOOS == "windows"]
-	checks := []Check{{ID: "port-listening", Status: statusFail, Message: "nothing is listening"}}
-	began := time.Now()
-	stillStarting(checks, app, &controlReply{Processes: map[string]ProcessStatus{"coach": {LastExit: exit, LastExitAt: began.Add(time.Second)}}}, began)
-	if checks[0].Fix != missingProgramFix(runtime.GOOS, exit, "coach") || checks[0].Fix == "" {
-		t.Errorf("%s on %s: %+v", exit, runtime.GOOS, checks[0])
+// A command whose program its shell didn't find gets the fix for a missing program, worded
+// for that shell. cmd ends with 1 then, as many failing apps do, so on Windows the program
+// must also be nowhere cmd looks.
+func TestMissingProgram(t *testing.T) {
+	dir, bin := t.TempDir(), t.TempDir()
+	for _, path := range []string{filepath.Join(dir, "serve.cmd"), filepath.Join(bin, "node.EXE"), filepath.Join(bin, "notes.txt")} {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	for _, tc := range []struct{ goos, exit, want string }{
-		{"darwin", "exit status 127", "The login shell didn't find"},
-		{"linux", "exit status 127", "The login shell didn't find"},
-		{"windows", "exit status 9009", "`cmd` didn't find the command's program (`ovenlight logs coach` names it). Install it, or add its folder to your account's PATH, then run `ovenlight restart coach`, which reads that PATH again."},
-		{"windows", "exit status 127", ""},
-		{"linux", "exit status 9009", ""},
-		{"linux", "exit status 1", ""},
+	env := []string{`PATH=C:\nowhere`, `Path=C:\Windows;"` + bin + `"`, "PathExt=.EXE;.cmd"}
+	for _, tc := range []struct {
+		goos, exit, run string
+		want            bool
+	}{
+		{"darwin", "exit status 127", "npm start", true},
+		{"linux", "exit status 127", "npm start", true},
+		{"linux", "exit status 1", "npm start", false},
+		{"linux", "exit status 9009", "npm start", false},
+		{"windows", "exit status 1", "npm start", true},
+		{"windows", "exit status 9009", "python app.py", true},
+		{"windows", "exit status 127", "npm start", false},
+		{"windows", "exit status 2", "npm start", false},
+		{"windows", "exit status 1", "node server.js", false},
+		{"windows", "exit status 1", "node.EXE server.js", false},
+		{"windows", "exit status 1", "serve", false}, // in the app's folder
+		{"windows", "exit status 1", "notes", true},  // not a program
+		{"windows", "exit status 1", ".venv/bin/uvicorn app", true},
+		{"windows", "exit status 1", "CALL missing.cmd", false}, // cmd's own word
+		{"windows", "exit status 1", "npm run build && npm start", false},
+		{"windows", "exit status 1", `.venv\Scripts\uvicorn app`, false},
 	} {
-		if got := missingProgramFix(tc.goos, tc.exit, "coach"); tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
-			t.Errorf("%s, %s: %q", tc.goos, tc.exit, got)
+		if got := noProgram(tc.goos, tc.exit, App{Run: tc.run, Dir: dir}, env); got != tc.want {
+			t.Errorf("%s, %s, %q: %v", tc.goos, tc.exit, tc.run, got)
+		}
+	}
+	for _, tc := range []struct{ goos, run, want string }{
+		{"darwin", "npm start", "The log names it (`ovenlight logs coach`). In an npm project, run `npm install` first. Otherwise install it, or put its folder on the login shell's PATH. Then run `ovenlight restart coach`."},
+		{"windows", "npm start", "`cmd` didn't find the command's program (`ovenlight logs coach` names it). Install it, or add its folder to your account's PATH, then run `ovenlight restart coach`, which reads that PATH again."},
+		{"windows", ".venv/bin/uvicorn app", "whose path is written with /"},
+	} {
+		if got := missingProgramFix(tc.goos, App{Slug: "coach", Run: tc.run}); !strings.Contains(got, tc.want) {
+			t.Errorf("%s, %q: %q", tc.goos, tc.run, got)
 		}
 	}
 }
@@ -206,6 +229,27 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a page", page, ""},
 		{"a redirect to a path", redirect(http.StatusFound, "/app"), ""},
 		{"no-store", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Cache-Control", "no-store"); page(w, r) }, copies.WhyNoStore},
+		{"a download", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Disposition", "attachment")
+			page(w, r)
+		}, "answers as a download (Content-Disposition other than inline)"},
+		{"a sign-out", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Clear-Site-Data", `"*"`); page(w, r) }, "answers with Clear-Site-Data"},
+		{"an encoding no one asked for", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Encoding", "br"); page(w, r) }, "answers in an encoding the connector didn't ask for (Content-Encoding)"},
+		{"gzip, which Go's client undoes", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			z := gzip.NewWriter(w)
+			z.Write([]byte("<h1>Hi</h1>"))
+			z.Close()
+		}, ""},
+		{"an empty answer marked gzip, which Go's client leaves marked", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+		}, ""},
+		{"no encoding, said outright", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Encoding", "identity")
+			page(w, r)
+		}, ""},
 		{"a partial answer", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusPartialContent) }, "answers with status 206"},
 		{"a 300", redirect(http.StatusMultipleChoices, "/app"), "answers with status 300"},
 		{"a 305", redirect(http.StatusUseProxy, "/app"), "answers with status 305"},
@@ -230,7 +274,7 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 		{"a full URL from the request's Host with an empty fragment", fromHost("%s://%s/app#"), "redirects with a fragment"},
 		{"a full URL from the request's Host with a backslash", fromHost(`%s://%s/\app`), "redirects with a Location that isn't a path on the app"},
 		{"https only", forceSSL, ""},
-		{"a full http URL", plainHTTP, "redirects with a Location that isn't a path on the app"},
+		{"a full http URL", plainHTTP, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := appServer(t, tc.h)
@@ -241,14 +285,14 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 					t.Errorf("host %q: checks = %+v", host, checks)
 				}
 			}
-			s := copies.Open(t.TempDir())
+			dir := t.TempDir()
+			s := openCopies(stateRoot(t, dir), dir, "coach")
 			t.Cleanup(func() { s.Delete() })
 			s.Opened(t.Context(), "alex")
 			s.Record(t.Context(), "alex", "/", "text/html")
 			for _, path := range []string{"/app", "/docs/", "/docs//app"} { // where the redirects that keep lead
 				s.Record(t.Context(), "alex", path, "text/html")
 			}
-			client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 			man, err := s.Build(t.Context(), "alex", testHost, nil, func(ctx context.Context, host, path, accept string) (*http.Response, error) {
 				req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", app.Port, path), nil)
 				if err != nil {
@@ -256,7 +300,7 @@ func TestCheckWarnsOfEachStartPageNoCopyKeeps(t *testing.T) {
 				}
 				req.Host = host // as the node's replayAs asks
 				req.Header.Set("X-Forwarded-Proto", "https")
-				return client.Do(req)
+				return copyClient.Do(req)
 			})
 			if kept := err == nil && slices.ContainsFunc(man.Entries, func(e copies.Entry) bool { return e.Path == "/" }); kept != (tc.why == "") {
 				t.Errorf("the copy kept / %v: %+v, %v", kept, man, err)
@@ -358,7 +402,7 @@ func TestProbeHome(t *testing.T) {
 		if tc.name == "silent" {
 			appClient.Timeout = silentWait
 		}
-		err := probeHome(App{Port: tc.port})
+		err := probeHome(App{Port: tc.port}, appClient.Timeout)
 		t.Logf("%s: %v", tc.name, err)
 		if closedUnanswered(err) != tc.closed {
 			t.Errorf("%s: %v reads as closed unanswered: %v", tc.name, err, !tc.closed)
@@ -376,7 +420,7 @@ func TestProbeHome(t *testing.T) {
 		mu.Unlock()
 	})
 	upstreamCheck(app, "", plain)
-	probeHome(app)
+	probeHome(app, time.Minute)
 	if mu.Lock(); len(asked) != 2 || asked[0] != asked[1] {
 		t.Errorf("the check and the probe asked %q", asked)
 	}
@@ -426,18 +470,18 @@ func TestProbeHome(t *testing.T) {
 
 // The upstream check asks the app as the phone's requests reach it: with the node's
 // tailnet Host and the proxy's forwarding headers, and without the name, with 127.0.0.1
-// but still X-Forwarded-Proto: https.
+// but still a forwarded request over https.
 func TestUpstreamCheckSendsTailnetHost(t *testing.T) {
 	var got *http.Request
 	app := appServer(t, func(w http.ResponseWriter, r *http.Request) { got = r.Clone(r.Context()) })
 	if c := upstreamCheck(app, testHost, plain); c.Status != statusOK {
 		t.Fatalf("check = %+v", c)
 	}
-	if got.Host != testHost || got.Header.Get("X-Forwarded-Host") != testHost || got.Header.Get("X-Forwarded-Proto") != "https" {
+	if got.Host != testHost || got.Header.Get("X-Forwarded-Host") != testHost || got.Header.Get("X-Forwarded-Proto") != "https" || got.Header.Get("X-Forwarded-For") != "192.0.2.1" {
 		t.Errorf("Host = %q, headers = %v", got.Host, got.Header)
 	}
 	upstreamCheck(app, "", plain)
-	if want := fmt.Sprintf("127.0.0.1:%d", app.Port); got.Host != want || got.Header.Get("X-Forwarded-Host") != "" || got.Header.Get("X-Forwarded-Proto") != "https" {
+	if want := fmt.Sprintf("127.0.0.1:%d", app.Port); got.Host != want || got.Header.Get("X-Forwarded-Host") != "" || got.Header.Get("X-Forwarded-Proto") != "https" || got.Header.Get("X-Forwarded-For") != "192.0.2.1" {
 		t.Errorf("without a tailnet name: Host = %q, headers = %v", got.Host, got.Header)
 	}
 }
@@ -493,6 +537,60 @@ func TestUpstreamCheckHostAllowlist(t *testing.T) {
 	}
 }
 
+// An app that lets in only the addresses on its list refuses check as it would the phone,
+// and the fix is that list. One that refuses this computer too has another reason.
+func TestUpstreamCheckAddressNotListed(t *testing.T) {
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Forwarded-For") != "" {
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})
+	for _, host := range []string{testHost, ""} {
+		if c := upstreamCheck(app, host, plain); c.Status != statusFail || c.Actor != actorAgent ||
+			c.Message != "Coach answers 403 to addresses it doesn't know, though it lets in this computer" || !strings.Contains(c.Fix, "100.64.0.0/10") || !strings.Contains(c.Fix, noAddress) {
+			t.Errorf("host %q: %+v", host, c)
+		}
+	}
+	app = appServer(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) })
+	if c := upstreamCheck(app, testHost, plain); strings.Contains(c.Message, "addresses") {
+		t.Errorf("refusing everyone: %+v", c)
+	}
+}
+
+// An app with a password that lets its own computer in without one gets no advice to let
+// more addresses in, nor any to drop a sign-in it needs: check says it answers 401.
+func TestUpstreamCheckBasicAuth(t *testing.T) {
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := r.BasicAuth(); !ok && r.Header.Get("X-Forwarded-For") != "" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="Coach"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	})
+	for _, host := range []string{testHost, ""} {
+		c := upstreamCheck(app, host, plain)
+		if c.Status != statusFail || !strings.HasPrefix(c.Message, "GET / returned 401 Unauthorized") || !strings.HasPrefix(c.Fix, "If the app has a sign-in, let / show a page that asks for it: ") || !strings.HasSuffix(c.Fix, loginFix) {
+			t.Errorf("host %q: %+v", host, c)
+		}
+	}
+}
+
+// An app that answers 400 to what comes through a proxy it doesn't trust answers check as it
+// would the phone, and the fix is its proxy setting, not its host names, before the app has
+// a tailnet name too.
+func TestUpstreamCheckProxyNotTrusted(t *testing.T) {
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Forwarded-For") != "" {
+			http.Error(w, "400: Bad Request", http.StatusBadRequest)
+		}
+	})
+	for _, host := range []string{testHost, ""} {
+		if c := upstreamCheck(app, host, plain); c.Status != statusFail || c.Actor != actorAgent ||
+			c.Message != "Coach answers 400 to requests that come through a proxy, as your phone's do" || !strings.HasPrefix(c.Fix, "Add 127.0.0.1 to the app's trusted proxies setting") {
+			t.Errorf("host %q: %+v", host, c)
+		}
+	}
+}
+
 // goodApp is an app that follows the building guide.
 func goodApp(t *testing.T) http.HandlerFunc {
 	icon := pngIcon(t, 512)
@@ -506,7 +604,7 @@ func goodApp(t *testing.T) http.HandlerFunc {
 				<link rel="stylesheet" href="app.css">
 				</head><body><a href="https://example.com/">elsewhere</a></body></html>`))
 		case "/app.css":
-			w.Write([]byte(`body { padding-top: env(safe-area-inset-top); }`))
+			w.Write([]byte(`:root { color-scheme: light dark; } body { padding-top: env(safe-area-inset-top); }`))
 		case "/manifest.webmanifest":
 			w.Write([]byte(`{"theme_color": "#0e6b66", "icons": [{"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]}`))
 		case "/icon-512.png":
@@ -577,7 +675,8 @@ func TestCheckAppRedirects(t *testing.T) {
 		{"/app/", statusOK, "redirects to /app/, on the app's own host"},
 		{"https://" + testHost + ":443/app/", statusOK, "redirects to /app/"},
 		{"https://accounts.example.com/o/oauth2/auth?client_id=secret", statusFail, "https://accounts.example.com/o/oauth2/auth, another website"},
-		{"http://" + testHost + "/app/", statusFail, "serves only https://" + testHost + "/"},
+		{"http://" + testHost + "/app/", statusOK, "redirects to /app/"}, // the node sends it on as a path
+		{"http://" + testHost + ":8080/app/", statusFail, "serves only https://" + testHost + "/"},
 		{"http://localhost:5173/", statusFail, "on the phone is the phone itself"},
 	}
 	for _, tc := range cases {
@@ -593,13 +692,16 @@ func TestCheckAppRedirects(t *testing.T) {
 		if c.Status != tc.status || !strings.Contains(c.Message, tc.want) || strings.Contains(c.Message, "secret") {
 			t.Errorf("%s: %+v", tc.location, c)
 		}
+		if strings.Contains(tc.want, "another website") && !strings.HasSuffix(c.Fix, loginFix) {
+			t.Errorf("%s: %+v", tc.location, c)
+		}
 		if tc.status == statusFail && checksOK(checks) {
 			t.Errorf("%s: a failing redirect must fail the check", tc.location)
 		}
 	}
 
 	// Asked without the node's name, an app that ignores X-Forwarded-Proto redirects to http
-	// on the Host it was asked with: the app's own host, not the phone's.
+	// on the Host it was asked with, which the node sends on as a path either way.
 	plainHTTP := appServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "http://"+r.Host+"/app", http.StatusFound)
@@ -607,7 +709,7 @@ func TestCheckAppRedirects(t *testing.T) {
 		}
 		w.Write([]byte(`<meta name="viewport" content="width=device-width, viewport-fit=cover">`))
 	})
-	if c := findCheck(t, checkApp(plainHTTP, "", plain), "redirect"); c.Status != statusFail || !strings.Contains(c.Message, "serves only https://") {
+	if c := findCheck(t, checkApp(plainHTTP, "", plain), "redirect"); c.Status != statusOK || !strings.Contains(c.Message, "redirects to /app,") {
 		t.Errorf("an http redirect asked without the name: %+v", c)
 	}
 	loop := appServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusFound) })
@@ -916,14 +1018,14 @@ func TestOtherProgramOnEveryAddressBesideTheApp(t *testing.T) {
 	}
 	c := findCheck(t, checks, "port-choice")
 	if c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("(pid %d) listens on", helper.Process.Pid)) ||
-		!strings.Contains(c.Message, "anyone on your network") || !strings.Contains(c.Fix, "stop it by that pid") {
+		!strings.Contains(c.Message, "anyone on your network") || !strings.Contains(c.Fix, "Stop the other copy, by its pid and never by name.") {
 		t.Errorf("%+v", c)
 	}
 	// Moving a shareable app to another port takes a terminal, so that part is the
 	// person's, and over MCP, which stops no process, so is stopping the copy.
 	shared := app
 	shared.Shareable = true
-	if c := portChoiceCheck(shared, plain); c == nil || !strings.Contains(c.Fix, "give this app a port of its own, in a terminal") {
+	if c := portChoiceCheck(shared, plain); c == nil || !strings.Contains(c.Fix, "Give this app a port of its own, in a terminal") {
 		t.Errorf("shareable: %+v", c)
 	}
 	dir := t.TempDir()
@@ -1017,7 +1119,7 @@ func TestMCPCheckApp(t *testing.T) {
 		!strings.Contains(c.Fix, "publish --config "+shellQuote(p.config)+" --state "+shellQuote(p.state)+" --slug coach --dir '<folder>' --run '<command>'") {
 		t.Errorf("no command: %+v, %v", c, err)
 	}
-	if _, err := restartProcess(p, "coach", plain, nil); err == nil || !strings.Contains(err.Error(), "nothing to restart. To have the connector start the app") {
+	if _, err := restartProcess(p, "coach", plain, nil); err == nil || !strings.Contains(err.Error(), "leave it running and skip the start command") || !strings.Contains(err.Error(), "nothing to restart. "+keepsItselfNote+" To have the connector start the app") {
 		t.Errorf("restarting it: %v", err)
 	}
 
@@ -1132,8 +1234,72 @@ func TestOnlyFencedTextShownBringsTheNotice(t *testing.T) {
 	}
 }
 
-// The connector says who is calling, so a sign-in in front of the app is one too many.
+// A page that has sent some of itself when check stops waiting is judged on that, with a
+// warning, since the app did nothing its log would show. Any other failed read still fails.
+func TestCheckPageStillSending(t *testing.T) {
+	defer func(c *http.Client) { appClient = c }(appClient)
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{{os.ErrDeadlineExceeded, statusWarn}, {io.ErrUnexpectedEOF, statusFail}} {
+		appClient = &http.Client{Timeout: time.Minute, CheckRedirect: appClient.CheckRedirect, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			resp, err := http.DefaultTransport.RoundTrip(r)
+			if err == nil && r.URL.Path == "/" {
+				resp.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(resp.Body, iotest.ErrReader(tc.err)), resp.Body}
+			}
+			return resp, err
+		})}
+		checks := checkApp(appServer(t, goodApp(t)), testHost, plain)
+		if c := findCheck(t, checks, "home-page"); c.Status != tc.want {
+			t.Errorf("%v: %+v", tc.err, c)
+		}
+		if read := findID(checks, "viewport") != nil; read != (tc.want == statusWarn) {
+			t.Errorf("%v: the page was judged: %v", tc.err, read)
+		}
+	}
+}
+
+// A page without a dark look is named, unless a stylesheet that could have one didn't load,
+// and check says what it doesn't look at.
+func TestColorSchemeCheck(t *testing.T) {
+	const page = `<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><link rel="stylesheet" href="/app.css">`
+	for _, tc := range []struct {
+		head, css string
+		warns     bool
+	}{
+		{"", "body { color: #222 }", true},
+		{"", "@media (prefers-color-scheme: dark) { body { color: #eee } }", false},
+		{"", "body { color: LIGHT-DARK(#222, #eee) }", false},
+		{`<meta name="color-scheme" content="light dark">`, "", false},
+		{"", "404", false},
+	} {
+		checks := checkApp(appServer(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				io.WriteString(w, page+tc.head)
+			} else if tc.css == "404" {
+				http.NotFound(w, r)
+			} else {
+				io.WriteString(w, tc.css)
+			}
+		}), testHost, plain)
+		if c := findID(checks, "color-scheme"); (c != nil) != tc.warns || c != nil && c.Status != statusWarn {
+			t.Errorf("%q, %q: %+v", tc.head, tc.css, c)
+		}
+		if c := findCheck(t, checks, "on-the-phone"); c.Status != statusOK || !strings.Contains(c.Message, "16px") {
+			t.Errorf("%+v", c)
+		}
+	}
+}
+
+// The connector says who is calling, so a sign-in in front of an app made for Ovenlight is
+// one too many. No other app is told to go without: anyone who reaches it another way would get in.
 func TestLoginCheck(t *testing.T) {
+	if !strings.HasPrefix(loginFix, "Keep the sign-in of an app that came with one, such as Grafana, and of any app that also opens without Ovenlight") || strings.Contains(loginFix, "drop") {
+		t.Errorf("the fix: %s", loginFix)
+	}
 	good := goodApp(t)
 	form := `<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><form method="post"><input name="user"><input type=password name="pw"></form>`
 	for _, tc := range []struct {
@@ -1146,6 +1312,13 @@ func TestLoginCheck(t *testing.T) {
 				return
 			}
 			w.Write([]byte("<!doctype html><title>Sign in</title>"))
+		}},
+		{"a redirect to a password field", ". Keep Warm keeps no copy of the app", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				http.Redirect(w, r, "/enter", http.StatusFound)
+				return
+			}
+			w.Write([]byte(form))
 		}},
 		{"a password field", "the home page, /, asks for a password", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/" {
@@ -1161,7 +1334,7 @@ func TestLoginCheck(t *testing.T) {
 		switch {
 		case tc.want == "" && i >= 0:
 			t.Errorf("%s: %+v", tc.name, checks[i])
-		case tc.want != "" && (i < 0 || checks[i].Status != statusWarn || !strings.Contains(checks[i].Message, tc.want) || !strings.Contains(checks[i].Fix, "Ovenlight-User-Id")):
+		case tc.want != "" && (i < 0 || checks[i].Status != statusWarn || !strings.Contains(checks[i].Message, tc.want) || !strings.Contains(checks[i].Message, "through Ovenlight") || checks[i].Fix != loginFix):
 			t.Errorf("%s: %+v", tc.name, checks)
 		}
 	}
@@ -1176,7 +1349,7 @@ func TestOverscrollCheck(t *testing.T) {
 		`<body class="x" style="color: red; overscroll-behavior: none">`,
 		`<style>html.dark { overscroll-behavior: none }</style>`,
 	} {
-		if c := overscrollCheck([]byte(page), nil, plain); c == nil || c.Status != statusWarn || !strings.Contains(c.Message, "the home page") || !strings.Contains(c.Fix, "Send Feedback") {
+		if c := overscrollCheck([]byte(page), nil, plain); c == nil || c.Status != statusWarn || !strings.Contains(c.Message, "the home page") || !strings.Contains(c.Fix, "Send Feedback") || !strings.Contains(c.Fix, "you didn't write, leave it") {
 			t.Errorf("%s: %+v", page, c)
 		}
 	}
@@ -1207,12 +1380,13 @@ func TestDoctorActors(t *testing.T) {
 	if c := findCheck(t, checks, "node-login"); c.Actor != actorPerson || c.URL != "https://login.tailscale.com/a/x" {
 		t.Errorf("login: %+v", c)
 	}
+
+	reply.Apps[0].State, reply.Certs["coach"] = "serving", "no certificate"
+	checks = nodeChecks(App{Slug: "coach"}, reply, &paths{}, plain)
 	if c := findCheck(t, checks, "key-expiry"); c.Actor != actorPerson || c.URL != consoleMachines {
 		t.Errorf("key expiry: %+v", c)
 	}
-
-	reply.Apps[0].State, reply.Certs["coach"] = "serving", "no certificate"
-	if c := findCheck(t, nodeChecks(App{Slug: "coach"}, reply, &paths{}, plain), "certificate"); c.Actor != actorPerson || c.URL != consoleDNS {
+	if c := findCheck(t, checks, "certificate"); c.Actor != actorPerson || c.URL != consoleDNS {
 		t.Errorf("certificate: %+v", c)
 	}
 	if nodeHost(App{Slug: "coach"}, reply) != testHost || nodeHost(App{Slug: "other"}, reply) != "" || nodeHost(App{Slug: "coach"}, nil) != "" {
@@ -1548,7 +1722,7 @@ func TestLocalhostBindsOnlyIPv6(t *testing.T) {
 		v4.Close()
 	}
 	checks := appChecks(app, "", plain)
-	connectorDownFix(checks, app)
+	connectorDownFix(checks, app, errDaemonDown)
 	if c := findCheck(t, checks, "bind-address"); c.Status != statusFail || c.Actor != actorAgent || !strings.Contains(c.Message, "[::1]:") || !strings.Contains(c.Fix, "not localhost") {
 		t.Errorf("%+v", c)
 	}
@@ -1658,6 +1832,9 @@ func TestServedFilesAsksOnceForTheTailnetName(t *testing.T) {
 // AirPlay Receiver on every address answers on 127.0.0.1 too, but isn't the app.
 func TestAirPlayAloneOnThePort(t *testing.T) {
 	all, err := listeners(5000)
+	if i := slices.IndexFunc(all, func(l listener) bool { return l.host() == "*" && !airPlay(l) }); i >= 0 && runtime.GOOS == "darwin" {
+		t.Fatalf("%s listens on *:5000: if it's AirPlay Receiver under a new name, airPlay must know it", all[i].who(plain))
+	}
 	if err != nil || len(all) == 0 || slices.ContainsFunc(all, func(l listener) bool { return !airPlay(l) }) {
 		t.Skipf("AirPlay Receiver isn't alone on 5000 here: %v %v", all, err)
 	}

@@ -64,6 +64,8 @@ const (
 	maxBoxApp = 64 << 20
 	// wakeTimeout is how long the wake has, after the round, however much it had left.
 	wakeTimeout = 30 * time.Second
+	// guestDayWrites is the per-guest share of a relay day's writes on this computer.
+	guestDayWrites = 1_000
 )
 
 // Once roundTimeout has passed on the boot clock since a round began, the round starts no
@@ -118,6 +120,7 @@ type mailboxState struct {
 	built   map[string]stamp  // when each slot was last built for, by its key
 	waits   map[string]wait   // each job's wait after a failure, by its key, and each revocation's, by slot
 	paced   map[string]pace   // each device's pace (see pace), by app and device, and each starter's, by slot
+	spent   guestSpent        // what each guest's copies wrote in the relay's day (see guestSpent)
 	doubted map[string]doubt  // the tries in doubt under each lane slot's seq (see heldOwn)
 	undone  stamp             // the last round that left something undone: the next waits mailboxRetry
 	owing   map[string]string // the revocations that round held, their sums by slot (see due)
@@ -146,6 +149,29 @@ type mailboxState struct {
 	asked    map[string][]time.Duration // the wakes asked in the last hour, by address ID, and a copy's by device too ("device:" ID)
 	calls    uint64                     // counts the owner's phones' registration calls since the start (see noteCall)
 	called   map[string]uint64          // each phone's last call, by slot key, until a removal from a round begun after it lands
+}
+
+// guestSpent is the writes each guest's copies sent the relay in its day, the one the
+// writes left are for (see knowsLocked), by user ID, each counted as it left whatever
+// answer came (see store), and the guests whose copies send has held to that day's end
+// (see dayHold). A starter's writes and the owner's copies' don't count. It's kept in
+// memory: a restart starts the day's count over.
+type guestSpent struct {
+	day    int64
+	writes map[string]int
+	held   map[string]bool
+}
+
+// guestDay is guestSpent for the relay's day the writes left are for, started over when
+// that day moved on.
+func (b *mailboxState) guestDay() *guestSpent {
+	b.mu.Lock()
+	day := b.writes.Day
+	b.mu.Unlock()
+	if b.spent.writes == nil || b.spent.day != day {
+		b.spent = guestSpent{day: day, writes: map[string]int{}, held: map[string]bool{}}
+	}
+	return &b.spent
 }
 
 // stamp is when something happened, and the writes and pokes before it (see gen): one
@@ -594,6 +620,7 @@ const (
 const (
 	wantGone    = "gone"    // the slot leaves the ledger once an index the relay answered leaves it out
 	wantUnnamed = "unnamed" // its bodies leave the relay, its manifest stays, and the slot keeps its recipient and As
+	wantHeld    = "held"    // it stays as it is, named, and takes no copy (see untaken and copies.Store.Lost): wantOf turns it into r.held
 )
 
 // owes is the revocation the slot owes its phone this round, or "".
@@ -915,7 +942,10 @@ func (r *boxRound) plan() {
 func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 	w, person = r.desire(key, slot)
 	delete(r.held, key)
-	if !r.doubtedGuest(key, slot) {
+	if w == wantHeld {
+		r.held[key], w = true, ""
+	}
+	if person == "" && r.held[key] || !r.doubtedGuest(key, slot) {
 		return w, person
 	}
 	switch w {
@@ -934,6 +964,7 @@ func (r *boxRound) wantOf(key string, slot mailbox.Slot) (w, person string) {
 		}
 	case mailbox.KindCopy, wantUnnamed, "":
 		if slot.For != nil && slot.MayHold(r.now) && r.d.sh.absent(slot.App, slot.For.Device) {
+			delete(r.held, key)
 			return mailbox.KindOff, person
 		}
 		r.held[key] = true
@@ -979,7 +1010,7 @@ func (r *boxRound) doubtedGuest(key string, slot mailbox.Slot) bool {
 // decides the same, but for an owner's phone kept at its removal until it calls again
 // (below). A slot whose phone may hold its person's copy (see
 // mailbox.Slot.MayHold) holds off once the app keeps that person none, by Keep Warm or by
-// the copies store (see keeps), live or not: that one rule is rules 5, 7 and
+// the copies store (see keeps and copies.Store.Lost), live or not: that one rule is rules 5, 7 and
 // 8's off. A live slot otherwise takes its person's copy, so a build finds whether the app
 // keeps them one, and an off that landed naming that person stays until that copy does.
 func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
@@ -990,11 +1021,19 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	if isLive {
 		role = roleOf(reg.Registration)
 	}
-	byConfig := !app.keepsCopiesFor(role) || isLive && reg.Owner && !r.owner.is(reg.UserID)
+	stranger := isLive && reg.Owner && !r.owner.is(reg.UserID)
+	byConfig := !app.keepsCopiesFor(role) || stranger
 	landed := slot.Kind == mailbox.KindOff || slot.Revoked // the relay may hold a revocation there
+	store := openCopies(r.d.root, r.d.stateDir, slot.App)
 	switch {
 	case !isLive && slot.For != nil && r.onDevice[slot.App+" "+slot.For.Device+" "+slot.Host]:
 		return wantGone, person // its phone took a new key at the same host, and reads only that one's slot
+	case person == "" && slot.Kind != mailbox.KindRemoved && r.untaken(slot, published):
+		// It ends as a copy no phone keeps that long does.
+		if r.aged(key, slot, "", slot.Sent) {
+			return wantGone, ""
+		}
+		return wantHeld, ""
 	case person == "" || isLive && reg.Owner && slot.Kind == mailbox.KindRemoved && r.called[key] == 0:
 		// An owner's phone reaches the app past its removal only by registering since this
 		// start and since the removal's round began (see noteCall): a registration from
@@ -1014,7 +1053,7 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 	case landed && (!isLive || byConfig):
 		// No copy follows the off it may hold, which stays for its month.
 		return mailbox.KindOff, person
-	case slot.MayHold(r.now) && (byConfig || !r.keeps(person, slot)):
+	case slot.MayHold(r.now) && (stranger || app.tookCopiesFrom(role) || !r.keeps(person, slot) && !store.Lost(person, slot.Sent)):
 		return mailbox.KindOff, person
 	case !isLive && r.aged(key, slot, person, slot.Sent):
 		return wantGone, person
@@ -1025,17 +1064,40 @@ func (r *boxRound) desire(key string, slot mailbox.Slot) (want, person string) {
 		// phone may keep the copy, so a removal or move later still reaches it. A new key at
 		// the same host goes as gone (above).
 		return wantUnnamed, person
+	case slot.MayHold(r.now) && (byConfig || !r.keeps(person, slot) && !store.Awaits(person)):
+		// The Keep Warm setting was lost since theirs went, or the copies folder, which holds
+		// one again once they open the app.
+		if r.aged(key, slot, person, slot.Sent) {
+			return wantGone, person
+		}
+		return wantHeld, person
 	case byConfig:
 		return "", person // nothing of the person's to hold, and nothing to take back
 	}
 	return mailbox.KindCopy, person
 }
 
+// untaken is whether nothing on record says the slot's phone, which reaches its app as no
+// one, had the app taken away: the app is only missing from the app list, or the guest from
+// the guest list, as after a file was lost or an older one put back. An owner's phone has
+// a listed app taken away once its registration goes.
+func (r *boxRound) untaken(slot mailbox.Slot, published bool) bool {
+	switch {
+	case slot.For == nil:
+		return false // no one to send a removal to (see revoke)
+	case r.cfg.unpublished(slot.App, slot.Sent):
+		return false
+	case slot.For.Owner:
+		return !published
+	}
+	return !r.d.sh.removalOnRecord(slot.For.Device, slot.App)
+}
+
 // keeps is whether the app's copies store keeps person a copy at the host the slot's copy
 // went under, or at its node's name now: once the node is renamed, a build there keeps a
 // copy whose start page may redirect to the new name alone.
 func (r *boxRound) keeps(person string, slot mailbox.Slot) bool {
-	store, host := copies.Open(copiesDir(r.d.stateDir, slot.App)), r.hosts[slot.App]
+	store, host := openCopies(r.d.root, r.d.stateDir, slot.App), r.hosts[slot.App]
 	return store.Keeps(person, slot.Host) || host != "" && host != slot.Host && store.Keeps(person, host)
 }
 
@@ -1076,9 +1138,15 @@ func (r *boxRound) reachesAs(slot mailbox.Slot, reg keyed, isLive bool, app App,
 // so its new build goes only over the empty starter that took its place.
 func (r *boxRound) planStarters(nodes map[string]*appNode) {
 	d := r.d
-	keeps := func(slug string) (App, bool) {
+	keeps := func(slug string) bool {
 		app, ok := r.cfg.Find(slug)
-		return app, ok && app.Shareable && app.KeepWarm != keepWarmOff
+		return ok && app.Shareable && app.KeepWarm != keepWarmOff
+	}
+	// An app only missing from the app list took nothing back, so its starters stay as they
+	// are.
+	stays := func(inv Invite) bool {
+		app, _ := r.cfg.Find(inv.App)
+		return !app.tookCopiesFrom(RoleOwner) && !r.cfg.unpublished(inv.App, inv.Created)
 	}
 	d.sh.mu.Lock()
 	all, keyed := slices.Clone(d.sh.st.Invites), maps.Clone(d.sh.keyed)
@@ -1095,8 +1163,8 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		if !strings.HasPrefix(key, push.BoxStarter+"/") {
 			continue
 		}
-		if _, ok := keeps(slot.App); ok && (r.hosts[slot.App] == "" || r.hosts[slot.App] == slot.Host) && slices.ContainsFunc(invites, func(inv Invite) bool {
-			return inv.App == slot.App && starterKey(inv, slot.Host) == key && (slot.As == "" || Guest{Person: inv.Person}.UserID() == slot.As)
+		if (r.hosts[slot.App] == "" || r.hosts[slot.App] == slot.Host) && slices.ContainsFunc(invites, func(inv Invite) bool {
+			return inv.App == slot.App && stays(inv) && starterKey(inv, slot.Host) == key && (slot.As == "" || Guest{Person: inv.Person}.UserID() == slot.As)
 		}) {
 			continue
 		}
@@ -1108,7 +1176,7 @@ func (r *boxRound) planStarters(nodes map[string]*appNode) {
 		// its node in nodes.
 		n, host := nodes[inv.App], r.hosts[inv.App]
 		// A starter is built after the owner's copy, as the computer's one owner.
-		if _, ok := keeps(inv.App); !ok || host == "" || !r.owner.is(n.ownerLogin()) {
+		if !keeps(inv.App) || host == "" || !r.owner.is(n.ownerLogin()) {
 			continue
 		}
 		// Only at the name its link carries, the one a phone opens it at: after a rename,
@@ -1476,6 +1544,10 @@ func (r *boxRound) decide(app string, jobs []*job) {
 			if !j.spent && saved != nil && copies.LandsInCopy(saved.Entries, j.host) && errors.Is(j.err, copies.ErrUnavailable) {
 				objs = append(objs, r.copyTargets(app, j, saved, j.due)...)
 			}
+		case j.inv != nil && r.rec.Slots[j.key].As != "" && j.n.copies.Lost(j.n.ownerLogin(), r.rec.Slots[j.key].Sent):
+			// The copies folder was lost since the starter went, which stays until the owner
+			// opens the app.
+			r.fare(j, jobLasting)
 		case j.inv != nil:
 			if t := r.starter(j); t != nil {
 				objs = append(objs, t)
@@ -2048,6 +2120,15 @@ func (r *boxRound) send(ctx context.Context, conn string, missing, lost map[stri
 				t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 				continue
 			}
+			if known && class == guestsCopy && t.man.Kind == mailbox.KindCopy {
+				// A guest's copies take at most guestDayWrites of the relay's day here. One that
+				// would take them past it holds its device to the next day, and takes no floor: the
+				// guests' floor passes to the next guest's copy.
+				if g := p.box.guestDay(); g.writes[t.as]+writes(t) > guestDayWrites {
+					r.dayHold(t, now, g)
+					continue
+				}
+			}
 			goes := fits && (budget > 0 || floors && p.box.floor(now, class == guestsCopy))
 			if !known && !probing {
 				goes, probing = true, true
@@ -2441,6 +2522,36 @@ func (r *boxRound) hold(t *boxTarget, until mailbox.RelayTime) {
 	t.job.to = slices.DeleteFunc(t.job.to, func(key string) bool { return key == t.key })
 }
 
+// dayHold holds a guest's copy that would take their copies past guestDayWrites, g being the
+// relay's day's count, to that day's end after now, in the relay's time, and logs it in its
+// app's lines the first time it holds them that day.
+func (r *boxRound) dayHold(t *boxTarget, now mailbox.RelayTime, g *guestSpent) {
+	until := dayEnd(now)
+	r.hold(t, until)
+	if g.held[t.as] {
+		return
+	}
+	g.held[t.as] = true
+	person, _ := strings.CutPrefix(t.as, "guest:")
+	sh := r.d.sh
+	sh.mu.Lock()
+	// As the connector's other lines name a guest: their name, their device's name and its ID.
+	who := sh.st.people()[person] + " (" + t.to.Device + ")"
+	if guest := sh.st.activeGuest(t.to.Device, t.app); guest != nil {
+		who = guest.Name + " (" + guest.DeviceName + ", " + guest.DeviceID + ")"
+	}
+	via := ""
+	if link, _, ok := sh.st.namedThemselves(person); ok && link != nil {
+		via = ", who joined through the group link " + strconv.Quote(link.To)
+	}
+	sh.mu.Unlock()
+	at := r.d.pilot.now()
+	relayNow, _ := r.d.pilot.relayReading(at)
+	resume := clockAt(mailbox.WireOnComputer(at, relayNow, mailbox.Wire(until)), at)
+	log.Printf("[%s] Pilot Light: Keep Warm copies for %s%s wait until 00:00 UTC (%s here), since this guest's copies sent at least %d writes to the relay on this computer today and the next would take them past a guest's daily most",
+		t.app, who, via, resume, g.writes[t.as])
+}
+
 // store puts one object, noting what the relay says is left of the day's writes. The first
 // answer for a new day starts the pace with what was left before this write (see budget),
 // and so does the first of a copy's or a starter copy's writes in a pace (class not
@@ -2517,6 +2628,9 @@ func (r *boxRound) store(ctx context.Context, conn, kind, name string, object []
 		if save {
 			p.box.saveWrites()
 		}
+	}
+	if copying && leaves && class == guestsCopy && t.man.Kind == mailbox.KindCopy {
+		p.box.guestDay().writes[t.as]++ // on the day its answer told, if it told one
 	}
 	if boxRefused(err) && dated {
 		// No word of what's left: one charged is charged as the write it was, and any other

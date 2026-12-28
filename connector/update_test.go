@@ -20,7 +20,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -256,6 +258,104 @@ func TestDownloadArchive(t *testing.T) {
 	}
 }
 
+// A host that takes the connection and goes silent, before its headers or partway through
+// the body, fails the download once nothing has arrived for stallTimeout, long before the
+// download's own deadline, over HTTP/1.1 and HTTP/2. A slow download whose data keeps
+// arriving goes on for longer.
+func TestDownloadStalls(t *testing.T) {
+	was := stallTimeout
+	stallTimeout = 2 * time.Second
+	t.Cleanup(func() { stallTimeout = was })
+	const chunk, chunks = 100, 24 // the slow download: a chunk each 250ms, 6s in all
+	body := bytes.Repeat([]byte("a"), chunk*chunks)
+	sum := sha256.Sum256(body)
+	idx := mustIndex(t, testIndex("1.2.0", "1.1.0", "1.1.0", 1, hex.EncodeToString(sum[:])))
+	release := make(chan struct{})
+	var sawH2 atomic.Bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 2 {
+			sawH2.Store(true)
+		}
+		silent := func() {
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}
+		switch r.URL.Path {
+		case "/headers/1.2.0/" + archiveName():
+			silent()
+		case "/body/1.2.0/" + archiveName():
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.Write(body[:chunk])
+			w.(http.Flusher).Flush()
+			silent()
+		case "/slow/1.2.0/" + archiveName():
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			for i := 0; i < chunks; i++ {
+				time.Sleep(250 * time.Millisecond)
+				w.Write(body[i*chunk : (i+1)*chunk])
+				w.(http.Flusher).Flush()
+			}
+		}
+	})
+	srv := httptest.NewServer(handler)
+	defer srv.Close()
+	h2 := httptest.NewUnstartedServer(handler)
+	h2.EnableHTTP2 = true
+	h2.StartTLS()
+	defer h2.Close()
+	defer close(release)
+	bin := t.TempDir()
+
+	old := updateClient
+	defer func() { updateClient = old }()
+	tr := old.Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig, tr.ForceAttemptHTTP2 = h2.Client().Transport.(*http.Transport).TLSClientConfig, true
+	// The test's own guard: a download that fails only by it would have waited out the
+	// download's deadline in the field.
+	guard := 10 * time.Second
+	for _, c := range []struct {
+		proto  string
+		url    string
+		client *http.Client
+	}{
+		{"HTTP/1.1", srv.URL, old},
+		{"HTTP/2", h2.URL, &http.Client{Transport: tr, CheckRedirect: old.CheckRedirect}},
+	} {
+		updateClient = c.client
+		for _, silent := range []string{"headers", "body"} {
+			ctx, cancel := context.WithTimeout(context.Background(), guard)
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			_, err := downloadArchive(ctx, c.url+"/"+silent, bin, idx)
+			log.SetOutput(os.Stderr)
+			if ctx.Err() != nil || err == nil || !strings.HasSuffix(err.Error(), ": it timed out") {
+				t.Errorf("%s, silent before its %s: %v, the guard's %v", c.proto, silent, err, ctx.Err())
+			}
+			cancel()
+			// The log keeps Go's error, which tells a stall before the reply.
+			if silent == "headers" && !strings.Contains(logged.String(), "Get ") {
+				t.Errorf("%s, silent before its headers: the log has only %q", c.proto, logged.String())
+			}
+			if _, err := os.Lstat(filepath.Join(bin, "ovenlight.download")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s, silent before its %s: left %v", c.proto, silent, err)
+			}
+		}
+	}
+	if !sawH2.Load() {
+		t.Error("the HTTP/2 server was reached over HTTP/1.1")
+	}
+	updateClient = old
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if got, err := downloadArchive(ctx, srv.URL+"/slow", bin, idx); err != nil {
+		t.Errorf("the slow download: %v", err)
+	} else if b, _ := os.ReadFile(got); !bytes.Equal(b, body) {
+		t.Errorf("the slow download: %d bytes", len(b))
+	}
+}
+
 type zeros struct{}
 
 func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
@@ -355,9 +455,11 @@ func TestUpdateErrorsAreOurs(t *testing.T) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	if _, err := (netBody{io.NopCloser(iotest.ErrReader(errors.New(theirs))), "u"}).Read(make([]byte, 1)); err == nil || strings.Contains(err.Error(), theirs) {
+	body := netBody{io.NopCloser(iotest.ErrReader(errors.New(theirs))), "u", newStaller(context.Background())}
+	if _, err := body.Read(make([]byte, 1)); err == nil || strings.Contains(err.Error(), theirs) {
 		t.Errorf("a body's read: %v", err)
 	}
+	body.Close()
 	// The log keeps Go's reason on one line: a certificate's names can hold a newline, which
 	// would forge a line of the log that doctor points at.
 	var logged bytes.Buffer

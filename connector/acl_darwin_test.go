@@ -55,7 +55,7 @@ func TestConfigFolderWithAReadEntry(t *testing.T) {
 	dir := filepath.Dir(d.configPath)
 	addEntry(t, dir, "everyone allow read,file_inherit,directory_inherit")
 	want := dir + ` has an access list that lets other accounts read it, so another account could read your API credential: make the folder yours alone, or choose another with --config. ` +
-		`ls -led "` + dir + `" shows the list, and chmod -RN "` + dir + `" removes the folder's list and every list in it`
+		`ls -led "` + dir + `" shows the list, and chmod '-a#' 0 "` + dir + `" removes entry 0`
 	if err := d.reload(); err == nil || err.Error() != want {
 		t.Errorf("reload: %v, want %s", err, want)
 	}
@@ -123,12 +123,17 @@ func TestFoldersMadeForSecretsAreJudged(t *testing.T) {
 		return dir + " has an access list that lets other accounts read it, so " + why + `. ls -led "` + dir + `" shows the list, and chmod -RN "` +
 			dir + `" removes the folder's list and every list in it`
 	}
+	// A folder named with --config gets the removal of the one entry instead.
+	configAdvice := func(dir string) string {
+		return dir + " has an access list that lets other accounts read it, so another account could read your API credential: make the folder yours alone, or choose another with --config" +
+			`. ls -led "` + dir + `" shows the list, and chmod '-a#' 0 "` + dir + `" removes entry 0`
+	}
 
 	t.Run("auth set", func(t *testing.T) {
 		configPath := filepath.Join(parent, "auth", "config.json")
 		dir := filepath.Dir(configPath)
-		authSetRefused(t, configPath, d.stateDir, f.Token, f.URL(), advice(dir, "another account could read your API credential: make the folder yours alone, or choose another with --config"))
-		runAdvice(t, "-RN", dir)
+		authSetRefused(t, configPath, d.stateDir, f.Token, f.URL(), configAdvice(dir))
+		runAdvice(t, "-a#", "0", dir)
 		stdinOf(t, f.Token+"\n")
 		stdout, _, err := captureOutput(t, func() error {
 			return cmdAuth([]string{"set", "--config", configPath, "--state", d.stateDir, "--api-url", f.URL()})
@@ -150,13 +155,13 @@ func TestFoldersMadeForSecretsAreJudged(t *testing.T) {
 				return nil
 			})
 		}
-		if err := save(); err == nil || err.Error() != advice(dir, "another account could read your API credential: make the folder yours alone, or choose another with --config") {
+		if err := save(); err == nil || err.Error() != configAdvice(dir) {
 			t.Errorf("save: %v", err)
 		}
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 			t.Errorf("saved %d files (%v)", len(entries), err)
 		}
-		runAdvice(t, "-RN", dir)
+		runAdvice(t, "-a#", "0", dir)
 		if err := save(); err != nil {
 			t.Fatalf("save after the advice: %v", err)
 		}
@@ -194,6 +199,11 @@ func TestStateFolderWithAReadEntry(t *testing.T) {
 		`make the folder yours alone, or choose another with --state. ls -led "` + state + `" shows the list, and chmod -RN "` + state + `" removes the folder's list and every list in it`
 	if err := stateFolderPrivate(state); err == nil || err.Error() != want {
 		t.Errorf("%v, want %s", err, want)
+	}
+	// An installer's check has no --state to give.
+	want = strings.Replace(want, ", or choose another with --state", "", 1)
+	if err := cmdStateFolder([]string{state}); err == nil || err.Error() != want {
+		t.Errorf("the installer's: %v, want %s", err, want)
 	}
 }
 
@@ -358,6 +368,37 @@ func TestLogFolderInsideTheStateFolder(t *testing.T) {
 	}
 }
 
+// A config folder named with --config whose access list lets other accounts write into it
+// is refused with the removal of that one entry, since the rest of the list, and the lists
+// of what it holds, may be a share the owner wants. That command makes it pass. The
+// default config folder, which the connector keeps, is refused with the removal of its
+// whole list and every list in it, as the state folder is.
+func TestConfigFolderRefusalNamesItsFix(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	named := filepath.Join(t.TempDir(), "config.json")
+	for _, c := range []struct {
+		configPath, fix string
+		advice          []string
+	}{
+		{named, `chmod '-a#' 0 "` + filepath.Dir(named) + `" removes entry 0`, []string{"-a#", "0", filepath.Dir(named)}},
+		{defaultConfigPath(), `chmod -RN "` + filepath.Dir(defaultConfigPath()) + `" removes the folder's list and every list in it`, []string{"-RN", filepath.Dir(defaultConfigPath())}},
+	} {
+		dir := filepath.Dir(c.configPath)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		addEntry(t, dir, "everyone allow add_file,delete_child")
+		want := dir + " has an access list that lets other accounts write into it" + configFolderAdvice(c.configPath) + `. ls -led "` + dir + `" shows the list, and ` + c.fix
+		if _, err := configFolderPrivate(c.configPath); err == nil || err.Error() != want {
+			t.Errorf("%v, want %s", err, want)
+		}
+		runAdvice(t, c.advice...)
+		if _, err := configFolderPrivate(c.configPath); err != nil {
+			t.Errorf("after the advice: %v", err)
+		}
+	}
+}
+
 // A credential file whose own list lets other accounts write it is refused, though its
 // mode is 0600, and auth set, which the refusal names, stores a new one without the list.
 func TestCredentialWithAWriteEntry(t *testing.T) {
@@ -433,9 +474,9 @@ func TestTrialEndsWhenItsStateFolderIsRefused(t *testing.T) {
 }
 
 // errorText keeps the longest refusal the connector can record as an update's failure
-// whole: a folder's, with the ls -led and chmod -RN advice that names it twice more, for
-// each folder an update or a start judges and each rule, under a home folder whose account
-// name is 32 characters, the longest macOS allows.
+// whole: a folder's, with the ls -led and chmod -RN advice that names it twice more, or
+// the chmod go-w for its mode, for each folder an update or a start judges and each rule,
+// under a home folder whose account name is 32 characters, the longest macOS allows.
 func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -468,6 +509,21 @@ func TestFolderRefusalsFitAnUpdateFailure(t *testing.T) {
 			if s := strings.ReplaceAll(err.Error(), home, "/Users/"+strings.Repeat("a", 32)); len([]rune(s)) > len([]rune(longest)) {
 				longest = s
 			}
+		}
+		if err := os.Chmod(c.dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+		err := c.check()
+		if err := os.Chmod(c.dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err == nil {
+			t.Fatalf("%s open to everyone: passed", c.dir)
+		}
+		s := strings.ReplaceAll(err.Error(), home, "/Users/"+strings.Repeat("a", 32))
+		t.Logf("%s's mode refusal: %d characters", c.dir, len([]rune(s)))
+		if len([]rune(s)) > len([]rune(longest)) {
+			longest = s
 		}
 	}
 	t.Logf("the longest folder refusal: %d characters", len([]rune(longest)))

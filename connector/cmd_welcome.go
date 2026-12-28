@@ -66,7 +66,7 @@ func cmdWelcome(args []string) error {
 	}
 	existing, found := cfg.Find(welcomeSlug)
 	if found && !strings.HasSuffix(existing.Run, welcomeServe) {
-		return fmt.Errorf("%s is published already as %s, which isn't the welcome app: run ovenlight unpublish %s first", welcomeSlug, existing.Name, welcomeSlug)
+		return fmt.Errorf("%s is published already as %s, which isn't the welcome app: run ovenlight unpublish %s first. Ask the person before unpublishing it, since their phone then deletes what it stored there", welcomeSlug, existing.Name, welcomeSlug)
 	}
 	exe, err := welcomeBinary(p.state)
 	if err != nil {

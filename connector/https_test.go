@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -120,8 +121,8 @@ func TestHTTPSOnAsksNothing(t *testing.T) {
 	res = publishWait(n)
 	began = time.Now()
 	waitHTTPS(p, res, noLink)
-	if took := time.Since(began); took < httpsServeWait || took > httpsServeWait+3*time.Second || res.State != "running" || httpsFallback(res) != nil {
-		t.Errorf("not serving: after %v, state %s, fallback %+v", took, res.State, httpsFallback(res))
+	if took := time.Since(began); took < httpsServeWait || took > httpsServeWait+3*time.Second || res.State != "running" || httpsFallback(res, true) != nil {
+		t.Errorf("not serving: after %v, state %s, fallback %+v", took, res.State, httpsFallback(res, true))
 	}
 }
 
@@ -160,8 +161,8 @@ func TestHTTPSLinkThenOn(t *testing.T) {
 		n.setServing(true, "")
 	}()
 	waitHTTPS(p, res, func(url string, _ bool) { shown = append(shown, url) })
-	if res.State != "serving" || len(shown) != 1 || shown[0] != consentURL || httpsFallback(res) != nil {
-		t.Errorf("state %s, links shown %q, fallback %+v", res.State, shown, httpsFallback(res))
+	if res.State != "serving" || len(shown) != 1 || shown[0] != consentURL || httpsFallback(res, true) != nil {
+		t.Errorf("state %s, links shown %q, fallback %+v", res.State, shown, httpsFallback(res, true))
 	}
 	if st := n.status(); st.HTTPS != "" || st.HTTPSURL != "" {
 		t.Errorf("after HTTPS came on: %+v", st)
@@ -184,7 +185,7 @@ func TestHTTPSLinkNotAccepted(t *testing.T) {
 	if took := time.Since(began); shown != 1 || res.State != "running" || took > 10*time.Second {
 		t.Fatalf("shown %d times, state %s, after %v", shown, res.State, took)
 	}
-	c := httpsFallback(res)
+	c := httpsFallback(res, true)
 	if c == nil || c.URL != consoleDNS || c.Fix != "Turn on MagicDNS and HTTPS Certificates in the Tailscale admin console (DNS page)" || !strings.Contains(c.Message, tsnetHTTPSError) {
 		t.Errorf("fallback: %+v", c)
 	}
@@ -229,7 +230,7 @@ func TestHTTPSNoLinkFallsBack(t *testing.T) {
 			res := publishWait(n)
 			began := time.Now()
 			waitHTTPS(p, res, func(url string, _ bool) { t.Errorf("showed a link: %s", url) })
-			if c := httpsFallback(res); time.Since(began) > 5*time.Second || c == nil || c.URL != consoleDNS {
+			if c := httpsFallback(res, true); time.Since(began) > 5*time.Second || c == nil || c.URL != consoleDNS {
 				t.Errorf("after %v, fallback %+v", time.Since(began), c)
 			}
 			n.mu.Lock()
@@ -251,7 +252,7 @@ func TestHTTPSMagicDNSOffAsksNothing(t *testing.T) {
 	if st := n.status(); asks.Load() != 0 || st.HTTPS != httpsOff {
 		t.Fatalf("asked %d times; status %+v", asks.Load(), st)
 	}
-	if c := httpsFallback(publishWait(n)); c == nil || c.URL != consoleDNS {
+	if c := httpsFallback(publishWait(n), true); c == nil || c.URL != consoleDNS {
 		t.Errorf("fallback: %+v", c)
 	}
 }
@@ -330,6 +331,10 @@ func TestHTTPSLinkOpensBrowser(t *testing.T) {
 	}
 }
 
+// noBrowser keeps every test from opening a real browser: one that wants to see a link
+// opened stubs startBrowser itself, as personAtBrowser does. Each TestMain calls it.
+func noBrowser() { startBrowser = func(string, ...string) error { return nil } }
+
 // personAtBrowser stands in for a person at a terminal on a computer with a browser:
 // ownerWatching says yes, and each link the browser is asked to open goes into the list
 // it returns, after which then, when set, runs with it.
@@ -354,8 +359,8 @@ func personAtBrowser(t *testing.T, then func(link string)) *[]string {
 }
 
 // Publish waits only for a person. Run by an agent, whose shell may hand back output only
-// when publish ends, it prints nothing new and waits for nothing, so the login link comes
-// back at once as before. In a terminal it waits for the sign-in and shows the HTTPS link.
+// when publish ends, it prints nothing new and waits for nothing, so publish's answer comes
+// back at once. In a terminal it waits for the sign-in and shows the HTTPS link.
 func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 	shortWaits(t, 2*time.Second)
 	opened := personAtBrowser(t, nil)
@@ -406,9 +411,22 @@ func TestPublishWaitsOnlyForAPerson(t *testing.T) {
 		t.Errorf("opened %q", *opened)
 	}
 	if !signIn || !httpsWaited || res.State != "running" ||
-		!strings.Contains(out, "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  "+login+"\nWaiting for you to sign in...\n") ||
+		!strings.Contains(out, "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  "+login+"\nWaiting for you to sign in...\nSigned in.\n") ||
 		!strings.Contains(out, "Turn on HTTPS for your Tailscale network (once), so your phone can open your apps:\n  "+consentURL+"\nThe page also offers Tailscale Funnel, which starts on. Ovenlight never uses it, so you can turn it off.\n") {
 		t.Errorf("a person's publish: sign-in %t, HTTPS %t, state %s:\n%s", signIn, httpsWaited, res.State, out)
+	}
+	if strings.Contains(out, "HTTPS is on.") {
+		t.Errorf("the owner never turned HTTPS on:\n%s", out)
+	}
+	res = publishWait(n)
+	res.Daemon = true
+	go func() {
+		time.Sleep(1200 * time.Millisecond) // the owner accepts, and the node serves
+		n.noteHTTPS(running(true, true))
+		n.setServing(true, "")
+	}()
+	if out, _, _ := captureOutput(t, func() error { waitForOwner(p, res); return nil }); !strings.HasSuffix(out, "Waiting for HTTPS to turn on...\nHTTPS is on.\n") {
+		t.Errorf("once HTTPS is on:\n%s", out)
 	}
 }
 
@@ -611,14 +629,11 @@ func TestStatusSaysHowToSignInAndApprove(t *testing.T) {
 		{appInfo: appInfo{Name: "Notes", Slug: "notes", Port: 4318}, State: "needs-login", LoginURL: "https://login.tailscale.com/a/x"},
 		{appInfo: appInfo{Name: "Coach", Slug: "coach", Port: 4317}, State: "needs-approval"},
 	}}
-	go func() {
-		for conn, err := ln.Accept(); err == nil; conn, err = ln.Accept() {
-			if json.NewDecoder(conn).Decode(&controlRequest{}) == nil {
-				json.NewEncoder(conn).Encode(reply)
-			}
-			conn.Close()
+	serveEach(ln, func(conn net.Conn) {
+		if json.NewDecoder(conn).Decode(&controlRequest{}) == nil {
+			json.NewEncoder(conn).Encode(reply)
 		}
-	}()
+	})
 	out := statusOutput(t, p)
 	for _, want := range []string{
 		"\nLOGIN NEEDED for Notes: open this link and sign in to Tailscale with the account you'll use in Ovenlight on your phone\n  https://login.tailscale.com/a/x\n",
@@ -627,5 +642,293 @@ func TestStatusSaysHowToSignInAndApprove(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("status:\n%s\nwant %q", out, want)
 		}
+	}
+}
+
+// No MCP answer carries a node's login link: not publish's, status's or doctor's, nor any
+// other text an answer quotes, such as an app's output. The publish tool opens it in the
+// person's browser, or says so where none opens, and ovenlight status in a terminal
+// still shows it.
+func TestMCPNeverGivesTheLoginLink(t *testing.T) {
+	d, _ := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	const login = "https://login.tailscale.com/a/c2fakelink"
+	n := d.nodes["notes"]
+	n.mu.Lock()
+	n.tags, n.backend, n.authURL, n.dnsName = nil, "NeedsLogin", login, ""
+	n.mu.Unlock()
+	coach := d.nodes["coach"] // with no name either, doctor's certificate check reads no certificate
+	coach.mu.Lock()
+	coach.dnsName = ""
+	coach.mu.Unlock()
+	p := &paths{config: d.configPath, state: serveCLI(t, d)}
+	opened := personAtBrowser(t, nil)
+	if err := os.MkdirAll(filepath.Dir(appLogPath(p.state, "notes")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(appLogPath(p.state, "notes"), []byte("GET /?next="+login+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ call, shows string }{
+		{`{"name": "publish", "arguments": {"name": "Notes", "slug": "notes"}}`, "A sign-in page was sent to the person's browser on this computer."},
+		{`{"name": "status"}`, "needs-login"},
+		{`{"name": "doctor"}`, "The login link isn't shown here: run ovenlight status in a terminal on this computer, then open its link"},
+		{`{"name": "logs", "arguments": {"slug": "notes"}}`, "GET /?next="},
+	} {
+		res, rerr := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(tc.call)}, p)
+		out, err := json.Marshal(res)
+		if rerr != nil || err != nil || strings.Contains(string(out), login) || !strings.Contains(string(out), tc.shows) {
+			t.Errorf("%s: %v, %v:\n%s", tc.call, rerr, err, out)
+		}
+	}
+	t.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22") // no browser opens over SSH
+	res, rerr := handleMCP(rpcMessage{Method: "tools/call", Params: json.RawMessage(`{"name": "publish", "arguments": {"name": "Notes", "slug": "notes"}}`)}, p)
+	if out, err := json.Marshal(res); rerr != nil || err != nil || strings.Contains(string(out), login) || !strings.Contains(string(out), "No browser could open here.") {
+		t.Errorf("publish over SSH: %v, %v:\n%s", rerr, err, out)
+	}
+	if !slices.Equal(*opened, []string{login}) {
+		t.Errorf("opened %q", *opened)
+	}
+	if out := statusOutput(t, p); !strings.Contains(out, "\n  "+login+"\n") {
+		t.Errorf("status in a terminal:\n%s", out)
+	}
+}
+
+// Run with no person watching, as an agent's shell runs it, publish leaves a new app's
+// login link out of what it prints: it opens the link in the browser and says so, or,
+// where no browser opens, as over SSH, says to run ovenlight status for it. At a
+// terminal it prints the link, opens it and waits for the sign-in, as before.
+func TestPublishPrintsTheLoginLinkOnlyAtATerminal(t *testing.T) {
+	d, _ := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	const login = "https://login.tailscale.com/a/c2clilink"
+	n := d.nodes["notes"]
+	n.mu.Lock()
+	n.tags, n.backend, n.authURL = nil, "NeedsLogin", login
+	n.mu.Unlock()
+	p := &paths{config: d.configPath, state: serveCLI(t, d)}
+	shortWaits(t, 20*time.Second)
+	publish := func() string {
+		t.Helper()
+		out, _, _ := captureOutput(t, func() error { // it fails its checks, with nothing on port 4318
+			return cmdPublish([]string{"--config", p.config, "--state", p.state, "--slug", "notes"})
+		})
+		return out
+	}
+
+	opened := personAtBrowser(t, nil)
+	ownerWatching = func() bool { return false }
+	if out := publish(); strings.Contains(out, login) || !strings.Contains(out, "\n"+signInNote(true)+"\n") || !slices.Equal(*opened, []string{login}) {
+		t.Errorf("with no person watching, opened %q:\n%s", *opened, out)
+	}
+	t.Setenv("SSH_CONNECTION", "192.0.2.1 50000 192.0.2.2 22") // no browser opens over SSH
+	if out := publish(); strings.Contains(out, login) || !strings.Contains(out, "\n"+signInNote(false)+"\n") || len(*opened) != 1 {
+		t.Errorf("over SSH with no person watching, opened %q:\n%s", *opened, out)
+	}
+	t.Setenv("SSH_CONNECTION", "")
+
+	opened = personAtBrowser(t, func(string) { // the person signs in on the page that opened
+		n.mu.Lock()
+		n.backend, n.authURL, n.serving = "Running", "", true
+		n.mu.Unlock()
+	})
+	if out := publish(); !strings.Contains(out, "\n"+signInLine+"\n  "+login+"\nWaiting for you to sign in...\n") || !slices.Equal(*opened, []string{login}) {
+		t.Errorf("at a terminal, opened %q:\n%s", *opened, out)
+	}
+}
+
+// The sign-in step for a node with no login link yet, held byte for byte.
+func TestSignInNotReadyNoteWords(t *testing.T) {
+	const want = "The sign-in link isn't ready yet, and no sign-in page has opened. Tell the person to wait a minute, then run ovenlight status in a terminal on this computer, open the sign-in link it shows and sign in with the Tailscale account they'll use in Ovenlight on their phone. If it shows no link yet, they run it again a minute later."
+	if signInNotReadyNote != want {
+		t.Errorf("signInNotReadyNote = %q", signInNotReadyNote)
+	}
+}
+
+// With no person watching, publish gives a new app's node that needs its login a sign-in
+// step before the phone step, in the CLI's output and in the publish tool's note: with no
+// link yet, it says the link isn't ready and opens nothing; with a link, it opens it and
+// says so. A node that can't get a login has its finding instead of both steps, and a
+// shareable app, which logs in again with reshareCommand, has neither: publishing one
+// here makes its node shareable first, so that case reads signInStep, which both call, and
+// the tool's addressNote. A person at a terminal with no link yet gets no sign-in step
+// addressed to an agent, only the line to run ovenlight status in a moment.
+func TestPublishSignInStepBeforeTheLink(t *testing.T) {
+	const login = "https://login.tailscale.com/a/c2nolink"
+	t.Setenv("HOME", t.TempDir())
+	forms := []string{signInNotReadyNote, signInNote(true), signInNote(false)}
+	for _, tc := range []struct {
+		name               string
+		link               string
+		noServer, watching bool
+		want               string // the sign-in step, or "" for none
+	}{
+		{"no link", "", false, false, signInNotReadyNote},
+		{"a link", login, false, false, signInNote(true)},
+		{"no login server", "", true, false, ""},
+		{"no link, a person at a terminal", "", false, true, ""},
+	} {
+		for _, tool := range []bool{false, true} {
+			if tool && tc.watching { // the publish tool has no terminal
+				continue
+			}
+			opened := personAtBrowser(t, nil)
+			ownerWatching = func() bool { return tc.watching }
+			d, _ := testDaemon(t)
+			if err := d.cfg.Save(d.configPath); err != nil { // saved without Notes, so publish adds it as a new app
+				t.Fatal(err)
+			}
+			addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+			n := d.nodes["notes"]
+			n.mu.Lock()
+			n.tags, n.backend, n.authURL = nil, "NeedsLogin", tc.link
+			if tc.noServer {
+				n.noLinkAt = time.Now().Add(-loginLinkWait - time.Second)
+			}
+			n.mu.Unlock()
+			p := &paths{config: d.configPath, state: serveCLI(t, d)}
+
+			var out string
+			var problems []Check
+			if tool {
+				got, err := callTool("publish", json.RawMessage(`{"port": 4318, "name": "Notes", "slug": "notes"}`), p)
+				if err != nil {
+					t.Fatalf("%s, publish tool: %v", tc.name, err)
+				}
+				res := got.(*publishResult)
+				out, problems = res.Note, res.Problems
+			} else { // it fails its checks, with nothing on port 4318
+				out, _, _ = captureOutput(t, func() error {
+					return cmdPublish([]string{"--config", p.config, "--state", p.state, "--slug", "notes", "--name", "Notes", "--port", "4318"})
+				})
+			}
+			where := map[bool]string{false: "CLI", true: "publish tool"}[tool]
+			sep := map[bool]string{false: "\n", true: " "}[tool]
+			for _, form := range forms {
+				if form != tc.want && strings.Contains(out, form) {
+					t.Errorf("%s, %s: a sign-in step it shouldn't give:\n%s", tc.name, where, out)
+				}
+			}
+			if tc.want != "" && !strings.Contains(out, tc.want+sep+phoneStepNote) {
+				t.Errorf("%s, %s: no sign-in step, then the phone step:\n%s", tc.name, where, out)
+			}
+			if tc.want == "" && strings.Contains(out, phoneStepNote) {
+				t.Errorf("%s, %s: the phone step with no sign-in step before it:\n%s", tc.name, where, out)
+			}
+			if wantOpened := map[bool]int{false: 0, true: 1}[tc.link != ""]; len(*opened) != wantOpened || strings.Contains(out, login) {
+				t.Errorf("%s, %s: opened %q:\n%s", tc.name, where, *opened, out)
+			}
+			if tc.noServer && !strings.Contains(out+fmt.Sprint(problems), "can't reach Tailscale's login server") {
+				t.Errorf("%s, %s: no finding:\n%s %+v", tc.name, where, out, problems)
+			}
+			if tc.watching && !strings.Contains(out, "\nThe node is still starting; run `ovenlight status` in a moment.\n") {
+				t.Errorf("%s, %s: not the line for a person:\n%s", tc.name, where, out)
+			}
+		}
+	}
+
+	opened := personAtBrowser(t, nil)
+	n := nodeIn(t, App{Name: "Notes", Slug: "notes", Port: 4318, Shareable: true}, devOptions{})
+	for _, link := range []string{"", login} {
+		n.mu.Lock()
+		n.backend, n.authURL = "NeedsLogin", link
+		n.mu.Unlock()
+		res := publishWait(n)
+		res.Daemon, res.LoginURL = true, link
+		if step := res.signInStep(&paths{}); step != "" || len(*opened) != 0 {
+			t.Errorf("shareable, link %q: opened %q, step %q", link, *opened, step)
+		}
+		if note := addressNote(res, &paths{}); note != "" {
+			t.Errorf("shareable, link %q: note %q", link, note)
+		}
+	}
+}
+
+// loginLinkDaemon is a test daemon whose Notes node waits for its first login, with
+// login as its link, which the node's last error quotes too, and the paths that reach it.
+// Doctor's exit status is left to the checks.
+func loginLinkDaemon(t *testing.T, login string) *paths {
+	t.Helper()
+	d, _ := testDaemon(t)
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	n := d.nodes["notes"]
+	n.mu.Lock()
+	n.tags, n.backend, n.authURL, n.dnsName, n.lastErr = nil, "NeedsLogin", login, "", "waiting for "+login
+	n.mu.Unlock()
+	coach := d.nodes["coach"] // with no names, doctor's certificate check reads no certificate
+	coach.mu.Lock()
+	coach.dnsName = ""
+	coach.mu.Unlock()
+	was := exit
+	t.Cleanup(func() { exit = was })
+	exit = func(int) {}
+	return &paths{config: d.configPath, state: serveCLI(t, d)}
+}
+
+// No --json output carries a node's login link, in a terminal or not: status --json keeps
+// the app's needs-login state without its loginURL, doctor --json's login finding points
+// to ovenlight status with no url, and no other field or sentence quotes the link. check
+// --json has no login finding yet: it runs here so the rule holds for it if it gains one.
+func TestJSONNeverGivesTheLoginLink(t *testing.T) {
+	const login = "https://login.tailscale.com/a/c2jsonlink"
+	p := loginLinkDaemon(t, login)
+	for _, watching := range []bool{false, true} {
+		was := ownerWatching
+		ownerWatching = func() bool { return watching }
+		for _, cmd := range []struct {
+			name string
+			run  func([]string) error
+			args []string
+		}{{"status", cmdStatus, nil}, {"doctor", cmdDoctor, nil}, {"check", cmdCheck, []string{"notes"}}} {
+			out, _, err := captureOutput(t, func() error {
+				return cmd.run(append([]string{"--config", p.config, "--state", p.state, "--json"}, cmd.args...))
+			})
+			var v struct {
+				Apps   []map[string]any `json:"apps"`
+				Checks []Check          `json:"checks"`
+			}
+			if err != nil || json.Unmarshal([]byte(out), &v) != nil || strings.Contains(out, login) {
+				t.Errorf("%s --json, a terminal %t: %v\n%s", cmd.name, watching, err, out)
+				continue
+			}
+			switch cmd.name {
+			case "status":
+				if i := slices.IndexFunc(v.Apps, func(a map[string]any) bool { return a["slug"] == "notes" }); i < 0 || v.Apps[i]["state"] != "needs-login" || v.Apps[i]["loginURL"] != nil {
+					t.Errorf("status --json, a terminal %t:\n%s", watching, out)
+				}
+			case "doctor":
+				if i := slices.IndexFunc(v.Checks, func(c Check) bool { return c.ID == "node-login" && c.App == "notes" }); i < 0 || v.Checks[i].Fix != loginLinkHiddenFix || v.Checks[i].URL != "" {
+					t.Errorf("doctor --json, a terminal %t:\n%s", watching, out)
+				}
+			}
+		}
+		ownerWatching = was
+	}
+}
+
+// Plain status and plain doctor still show the login link, in a terminal or not.
+func TestPlainStatusAndDoctorGiveTheLoginLink(t *testing.T) {
+	const login = "https://login.tailscale.com/a/c2plainlink"
+	p := loginLinkDaemon(t, login)
+	for _, watching := range []bool{false, true} {
+		was := ownerWatching
+		ownerWatching = func() bool { return watching }
+		if out := statusOutput(t, p); !strings.Contains(out, "\n  "+login+"\n") {
+			t.Errorf("status, a terminal %t:\n%s", watching, out)
+		}
+		out, _, err := captureOutput(t, func() error { return cmdDoctor([]string{"--config", p.config, "--state", p.state}) })
+		if err != nil || !strings.Contains(out, "Open "+login+" and sign in with your Tailscale account") {
+			t.Errorf("doctor, a terminal %t: %v\n%s", watching, err, out)
+		}
+		ownerWatching = was
 	}
 }

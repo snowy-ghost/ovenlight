@@ -1398,8 +1398,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
     # Whether the command after it succeeds within $1 seconds by the clock, however long each try takes.
     within() { local end=$((SECONDS + $1)); shift; until "$@" >/dev/null 2>&1; do ((SECONDS < end)) || return 1; sleep 1; done; }
     say "$SCENARIO: the owner's computer holds a Play purchase, which the relay looked up at the fake Play"
-    until_ok 60 pilot_says 'Pilot Light: on (this period runs to' || fail "the connector doesn't hold the purchase: $(pilot)"
-    note "$(pilot | grep 'Pilot Light: on (this period runs to')"
+    until_ok 60 pilot_says 'Pilot Light: on, this period runs to' || fail "the connector doesn't hold the purchase: $(pilot)"
+    note "$(pilot | grep 'Pilot Light: on, this period runs to')"
     grep '"subscriptionState":"SUBSCRIPTION_STATE_ACTIVE"' $D/play.jsonl >/dev/null || fail "the relay never asked the fake Play"
 
     # In refundrow the phone's Play Billing holds the same purchase, with its order, from this launch on.
@@ -1608,8 +1608,8 @@ for block in re.split(r"\n\s*NotificationRecord\(", dump)[1:]:
 
   say "pilotlight: the owner's computer holds a purchase the relay's test root signed"
   c pilot-light --config $D/config.json --state $D/st > $D/pilot.txt 2>&1 || fail "pilot-light: $(cat $D/pilot.txt)"
-  grep 'Pilot Light: on (this period runs to' $D/pilot.txt >/dev/null || fail "the connector doesn't hold the purchase: $(cat $D/pilot.txt)"
-  note "$(grep 'Pilot Light: on (this period runs to' $D/pilot.txt)"
+  grep 'Pilot Light: on, this period runs to' $D/pilot.txt >/dev/null || fail "the connector doesn't hold the purchase: $(cat $D/pilot.txt)"
+  note "$(grep 'Pilot Light: on, this period runs to' $D/pilot.txt)"
   shareable_recipes Owen
   use_relay $owner_token
   owner_pass owner $owner_token
@@ -2659,11 +2659,11 @@ sys.exit(0 if found else 1)
 
   say "groups: the connector lists Ann and the link's joined count"
   read name person device <<<"$(guest_record Ann)" || fail "the connector has no guest Ann: $(guests_json)"
-  # Its names come fenced, and unfenced here.
+  # Its names come fenced, and unfenced here. Ann named herself on the link, which the table marks.
   c guests --config $D/config.json --state $D/st 2>&1 | python3 -c 'import re, sys; sys.stdout.write(re.sub(r"</?untrusted-[^>]*>", "", sys.stdin.read()))' > $D/guests.txt || fail "guests: $(cat $D/guests.txt)"
-  grep -E "^Ann +$person +recipes .*$device" $D/guests.txt >/dev/null || fail "ovenlight guests doesn't list Ann: $(cat $D/guests.txt)"
+  grep -E "^Ann \(self-named\) +$person +recipes .*$device" $D/guests.txt >/dev/null || fail "ovenlight guests doesn't list Ann as self-named: $(cat $D/guests.txt)"
   grep -E " Book club +recipes +1 of 10 +sent " $D/guests.txt >/dev/null || fail "ovenlight guests doesn't count Ann on the Book club link: $(cat $D/guests.txt)"
-  note "ovenlight guests lists Ann ($person, device $device), and the Book club link at 1 of 10"
+  note "ovenlight guests lists Ann as self-named ($person, device $device), and the Book club link at 1 of 10"
 
   say "groups: Recipes knows the guest by the name typed"
   tap_text "Open Recipes"

@@ -290,7 +290,7 @@ an app" describes. Read the building guide with
 copy it here with rsync to work on (on Windows, where Git Bash has no
 rsync, use the tar forms that section gives). Don't publish apps on this
 computer. Tell me each step `publish` says only I can take, such as
-opening its login link or turning off the app's key expiry. If an ssh
+signing in to Tailscale or turning off the app's key expiry. If an ssh
 command hangs, or prints that Tailscale SSH requires an additional check,
 give me the link it printed (or ask me to run `ssh pi@oven true` in my
 own terminal and open its link), then try again.
@@ -338,7 +338,7 @@ its folder, name, port and start command in their place.
 4. Publish it on the server with its port, name, start command and folder:
 
    ```sh
-   ssh pi@oven '~/.local/bin/ovenlight publish --port 27748 --name "Family List" --run "npm start" --dir ~/apps/family-list'
+   ssh -t pi@oven '~/.local/bin/ovenlight publish --port 27748 --name "Family List" --run "npm start" --dir ~/apps/family-list'
    ```
 
    `publish` prints a login link: open it on your laptop and sign in with your Tailscale

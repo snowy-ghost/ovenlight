@@ -7,14 +7,17 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -171,7 +174,7 @@ func captureLog(t *testing.T) *lockedBuffer {
 	return logs
 }
 
-var quick = superviseTimings{minBackoff: 20 * time.Millisecond, maxBackoff: 80 * time.Millisecond, stableAfter: time.Hour, dialEvery: 10 * time.Millisecond, grace: 2 * time.Second}
+var quick = superviseTimings{minBackoff: 20 * time.Millisecond, maxBackoff: 80 * time.Millisecond, stableAfter: time.Hour, dialEvery: 10 * time.Millisecond, grace: 2 * time.Second, probeWait: time.Hour, goneEvery: time.Hour}
 
 // startLimit is when a supervisor test calls a start hung: wide, so a loaded Mac's slowness
 // doesn't fail a test. A port check that outruns its bound fails one sooner (portCheckSpans).
@@ -247,6 +250,32 @@ func TestSupervisorRunsTheCommandWithPortHostAndDir(t *testing.T) {
 	}
 }
 
+// A Python app's output reaches the log as it prints, unless the person set it otherwise.
+func TestSupervisorSetsWhatPythonPrints(t *testing.T) {
+	for _, tc := range []struct{ own, want string }{{"", "[1]"}, {"PYTHONUNBUFFERED=", "[]"}} {
+		s, dir := testSupervisors(t, quick)
+		s.findEnv = func() ([]string, error) {
+			env := slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "PYTHONUNBUFFERED=") })
+			if tc.own != "" {
+				env = append(env, tc.own)
+			}
+			return env, nil
+		}
+		s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: `echo "unbuffered [$PYTHONUNBUFFERED]"; sleep 30`, Dir: dir}})
+		waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "]\n") }, "the app's output")
+		if out := appLog(s, "coach"); !strings.Contains(out, "unbuffered "+tc.want+"\n") {
+			t.Errorf("with %q of the person's own, log:\n%s", tc.own, out)
+		}
+		s.close()
+	}
+	if env := pythonEnv("windows"); !slices.Contains(env, "PYTHONIOENCODING=:backslashreplace") {
+		t.Errorf("Windows: %q", env)
+	}
+	if env := pythonEnv("darwin"); len(env) != 1 {
+		t.Errorf("a Mac: %q", env)
+	}
+}
+
 // A process that exits at once is started again after a wait that doubles up to the
 // cap, never in a hot loop.
 func TestSupervisorBacksOff(t *testing.T) {
@@ -286,14 +315,15 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 	s, dir := testSupervisors(t, timings)
 	s.apply([]App{{Name: "Coach", Slug: "coach", Port: port, Run: shellQuote(exe) + " " + serveCommand, Dir: dir}})
 	for restarts := 1; restarts <= 2; restarts++ {
-		// Each copy ends once it ran as long as stableAfter and the supervisor saw it serve:
+		// Each copy ends once it served stableAfter from when the supervisor saw it serve:
 		// it connected, and watchServing, which returns only then or once the copy exits,
 		// has returned. However slow lsof is, the copy serves until then.
 		waitStart(t, func() bool {
 			st, _ := procStatus(s, "coach")
 			_, err := os.Stat(filepath.Join(signals, "dialed"))
-			return err == nil && st.Running && time.Since(st.StartedAt) >= timings.stableAfter && !goroutineIn("(*supervisor).watchServing(")
+			return err == nil && st.Running && !goroutineIn("(*supervisor).watchServing(")
 		}, "the supervisor to see the copy serve")
+		time.Sleep(timings.stableAfter)
 		if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -314,6 +344,392 @@ func TestSupervisorBackoffStartsOverAfterAGoodRun(t *testing.T) {
 	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts >= 2 }, "two restarts")
 	if out := appLog(s, "coach"); !strings.Contains(out, "in 20ms") || !strings.Contains(out, "in 40ms") {
 		t.Errorf("not serving: log:\n%s", out)
+	}
+}
+
+// A failed run that took long, such as a build, waits several times its length, so the
+// computer isn't building all day, and an app whose port the command doesn't hold is asked
+// less and less often whether it serves. One that served first waits as a short run does, or
+// starts over once it served for a minute.
+func TestSupervisorIsQuietAboutLongRuns(t *testing.T) {
+	for _, tc := range []struct {
+		wait, ran, served time.Duration
+		elsewhere         bool
+		want, next        time.Duration
+	}{
+		{time.Minute, 2 * time.Second, 0, false, time.Minute, time.Minute},
+		{time.Second, 30 * time.Second, 0, false, 150 * time.Second, 2 * time.Second},
+		{time.Minute, 4 * time.Minute, 0, false, 15 * time.Minute, time.Minute},
+		{time.Second, 4 * time.Minute, 30 * time.Second, false, time.Second, 2 * time.Second},
+		{8 * time.Second, 4 * time.Minute, 30 * time.Second, false, 8 * time.Second, 16 * time.Second},
+		{4 * time.Minute, 4 * time.Minute, 30 * time.Second, false, 210 * time.Second, 210 * time.Second}, // as long as it took to serve
+		{4 * time.Minute, 2 * time.Second, 0, false, time.Minute, time.Minute},                            // the build isn't needed any more
+		{time.Minute, 4 * time.Minute, time.Minute, false, time.Second, 2 * time.Second},
+		{time.Second, 30 * time.Second, 0, true, 150 * time.Second, 2 * time.Second},
+		{time.Minute, 4 * time.Minute, 0, true, 5 * time.Minute, time.Minute},
+		{time.Second, 72 * time.Hour, 0, true, time.Second, 2 * time.Second}, // an app that worked, though its port wasn't seen
+	} {
+		if got, next := defaultTimings.restartIn(tc.wait, tc.ran, tc.served, tc.elsewhere); got != tc.want || next != tc.next {
+			t.Errorf("a run of %s, waiting %s, served %s, answered elsewhere %v: %s then %s, want %s then %s", tc.ran, tc.wait, tc.served, tc.elsewhere, got, next, tc.want, tc.next)
+		}
+	}
+	asks, slowest := 0, time.Duration(0)
+	for every, ran := defaultTimings.dialEvery, time.Duration(0); ran < time.Hour; every = defaultTimings.askAgain(every, ran, true) {
+		if ran += every; ran <= time.Minute && every != 2*time.Second {
+			t.Errorf("asked after %s in the first minute", every)
+		}
+		asks, slowest = asks+1, max(slowest, every)
+	}
+	if asks > 100 || slowest != time.Minute {
+		t.Errorf("asked %d times in an hour, at most %s apart", asks, slowest)
+	}
+
+	timings := quick
+	timings.longBackoff = time.Minute
+	s, dir := testSupervisors(t, timings)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "sleep 0.3; exit 1", Dir: dir}})
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "starting it again in ") }, "the run to end")
+	if out := appLog(s, "coach"); !regexp.MustCompile(`starting it again in \d+s`).MatchString(out) {
+		t.Errorf("log:\n%s", out)
+	}
+}
+
+// A command that builds, serves a moment and crashes, over and over, isn't building all day:
+// its first crash starts it again in a second, and each later one waits twice as long, up to
+// a minute, or to as long as the build takes if that's longer. It is seen to serve however
+// long it builds. The hour is made up, and only the waits and the asks are the supervisor's
+// own.
+func TestSupervisorWaitsLongerForABuildWhoseAppCrashes(t *testing.T) {
+	const serves = 5 * time.Second
+	for _, tc := range []struct {
+		build time.Duration
+		most  int // runs in the hour
+		waits []time.Duration
+	}{
+		{30 * time.Second, 42, []time.Duration{32 * time.Second, time.Minute, time.Minute}},
+		{90 * time.Second, 23, []time.Duration{32 * time.Second, 64 * time.Second, 90 * time.Second, 90 * time.Second}},
+		{4 * time.Minute, 11, []time.Duration{32 * time.Second, 64 * time.Second, 128 * time.Second, 4 * time.Minute, 4 * time.Minute}},
+	} {
+		runs, wait := 0, defaultTimings.minBackoff
+		var pauses []time.Duration
+		for now := time.Duration(0); now < time.Hour; runs++ {
+			ran, served := tc.build+serves, time.Duration(0)
+			for every, at := defaultTimings.dialEvery, defaultTimings.dialEvery; at < ran; at += every {
+				if at >= tc.build {
+					served = ran - at
+					break
+				}
+				every = defaultTimings.askAgain(every, at, false)
+			}
+			var pause time.Duration
+			pause, wait = defaultTimings.restartIn(wait, ran, served, false)
+			pauses = append(pauses, pause)
+			now += ran + pause
+		}
+		t.Logf("a build of %s: %d runs in the hour", tc.build, runs)
+		want := append([]time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}, tc.waits...)
+		if runs > tc.most || len(pauses) < len(want) || !slices.Equal(pauses[:len(want)], want) {
+			t.Errorf("a build of %s ran %d times in the hour, want at most %d, with waits of %s", tc.build, runs, tc.most, pauses)
+		}
+	}
+}
+
+// How long a run served leaves out what came before it did, such as a build.
+func TestServingIsCountedFromWhenItsSeen(t *testing.T) {
+	exe, _ := os.Executable()
+	signals, dir := t.TempDir(), t.TempDir()
+	p := &supervisor{app: App{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "sleep 1; " + shellQuote(exe) + " " + serveCommand, Dir: dir}, t: quick,
+		env:     func() ([]string, string) { return append(os.Environ(), "OVENLIGHT_TEST_SERVE="+signals), "" },
+		command: shellCommand, start: (*exec.Cmd).Start, probe: func(string) {}, out: io.Discard, record: filepath.Join(dir, "coach.pid"),
+		logf: t.Logf, quit: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600)
+		for limit := time.Now().Add(startLimit); time.Now().Before(limit); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(signals, "dialed")); err == nil && !goroutineIn("(*supervisor).watchServing(") {
+				return
+			}
+		}
+	}()
+	began := time.Now()
+	why, served, _, _ := p.runOnce()
+	if ran := time.Since(began); served <= 0 || served > ran-time.Second {
+		t.Errorf("a run of %s that %s, a second of it before it served, counts as serving %s", ran, why, served)
+	}
+}
+
+// An app that served and then crashed starts again soon, however long it had run. While
+// something else answers on the port, as with an app in a container, a run that ended waits
+// no longer than elsewhereBackoff.
+func TestSupervisorWaitsLessForAnAppThatServed(t *testing.T) {
+	timings := quick
+	timings.longBackoff, timings.elsewhereBackoff = time.Minute, time.Second
+	exe, _ := os.Executable()
+	signals := t.TempDir()
+	t.Setenv("OVENLIGHT_TEST_SERVE", signals) // the apps get this process's environment
+	s, dir := testSupervisors(t, timings)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: freePort(t), Run: shellQuote(exe) + " " + serveCommand, Dir: dir}})
+	waitStart(t, func() bool {
+		st, _ := procStatus(s, "coach")
+		_, err := os.Stat(filepath.Join(signals, "dialed"))
+		return err == nil && st.Running && time.Since(st.StartedAt) >= 500*time.Millisecond && !goroutineIn("(*supervisor).watchServing(")
+	}, "the supervisor to see the copy serve")
+	if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "starting it again in ") }, "the crash")
+	if out := appLog(s, "coach"); !strings.Contains(out, "starting it again in 20ms") {
+		t.Errorf("served: log:\n%s", out)
+	}
+	s.close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0") // the container's, as far as the supervisor can tell
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	s, dir = testSupervisors(t, timings)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port, Run: "sleep 2; exit 1", Dir: dir}})
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "starting it again in ") }, "the run to end")
+	if out := appLog(s, "coach"); !strings.Contains(out, "starting it again in 1s") {
+		t.Errorf("answered elsewhere: log:\n%s", out)
+	}
+}
+
+// goneTimings start an app again soon after its port is gone.
+var goneTimings = func() superviseTimings { t := quick; t.goneEvery = 10 * time.Millisecond; return t }()
+
+// A watch command, such as node --watch or uvicorn --reload, outlives the app it runs. Once
+// the app has served and nothing has answered on its port for long, it's started again.
+func TestSupervisorStartsAnAppWhosePortIsGoneAgain(t *testing.T) {
+	exe, _ := os.Executable()
+	signals := t.TempDir()
+	t.Setenv("OVENLIGHT_TEST_SERVE", signals) // the apps get this process's environment
+	s, dir := testSupervisors(t, goneTimings)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "trap 'echo closing; exit 0' TERM; " + shellQuote(exe) + " " + serveCommand + "; sleep 600 & wait", Dir: dir}})
+	waitStart(t, func() bool {
+		_, err := os.Stat(filepath.Join(signals, "dialed"))
+		return err == nil && !goroutineIn("(*supervisor).watchServing(")
+	}, "the supervisor to see the copy serve")
+	first, _ := procStatus(s, "coach")
+	if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.Restarts == 1 && st.Running }, "the next start")
+	if !gone(t, first.PID) {
+		t.Error("the watch command outlived the restart")
+	}
+	want := fmt.Sprintf("nothing has answered on port %d for 3 minutes, so it's starting again\nclosing\n", s.procs["coach"].app.Port)
+	if out := appLog(s, "coach"); !strings.Contains(out, want) { // an ordinary stop, which the app can answer
+		t.Errorf("log:\n%s", out)
+	}
+}
+
+// An app that crashes soon after each start, under a command that outlives it, waits longer
+// each time: the minutes its port was empty aren't time it served.
+func TestSupervisorBacksOffAnAppWhosePortKeepsGoing(t *testing.T) {
+	exe, _ := os.Executable()
+	signals := t.TempDir()
+	t.Setenv("OVENLIGHT_TEST_SERVE", signals)
+	timings := goneTimings
+	timings.goneEvery = 100 * time.Millisecond
+	timings.stableAfter = goneAsks * timings.goneEvery // less than a run lasts, more than it serves
+	s, dir := testSupervisors(t, timings)
+	s.apply([]App{{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "trap 'exit 0' TERM; " + shellQuote(exe) + " " + serveCommand + "; sleep 600 & wait", Dir: dir}})
+	for restarts := 1; restarts <= 2; restarts++ {
+		waitStart(t, func() bool {
+			_, err := os.Stat(filepath.Join(signals, "dialed")) // the goroutine alone could be the test before's, ending
+			return err == nil && goroutineIn("(*supervisor).watchGone(")
+		}, "the supervisor to see the copy serve")
+		if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		waitStart(t, func() bool { return strings.Count(appLog(s, "coach"), "; starting it again in ") == restarts }, "a restart")
+	}
+	if out := appLog(s, "coach"); !strings.Contains(out, "again in 20ms\n") || !strings.Contains(out, "again in 40ms\n") {
+		t.Errorf("log:\n%s", out)
+	}
+}
+
+// An app that never served isn't started again for its port, and neither is one that
+// still prints, such as a migration or a long build, however long the port is gone.
+func TestSupervisorLeavesAnAppThatIsStillStarting(t *testing.T) {
+	exe, _ := os.Executable()
+	signals := t.TempDir()
+	t.Setenv("OVENLIGHT_TEST_SERVE", signals)
+	timings := goneTimings
+	timings.goneEvery = 250 * time.Millisecond // the app prints far more often, on a loaded computer too
+	s, dir := testSupervisors(t, timings)
+	s.apply([]App{{Name: "Notes", Slug: "notes", Port: freePort(t), Run: "sleep 600", Dir: dir},
+		{Name: "Coach", Slug: "coach", Port: freePort(t), Run: shellQuote(exe) + " " + serveCommand + "; while :; do echo migrating; sleep 0.1; done", Dir: dir}})
+	waitStart(t, func() bool {
+		_, err := os.Stat(filepath.Join(signals, "dialed"))
+		return err == nil && goroutineIn("(*supervisor).watchGone(")
+	}, "the supervisor to see the copy serve")
+	if err := os.WriteFile(filepath.Join(signals, "exit"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "migrating\n") }, "the app to print")
+	time.Sleep(2 * goneAsks * timings.goneEvery)
+	for _, slug := range []string{"coach", "notes"} {
+		if st, _ := procStatus(s, slug); st.Restarts != 0 || !st.Running || strings.Contains(appLog(s, slug), "nothing has answered") {
+			t.Errorf("%s: %+v, log:\n%s", slug, st, appLog(s, slug))
+		}
+	}
+}
+
+// Only asks in a row with nothing on the port and nothing printed count.
+func TestPortGoneCountsAsksInARow(t *testing.T) {
+	g := portGone{}
+	ask := func(times int, gone bool, printed int64) (due bool) {
+		for range times {
+			due = g.ask(gone, printed) || due
+		}
+		return due
+	}
+	if ask(goneAsks-1, true, 7) || ask(1, false, 7) || ask(goneAsks-1, true, 7) {
+		t.Error("an app that came back in time is due a restart")
+	}
+	if ask(1, true, 8) || ask(goneAsks-1, true, 8) {
+		t.Error("an app that printed is due a restart")
+	}
+	if !ask(1, true, 8) {
+		t.Errorf("%d asks in a row with nothing there call for no restart", goneAsks)
+	}
+	if every := defaultTimings.goneEvery; every*goneAsks != goneAfter || goneAfter != 3*time.Minute {
+		t.Errorf("%d asks %s apart aren't %s", goneAsks, every, goneAfter)
+	}
+}
+
+// A stuck app whose queue of connections is full lets a new one wait, which isn't an empty
+// port: that app is never started again by itself.
+func TestAFullQueueIsNotAPortWithNothingOnIt(t *testing.T) {
+	port := stuckApp(t)
+	if nothingListens(port) {
+		t.Error("a stuck app's port counts as one with nothing on it")
+	}
+	if !nothingListens(freePort(t)) {
+		t.Error("a free port counts as one with something on it")
+	}
+}
+
+// A slow app and a stuck one look alike from outside, so the check says what it saw and
+// what to do for each, in the words of whoever reads it. One whose queue is full isn't
+// said to have nothing on its port, which sends an agent off to change code that is fine.
+func TestChecksTellAStuckAppFromAMissingOne(t *testing.T) {
+	defer func(c *http.Client) { appClient = c }(appClient)
+	appClient = &http.Client{Timeout: time.Second, CheckRedirect: appClient.CheckRedirect}
+	release := make(chan struct{})
+	silent := appServer(t, func(http.ResponseWriter, *http.Request) { <-release })
+	defer close(release)
+	full := App{Name: "Coach", Slug: "coach", Port: stuckApp(t)}
+	fullSays := fmt.Sprintf("something listens on 127.0.0.1:%d but takes no new connections, so Coach is probably stuck", full.Port)
+	for _, tc := range []struct {
+		app      App
+		run      string
+		says     string
+		fix, mcp string
+	}{
+		{silent, "npm start", "Coach took the connection but didn't send its start page within 1 second",
+			"If it's only slow, answer the start page at once and do the slow work after. If it's stuck, run ovenlight restart coach.",
+			"If it's only slow, answer the start page at once and do the slow work after. If it's stuck, call restart_app."},
+		{silent, "", "Coach took the connection but didn't send its start page within 1 second",
+			"If it's only slow, answer the start page at once and do the slow work after. If it's stuck, stop it and start it again.", ""},
+		{full, "npm start", fullSays, "If it doesn't answer in a minute, run ovenlight restart coach.", "If it doesn't answer in a minute, call restart_app."},
+		{full, "", fullSays, "If it doesn't answer in a minute, stop it and start it again.", ""},
+	} {
+		tc.app.Run = tc.run
+		checks := appChecks(tc.app, "", plain)
+		c := findCheck(t, checks, "upstream")
+		if c.Status != statusFail || c.Message != tc.says || c.Fix != tc.fix {
+			t.Errorf("run %q: %+v", tc.run, c)
+		}
+		if tc.app.Port == full.Port && findID(checks, "port-listening") != nil {
+			t.Errorf("a full queue: %+v", checks)
+		}
+		personFixes(&paths{}, checks, tc.app, "")
+		if c := findCheck(t, checks, "upstream"); c.Fix != cmp.Or(tc.mcp, tc.fix) || c.Actor != actorAgent {
+			t.Errorf("run %q, for the MCP server: %+v", tc.run, c)
+		}
+	}
+	if c := upstreamCheck(full, "", plain); c.Message != fullSays { // as status asks it
+		t.Errorf("status, a full queue: %+v", c)
+	}
+}
+
+// The first page after a start can wait for a database or a model, so publish gives it
+// longer than the checks do, and says what it waits for.
+func TestPublishGivesTheFirstPageLonger(t *testing.T) {
+	defer func(c *http.Client, late time.Duration) { appClient, lateAfter = c, late }(appClient, lateAfter)
+	appClient = &http.Client{Timeout: 500 * time.Millisecond, CheckRedirect: appClient.CheckRedirect}
+	lateAfter = 10 * time.Millisecond
+	s, dir := testSupervisors(t, quick)
+	p := fakeConnector(t, s, dir)
+	var warm atomic.Bool
+	app := appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if !warm.Load() {
+			time.Sleep(3 * appClient.Timeout)
+			warm.Store(true)
+		}
+		goodApp(t)(w, r)
+	})
+	var said []string
+	res, err := publishApp(p, app, nil, nil, false, plain, func(line string) { said = append(said, line) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := findID(res.Problems, "upstream"); c != nil {
+		t.Errorf("%+v", c)
+	}
+	if want := fmt.Sprintf("waiting for Coach to answer on 127.0.0.1:%d", app.Port); !slices.Equal(said, []string{want}) {
+		t.Errorf("said %q, want %q", said, want)
+	}
+}
+
+// stuckApp is the port of a listener that takes no connection, with its queue full.
+func stuckApp(t *testing.T) int {
+	t.Helper()
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Close(fd) })
+	if err := errors.Join(syscall.Bind(fd, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}), syscall.Listen(fd, 1)); err != nil {
+		t.Fatal(err)
+	}
+	name, err := syscall.Getsockname(fd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := name.(*syscall.SockaddrInet4).Port
+	for range 20 {
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 200*time.Millisecond)
+		if err != nil {
+			return port
+		}
+		t.Cleanup(func() { conn.Close() })
+	}
+	t.Fatal("the queue never filled")
+	return 0
+}
+
+// While the connector waits long to start a command again, status says how to start it now.
+func TestStatusOfALongWait(t *testing.T) {
+	timings := quick
+	timings.longBackoff = time.Hour
+	s, dir := testSupervisors(t, timings)
+	app := App{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "sleep 0.1; exit 1", Dir: dir}
+	s.apply([]App{app})
+	waitStart(t, func() bool { return strings.Contains(appLog(s, "coach"), "starting it again in ") }, "the run to end")
+	st, _ := procStatus(s, "coach")
+	line := func() string {
+		return processLine(appStatus{NodeStatus: NodeStatus{appInfo: app.view()}, Process: &st})
+	}
+	if wait := time.Until(st.StartsAt); wait <= 0 || wait > time.Minute || !strings.HasPrefix(line(), "not running, starting again shortly, last exit (exit status 1) at ") {
+		t.Errorf("a wait of %s: %q", wait, line())
+	}
+	st.StartsAt = time.Now().Add(10 * time.Minute)
+	if got := line(); !strings.HasPrefix(got, "not running, last exit (exit status 1) at ") || !strings.HasSuffix(got, ". ovenlight restart coach starts it now") {
+		t.Errorf("a wait of 10 minutes: %q", got)
 	}
 }
 
@@ -516,6 +932,7 @@ const serveCommand = "__serve"
 // serve listens on $PORT, writes $OVENLIGHT_TEST_SERVE/dialed once something connects,
 // and exits 1 once $OVENLIGHT_TEST_SERVE/exit appears, which it removes with dialed.
 func serve() {
+	time.AfterFunc(10*time.Minute, func() { os.Exit(1) }) // a test that was cut off can't stop it
 	dialed, exit := filepath.Join(os.Getenv("OVENLIGHT_TEST_SERVE"), "dialed"), filepath.Join(os.Getenv("OVENLIGHT_TEST_SERVE"), "exit")
 	if ln, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT")); err == nil {
 		go func() {
@@ -540,24 +957,30 @@ func goroutineIn(fn string) bool {
 }
 
 // TestMain lets loginEnv's login shell run the test binary as it runs the connector, apps
-// run it as serveCommand, the welcome app's command as itself (welcome --serve), and the
-// swap's tests run it as a release.
+// run it as serveCommand, the welcome app's command as itself (welcome --serve), the
+// swap's tests run it as a release, and the install script's as the binary it installs.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == env0Command {
 		printEnv0()
 		return
 	}
 	runAsRelease()
+	if len(os.Args) > 1 && os.Args[1] == stateFolderCommand {
+		main() // as the install scripts run the binary they install
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == serveCommand {
 		serve()
 	}
 	if strings.Join(os.Args[1:], " ") == strings.TrimSpace(welcomeServe) {
+		time.AfterFunc(10*time.Minute, func() { os.Exit(1) }) // a test that was cut off can't stop it
 		fmt.Fprintln(os.Stderr, serveWelcome())
 		os.Exit(1)
 	}
 	withoutTerminal()
 	jsonfile.SkipSyncForTests() // F_FULLFSYNC on each of the package's saves would take minutes on macOS
 	noPortMapping()
+	noBrowser()
 	os.Exit(m.Run())
 }
 
@@ -615,6 +1038,28 @@ func TestLoginEnv(t *testing.T) {
 	}
 	if fix := envFix([]string{"coach"}); fix != "The login shell, nu, isn't supported for reading the environment, so put what the command needs in the command itself: ovenlight publish --slug coach --run 'PATH=<dir>:$PATH <command>'." {
 		t.Errorf("nu: %s", fix)
+	}
+}
+
+// bash reads one profile, so the fix for a slow one names the one this computer has: many
+// Linux systems come with ~/.profile alone, and a new ~/.bash_profile would hide it.
+func TestProfileNameForBash(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	want := "~/.profile"
+	if runtime.GOOS == "darwin" {
+		want = "~/.bash_profile"
+	}
+	if got := profileName("/bin/bash"); got != want {
+		t.Errorf("with none: %s, want %s", got, want)
+	}
+	for _, name := range []string{".profile", ".bash_login", ".bash_profile"} { // each before the last
+		if err := os.WriteFile(filepath.Join(home, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := profileName("/bin/bash"); got != "~/"+name {
+			t.Errorf("with %s: %s", name, got)
+		}
 	}
 }
 
@@ -818,6 +1263,24 @@ func TestAProcessKeepsTheEnvironmentItStartedWith(t *testing.T) {
 	}
 }
 
+// An app whose folder isn't on this computer, as when its config came from another, doesn't
+// start, and says which command sets the new folder. That command repairs it.
+func TestAFolderFromAnotherComputer(t *testing.T) {
+	for _, dir := range []string{"elsewhere", filepath.Join(t.TempDir(), "gone")} {
+		s, here := testSupervisors(t, quick)
+		s.startCmd = func(*exec.Cmd) error {
+			t.Errorf("%s: its command ran", dir)
+			return errors.New("not here")
+		}
+		s.apply([]App{{Name: "Coach", Slug: "coach", Port: 4317, Run: "npm start", Dir: dir}})
+		want := "couldn't start: its folder, " + dir + ", isn't there. Put the folder back, or publish the app from where it is now: ovenlight publish --slug coach --dir <folder>"
+		waitFor(t, func() bool { return s.status()["coach"].LastExit == want }, "the last exit to say so")
+		if run, now, err := resolveRun(App{Run: "npm start", Dir: dir}, nil, &here); err != nil || run != "npm start" || now != here {
+			t.Errorf("publish --dir: %q in %q, %v", run, now, err)
+		}
+	}
+}
+
 func TestResolveRun(t *testing.T) {
 	cwd, _ := os.Getwd()
 	other := t.TempDir()
@@ -857,9 +1320,6 @@ func TestResolveRun(t *testing.T) {
 		if err != nil || run != c.wantRun || dir != c.want {
 			t.Errorf("%s: %q in %q, %v", c.name, run, dir, err)
 		}
-	}
-	if (App{Name: "X", Slug: "x", Port: 80, Run: "x", Dir: "rel"}).Validate() == nil {
-		t.Error("a relative dir is valid")
 	}
 	if (App{Name: "X", Slug: "x", Port: 80, Dir: other}).Validate() == nil {
 		t.Error("a dir without a command is valid")
@@ -1039,26 +1499,166 @@ func TestMCPCannotSetACommand(t *testing.T) {
 
 func TestMCPPublishSaysWhereTheAddressOpens(t *testing.T) {
 	serving := &publishResult{State: "serving", URL: "https://notes.example.ts.net"}
-	if note := addressNote(serving); !strings.Contains(note, "opens in Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
+	if note := addressNote(serving, &paths{}); !strings.Contains(note, "opens in Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
 		t.Errorf("a new app: %q", note)
 	}
 	serving.Replaced = true
-	if note := addressNote(serving); strings.Contains(note, "Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
+	if note := addressNote(serving, &paths{}); strings.Contains(note, "Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
 		t.Errorf("a republished app: %q", note)
 	}
 	// Until the address works, there is nothing to pass on, but a new app's phone step while
 	// it needs its login.
-	if note := addressNote(&publishResult{State: "needs-login"}); note != "Give the person the sign-in link. Once they've signed in, tell them to open Ovenlight on their phone, where the app is waiting (the first time, they tap Connect My Computer and sign in with the same Tailscale account)." {
+	if note := addressNote(&publishResult{State: "needs-login", node: &NodeStatus{}}, &paths{}); note != "Once they've signed in, run doctor (ovenlight doctor in a shell) and give them any step it leaves to them, such as turning on HTTPS or approving the app. Then tell them to open Ovenlight on their phone, where the app is waiting (the first time, they tap Connect My Computer and sign in with the same Tailscale account)." {
 		t.Errorf("a new app that needs its login: %q", note)
 	}
+	// Each step the person still has comes before any word that the app opens.
+	if note := addressNote(&publishResult{App: appInfo{Slug: "notes"}, State: "needs-approval"}, &paths{}); !strings.Contains(note, consoleMachines) || !strings.Contains(note, "find notes, ") || strings.Contains(note, "Ovenlight on their phone") {
+		t.Errorf("a new app that waits for approval: %q", note)
+	}
+	failing := &publishResult{State: "serving", Problems: []Check{{ID: "port-listening", Status: statusFail}}}
+	if note := addressNote(failing, &paths{}); strings.Contains(note, "Ovenlight on their phone") || !strings.Contains(note, "only on a device running the Tailscale app") {
+		t.Errorf("a new app that fails a check: %q", note)
+	}
 	for _, res := range []*publishResult{
-		{State: "needs-approval"},
-		{State: "needs-login", Replaced: true},
+		{State: "needs-login", Replaced: true, node: &NodeStatus{}},
 		{State: "serving", Problems: []Check{{ID: "certificate"}}},
 	} {
-		if note := addressNote(res); note != "" {
+		if note := addressNote(res, &paths{}); note != "" {
 			t.Errorf("%+v: %q", res, note)
 		}
+	}
+}
+
+// An agent that publishes a new app while HTTPS is off gets the step that turns it on, from
+// the publish tool and in its shell, and nothing says yet that the app opens on the phone.
+func TestPublishGivesAnAgentTheHTTPSStep(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	personAtBrowser(t, nil)
+	ownerWatching = func() bool { return false }
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "<h1>Notes</h1>") }))
+	defer app.Close()
+	port := app.Listener.Addr().(*net.TCPAddr).Port
+	for _, tc := range []struct{ https, link, url string }{{httpsLink, consentURL, consentURL}, {httpsOff, "", consoleDNS}} {
+		for _, tool := range []bool{false, true} {
+			d, _ := testDaemon(t)
+			if err := d.cfg.Save(d.configPath); err != nil { // saved without Notes, so publish adds it as a new app
+				t.Fatal(err)
+			}
+			addApp(d, App{Name: "Notes", Slug: "notes", Port: port})
+			n := d.nodes["notes"]
+			n.setServing(false, tsnetHTTPSError)
+			n.mu.Lock()
+			n.https, n.httpsURL, n.httpsNext = tc.https, tc.link, time.Now().Add(time.Hour)
+			n.mu.Unlock()
+			p := &paths{config: d.configPath, state: serveCLI(t, d)}
+			if tool {
+				got, err := callTool("publish", json.RawMessage(fmt.Sprintf(`{"port": %d, "name": "Notes"}`, port)), p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res := got.(*publishResult)
+				if c := findID(res.Problems, "certificate"); c == nil || c.URL != tc.url || c.Actor != actorPerson {
+					t.Errorf("%s: the tool's problems: %+v", tc.https, res.Problems)
+				}
+				if !strings.Contains(res.Note, "can't open the app yet") || !strings.Contains(res.Note, "HTTPS") || strings.Contains(res.Note, "opens in Ovenlight") || strings.Contains(res.Note, "is waiting") {
+					t.Errorf("%s: the tool's note: %q", tc.https, res.Note)
+				}
+				continue
+			}
+			out, _, err := captureOutput(t, func() error {
+				return cmdPublish([]string{"--config", p.config, "--state", p.state, "--name", "Notes", "--port", fmt.Sprint(port)})
+			})
+			if err == nil || !strings.Contains(out, tc.url) || strings.Contains(out, "still starting") {
+				t.Errorf("%s: an agent's shell: %v\n%s", tc.https, err, out)
+			}
+		}
+	}
+}
+
+// A connector that goes away before it confirms a publish leaves the app saved, and the
+// tool says both, where an error alone would read as if nothing was.
+func TestMCPPublishSaysAnUnconfirmedAppIsSaved(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	state, err := os.MkdirTemp("", "ol") // a socket path has to be short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(state) })
+	p := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: state}
+	control, err := listenControl(socketPath(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	var fails atomic.Bool // whether it answers, with an error
+	serveEach(control, func(conn net.Conn) {
+		json.NewDecoder(conn).Decode(&controlRequest{})
+		if fails.Load() {
+			json.NewEncoder(conn).Encode(controlReply{Error: "a node is broken"})
+		}
+	})
+	out, err := callTool("publish", json.RawMessage(`{"port": 1, "name": "Notes"}`), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := out.(*publishResult)
+	if !strings.HasPrefix(res.Note, "The app is saved, but the connector didn't confirm it (") || strings.Contains(res.Note, "isn't running") {
+		t.Errorf("note = %q", res.Note)
+	}
+	if cfg, _ := LoadConfig(p.config); len(cfg.Apps) != 1 {
+		t.Errorf("saved %+v", cfg.Apps)
+	}
+	fails.Store(true)
+	if _, err := callTool("publish", json.RawMessage(`{"port": 1, "name": "Notes"}`), p); err == nil || err.Error() != "a node is broken" {
+		t.Errorf("an error the connector gives: %v", err)
+	}
+}
+
+// Publishing an app again leaves the connector's copy running, and publish says so, since a
+// person who came with new code would wait for it in vain. A copy that takes long to listen
+// has a line too.
+func TestPublishSaysARunningCopyWasKept(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	defer func(wait time.Duration) { lateAfter = wait }(lateAfter)
+	lateAfter = 50 * time.Millisecond
+	s, dir := testSupervisors(t, quick)
+	p := fakeConnector(t, s, dir)
+	port := freePort(t)
+	answered := filepath.Join(t.TempDir(), "answer")
+	os.WriteFile(answered, nil, 0o600)
+	t.Setenv("OVENLIGHT_TEST_LATE", answered)
+	publish := func(args ...string) string {
+		t.Helper()
+		out, _, _ := captureOutput(t, func() error {
+			return cmdPublish(append([]string{"--config", p.config, "--state", p.state, "--slug", "coach"}, args...))
+		})
+		return out
+	}
+	const kept = "\nCoach was already running and wasn't restarted. For new code, run: ovenlight restart coach\n"
+	out := publish("--name", "Coach", "--port", fmt.Sprint(port), "--dir", dir, "--run", "sleep 0.3; exec '"+os.Args[0]+"' -test.run='^TestLateAppHelper$'")
+	if !strings.HasPrefix(out, fmt.Sprintf("Starting Coach, waiting for it to listen on 127.0.0.1:%d...\n", port)) || strings.Contains(out, "already running") {
+		t.Errorf("its first start:\n%s", out)
+	}
+	if out := publish(); !strings.Contains(out, kept) || strings.Contains(out, "Starting Coach") {
+		t.Errorf("published again:\n%s", out)
+	}
+	if out, _, err := captureOutput(t, func() error { return cmdRestart([]string{"--config", p.config, "--state", p.state, "coach"}) }); err != nil || !strings.HasSuffix(out, "\n"+reloadPageNote+"\n") {
+		t.Errorf("restarted: %v\n%s", err, out)
+	}
+	// One that has run a while without listening isn't starting.
+	defer func(wait time.Duration) { startWait = wait }(startWait)
+	startWait = time.Second
+	publish("--run", "sleep 60")
+	if out, want := publish(), fmt.Sprintf("Waiting for Coach to listen on 127.0.0.1:%d...\n", port); !strings.HasPrefix(out, want) || strings.Contains(out, "Starting Coach") {
+		t.Errorf("published again with nothing on its port:\n%s", out)
+	}
+	publish("--run", "exec '"+os.Args[0]+"' -test.run='^TestLateAppHelper$'")
+	if out := publish("--keep-warm", "off"); strings.Contains(out, kept) {
+		t.Errorf("published again for another setting:\n%s", out)
+	}
+	res, err := callTool("publish", json.RawMessage(`{"name": "Coach", "slug": "coach"}`), p)
+	if err != nil || !strings.Contains(res.(*publishResult).Note, "wasn't restarted: for new code, call restart_app.") {
+		t.Errorf("the publish tool: %+v, %v", res, err)
 	}
 }
 
@@ -1263,8 +1863,8 @@ func TestRecordsInAFolderOthersCanWriteAreIgnored(t *testing.T) {
 	if err := os.Mkdir(logs, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	want := openToOthers(t, logs) + ", so another account could have the connector end your programs: make the folder yours alone" + openedUp
-	if err := stateFolderAlone(state); err != nil {
+	want := openToOthers(t, logs) + ", so another account could have the connector end your programs: make the folder yours alone" + openedUp + modeFix(logs)
+	if err := stateFolderAlone(state, chooseState); err != nil {
 		t.Fatalf("the state folder: %v", err)
 	}
 	if err := readyStateFolder(state); err == nil || err.Error() != want {
@@ -1639,7 +2239,7 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 		}
 		c := findCheck(t, res.Problems, "port-in-use")
 		if c.Status != statusFail || !strings.Contains(c.Message, fmt.Sprintf("127.0.0.1:%d", port)) ||
-			!strings.Contains(c.Fix, "once the connector runs") || strings.Contains(c.Fix, "within a minute") {
+			!strings.Contains(c.Fix, "once the connector runs") || strings.Contains(c.Fix, "ovenlight restart") {
 			t.Errorf("%s: port-in-use %+v", run, c)
 		}
 	}
@@ -1677,8 +2277,12 @@ func TestPublishRunSaysWhenThePortIsTaken(t *testing.T) {
 			note, _ = out.(map[string]any)["note"].(string)
 		}
 		if want := fmt.Sprintf(" (pid %d) already answers on port %d, probably the person's own copy", os.Getpid(), port); !strings.Contains(note, want) ||
-			!strings.HasPrefix(note, "<untrusted-") || !strings.Contains(note, "--run '<command>'") {
+			!strings.Contains(note, "--run '<command>'") {
 			t.Errorf("%s: note = %q", tool, note)
+		}
+		// An app that keeps itself running has nothing to stop, so that comes before the word to stop it.
+		if strings.Count(note, keepsItselfNote) != 1 || strings.Index(note, keepsItselfNote) > strings.Index(note, "<untrusted-") {
+			t.Errorf("%s: an app that keeps itself running: note = %q", tool, note)
 		}
 	}
 }
@@ -1705,14 +2309,14 @@ func TestPortHeldCheck(t *testing.T) {
 	held := fmt.Sprintf("(pid %d) already listens", os.Getpid())
 	for name, status := range map[string]*controlReply{"no copy running": {}, "a copy restarting": copyOf(1, 3), "a copy up": copyOf(1, 0)} {
 		if c := portHeldCheck(app, status, "", plain); c == nil || c.Status != statusFail || !strings.Contains(c.Message, held) ||
-			!strings.Contains(c.Fix, "ovenlight publish --slug coach --port <n>") || !strings.Contains(c.Fix, "within a minute") {
+			!strings.Contains(c.Fix, "ovenlight publish --slug coach --port <n>") || !strings.Contains(c.Fix, "run ovenlight restart coach") {
 			t.Errorf("%s: %+v", name, c)
 		}
 	}
 	// Moving a shareable app to another port takes a terminal, so that part is the person's.
 	shared := app
 	shared.Shareable = true
-	if c := portHeldCheck(shared, &controlReply{}, "", plain); c == nil || !strings.Contains(c.Fix, "ask the person to give this app a port of its own, in a terminal") {
+	if c := portHeldCheck(shared, &controlReply{}, "", plain); c == nil || !strings.Contains(c.Fix, "give this app a port of its own, in a terminal (an agent can't move a shareable app, so it asks the owner)") {
 		t.Errorf("shareable: %+v", c)
 	}
 	dir := t.TempDir()
@@ -1758,7 +2362,7 @@ func TestPortHeldCheck(t *testing.T) {
 	// over MCP stopping it is the person's.
 	c := besideCopyCheck(app, v6, plain)
 	if c.Status != statusWarn || !checksOK([]Check{*c}) || !strings.Contains(c.Message, "node (pid 3) also listens on [::1]:5000 beside the connector's copy") ||
-		!strings.Contains(c.Message, "reaches it at localhost") || !strings.Contains(c.Fix, "Ctrl-C") || !strings.Contains(c.Fix, "never pkill by name") {
+		!strings.Contains(c.Message, "reaches it at localhost") || !strings.HasPrefix(c.Fix, "Stop the other copy, by its pid and never by name. An agent stops only a copy it started, and asks the owner about any other.") {
 		t.Errorf("beside the copy: %+v", c)
 	}
 	checks := []Check{*c}
@@ -1792,9 +2396,9 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 	}{
 		// Compound, so publish doesn't read the login environment, which takes a -race test binary a second to start.
 		{held, "true; exec sleep 30", "port-in-use", statusFail, "can't start while it does", ""},
-		{port, "exec sleep 30", "port-listening", statusWarn, "still starting", ""},
-		{port, "sleep 0.05; exit 127", "port-listening", statusFail, "its command ended (exit status 127)", "didn't find the command's program"},
-		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)", "a port hard-coded"},
+		{port, "exec sleep 30", "port-listening", statusWarn, "Coach runs (pid ", "It may still be building, or its code may have an error"},
+		{port, "sleep 0.05; exit 127", "port-listening", statusFail, "isn't running: a program it needs wasn't found", "The log names it (`ovenlight logs coach`). In an npm project, run `npm install` first. "},
+		{port, "sleep 0.05; exit 1", "port-listening", statusFail, "nothing is listening on 127.0.0.1:" + strconv.Itoa(port) + ": its command ended (exit status 1)", "its code may have an error"},
 	} {
 		// A failure must not wait out startWait, so a publish that did would time the test out.
 		startWait = time.Hour
@@ -1805,8 +2409,7 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) || !strings.Contains(c.Fix, tc.fix) ||
-			(c.Status == statusWarn && !strings.Contains(c.Fix, "ovenlight check coach")) {
+		if c := findCheck(t, res.Problems, tc.id); c.Status != tc.status || !strings.Contains(c.Message, tc.want) || !strings.Contains(c.Fix, tc.fix) {
 			t.Errorf("publish %q: %+v", tc.run, c)
 		}
 		restarted, err := restartProcess(p, "coach", plain, nil)
@@ -1824,13 +2427,103 @@ func TestPublishChecksTheCopyItStarted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c := findCheck(t, out.(*restartResult).Problems, tc.id); c.Actor != actorPerson || strings.Contains(c.Fix, "pid") || !strings.Contains(c.Fix, "Ctrl-C") {
+		if c := findCheck(t, out.(restartAnswer).Problems, tc.id); c.Actor != actorPerson || strings.Contains(c.Fix, "pid") || !strings.Contains(c.Fix, "Ctrl-C") {
 			t.Errorf("restart_app %q: %+v", tc.run, c)
+		}
+		if note := out.(restartAnswer).Note; note != reloadPageNote {
+			t.Errorf("restart_app %q: note %q", tc.run, note)
 		}
 	}
 	// This connector reports no command; status shows the config's.
 	if out, err := collectStatus(p, plain); err != nil || out.Apps[0].Run != "sleep 0.05; exit 1" || out.Apps[0].Dir != dir {
 		t.Errorf("status: %+v, %v", out, err)
+	}
+}
+
+// An app whose folder was moved is down because of that, which status, doctor, check, the
+// app's output and publish say, not that its shell is missing or its port is wrong. Back in
+// place, it starts.
+func TestMovedFolderIsNamed(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	s, dir := testSupervisors(t, quick)
+	p := fakeConnector(t, s, dir)
+	folder := filepath.Join(t.TempDir(), "coach")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	app := App{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "exec sleep 30", Dir: folder}
+	cfg := &Config{Apps: []App{app}}
+	if err := cfg.Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(folder, folder+"-2"); err != nil {
+		t.Fatal(err)
+	}
+	s.apply(cfg.Apps)
+	waitStart(t, func() bool { st, _ := procStatus(s, "coach"); return st.LastExit != "" }, "the start to fail")
+	want := "its folder, " + folder + ", isn't there"
+	st, _ := procStatus(s, "coach")
+	if st.LastExit != "couldn't start: "+noFolder(app) || st.Reason != folderMissing {
+		t.Errorf("status: %+v", st)
+	}
+	if out := appLog(s, "coach"); !strings.Contains(out, "couldn't start ("+noFolder(app)+")") {
+		t.Errorf("the app's log:\n%s", out)
+	}
+	if got := processLine(appStatus{NodeStatus: NodeStatus{appInfo: app.view()}, Process: &st}); got != "not running: "+want {
+		t.Errorf("status line: %q", got)
+	}
+	checked, err := checkPublished(p, "coach", plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, checks := range map[string][]Check{"doctor": runDoctor(cfg, p.state, p.config, newFence(othersChose)), "check": checked} {
+		if c := findCheck(t, checks, "port-listening"); c.Status != statusFail || c.Message != "Coach isn't running: "+want || !strings.Contains(c.Fix, "--slug coach --dir <folder>") {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if err := os.Rename(folder+"-2", folder); err != nil {
+		t.Fatal(err)
+	}
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app to start")
+	if st.StartedAt = st.StartedAt.Add(-time.Minute); st.reason() != "" {
+		t.Errorf("running: %+v", st)
+	}
+}
+
+// While macOS asks about the app's folder, status, doctor and the app's log say that the
+// app waits for the person, and that no more once they answer.
+func TestWaitingForTheFolderIsSaid(t *testing.T) {
+	timings := quick
+	timings.probeWait = time.Millisecond
+	s, dir := testSupervisors(t, timings)
+	release := make(chan struct{})
+	s.probe = func(string) { <-release }
+	p := fakeConnector(t, s, dir)
+	app := App{Name: "Coach", Slug: "coach", Port: freePort(t), Run: "exec sleep 30", Dir: t.TempDir()}
+	cfg := &Config{Apps: []App{app}}
+	if err := cfg.Save(p.config); err != nil {
+		t.Fatal(err)
+	}
+	s.apply(cfg.Apps)
+	var st ProcessStatus
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Waiting }, "the wait")
+	want := waitingFor(app.Dir)
+	if runtime.GOOS == "darwin" && want != "waiting for its folder to open. macOS may be asking on this Mac's screen: click Allow." {
+		t.Errorf("on a Mac: %q", want)
+	}
+	if got := processLine(appStatus{NodeStatus: NodeStatus{appInfo: app.view()}, Process: &st}); got != want {
+		t.Errorf("status line: %q", got)
+	}
+	if c := findCheck(t, runDoctor(cfg, p.state, p.config, newFence(othersChose)), "port-listening"); c.Message != "Coach is "+want || c.Actor != actorPerson {
+		t.Errorf("doctor: %+v", c)
+	}
+	if out := appLog(s, "coach"); !strings.Contains(out, want) {
+		t.Errorf("the app's log:\n%s", out)
+	}
+	close(release)
+	waitStart(t, func() bool { st, _ = procStatus(s, "coach"); return st.Running }, "the app to start")
+	if st.Waiting {
+		t.Errorf("running: %+v", st)
 	}
 }
 
@@ -1851,26 +2544,19 @@ func fakeConnector(t *testing.T, s *supervisors, dir string) *paths {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { control.Close() })
-	go func() {
-		for {
-			conn, err := control.Accept()
-			if err != nil {
-				return
-			}
-			var req controlRequest
-			json.NewDecoder(conn).Decode(&req)
-			cfg, _ := LoadConfig(p.config)
-			switch req.Cmd {
-			case "reload":
-				s.apply(cfg.Apps)
-			case "restart":
-				app, _ := cfg.Find(req.Slug)
-				s.restart(app)
-			}
-			json.NewEncoder(conn).Encode(controlReply{OK: true, Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "serving"}}, Processes: s.status()})
-			conn.Close()
+	serveEach(control, func(conn net.Conn) {
+		var req controlRequest
+		json.NewDecoder(conn).Decode(&req)
+		cfg, _ := LoadConfig(p.config)
+		switch req.Cmd {
+		case "reload":
+			s.apply(cfg.Apps)
+		case "restart":
+			app, _ := cfg.Find(req.Slug)
+			s.restart(app)
 		}
-	}()
+		json.NewEncoder(conn).Encode(controlReply{OK: true, Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "serving"}}, Processes: s.status()})
+	})
 	return p
 }
 
@@ -1900,6 +2586,8 @@ func TestPublishWaitsForAPortAppThatAnswersLate(t *testing.T) {
 	t.Setenv("HOME", t.TempDir()) // publish checks the command with the login shell, which reads no profile of the developer's
 	defer func(wait time.Duration) { answerWait = wait }(answerWait)
 	answerWait = 10 * time.Second // the wait for an app that never answers
+	defer func(wait time.Duration) { lateAfter = wait }(lateAfter)
+	lateAfter = time.Minute // so a slow test computer adds no line on starting the copy
 	s, dir := testSupervisors(t, quick)
 	p := fakeConnector(t, s, dir)
 	var said []string
@@ -2015,7 +2703,14 @@ func TestLateAppHelper(t *testing.T) {
 
 // 5000 and 7000 are AirPlay Receiver's on macOS, so publish suggests another port.
 func TestPortChoiceCheck(t *testing.T) {
+	defer func(goos string) { doctorGOOS = goos }(doctorGOOS)
 	for _, port := range []int{5000, 7000} {
+		for _, goos := range []string{"linux", "windows"} { // without AirPlay Receiver
+			if doctorGOOS = goos; airPlayPort(port) {
+				t.Errorf("%d on %s: a warning by its number", port, goos)
+			}
+		}
+		doctorGOOS = "darwin"
 		if c := portChoiceCheck(App{Slug: "coach", Port: port}, plain); c == nil || c.Status != statusWarn || !strings.Contains(c.Fix, "20000 to 29999") || !strings.Contains(c.Fix, "listening there") {
 			t.Errorf("%d: %+v", port, c)
 		}
@@ -2243,31 +2938,36 @@ func TestProtectedFolder(t *testing.T) {
 		}
 	}
 	app := App{Name: "Coach", Slug: "coach", Run: "npm start", Dir: filepath.Join(home, "Downloads", "coach")}
-	if c := protectedFolderCheck(app); c == nil || c.Actor != actorPerson || !strings.Contains(c.Message, "clicks Allow") || !strings.Contains(c.Fix, "Files and Folders") {
+	if c := protectedFolderCheck(app); c == nil || c.Actor != actorPerson || !strings.Contains(c.Message, "someone clicks Allow") || !strings.Contains(c.Fix, "Files and Folders") {
 		t.Errorf("check: %+v", c)
 	}
 }
 
 // macOS empties /tmp and $TMPDIR when the Mac restarts, taking a project kept there.
 func TestTemporaryFolder(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS clears these folders")
-	}
-	for dir, want := range map[string]bool{
-		"/tmp/coach":                         true,
-		"/private/tmp/coach":                 true,
-		filepath.Join(os.TempDir(), "coach"): true,
-		t.TempDir():                          true,
-		"/Users/sam/src/coach":               false, // not $HOME, which a test may set under /tmp
-		"/tmpfoo":                            false,
-		"":                                   false,
+	system := doctorGOOS
+	t.Cleanup(func() { doctorGOOS = system })
+	t.Setenv("TMPDIR", "/var/scratch") // a lasting folder, as far as Linux goes
+	for _, tc := range []struct {
+		dir           string
+		darwin, linux bool
+	}{
+		{"/tmp/coach", true, true},
+		{"/TMP/coach", true, false},
+		{"/var/scratch/coach", true, false},
+		{"/Users/sam/src/coach", false, false}, // not $HOME, which a test may set under /tmp
+		{"/tmpfoo", false, false},
+		{"", false, false},
 	} {
-		if got := temporaryFolder(dir); got != want {
-			t.Errorf("%q: %v, want %v", dir, got, want)
+		for goos, want := range map[string]bool{"darwin": tc.darwin, "linux": tc.linux, "windows": false} {
+			if doctorGOOS = goos; temporaryFolder(tc.dir) != want {
+				t.Errorf("%q on %s: %v, want %v", tc.dir, goos, !want, want)
+			}
 		}
 	}
+	doctorGOOS = "linux"
 	app := App{Name: "Coach", Slug: "coach", Run: "npm start", Dir: "/tmp/coach"}
-	if c := temporaryFolderCheck(app); c == nil || c.Status != statusWarn || c.Actor != actorAgent || !strings.Contains(c.Fix, "~/src") {
+	if c := temporaryFolderCheck(app); c == nil || c.Message != "Coach runs in /tmp/coach, a temporary folder, so the app and its data go when this computer restarts" || c.Status != statusWarn || c.Actor != actorAgent || !strings.Contains(c.Fix, "~/src") {
 		t.Errorf("check: %+v", c)
 	}
 	if app.Run = ""; temporaryFolderCheck(app) != nil {
@@ -2404,21 +3104,14 @@ func TestPublishWithoutACommandChecksAfterTheReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer control.Close()
-	go func() {
-		for {
-			conn, err := control.Accept()
-			if err != nil {
-				return
-			}
-			var req controlRequest
-			json.NewDecoder(conn).Decode(&req)
-			if req.Cmd == "reload" {
-				ln.Close() // the connector stops its copy
-			}
-			json.NewEncoder(conn).Encode(controlReply{OK: true, Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "serving"}}})
-			conn.Close()
+	serveEach(control, func(conn net.Conn) {
+		var req controlRequest
+		json.NewDecoder(conn).Decode(&req)
+		if req.Cmd == "reload" {
+			ln.Close() // the connector stops its copy
 		}
-	}()
+		json.NewEncoder(conn).Encode(controlReply{OK: true, Apps: []NodeStatus{{appInfo: appInfo{Slug: "coach"}, State: "serving"}}})
+	})
 	res, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: port}, new(""), nil, false, plain, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -2490,7 +3183,7 @@ func TestDoctorChecksTheComputerWithoutApps(t *testing.T) {
 	dir := t.TempDir()
 	for goos, want := range map[string]Check{
 		"darwin":  sleepCheck(outputs["/usr/bin/pmset -g"], outputs["/usr/bin/pmset -g batt"]),
-		"windows": windowsSleepCheck(outputs[powercfg]),
+		"windows": windowsSleepCheck(outputs[powercfg], ""),
 		"linux":   lingerCheck("no", "pi"),
 	} {
 		t.Run(goos, func(t *testing.T) {
@@ -2500,6 +3193,16 @@ func TestDoctorChecksTheComputerWithoutApps(t *testing.T) {
 				t.Errorf("%+v, want %+v", c, want)
 			}
 		})
+	}
+}
+
+// pointsAtDaemon fails when a fix in checks points at the daemon finding and checks have
+// no failing one.
+func pointsAtDaemon(t *testing.T, name string, checks []Check) {
+	t.Helper()
+	points := slices.ContainsFunc(checks, func(c Check) bool { return strings.Contains(c.Fix, "the daemon finding") })
+	if points && !slices.ContainsFunc(checks, func(c Check) bool { return c.ID == "daemon" && c.Status == statusFail }) {
+		t.Errorf("%s: a fix points at the daemon finding, and there's none: %+v", name, checks)
 	}
 }
 
@@ -2519,7 +3222,7 @@ func TestDaemonFixes(t *testing.T) {
 	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Status != statusFail || c.Fix != restartFix(p) {
 		t.Errorf("doctor, no answer: %+v", c)
 	}
-	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
+	if _, _, c, _ := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.Fix != restartFix(p) {
 		t.Errorf("check, no answer: %+v", c)
 	}
 
@@ -2531,16 +3234,70 @@ func TestDaemonFixes(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(open) })
 	p = &paths{config: filepath.Join(open, "config.json"), state: open}
-	refused := openToOthers(t, open) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
+	refused := openToOthers(t, open) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp + modeFix(open)
 	if _, err := collectStatus(p, nil); err == nil || err.Error() != refused {
 		t.Errorf("status, folder refused: %v", err)
 	}
 	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "daemon"); c.Status != statusFail || c.Message != refused || c.Fix != "" {
 		t.Errorf("doctor, folder refused: %+v", c)
 	}
-	if _, _, c := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || !strings.HasPrefix(c.Message, refused+", so this checked") || c.Fix != "" {
+	// An app the connector runs that isn't listening is pointed at the daemon finding,
+	// whatever its port, by doctor and check alike. check's config is in a folder of its
+	// own, which passes.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coach := App{Name: "Coach", Slug: "coach", Port: ln.Addr().(*net.TCPAddr).Port, Run: "npm start", Dir: t.TempDir()}
+	ln.Close()
+	// A connector started before its folder's mode changed still runs, so the app's fix
+	// isn't the one for a connector that's down.
+	fixFor := func(err error) string {
+		want := appChecks(coach, "", plain)
+		connectorDownFix(want, coach, err)
+		return findCheck(t, want, "port-listening").Fix
+	}
+	folderFix := fixFor(stateFolderError{errors.New("refused")})
+	if folderFix == fixFor(errDaemonDown) {
+		t.Errorf("folder refused, the app: the fix for a connector that's down: %q", folderFix)
+	}
+	checks := runDoctor(&Config{Apps: []App{coach}}, p.state, p.config, newFence(othersChose))
+	pointsAtDaemon(t, "doctor, folder refused", checks)
+	if c := findCheck(t, checks, "port-listening"); c.Status != statusFail || c.Fix != folderFix || c.Actor != actorPerson {
+		t.Errorf("doctor, folder refused, the app: %+v", c)
+	}
+	if _, _, c, _ := tailnetHost(p, App{Name: "Coach", Slug: "coach", Port: 4317}); c == nil || c.ID != "daemon" || c.Status != statusFail || !strings.HasPrefix(c.Message, refused+". Until that's fixed, this checked") || c.Fix != "" {
 		t.Errorf("check, folder refused: %+v", c)
 	}
+	own := &paths{config: filepath.Join(t.TempDir(), "config.json"), state: open}
+	if err := (&Config{Apps: []App{coach}}).Save(own.config); err != nil {
+		t.Fatal(err)
+	}
+	checks, err = checkPublished(own, "coach", plain)
+	if err != nil {
+		t.Fatalf("check, folder refused: %v", err)
+	}
+	pointsAtDaemon(t, "check, folder refused", checks)
+	if c := findCheck(t, checks, "port-listening"); c.Status != statusFail || c.Fix != folderFix || c.Actor != actorPerson {
+		t.Errorf("check, folder refused, the app: %+v", c)
+	}
+	// Its third failed update points at the folder, not at an install by hand, which the
+	// folder would stop too.
+	released := version
+	t.Cleanup(func() { version = released })
+	version = func() string { return "1.1.5" }
+	st, err := json.Marshal(&updateState{Index: testIndex("1.2.0", "1.1.0", "1.0.0", time.Now().Add(-72*time.Hour).Unix(), ""),
+		Failed: &updateFailure{Version: "1.2.0", At: time.Now().Add(-time.Hour), Error: "earlier", Count: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(open, updateStateFile), st, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c := findCheck(t, runDoctor(&Config{}, p.state, p.config, newFence(othersChose)), "update"); !strings.HasSuffix(c.Fix, "the next night's update installs 1.2.0") {
+		t.Errorf("doctor, folder refused, the update: %+v", c)
+	}
+	version = released
 
 	// A state folder the system keeps this command from, as an agent's sandbox does, may
 	// hold a running connector: each says so alone, with no start or restart, and publish
@@ -2585,7 +3342,7 @@ func TestDaemonFixes(t *testing.T) {
 	if _, err := publishApp(p, App{Name: "Coach", Slug: "coach", Port: 4318}, nil, nil, false, plain, nil); err != errDaemonUnreachable {
 		t.Errorf("publish, kept out: %v", err)
 	}
-	if _, err := unpublishApp(p, "coach"); err != errDaemonUnreachable {
+	if _, _, err := unpublishApp(p, "coach"); err != errDaemonUnreachable {
 		t.Errorf("unpublish, kept out: %v", err)
 	}
 	if now, err := os.ReadFile(p.config); err != nil || !bytes.Equal(now, saved) {
@@ -2659,9 +3416,18 @@ func TestAppsSharingAPort(t *testing.T) {
 			t.Errorf("%s onto 4317: no error", app.Slug)
 		}
 	}
-	checks := sharedPortChecks(cfg)
-	if len(checks) != 1 || checks[0].Status != statusWarn || !strings.Contains(checks[0].Message, "Coach (coach) and Notes (notes)") {
-		t.Errorf("%+v", checks)
+	// The app to move is the one an agent can, and unpublishing isn't offered, since a phone
+	// then deletes what it stored for the app.
+	for _, tc := range []struct {
+		coach, notes bool // shareable
+		moves, actor string
+	}{{false, false, "notes", actorAgent}, {false, true, "coach", actorAgent}, {true, false, "notes", actorAgent}, {true, true, "coach", actorPerson}} {
+		cfg.Apps[0].Shareable, cfg.Apps[1].Shareable = tc.coach, tc.notes
+		checks := sharedPortChecks(cfg)
+		if len(checks) != 1 || checks[0].Status != statusWarn || !strings.Contains(checks[0].Message, "Coach (coach) and Notes (notes)") ||
+			checks[0].App != tc.moves || checks[0].Actor != tc.actor || !strings.Contains(checks[0].Fix, "ovenlight publish --slug "+tc.moves+" --port <n>") || strings.Contains(checks[0].Fix, "unpublish") {
+			t.Errorf("shareable %v and %v: %+v", tc.coach, tc.notes, checks)
+		}
 	}
 }
 
@@ -2736,17 +3502,10 @@ func TestLoginEnvFailureIsReported(t *testing.T) {
 	const why = "/bin/zsh took over 10s to start"
 	var reply atomic.Pointer[controlReply]
 	reply.Store(&controlReply{OK: true, EnvError: why, Processes: map[string]ProcessStatus{}})
-	go func() {
-		for {
-			conn, err := control.Accept()
-			if err != nil {
-				return
-			}
-			json.NewDecoder(conn).Decode(&controlRequest{})
-			json.NewEncoder(conn).Encode(reply.Load())
-			conn.Close()
-		}
-	}()
+	serveEach(control, func(conn net.Conn) {
+		json.NewDecoder(conn).Decode(&controlRequest{})
+		json.NewEncoder(conn).Encode(reply.Load())
+	})
 	status := func() string {
 		t.Helper()
 		stdout := os.Stdout

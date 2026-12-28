@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/http/httpproxy"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"tailscale.com/client/local"
@@ -30,6 +32,7 @@ import (
 	"tailscale.com/envknob"
 	"tailscale.com/hostinfo"
 	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/netmon"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tka"
 	"tailscale.com/tsnet"
@@ -62,17 +65,19 @@ type appNode struct {
 	// turns off its key expiry, so it never needs a browser sign-in.
 	untaggedKey bool
 
-	srv    *tsnet.Server
-	logs   *restartingFile // backend.log, which close() closes so the node's directory can go
-	lc     *local.Client
-	whoIs  func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)     // lc.WhoIs; tests stub it
-	lcStat func(ctx context.Context) (*ipnstate.Status, error)                              // lc.Status, for peers; tests stub it
-	query  func(ctx context.Context, feature string) (*tailcfg.QueryFeatureResponse, error) // lc.QueryFeature; tests stub it
-	proxy  *httputil.ReverseProxy
-	copies *copies.Store // Keep Warm copies of the app (see copies.go)
-	ctx    context.Context
-	cancel context.CancelFunc
-	logf   func(format string, args ...any)
+	srv     *tsnet.Server
+	servers []*http.Server  // the ones serving, for close(); guarded by mu
+	logs    *restartingFile // backend.log, which close() closes so the node's directory can go
+	lc      *local.Client
+	whoIs   func(ctx context.Context, remoteAddr string) (*apitype.WhoIsResponse, error)     // lc.WhoIs; tests stub it
+	lcStat  func(ctx context.Context) (*ipnstate.Status, error)                              // lc.Status, for peers; tests stub it
+	query   func(ctx context.Context, feature string) (*tailcfg.QueryFeatureResponse, error) // lc.QueryFeature; tests stub it
+	login   func(ctx context.Context) error                                                  // lc.StartLoginInteractive; tests stub it
+	proxy   *httputil.ReverseProxy
+	copies  *copies.Store // Keep Warm copies of the app (see copies.go)
+	ctx     context.Context
+	cancel  context.CancelFunc
+	logf    func(format string, args ...any)
 
 	mu          sync.Mutex
 	app         App
@@ -102,42 +107,56 @@ type appNode struct {
 	metaFrom    uint64        // which of them meta and metaErr come from
 	reread      chan struct{} // closed when siteManifest's reread of the app ends; nil while none runs
 	loggedURL   string
-	noLinkAt    time.Time  // when the node began waiting for login without a link; zero when it isn't
-	loginErr    string     // tsnet's last login error, from its health warnings
-	lockSign    string     // while Tailnet Lock hasn't signed the running node: the command that signs it
-	lockOn      bool       // the running node's tailnet has Tailnet Lock on
-	lockedOut   []string   // the devices Tailnet Lock keeps from the running node (see applyLock)
-	lockMore    int        // and how many more it keeps out
-	noLinkLog   bool       // the log has said why no link came, since noLinkAt
-	reached     bool       // the node has had a network map this run
-	expired     bool       // the node's key has expired
-	keyID       string     // authKey's ID until the node first runs, so an unused key can be deleted
-	keyMinted   time.Time  // when authKey was minted; it expires appKeyTTL later
-	keyExpiry   *time.Time // when the node's key expires; nil when it doesn't
-	signedIn    bool       // the node had a login before this run (its saved state) or has run since
+	noLinkAt    time.Time     // when the node began waiting for a login link, or to learn whether it needs one; zero when it isn't
+	linkAsked   time.Time     // when the connector last asked for a link (see wantsLinkLocked)
+	statusAt    time.Time     // the wall clock at the last status read
+	outOfTouch  time.Duration // how long awake the running node has been out of touch with Tailscale's servers
+	loginErr    string        // tsnet's last login error, from its health warnings
+	lockSign    string        // while Tailnet Lock hasn't signed the running node: the command that signs it
+	lockOn      bool          // the running node's tailnet has Tailnet Lock on
+	lockedOut   []string      // the devices Tailnet Lock keeps from the running node (see applyLock)
+	lockMore    int           // and how many more it keeps out
+	noLinkLog   bool          // the log has said why no link came, since noLinkAt
+	reached     bool          // the node has had a network map this run
+	expired     bool          // the node's key has expired
+	keyID       string        // authKey's ID until the node first runs, so an unused key can be deleted
+	keyMinted   time.Time     // when authKey was minted; it expires appKeyTTL later
+	keyExpiry   *time.Time    // when the node's key expires; nil when it doesn't
+	signedIn    bool          // the node had a login before this run (its saved state) or has run since
 
 	connMu     sync.Mutex
-	guestConns map[string]map[*http.Request]context.CancelFunc // device ID -> live guest requests
+	guestConns map[string]map[*http.Request]context.CancelFunc // a guest's device ID, or loginKey and an untagged caller's login -> live requests
 }
+
+// loginKey starts the key of an untagged caller's live requests, which no device ID does.
+const loginKey = "login:"
 
 // nodeDir is where an app's node keeps its tailnet state.
 func nodeDir(stateDir, slug string) string { return filepath.Join(stateDir, "nodes", slug) }
 
-// clearNodeState deletes a node's state but keeps its certs folder, where tsnet keeps the
-// certificate for the app's name and the ACME account key that renews it. The node that
+// clearNodeState deletes the app's node state but keeps its certs folder, where tsnet keeps
+// the certificate for the app's name and the ACME account key that renews it. The node that
 // logs in next under the same name serves that certificate rather than asking for one:
-// Let's Encrypt issues only 5 a week for one name.
-func clearNodeState(dir string) error {
-	if _, err := os.Stat(filepath.Join(dir, "certs")); errors.Is(err, fs.ErrNotExist) {
-		return os.RemoveAll(dir)
+// Let's Encrypt issues only 5 a week for one name. It goes through root, the state folder's,
+// so a link or junction at nodes or the node's folder that leads out of the state folder is
+// refused, and nothing outside it is deleted.
+func clearNodeState(root *os.Root, slug string) error {
+	dir := filepath.Join("nodes", slug)
+	if _, err := root.Stat(filepath.Join(dir, "certs")); errors.Is(err, fs.ErrNotExist) {
+		return root.RemoveAll(dir)
 	}
-	entries, err := os.ReadDir(dir)
+	f, err := root.Open(dir)
+	if err != nil {
+		return err
+	}
+	entries, err := f.ReadDir(-1)
+	f.Close()
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		if e.Name() != "certs" {
-			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+			if err := root.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 				return err
 			}
 		}
@@ -193,14 +212,14 @@ type nodeProfile struct {
 	UserProfile struct{ LoginName string }
 }
 
-func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode {
+func newAppNode(app App, stateDir string, root *os.Root, dev devOptions, host *daemon) *appNode {
 	ctx, cancel := context.WithCancel(context.Background())
 	n := &appNode{
 		app:        app,
 		dir:        nodeDir(stateDir, app.Slug),
 		dev:        dev,
 		host:       host,
-		copies:     copies.Open(copiesDir(stateDir, app.Slug)),
+		copies:     openCopies(root, stateDir, app.Slug),
 		ctx:        ctx,
 		cancel:     cancel,
 		guestConns: map[string]map[*http.Request]context.CancelFunc{},
@@ -213,13 +232,33 @@ func newAppNode(app App, stateDir string, dev devOptions, host *daemon) *appNode
 		ModifyResponse: n.answer,
 		FlushInterval:  -1, // stream: server-sent events and long polls must not buffer
 		Transport:      newAppTransport(),
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			n.logf("upstream error %s %s: %v", logMethod(r.Method), logPath(r.URL.Path), err)
-			textError(w, http.StatusBadGateway, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now. Try again in a moment.", n.App().Name))
-		},
-		ErrorLog: log.New(log.Writer(), prefix, log.LstdFlags),
+		ErrorHandler:   n.noAnswer,
+		ErrorLog:       log.New(log.Writer(), prefix, log.LstdFlags),
 	}
 	return n
+}
+
+// statusGone is what the access log keeps for a request that ended before the app
+// answered, as nginx logs one: the caller left, or the connector ended it.
+const statusGone = 499
+
+// noAnswer is the proxy's ErrorHandler, for a request the app gave no answer. A live
+// page's event stream ends with the connection: a browser opens one again by itself after a
+// dropped connection, and never after a 502.
+func (n *appNode) noAnswer(w http.ResponseWriter, r *http.Request, err error) {
+	code := statusGone
+	if r.Context().Err() == nil {
+		code = http.StatusBadGateway
+		n.logf("upstream error %s %s: %v", logMethod(r.Method), logPath(r.URL.Path), err)
+		if r.Method != http.MethodGet || !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+			textError(w, code, codeUnavailable, fmt.Sprintf("%s isn't responding on its computer right now. Try again in a moment.", n.App().Name))
+			return
+		}
+	}
+	if rec, ok := w.(*statusRecorder); ok {
+		rec.status = code
+	}
+	panic(http.ErrAbortHandler) // the server ends the connection, with nothing sent or logged
 }
 
 // appTransport carries the proxy's requests to the app on 127.0.0.1. Only a request Go sends
@@ -266,11 +305,29 @@ func (n *appNode) setApp(app App) {
 	go n.refreshMeta()
 }
 
-// setOwner applies the configured owner login.
+// setOwner applies the configured owner login. When that changes who owns the app, the live
+// requests of anyone else signed in end, a WebSocket and a page's event stream among them:
+// everyone's when no owner is known.
 func (n *appNode) setOwner(login string) {
 	n.mu.Lock()
-	defer n.mu.Unlock()
+	was := cmp.Or(n.cfgOwner, n.owner)
 	n.cfgOwner = login
+	owner := cmp.Or(n.cfgOwner, n.owner)
+	n.mu.Unlock()
+	if sameUser(owner, was) {
+		return
+	}
+	n.connMu.Lock()
+	var theirs []string
+	for key := range n.guestConns {
+		if who, ok := strings.CutPrefix(key, loginKey); ok && !sameUser(who, owner) {
+			theirs = append(theirs, key)
+		}
+	}
+	n.connMu.Unlock()
+	for _, key := range theirs {
+		n.dropGuest(key)
+	}
 }
 
 func (n *appNode) upstream() *url.URL {
@@ -311,6 +368,7 @@ func (n *appNode) start() error {
 	// A node never starts on a network map saved to disk, even in a build that links the
 	// cache (one from source): a saved map hides a guest's removal until control answers.
 	envknob.Setenv("TS_USE_CACHED_NETMAP", "false")
+	signIn := proxySignIn()
 	n.srv = &tsnet.Server{
 		Dir:           n.dir,
 		Hostname:      n.App().Slug,
@@ -335,13 +393,16 @@ func (n *appNode) start() error {
 		n.logs.Close()
 		return err
 	}
+	if signIn {
+		stopUpload(n.srv.LogtailWriter())
+	}
 	setTimeWait(n.srv, n.logf)
 	lc, err := n.srv.LocalClient()
 	if err != nil {
 		n.close()
 		return err
 	}
-	n.lc, n.whoIs, n.lcStat, n.query = lc, lc.WhoIs, lc.Status, lc.QueryFeature
+	n.lc, n.whoIs, n.lcStat, n.query, n.login = lc, lc.WhoIs, lc.Status, lc.QueryFeature, lc.StartLoginInteractive
 	go n.watch()
 	go n.serve(443, n, func(up bool, errText string) { n.setServing(up, errText) })
 	go n.serve(policy.DefaultAdminPort, n.adminHandler(), func(up bool, _ string) {
@@ -351,6 +412,28 @@ func (n *appNode) start() error {
 	})
 	go n.refreshMeta()
 	return nil
+}
+
+// proxySignIn is whether the proxy this computer's environment names has a sign-in in its
+// address. Tailscale keeps the address in its state of the network, which it logs as each
+// node starts and as the network changes, so then the state is read for this computer
+// itself, which goes through no proxy, before the first node starts.
+var proxySignIn = sync.OnceValue(func() bool {
+	env := httpproxy.FromEnvironment()
+	if !strings.Contains(env.HTTPSProxy+env.HTTPProxy, "@") {
+		return false
+	}
+	netmon.LoginEndpointForProxyDetermination = "https://localhost/"
+	return true
+})
+
+// stopUpload has a node send no more of its backend log to Tailscale, whose errors can name
+// the proxy. Tailscale's switch for a whole program (TS_NO_LOGS_NO_SUPPORT) also stops a
+// node on a tailnet with network flow logs, which this leaves going.
+func stopUpload(backend io.Writer) {
+	if upload, ok := backend.(interface{ SetEnabled(bool) }); ok {
+		upload.SetEnabled(false)
+	}
 }
 
 // timeWait is how long an app's node holds a connection it closed. tsnet takes connections
@@ -372,8 +455,23 @@ func setTimeWait(srv *tsnet.Server, logf func(string, ...any)) {
 	}
 }
 
+// closeGrace is how long a closing node goes on carrying packets once its servers have
+// closed their connections, so the pages open on phones hear that theirs ended. They would
+// otherwise wait on a connection nothing answers any more.
+const closeGrace = 250 * time.Millisecond
+
 func (n *appNode) close() {
 	n.cancel()
+	n.mu.Lock()
+	servers := n.servers
+	n.servers = nil
+	n.mu.Unlock()
+	for _, hs := range servers {
+		hs.Close()
+	}
+	if len(servers) > 0 {
+		time.Sleep(closeGrace)
+	}
 	if n.srv != nil {
 		n.srv.Close()
 	}
@@ -569,8 +667,16 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 	defer n.mu.Unlock()
 	if st.BackendState != n.backend {
 		n.logf("node state %s", st.BackendState)
+		n.noLinkAt, n.noLinkLog = time.Time{}, false
 	}
 	n.backend = st.BackendState
+	now := time.Now().Round(0) // the wall clock, whose gaps show a sleep (see awakeFor)
+	if st.BackendState == "Running" && st.Self != nil && !st.Self.Online {
+		n.outOfTouch += awakeFor(n.statusAt, now)
+	} else {
+		n.outOfTouch = 0
+	}
+	n.statusAt = now
 	n.authURL = st.AuthURL
 	n.loginErr = ""
 	for _, h := range st.Health {
@@ -582,8 +688,12 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		n.reached = n.reached || st.Self.InNetworkMap
 		n.expired = st.Self.Expired || st.Self.KeyExpiry != nil && time.Now().After(*st.Self.KeyExpiry)
 	}
+	if n.wantsLinkLocked() && time.Since(n.linkAsked) >= linkRetry {
+		n.linkAsked = time.Now()
+		go n.askLink()
+	}
 	switch {
-	case st.BackendState != "NeedsLogin" || st.AuthURL != "":
+	case st.BackendState != "NeedsLogin" && st.BackendState != "NoState" || st.AuthURL != "":
 		n.noLinkAt, n.noLinkLog = time.Time{}, false
 	case n.noLinkAt.IsZero():
 		n.noLinkAt = time.Now()
@@ -591,7 +701,7 @@ func (n *appNode) applyStatus(st *ipnstate.Status) bool {
 		n.noLinkLog = true
 		switch loginErr, unreachable, restart := n.noLinkLocked(); {
 		case unreachable:
-			n.logf("no login link after %v: the node %s; check the network connection, and any VPN or firewall", loginLinkWait, unreachableText(loginErr))
+			n.logf("not signed in, and no login link, after %v: the node %s. %s", loginLinkWait, unreachableText(loginErr), noServerFix(loginErr))
 		case restart:
 			n.logf("no login link after %v: the node lost its login; restart the connector to get a new link", loginLinkWait)
 		case loginErr != "":
@@ -649,19 +759,40 @@ const loginLinkWait = 30 * time.Second
 // loginErrorHealth starts tsnet's health warning that holds its last login error.
 const loginErrorHealth = "You are logged out. The last login error was: "
 
-// noLinkLocked says why the node has had no login link for loginLinkWait: its last login
-// error, whether it can't reach Tailscale's login server, and whether it needs the
-// connector restarted. Only a node that hasn't reached the server this run, and whose key
-// hasn't expired, counts as unreachable, and only while it has no error or one from a
-// request that got no answer. tsnet asks for a link only as it starts, so the owner's node
-// that reached the server, or whose key expired, gets one when the connector restarts (a
-// shareable one logs in again with reshareCommand).
+// linkRetry is how long after asking for a login link a node that still has none asks again.
+const linkRetry = 3 * time.Minute
+
+// wantsLinkLocked is whether the connector asks for the node's login link: tsnet asks only
+// as it starts, so a node whose key expires later would get none until the connector
+// restarts. One removed from the tailnet stays Running and out of touch, so it isn't known
+// to need a login before a restart (see offlineChecks). A shareable or tagged node asks
+// for none, as it logs in again with reshareCommand, nor does one waiting for its first
+// login, which tsnet asked for.
+func (n *appNode) wantsLinkLocked() bool {
+	return n.backend == "NeedsLogin" && n.authURL == "" && n.login != nil && (n.reached || n.expired) && !n.app.Shareable && len(n.tags) == 0
+}
+
+// askLink asks Tailscale for a login link, which the status then shows. It opens no browser.
+func (n *appNode) askLink() {
+	ctx, cancel := context.WithTimeout(n.ctx, 30*time.Second)
+	defer cancel()
+	if err := n.login(ctx); err != nil && n.ctx.Err() == nil {
+		n.logf("couldn't ask Tailscale for a new login link: %v", err)
+	}
+}
+
+// noLinkLocked says why the node has had no login link for loginLinkWait, or hasn't learnt
+// whether it needs one: its last login error, whether it can't reach Tailscale's login
+// server, and whether it needs the connector restarted. Only a node that hasn't reached the
+// server this run, and whose key hasn't expired, counts as unreachable, and only while it
+// has no error or one from a request that got no answer. A node that lost its login and got
+// no link by asking (see wantsLinkLocked) gets one when the connector restarts.
 func (n *appNode) noLinkLocked() (loginErr string, unreachable, restart bool) {
 	if n.noLinkAt.IsZero() || time.Since(n.noLinkAt) < loginLinkWait {
 		return "", false, false
 	}
 	unreachable = !n.reached && !n.expired && (n.loginErr == "" || unansweredLogin.MatchString(n.loginErr))
-	return n.loginErr, unreachable, (n.reached || n.expired) && !n.app.Shareable && len(n.tags) == 0
+	return n.loginErr, unreachable, n.backend == "NeedsLogin" && (n.reached || n.expired) && !n.app.Shareable && len(n.tags) == 0
 }
 
 // unansweredLogin matches a login error from a request that got no answer, which Go's
@@ -782,8 +913,17 @@ func (n *appNode) serve(port int, handler http.Handler, report func(up bool, err
 				IdleTimeout:       2 * time.Minute,
 				MaxHeaderBytes:    64 << 10,
 				ErrorLog:          log.New(log.Writer(), "["+n.App().Slug+"] ", log.LstdFlags),
+				// A WebSocket's connection is no longer the server's to close. The proxy
+				// closes it when its request's context ends, which the node's ends.
+				BaseContext: func(net.Listener) context.Context { return n.ctx },
 			}
-			go func() { <-n.ctx.Done(); hs.Close() }()
+			n.mu.Lock()
+			if n.ctx.Err() == nil {
+				n.servers = append(n.servers, hs) // close closes it
+			} else {
+				hs.Close() // the node closed meanwhile, so Serve returns at once
+			}
+			n.mu.Unlock()
 			err = hs.Serve(ln)
 			report(false, "")
 		}
@@ -859,37 +999,37 @@ func (n *appNode) deviceID() string {
 	return n.selfID
 }
 
-// trackGuest registers a guest's request so revoking the guest can end it, including a
-// WebSocket that outlives the request: the proxy closes the upgraded connection when
-// the request's context ends.
-func (n *appNode) trackGuest(r *http.Request, deviceID string) (*http.Request, func()) {
+// trackGuest registers a caller's request under key (see guestConns) so revoking a guest,
+// or a new owner, can end it, including a WebSocket that outlives the request: the proxy
+// closes the upgraded connection when the request's context ends.
+func (n *appNode) trackGuest(r *http.Request, key string) (*http.Request, func()) {
 	ctx, cancel := context.WithCancel(r.Context())
 	r = r.WithContext(ctx)
 	n.connMu.Lock()
-	if n.guestConns[deviceID] == nil {
-		n.guestConns[deviceID] = map[*http.Request]context.CancelFunc{}
+	if n.guestConns[key] == nil {
+		n.guestConns[key] = map[*http.Request]context.CancelFunc{}
 	}
-	n.guestConns[deviceID][r] = cancel
+	n.guestConns[key][r] = cancel
 	n.connMu.Unlock()
 	return r, func() {
 		cancel()
 		n.connMu.Lock()
-		delete(n.guestConns[deviceID], r)
-		if len(n.guestConns[deviceID]) == 0 {
-			delete(n.guestConns, deviceID)
+		delete(n.guestConns[key], r)
+		if len(n.guestConns[key]) == 0 {
+			delete(n.guestConns, key)
 		}
 		n.connMu.Unlock()
 	}
 }
 
-// dropGuest ends every live request from the device.
-func (n *appNode) dropGuest(deviceID string) {
+// dropGuest ends every live request under key (see guestConns).
+func (n *appNode) dropGuest(key string) {
 	n.connMu.Lock()
 	defer n.connMu.Unlock()
-	for _, cancel := range n.guestConns[deviceID] {
+	for _, cancel := range n.guestConns[key] {
 		cancel()
 	}
-	delete(n.guestConns, deviceID)
+	delete(n.guestConns, key)
 }
 
 // peerInfo is a device the node can see, for the post-change health check.
@@ -994,7 +1134,8 @@ var errLeavesApp = errors.New("redirect leaves the app")
 // metaClient reads the app for discovery, following as many redirects as check allows
 // while they stay on the app, and over plain http, the one scheme the app answers there.
 var metaClient = &http.Client{
-	Timeout: 5 * time.Second,
+	Transport: onApp{http.DefaultTransport},
+	Timeout:   5 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Host != via[0].URL.Host || len(via) > maxRedirects {
 			return errLeavesApp
@@ -1013,9 +1154,10 @@ type NodeStatus struct {
 	URL         string     `json:"url,omitempty"`
 	AdminURL    string     `json:"adminURL,omitempty"`
 	LoginURL    string     `json:"loginURL,omitempty"`
-	LoginErr    string     `json:"loginError,omitempty"`      // tsnet's last login error, once the node has waited loginLinkWait for a link
+	Offline     bool       `json:"offline,omitempty"`         // running, but out of touch with Tailscale's servers for offlineAfter
+	LoginErr    string     `json:"loginError,omitempty"`      // tsnet's last login error, once the node has waited loginLinkWait to sign in or for a link
 	NoServer    bool       `json:"noLoginServer,omitempty"`   // that wait is because it can't reach Tailscale's login server (see noLinkLocked)
-	Restart     bool       `json:"restartForLogin,omitempty"` // or because it lost its login (removed, or its key expired) and gets a link when the connector restarts
+	Restart     bool       `json:"restartForLogin,omitempty"` // or because it lost its login (removed, or its key expired) and asking brought no link: one comes when the connector restarts
 	Owner       string     `json:"owner,omitempty"`           // who counts as the owner
 	NodeUser    string     `json:"nodeUser,omitempty"`        // the untagged node's own user
 	OwnerName   string     `json:"ownerName,omitempty"`       // that user's display name
@@ -1044,7 +1186,8 @@ func (n *appNode) status() NodeStatus {
 	}
 	s := NodeStatus{appInfo: n.app.view(), Backend: n.backend, DNSName: n.dnsName, Owner: owner, NodeUser: n.owner, OwnerName: n.ownerName,
 		Tags: slices.Clone(n.tags), DeviceID: n.selfID, KeyExpiry: n.keyExpiry, Error: n.lastErr, Cert: n.cert, CertErr: n.certErr, LockSign: n.lockSign,
-		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut), LockMore: n.lockMore, serves: n.serving}
+		Lock: n.lockOn, LockedOut: slices.Clone(n.lockedOut), LockMore: n.lockMore, serves: n.serving,
+		Offline: n.backend == "Running" && n.outOfTouch >= offlineAfter}
 	switch {
 	case n.lockSign != "": // running, and serving if it can, but no device can reach it
 		s.State = "locked-out"
@@ -1066,6 +1209,7 @@ func (n *appNode) status() NodeStatus {
 		s.State = "stopped"
 	default:
 		s.State = "starting"
+		s.LoginErr, s.NoServer, _ = n.noLinkLocked()
 	}
 	if n.dnsName != "" && (s.State == "serving" || n.backend == "Running") {
 		s.URL = "https://" + n.dnsName + "/"
@@ -1182,15 +1326,21 @@ func (n *appNode) checkCertificate(ctx context.Context) error {
 	return err
 }
 
-// backendLogger writes tsnet's verbose backend log to a file in the node's directory,
-// moving it to backend.log.1 whenever it grows past 10 MB. Lines after the file is
-// closed, or when it can't be opened, are dropped.
+// urlSignIn is the sign-in in a URL, a proxy's.
+var urlSignIn = regexp.MustCompile(`://[^\s/@"]+@`)
+
+// backendLogger writes tsnet's verbose backend log, but for a sign-in in a URL, to a file in
+// the node's directory, moving it to backend.log.1 whenever it grows past 10 MB. Lines
+// after the file is closed, or when it can't be opened, are dropped.
 func backendLogger(path string) (*restartingFile, func(string, ...any)) {
 	f := &restartingFile{path: path, max: 10 << 20}
 	if err := f.open(0); err != nil {
 		f.closed = true
 	}
-	return f, log.New(f, "", log.LstdFlags|log.Lmicroseconds).Printf
+	lines := log.New(f, "", log.LstdFlags|log.Lmicroseconds)
+	return f, func(format string, args ...any) {
+		lines.Print(urlSignIn.ReplaceAllString(fmt.Sprintf(format, args...), "://"))
+	}
 }
 
 // restartingFile is a log file that starts over once it would grow past max bytes,

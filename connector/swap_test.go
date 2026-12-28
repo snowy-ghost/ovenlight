@@ -163,7 +163,7 @@ func TestSwapInChecksTheStateFolder(t *testing.T) {
 		t.Skip("root leaves the folder alone")
 	}
 	d, installed, next := swapRig(t)
-	want := openToOthers(t, d.stateDir) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
+	want := openToOthers(t, d.stateDir) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp + modeFixFor(d.stateDir)
 	u := &updater{d: d, now: time.Now, swap: d.swapIn}
 	u.apply(pendingSwap{Version: "1.2.0", Next: next, Namespace: nsLatest})
 	if f := u.st.Failed; f == nil || f.Version != "1.2.0" || f.Error != want {
@@ -190,7 +190,7 @@ func TestSwapInChecksTheConfigFolder(t *testing.T) {
 		t.Skip("root owns every folder it makes")
 	}
 	d, installed, next := swapRig(t)
-	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice
+	want := openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice(d.configPath)
 	u := &updater{d: d, now: time.Now, swap: d.swapIn}
 	u.apply(pendingSwap{Version: "1.2.0", Next: next, Namespace: nsLatest})
 	if f := u.st.Failed; f == nil || f.Version != "1.2.0" || f.Error != want {

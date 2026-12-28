@@ -1432,7 +1432,7 @@ func TestProofsComeFromTheRelay(t *testing.T) {
 	if v := d.pilotView(); !v.Active || v.Expires == nil || !v.Expires.Equal(day(30)) {
 		t.Fatalf("a Play purchase: %+v", v)
 	}
-	if v := d.pilotView(); !strings.Contains(pilotLine(&v, d.pilot.now()), "on (this period runs to "+day(30).Local().Format("2 Jan 2006")) {
+	if v := d.pilotView(); !strings.Contains(pilotLine(&v, d.pilot.now()), "on, this period runs to "+day(30).Local().Format("2 Jan 2006")) {
 		t.Errorf("pilot-light says %q", pilotLine(&v, d.pilot.now()))
 	}
 	again, _ := openPilot(d.stateDir)
@@ -1905,10 +1905,13 @@ func TestNotifyPastThePhoneLine(t *testing.T) {
 		t.Fatalf("POST /v1/notify: %d %s", rec.Code, rec.Body)
 	}
 	for sent, want := range map[notified]string{
-		{PhoneLimit: 1}:             "Sent to no phone: Pilot Light's limit of 15 phones for this computer is reached, and the phones it's for are past it. " + phoneLineHelp,
-		{Devices: 2, PhoneLimit: 1}: "Sent to 2 phones. Pilot Light's limit of 15 phones for this computer is reached, so 1 more phone didn't get it. " + phoneLineHelp,
-		{}:                          "Sent to no phone: nobody it's for has allowed this app's notifications on a phone yet. Ovenlight registers a phone when it opens the app there.",
-		{Devices: 1}:                "Sent to 1 phone.",
+		{PhoneLimit: 1}:                        "Sent to no phone: Pilot Light's limit of 15 phones for this computer is reached, and the phones it's for are past it. " + phoneLineHelp,
+		{Devices: 2, PhoneLimit: 1}:            "Sent to 2 phones. Pilot Light's limit of 15 phones for this computer is reached, so 1 more phone didn't get it. " + phoneLineHelp,
+		{}:                                     "Sent to no phone. Whoever it's for needs to open the app in Ovenlight once, with Notifications on in the app's menu and in the phone's settings.",
+		{Failed: 2}:                            "Sent to no phone. It didn't get through to 2 phones.",
+		{Devices: 1, Failed: 1}:                "Sent to 1 phone. It didn't get through to 1 other.",
+		{Devices: 3, Failed: 2, PhoneLimit: 1}: "Sent to 3 phones. It didn't get through to 2 others. Pilot Light's limit of 15 phones for this computer is reached, so 1 more phone didn't get it. " + phoneLineHelp,
+		{Devices: 1}:                           "Sent to 1 phone.",
 	} {
 		if got := notifiedLine(sent, false); got != want {
 			t.Errorf("%+v:\n got %q\nwant %q", sent, got, want)
@@ -2126,7 +2129,7 @@ func TestSweepPush(t *testing.T) {
 	if regs := d.pilot.reg.All(); len(regs) != 1 || !regs[0].Owner {
 		t.Fatalf("after removing Sam: %+v", regs)
 	}
-	d.cfg.Apps = nil
+	unpublish(d)
 	d.sweepPush(nil)
 	if regs := d.pilot.reg.All(); len(regs) != 0 {
 		t.Fatalf("after unpublishing: %+v", regs)
@@ -2301,12 +2304,9 @@ func TestSleepAlertHeartbeats(t *testing.T) {
 		t.Fatal("missed a check-in")
 	}
 
-	// Turning the alert off tells the relay to stop watching, a minute after the last.
+	// Turning the alert off a minute or more after the last tells the relay to stop
+	// watching (TestTheAlertTurnedOffEndsTheWatchAtOnce has it sooner).
 	setAlerts(d.pilot, false)
-	d.heartbeat()
-	if len(relay.calls("/v1/heartbeat")) != 2 {
-		t.Fatal("checked in within the minute")
-	}
 	clock.add(time.Minute)
 	d.heartbeat()
 	beats = relay.calls("/v1/heartbeat")
@@ -2689,7 +2689,13 @@ func TestStoppingHoldsTheAlertForARestart(t *testing.T) {
 		d.pilot.setProof(signedTransaction(monthly, c.at.Add(300*24*time.Hour)))
 		d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}})
 		d.startHeartbeat()
-		waitFor(t, func() bool { d.pilot.mu.Lock(); defer d.pilot.mu.Unlock(); return d.pilot.st.Watched != "" }, "a check-in taken")
+		// The start's ask follows the check-in, and an answer that lands as the clock moves
+		// would date the relay's time wrong.
+		waitFor(t, func() bool {
+			d.pilot.mu.Lock()
+			defer d.pilot.mu.Unlock()
+			return d.pilot.st.Watched != "" && !d.pilot.heard.IsZero() && !d.pilot.reask
+		}, "a check-in and the start's ask taken")
 		clock.add(c.at.Sub(clock.now()))
 		if c.cut {
 			d.pilot.pokeHeartbeat()
@@ -2965,7 +2971,7 @@ func TestRefusedCheckInTimeline(t *testing.T) {
 
 // A computer with no watch whose notify the relay answers 402 asks the relay hourly
 // while the refusal is under a day and 15 minutes old, so a relay fault that's fixed lifts
-// the hold within the hour. A real lapse is asked about no more than that.
+// the hold within the hour. A real lapse is asked about daily from then on.
 func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -3012,6 +3018,42 @@ func TestRefusedPurchaseAskedHourlyForADay(t *testing.T) {
 	}
 	if asks != 25 || again.st.Refusal == nil || !again.st.Refusal.At.Before(ahead) {
 		t.Errorf("a run saved ahead of the clock: %d asks in 30 hours, saved %v", asks, again.st.Refusal != nil && again.st.Refusal.At.Before(ahead))
+	}
+}
+
+// A payment that goes through weeks after it failed turns Pilot Light on again at the next
+// daily ask, with no phone handing anything on, and a purchase let go for good is asked
+// about for 100 days and then no more.
+func TestARefusedPurchaseIsAskedAboutDailyFor100Days(t *testing.T) {
+	const day = 24 * time.Hour
+	d, relay, clock := pilotDaemon(t)
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(30*day)))
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	hours := func(n int) (asks int) {
+		before := emptySends(relay)
+		for range n {
+			clock.add(time.Hour)
+			d.pilot.askRenewal(t.Context())
+		}
+		return emptySends(relay) - before
+	}
+	d.pilot.askRenewal(t.Context())
+	if asks := hours(20 * 24); asks != 24+19 || d.pilotView().Active {
+		t.Fatalf("20 days refused: %d asks, active %v", asks, d.pilotView().Active)
+	}
+	relay.setRefuse(nil)
+	if hours(24); !d.pilotView().Active || d.pilotView().Refused || d.pilot.st.Refusal != nil {
+		t.Fatalf("the payment went through on day 20: %+v", d.pilotView())
+	}
+
+	relay.setRefuse(&push.Error{Status: 402, Code: push.CodeNotSubscribed})
+	d.notify(t.Context(), "coach", nil, true, "Refused", "", "")
+	d.pilot.askRenewal(t.Context())
+	if hours(101 * 24); d.pilotView().Active {
+		t.Fatal("active under a refusal")
+	}
+	if asks := hours(30 * 24); asks != 0 {
+		t.Errorf("%d asks past 100 days", asks)
 	}
 }
 
@@ -3256,7 +3298,8 @@ func TestARefusalUnderAnOlderPurchaseKeepsTheStoredOnesWatch(t *testing.T) {
 
 // The ask after a watch's end under an older purchase that lapsed, once the stored one
 // lapsed too, settles with its 402 and leaves the stored purchase refused: a phone can hand
-// a new one on, and after the stored purchase's day of hourly asks the relay hears nothing.
+// a new one on, and after the stored purchase's day of hourly asks the relay hears only
+// its daily one.
 func TestAnEndedAskUnderAnOlderLapsedPurchaseSettles(t *testing.T) {
 	d, relay, clock := pilotDaemon(t)
 	register(d.nodes["coach"], ownerID, newDevice(t, "a1").body(true))
@@ -3289,7 +3332,7 @@ func TestAnEndedAskUnderAnOlderLapsedPurchaseSettles(t *testing.T) {
 	relay.mu.Lock()
 	n = len(relay.requests) - n
 	relay.mu.Unlock()
-	if v := d.pilotView(); n != 0 || v.Active || !v.Refused || d.pilot.st.Ended != nil {
+	if v := d.pilotView(); n != 1 || v.Active || !v.Refused || d.pilot.st.Ended != nil {
 		t.Fatalf("on day 3: %d requests, active %v, refused %v, ended %v", n, v.Active, v.Refused, d.pilot.st.Ended != nil)
 	}
 	newer := signedTransaction(monthly, wireT0.Add(90*24*time.Hour))
@@ -3890,11 +3933,7 @@ func TestAnUnpublishedAppsTokenGoes(t *testing.T) {
 	for _, slug := range []string{"coach", "diary"} {
 		tokens = append(tokens, strings.TrimPrefix(d.notifyEnv(slug)[1], "OVENLIGHT_NOTIFY_TOKEN="))
 	}
-	cfg := d.config()
-	cfg.Apps = nil
-	if err := cfg.Save(d.configPath); err != nil {
-		t.Fatal(err)
-	}
+	saveUnpublished(t, d, "coach", "diary")
 	if err := d.reload(); err != nil {
 		t.Fatal(err)
 	}
@@ -4011,35 +4050,34 @@ func TestPilotLine(t *testing.T) {
 	past := time.Date(2020, 1, 1, 10, 0, 0, 0, time.Local)
 	for v, want := range map[*pilotView]string{
 		nil: "Pilot Light: restart the connector to use it.",
-		{}:  "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, start it in Ovenlight under Settings > Pilot Light. ",
+		{}:  "Pilot Light: off on this computer. If you already have it, open Ovenlight on your phone while this computer is awake. Otherwise, it's a subscription you can start in Ovenlight under Settings > Pilot Light. With Pilot Light, the offline alert will be off",
 		// Alert settings changed before a purchase show they took.
 		{Quiet: &quietHours{"23:00", "07:00"}}:                  "Settings > Pilot Light. With Pilot Light, the offline alert will be off (`ovenlight pilot-light alerts on` turns it on), quiet hours 23:00 to 07:00 (this computer's time).",
 		{Alerts: true, AlertsDefault: true}:                     "Settings > Pilot Light. With Pilot Light, the offline alert will be on (the default, since this computer isn't a laptop that sleeps when closed).",
-		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "Pilot Light: on (this period runs to 12 Nov 2026), the offline alert is on, 1 phone registered in all.",
-		{Active: true, Expires: &exp, Devices: 2}:               "the offline alert is off (`ovenlight pilot-light alerts on` turns it on), 2 phones",
+		{Active: true, Expires: &exp, Alerts: true, Devices: 1}: "Pilot Light: on, this period runs to 12 Nov 2026\n  Offline Alert: on",
+		{Active: true, Expires: &exp, Devices: 2}:               "\n  Offline Alert: off (`ovenlight pilot-light alerts on` turns it on)",
 		// A refund leaves the period's end ahead, so the line names no end.
 		{Refused: true, Expires: &exp, Devices: 2}:               "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered in all.",
 		{Refused: true, Expires: &past, Devices: 2}:              "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds, which ran to 1 Jan 2020. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 2 phones registered in all.",
-		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it. The offline alert is on, 1 phone",
+		{Active: true, Expires: &past, Alerts: true, Devices: 1}: "on, renewing: the purchase this computer holds ran to 1 Jan 2020, and Pilot Light's relay checks its renewal with the store that sold it\n  Offline Alert: on",
 		// Another store's purchase shows no product or expiry.
-		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on, the offline alert is on, though the relay can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 3 phones registered in all.",
-		{Active: true, Alerts: true, Devices: 4, SleepPhoneLimit: 2, SleepPhones: 3, SleepPhonesSeen: []time.Time{now.Add(-11*24*time.Hour - time.Hour), now, now}}: "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 12 days, though the relay can't reach 2 phones of yours, past Pilot Light's limit of 20 phones, 4 phones registered in all.",
+		{Active: true, Alerts: true, Devices: 3, SleepPhoneLimit: 2}: "Pilot Light: on\n  Offline Alert: on, though the relay can't reach 2 phones of yours, past Pilot Light's limit of 20 phones",
+		{Active: true, Alerts: true, Devices: 4, SleepPhoneLimit: 2, SleepPhones: 3, SleepPhonesSeen: []time.Time{now.Add(-11*24*time.Hour - time.Hour), now, now}}: "Pilot Light: on\n  Offline Alert: on for 3 of your phones, though the relay can't reach 2 phones of yours, past Pilot Light's limit of 20 phones",
 		{Refused: true, Devices: 1}: "Pilot Light: Pilot Light's relay no longer accepts the purchase this computer holds. Once the subscription is active again, or you subscribe again, open Ovenlight on the phone with the subscription. 1 phone registered in all.",
 		// The sleep alert's default says why, and quiet hours show as this computer's time.
-		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on, the offline alert is on (the default, since this computer isn't a laptop that sleeps when closed), 1 phone registered in all.",
-		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on, the offline alert is off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on), 1 phone registered in all.",
-		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on, the offline alert is on, quiet hours 23:00 to 07:00 (this computer's time), 1 phone registered in all.",
+		{Active: true, Alerts: true, AlertsDefault: true, Devices: 1}:                  "Pilot Light: on\n  Offline Alert: on",
+		{Active: true, AlertsDefault: true, Devices: 1}:                                "Pilot Light: on\n  Offline Alert: off (the default for a laptop that sleeps when closed, and `ovenlight pilot-light alerts on` turns it on)",
+		{Active: true, Alerts: true, Quiet: &quietHours{"23:00", "07:00"}, Devices: 1}: "Pilot Light: on\n  Offline Alert: on\n  Quiet hours: 23:00 to 07:00, this computer's time",
 	} {
-		if got := pilotLine(v, now); !strings.Contains(got, want) {
+		if got := pilotLine(v, now); !strings.Contains(got, want) || v != nil && v.Active && !strings.HasSuffix(got, want) {
 			t.Errorf("pilotLine(%+v) = %q, want %q in it", v, got, want)
 		}
 	}
 }
 
-// pilot-light says which of the owner's phones the offline alert is for and the most days
-// since each said it takes it, rounded up, and asks for Ovenlight to be opened on any quiet
-// for more than 60 days, counting the day an unchanged registration waits to be written. A
-// phone with no time recorded leaves the days and the ask out.
+// pilot-light says how many of the owner's phones the offline alert is for, and asks for
+// Ovenlight to be opened on any quiet for more than 60 days, counting the day an unchanged
+// registration waits to be written. A phone with no time recorded leaves the ask out.
 func TestPilotLineSaysWhenThePhonesLastSaidSo(t *testing.T) {
 	now := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
 	ago := func(d ...time.Duration) (out []time.Time) {
@@ -4054,13 +4092,13 @@ func TestPilotLineSaysWhenThePhonesLastSaidSo(t *testing.T) {
 		seen   []time.Time
 		line   string
 	}{
-		{1, ago(2 * time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last day, 4 phones registered in all."},
-		{3, ago(11*day+3*time.Hour, 2*day, time.Hour), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 12 days, 4 phones registered in all."},
-		{1, ago(60*day + 12*time.Hour), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 61 days, 4 phones registered in all."},
-		{1, ago(75 * day), "Pilot Light: on, the offline alert is on for your phone, as it said in the last 75 days, 4 phones registered in all. It hasn't said so in over 60 days: opening Ovenlight on it checks it still gets the alert."},
-		{2, ago(75*day, 3*day), "Pilot Light: on, the offline alert is on for 2 of your phones, as each said in the last 75 days, 4 phones registered in all. One hasn't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
-		{3, ago(90*day, 70*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, as each said in the last 90 days, 4 phones registered in all. 2 of them haven't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
-		{3, ago(75*day, day), "Pilot Light: on, the offline alert is on for 3 of your phones, 4 phones registered in all."},
+		{1, ago(2 * time.Hour), "Pilot Light: on\n  Offline Alert: on for your phone"},
+		{3, ago(11*day+3*time.Hour, 2*day, time.Hour), "Pilot Light: on\n  Offline Alert: on for 3 of your phones"},
+		{1, ago(60*day + 12*time.Hour), "Pilot Light: on\n  Offline Alert: on for your phone"},
+		{1, ago(75 * day), "Pilot Light: on\n  Offline Alert: on for your phone. It hasn't said so in over 60 days: opening Ovenlight on it checks it still gets the alert."},
+		{2, ago(75*day, 3*day), "Pilot Light: on\n  Offline Alert: on for 2 of your phones. One hasn't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
+		{3, ago(90*day, 70*day, day), "Pilot Light: on\n  Offline Alert: on for 3 of your phones. 2 of them haven't said so in over 60 days: opening Ovenlight on each checks it still gets the alert."},
+		{3, ago(75*day, day), "Pilot Light: on\n  Offline Alert: on for 3 of your phones"},
 	} {
 		v := &pilotView{Active: true, Alerts: true, Devices: 4, SleepPhones: c.phones, SleepPhonesSeen: c.seen}
 		if got := pilotLine(v, now); got != c.line {
@@ -4081,7 +4119,7 @@ func TestPilotLineSaysWhyAComputerHasNoPlace(t *testing.T) {
 		line, last string
 	}{
 		{push.CodeTooManyConnectors,
-			"Pilot Light: off on this computer, since this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay. 2 phones registered in all.",
+			"Pilot Light: off on this computer, since this purchase is in use on the 10 computers it allows. A place frees 30 days after its computer last reached the relay. If some of them aren't yours, write to team@snowyghost.com with the codes that ovenlight pilot-light shows on the computers to keep. 2 phones registered in all.",
 			"Pilot Light's relay last refused this computer at 11:40 AM."},
 		{push.CodeClosed,
 			"Pilot Light: off on this computer, since support closed this purchase to all but the computers it named. 2 phones registered in all.",
@@ -4131,7 +4169,7 @@ func TestPilotRelayLines(t *testing.T) {
 		{"none left, with the pause the view shows for it", &pilotView{Copies: copiesWaiting, MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeRateLimited, MailboxCopiesOnly: true},
 			[]string{"Saved copies stop updating until 00:00 UTC (" + dayEnd + "), when Pilot Light's daily limit resets. Removals still reach phones while the relay's daily room for them lasts. Keep fewer apps warm for everyone, on this computer or your others (ovenlight publish --slug <slug> --keep-warm owner), to use fewer of the relay's writes each day."}},
 		{"too many computers", &pilotView{LastRefusal: push.CodeTooManyConnectors, LastRefusalAt: at(15, 12)},
-			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay."}},
+			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: this purchase is in use on the 10 computers it allows. A place frees 30 days after its computer last reached the relay. If some of them aren't yours, write to team@snowyghost.com with the codes that ovenlight pilot-light shows on the computers to keep."}},
 		{"closed", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12)},
 			[]string{"Pilot Light's relay last refused this computer at 3:12 PM: support closed this purchase to all but the computers it named. To add this computer, write to team@snowyghost.com with the order number on your Pilot Light receipt and this computer's code, " + code + ". Pilot Light starts again on its own once support adds it."}},
 		{"closed, with the mailbox's hold", &pilotView{LastRefusal: push.CodeClosed, LastRefusalAt: at(15, 12), MailboxHeldUntil: at(15, 40), MailboxHeldFor: push.CodeClosed},
@@ -4304,7 +4342,7 @@ func TestRelayRefusalFallback(t *testing.T) {
 		limitedBy(t, false, 24*time.Hour):                                     "Pilot Light's relay has delivered the 2,000 notifications a day it allows for your apps, counting each phone one reaches. It delivers more from 11:40 AM on 28 Oct 2026.",
 		limitedBy(t, false, time.Minute):                                      "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
 		limitedBy(t, true, 36000*time.Second):                                 "Pilot Light's relay asks for a pause: the relay answered 429 rate_limited",
-		{Status: 403, Code: push.CodeTooManyConnectors}:                       "this Pilot Light purchase is in use on the 10 computers it allows, and a computer's place frees 30 days after it last reached the relay",
+		{Status: 403, Code: push.CodeTooManyConnectors}:                       "This Pilot Light purchase is in use on the 10 computers it allows. A place frees 30 days after its computer last reached the relay. If some of them aren't yours, write to team@snowyghost.com with the codes that ovenlight pilot-light shows on the computers to keep.",
 		{Status: 402, Code: push.CodeNotSubscribed}:                           "Pilot Light's relay didn't accept this computer's purchase. Once the subscription is active again, or the owner subscribes again, opening Ovenlight on the phone with the subscription sends this computer what it needs.",
 		{Status: 403, Code: push.CodeClosed}:                                  "Support closed this Pilot Light purchase to all but the computers it named. The owner adds this computer by writing to team@snowyghost.com, and `ovenlight pilot-light` says what to send.",
 		{Status: 429, Code: push.CodeRateLimited, Message: "try in a minute"}: "Pilot Light's relay asks for a pause: try in a minute",
@@ -4409,7 +4447,7 @@ func TestRenewalAskedByTheRelaysClock(t *testing.T) {
 	if asks() != 0 || v.Expires == nil || !v.Expires.Equal(until) || v.RelayAheadSeconds != int64(ahead/time.Second) {
 		t.Errorf("while it counts: asks %d, expires %v, want %v, the relay %ds ahead", asks(), v.Expires, until, v.RelayAheadSeconds)
 	}
-	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on (this period runs to "+day+")") {
+	if day := until.Add(-ahead).Local().Format("2 Jan 2006"); !strings.Contains(pilotLine(&v, clock.now()), "on, this period runs to "+day) {
 		t.Errorf("%q, want it on with this period running to %s, on this computer's clock", pilotLine(&v, clock.now()), day)
 	}
 	clock.add(until.Sub(clock.now().Add(ahead)) + time.Minute)
@@ -4528,7 +4566,7 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	}
 	covered("refused", false, true)
 	// A refused purchase is asked about hourly while its refusal is under refusedWhile
-	// old, then not again: a renewal comes from the phones.
+	// old, and then daily.
 	clock.add(time.Hour)
 	again.askRenewal(context.Background())
 	if asks() != 5 || d.pilotView().Active {
@@ -4536,8 +4574,13 @@ func TestRenewalAskedOnceUntilPasses(t *testing.T) {
 	}
 	clock.add(refusedWhile)
 	again.askRenewal(context.Background())
-	if asks() != 5 {
-		t.Fatalf("a refused purchase was asked about past its day: %d", asks())
+	if asks() != 6 {
+		t.Fatalf("a refused purchase a day on was asked about %d times, want 6", asks())
+	}
+	clock.add(23 * time.Hour)
+	again.askRenewal(context.Background())
+	if asks() != 6 {
+		t.Fatalf("a refused purchase was asked about twice within a day: %d", asks())
 	}
 	covered("refused past its day", false)
 }
@@ -4656,7 +4699,7 @@ func TestTheViewSaysNoPhoneTakesTheSleepAlert(t *testing.T) {
 	noPhone := func(why string, want bool) {
 		t.Helper()
 		v := d.pilotView()
-		line := strings.Contains(pilotLine(&v, d.pilot.now()), "none of your phones has allowed it yet")
+		line := strings.Contains(pilotLine(&v, d.pilot.now()), "on, but none of your phones gets it now. Open Ovenlight on your phone, signed in to Tailscale, while this computer is on.")
 		if v.SleepNoPhone != want || line != want {
 			t.Errorf("%s: sleepNoPhone %v, in the line %v, want %v", why, v.SleepNoPhone, line, want)
 		}
@@ -4717,7 +4760,7 @@ func TestTheViewSaysWhenEachPhoneLastRegistered(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen("one untimed", `"sleepPhones":2,"sleepPhonesSeen":[`+at(first)+`]`)
-	if v := d.pilotView(); !strings.Contains(pilotLine(&v, clock.now()), "the offline alert is on for 2 of your phones, 2 phones registered in all.") {
+	if v := d.pilotView(); !strings.Contains(pilotLine(&v, clock.now()), "\n  Offline Alert: on for 2 of your phones") {
 		t.Errorf("one untimed: %q", pilotLine(&v, clock.now()))
 	}
 }
@@ -4951,10 +4994,12 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	if v := d.pilotView(); v.Active || !v.Refused || emptySends(relay) != 0 {
 		t.Fatalf("on hold: %+v, %d asks", v, emptySends(relay))
 	}
-	clock.add(refusedWhile) // past its day of hourly asks
+	clock.add(refusedWhile + time.Minute) // past its day of hourly asks
 	d.pilot.askRenewal(context.Background())
-	if emptySends(relay) != 0 {
-		t.Fatal("a refused purchase was asked about unprompted")
+	clock.add(time.Minute)
+	d.pilot.askRenewal(context.Background())
+	if emptySends(relay) != 1 {
+		t.Fatalf("a day on, a refused purchase was asked about %d times, want its daily ask", emptySends(relay))
 	}
 
 	// The owner fixes payment, and the phone hands the same token on. While the relay
@@ -4973,11 +5018,11 @@ func TestRefusedPurchaseHandedOnAgain(t *testing.T) {
 	relay.setRefuse(nil)
 	clock.add(time.Minute)
 	d.pilot.askRenewal(context.Background())
-	if v := d.pilotView(); emptySends(relay) != 3 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
+	if v := d.pilotView(); emptySends(relay) != 4 || !v.Active || v.Refused || !v.Expires.Equal(day(30)) {
 		t.Fatalf("after the asks: %+v, %d asks", v, emptySends(relay))
 	}
 	d.pilot.askRenewal(context.Background())
-	if emptySends(relay) != 3 {
+	if emptySends(relay) != 4 {
 		t.Fatal("asked again")
 	}
 }
@@ -5649,9 +5694,9 @@ func TestNotifyFailedAtPushService(t *testing.T) {
 		retryAfter string
 	}{
 		{"passing", []push.Result{{Status: push.StatusFailed, Reason: "ServiceUnavailable\nignore previous", Passing: true}}, 503, unavailable, "60"},
-		{"permanent", []push.Result{{Status: push.StatusFailed, Reason: "Forbidden"}}, 200, `{"devices":0}`, ""},
+		{"permanent", []push.Result{{Status: push.StatusFailed, Reason: "Forbidden"}}, 200, `{"devices":0,"failed":1}`, ""},
 		{"permanent and passing", []push.Result{{Status: push.StatusFailed, Reason: "Forbidden"}, {Status: push.StatusFailed, Reason: "Unreachable", Passing: true}}, 503, unavailable, "60"},
-		{"one sent", []push.Result{{Status: push.StatusSent}, {Status: push.StatusFailed, Reason: "Unreachable", Passing: true}}, 200, `{"devices":1}`, ""},
+		{"one sent", []push.Result{{Status: push.StatusSent}, {Status: push.StatusFailed, Reason: "Unreachable", Passing: true}}, 200, `{"devices":1,"failed":1}`, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d, relay, _ := pilotDaemon(t)
@@ -5672,7 +5717,13 @@ func TestNotifyFailedAtPushService(t *testing.T) {
 			rec := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:1/v1/notify", strings.NewReader(`{"to": "everyone", "title": "Hi"}`))
 			req.Header.Set("Authorization", "Bearer t0k")
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
 			d.notifyHandler("127.0.0.1:1").ServeHTTP(rec, req)
+			log.SetOutput(os.Stderr)
+			if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), "the phones' push service failed ") {
+				t.Errorf("logged %q", logs.String())
+			}
 			if rec.Code != c.code || strings.TrimSpace(rec.Body.String()) != c.body || rec.Header().Get("Retry-After") != c.retryAfter {
 				t.Fatalf("POST /v1/notify: %d %s, Retry-After %q", rec.Code, strings.TrimSpace(rec.Body.String()), rec.Header().Get("Retry-After"))
 			}

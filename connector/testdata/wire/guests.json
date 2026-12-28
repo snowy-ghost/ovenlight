@@ -1,7 +1,8 @@
 {
   "can": [
     "group",
-    "move"
+    "move",
+    "selfNamed"
   ],
   "guests": [
     {
@@ -42,7 +43,11 @@
       "app": "coach",
       "deviceName": "annie-pixel",
       "inviteId": "a7b8c9d0e1",
-      "claimedAt": "2026-10-01T13:04:05.123456789-07:00"
+      "claimedAt": "2026-10-01T13:04:05.123456789-07:00",
+      "selfNamed": {
+        "link": "Family chat",
+        "at": "2026-10-01T13:04:05.123456789-07:00"
+      }
     },
     {
       "deviceId": "nReviewPhone",

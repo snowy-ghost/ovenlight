@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -29,9 +30,7 @@ func shareFixture(t *testing.T, terminal bool, input string) (*daemon, *tsapites
 	t.Helper()
 	d, f := testDaemon(t)
 	f.Devices = []tsapi.Device{{ID: "3", NodeID: "ncoach", Name: "coach.tail1.ts.net", Hostname: "coach", Tags: []string{"tag:ovenlight-app-coach"}, Authorized: true}}
-	if err := d.cfg.Save(d.configPath); err != nil {
-		t.Fatal(err)
-	}
+	sharePort(t, d, freePort(t)) // share asks the app before it makes an invite
 	state := serveCLI(t, d)
 	wasTerminal, wasSteps, wasStdin := fromTerminal, shareSteps, os.Stdin
 	t.Cleanup(func() { fromTerminal, shareSteps, os.Stdin = wasTerminal, wasSteps, wasStdin })
@@ -45,7 +44,10 @@ func shareFixture(t *testing.T, terminal bool, input string) (*daemon, *tsapites
 	os.Stdin = r
 	t.Cleanup(func() { r.Close() })
 	steps := &[]string{}
-	shareSteps.token = func(*paths) error { t.Error("asked for a token"); return errors.New("no token step here") }
+	shareSteps.token = func(*paths, func([]tsapi.Device) error) error {
+		t.Error("asked for a token")
+		return errors.New("no token step here")
+	}
 	shareSteps.shareable = func(*paths, string, string, string) error {
 		t.Error("made the app shareable")
 		return errors.New("no shareable step here")
@@ -54,10 +56,10 @@ func shareFixture(t *testing.T, terminal bool, input string) (*daemon, *tsapites
 }
 
 // realToken is auth set's own step against the fake API.
-func realToken(f *tsapitest.Fake, steps *[]string) func(*paths) error {
-	return func(p *paths) error {
+func realToken(f *tsapitest.Fake, steps *[]string) func(*paths, func([]tsapi.Device) error) error {
+	return func(p *paths, fits func([]tsapi.Device) error) error {
 		*steps = append(*steps, "token")
-		return storeToken(p, f.URL(), "Paste it here (it won't be shown): ")
+		return storeToken(p, f.URL(), "Paste it here (it won't be shown): ", fits)
 	}
 }
 
@@ -74,6 +76,17 @@ func markShareable(d *daemon, steps *[]string) func(*paths, string, string, stri
 			c.Upsert(app)
 			return nil
 		})
+	}
+}
+
+// sharePort has the fixture's app on port.
+func sharePort(t *testing.T, d *daemon, port int) {
+	t.Helper()
+	d.mu.Lock()
+	d.cfg.Apps[0].Port = port
+	d.mu.Unlock()
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -101,6 +114,7 @@ func TestShareSetsUpSharingFirst(t *testing.T) {
 	d, f, state, steps := shareFixture(t, true, "Sam\n")
 	os.Remove(credentialsPath(d.configPath))
 	unshare(t, d)
+	f.Devices[0].Tags = nil // not shareable yet
 	// The token follows the name on standard input, as a person types one, then the other.
 	r, w, _ := os.Pipe()
 	w.WriteString("Sam\n" + f.Token + "\n")
@@ -115,9 +129,10 @@ func TestShareSetsUpSharingFirst(t *testing.T) {
 	if strings.Join(*steps, ",") != "token,shareable" {
 		t.Errorf("steps %v", *steps)
 	}
-	for _, want := range []string{"Who is the invite for? Type their name: ", "Sharing needs a Tailscale API access token", "\n  " + consoleKeys + "\n",
+	for _, want := range []string{"Who is the invite for? Type their name: ", "Sharing needs a Tailscale API access token", " You need to be an owner or admin of your Tailscale network.\n", "\nMake the token on this page:\n  " + consoleKeys + "\n",
+		"\nThis link works like a key: send it only to the person it's for.\n  https://",
 		"Saved the API access token", "Invite ", "can open Interview Coach",
-		"\nOnly your phones keep a copy of Interview Coach for when this computer can't be reached. To let your guests' phones keep one too: ovenlight publish --slug coach --keep-warm everyone\n"} {
+		"\nKeep Warm: only your phone keeps a copy of Interview Coach for when this computer can't be reached. To let your guests keep one too:\n  ovenlight publish --slug coach --keep-warm everyone\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}
@@ -136,6 +151,24 @@ func TestShareSetsUpSharingFirst(t *testing.T) {
 	}
 }
 
+// Renaming the network breaks the guests' links, so only the very first setup, before there
+// are any, says to do it first.
+func TestFirstShareSaysToRenameTheNetworkBefore(t *testing.T) {
+	for _, owner := range []string{"", "alex@example.com"} {
+		d, _, state, _ := shareFixture(t, true, "")
+		os.Remove(credentialsPath(d.configPath))
+		unshare(t, d)
+		if err := UpdateConfig(d.configPath, func(cfg *Config) error { cfg.Owner = owner; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		shareSteps.token = func(*paths, func([]tsapi.Device) error) error { return errNoSecret }
+		out, _, err := shareCLI(t, d, state, "--to", "Sam")
+		if !errors.Is(err, errNoSecret) || strings.Contains(out, "\nIf you plan to rename your Tailscale network, do it before you share: a new name breaks the links guests already have.\n") != (owner == "") {
+			t.Errorf("owner %q: %v\n%s", owner, err, out)
+		}
+	}
+}
+
 // With a token stored, a share of an app that isn't shareable makes it shareable, asks for
 // no token, and prints the invite.
 func TestShareMakesTheAppShareable(t *testing.T) {
@@ -146,9 +179,8 @@ func TestShareMakesTheAppShareable(t *testing.T) {
 	if err != nil || strings.Join(*steps, ",") != "shareable" || !strings.Contains(out, "can open Interview Coach") || len(f.Keys) != 1 {
 		t.Fatalf("share: %v, steps %v\n%s%s", err, *steps, out, errOut)
 	}
-	if strings.Contains(out, "Sharing needs") || strings.Contains(out, "Who is the invite for") || strings.Contains(out, "Keep Warm:") ||
-		!strings.Contains(out, "\nOnly your phones keep a copy of Interview Coach") {
-		t.Errorf("asked for more than it needed, or not the Keep Warm line for a newly shareable app:\n%s", out)
+	if strings.Contains(out, "Sharing needs") || strings.Contains(out, "Who is the invite for") || !strings.Contains(out, "\nKeep Warm: only your phone keeps a copy") {
+		t.Errorf("asked for more than it needed, or no Keep Warm line:\n%s", out)
 	}
 }
 
@@ -166,7 +198,7 @@ func TestShareStoresAMissingToken(t *testing.T) {
 	if err != nil || strings.Join(*steps, ",") != "token" || !strings.Contains(out, "can open Interview Coach") || len(f.Keys) != 1 {
 		t.Fatalf("share: %v, steps %v\n%s%s", err, *steps, out, errOut)
 	}
-	if !strings.Contains(out, "Keep Warm: only your phone keeps a copy") || strings.Contains(out, "Only your phones") || strings.Contains(out+errOut, f.Token) {
+	if !strings.Contains(out, "Keep Warm: only your phone keeps a copy") || strings.Contains(out+errOut, f.Token) {
 		t.Errorf("output:\n%s", out)
 	}
 }
@@ -174,6 +206,7 @@ func TestShareStoresAMissingToken(t *testing.T) {
 // With sharing set up, share asks nothing and says nothing new: the invite first.
 func TestShareSetUpAsksNothing(t *testing.T) {
 	d, f, state, _ := shareFixture(t, true, "")
+	sharePort(t, d, appServer(t, func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }).Port)
 	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
 	if err != nil || !strings.HasPrefix(out, "Invite ") || len(f.Keys) != 1 || !strings.Contains(out, "Keep Warm: only your phone keeps a copy") {
 		t.Fatalf("share: %v\n%s%s", err, out, errOut)
@@ -192,7 +225,7 @@ func TestShareStopsAtNo(t *testing.T) {
 		}
 		if pasted {
 			os.Remove(credentialsPath(d.configPath))
-			shareSteps.token = func(p *paths) error {
+			shareSteps.token = func(p *paths, _ func([]tsapi.Device) error) error {
 				*steps = append(*steps, "token")
 				return tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials())
 			}
@@ -219,6 +252,75 @@ func TestShareStopsAtNo(t *testing.T) {
 	}
 }
 
+// In a terminal, share and guests --move refuse someone who named themselves with the
+// command to run again to confirm them, which goes ahead; guests marks them.
+func TestSelfNamedInTheTerminal(t *testing.T) {
+	d, _, state, _ := shareFixture(t, true, "")
+	group, err := d.createGroupInvite("Family chat", "coach", "ovenlight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	annie, err := d.createInvite(guestRef{To: "Annie"}, "coach", "terminal", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	groupLink, _ := parseInviteLink(group.Link)
+	annieLink, _ := parseInviteLink(annie.Link)
+	_, out := claimAs(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nMal", DeviceName: "mal-iphone"}, groupLink.Key, "Mom", d.cfg.Apps[0])
+	mom := strings.TrimPrefix(out["userId"], "guest:")
+	if code, out := claim(t, d, Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nA", DeviceName: "annie-pixel"}, annieLink.Key); mom == "" || code != 200 {
+		t.Fatalf("claims: %q, %d %v", mom, code, out)
+	}
+	flags := []string{"--config", d.configPath, "--state", state}
+
+	_, _, err = shareCLI(t, d, state, "--person", mom)
+	d.sh.mu.Lock()
+	day := d.sh.st.SelfNamed[mom].At.Local().Format("2 Jan 2006")
+	d.sh.mu.Unlock()
+	rerun := "\nIf it's who you mean, run this:\n  " + terminalCommand("share", slices.Concat([]string{"coach"}, flags, []string{"--person", mom, "--confirm", mom}))
+	if want := fmt.Sprintf("%q joined through %s on %s and typed their own name there. An invite for them makes whoever opens it that same person, with their data, in every app. To invite someone else, use --to with a name that tells them apart. Their person ID is %s", "Mom", `the group link "Family chat"`, day, mom) + rerun; err == nil || err.Error() != want {
+		t.Errorf("share --person: %v", err)
+	}
+	if out, errOut, err := shareCLI(t, d, state, "--person", mom, "--confirm", mom); err != nil || !strings.Contains(out, "Invite ") {
+		t.Errorf("share --confirm: %v\n%s%s", err, out, errOut)
+	}
+
+	args := slices.Concat([]string{"--move", "nA", "--person", mom}, flags)
+	_, _, err = captureOutput(t, func() error { return cmdGuests(args) })
+	rerun = "\nIf it's who you mean, run this:\n  " + terminalCommand("guests", slices.Concat(args, []string{"--confirm", mom}))
+	if want := fmt.Sprintf("%q joined through %s on %s and typed their own name there. Moving this device onto them makes its user that same person, with their data, in every app. To move it to someone new instead, use --to with a name that tells them apart. Their person ID is %s", "Mom", `the group link "Family chat"`, day, mom) + rerun; err == nil || err.Error() != want {
+		t.Errorf("guests --move: %v", err)
+	}
+	// A wrong --confirm, in either form, gives way to the one the refusal names.
+	for _, wrong := range [][]string{{"--confirm", "nobody"}, {"--confirm=nobody"}} {
+		_, _, err = captureOutput(t, func() error { return cmdGuests(slices.Concat(args, wrong)) })
+		if err == nil || !strings.HasSuffix(err.Error(), rerun) || strings.Count(err.Error(), "--confirm") != 1 {
+			t.Errorf("guests --move %v: %v", wrong, err)
+		}
+	}
+
+	out2, _, err := captureOutput(t, func() error { return cmdGuests(flags) })
+	marked := map[string]bool{}
+	table, _, _ := strings.Cut(out2, "\n\n") // the guests, before the invites
+	for _, line := range strings.Split(table, "\n") {
+		for _, name := range []string{"Mom", "Annie"} {
+			if strings.Contains(line, name) && strings.Contains(line, "coach") {
+				marked[name] = strings.Contains(line, selfNamedMark)
+			}
+		}
+	}
+	if err != nil || !reflect.DeepEqual(marked, map[string]bool{"Mom": true, "Annie": false}) {
+		t.Errorf("guests: %v %v\n%s", err, marked, out2)
+	}
+
+	if out, errOut, err := captureOutput(t, func() error { return cmdGuests(append(args, "--confirm", mom)) }); err != nil {
+		t.Errorf("guests --move --confirm: %v\n%s%s", err, out, errOut)
+	}
+	if g := d.sh.guestFor("nA", "coach"); g == nil || g.Person != mom {
+		t.Errorf("Annie's phone is %+v", g)
+	}
+}
+
 // Asking for a token, share opens the Keys page for a person, once, before the prompt, and
 // prints it either way. auth set only prints it.
 func TestShareOpensTheKeysPage(t *testing.T) {
@@ -227,7 +329,7 @@ func TestShareOpensTheKeysPage(t *testing.T) {
 		os.Remove(credentialsPath(d.configPath))
 		personAtBrowser(t, func(link string) { *steps = append(*steps, link) })
 		ownerWatching = func() bool { return watching }
-		shareSteps.token = func(p *paths) error {
+		shareSteps.token = func(p *paths, _ func([]tsapi.Device) error) error {
 			*steps = append(*steps, "token")
 			return tsapi.SaveCredentials(credentialsPath(p.config), f.TokenCredentials())
 		}
@@ -291,6 +393,158 @@ func TestShareMakeShareableWaitsForNoOne(t *testing.T) {
 	}
 }
 
+// freePort is a port nothing listens on.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// An app that fails a check is saved and shareable, so the first share still makes its
+// invite, with a warning, and says it couldn't check the files of one that doesn't answer.
+func TestShareCarriesOnPastAFailedCheck(t *testing.T) {
+	d, f, state, _ := shareFixture(t, true, "yes\n")
+	f.Devices = nil // no node for coach that this state folder doesn't know
+	unshare(t, d)
+	d.nodes["coach"].setServing(true, "")
+	shareSteps.shareable = wasShareSteps.shareable
+	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+	if err != nil || len(f.Keys) != 1 || !strings.Contains(out, "can open Interview Coach") {
+		t.Fatalf("%v, %d keys\n%s%s", err, len(f.Keys), out, errOut)
+	}
+	if !strings.Contains(out, "\nInterview Coach didn't answer, so its files weren't checked.\nWarning: Interview Coach fails a check above. Fix that before anyone opens the invite.\n\n") {
+		t.Errorf("printed:\n%s", out)
+	}
+}
+
+// Before any invite, share asks about an app that gives whoever opens it more than its
+// pages, naming what it found, and anything but yes makes none.
+func TestShareAsksAboutAnExposedApp(t *testing.T) {
+	const ask = " Make the invite anyway? Type yes, or press Return for no: "
+	secret := func(path, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case path:
+				fmt.Fprint(w, body)
+			case "/":
+				fmt.Fprint(w, "<title>Coach</title>")
+			default:
+				http.NotFound(w, r)
+			}
+		}
+	}
+	env := secret("/.env", "SECRET=1\n")
+	const envAsk = "Interview Coach shows its own files, .env included, to anyone who can open it." + ask
+	for _, tc := range []struct {
+		name, answer string
+		serve        http.HandlerFunc
+		wide         bool
+		want         string // the question, none when ""
+		invited      bool
+	}{
+		{"its .env, Return", "\n", env, false, envAsk, false},
+		{"its .env, yes", "yes\n", env, false, envAsk, true},
+		{"a debug page", "\n", secret("/console", "<title>Console // Werkzeug Debugger</title>"), false,
+			"Interview Coach shows anyone who can open it Werkzeug's debugger (Flask's debug mode), with its source code and settings." + ask, false},
+		{"nothing", "", secret("/none", ""), false, "", true},
+		// A guest's phone asks for the app's tailnet name, which is all this app answers to.
+		{"its .env, to its own name only", "\n", func(w http.ResponseWriter, r *http.Request) {
+			if r.Host != "coach.tail1.ts.net" {
+				http.Error(w, "", http.StatusMisdirectedRequest)
+				return
+			}
+			env(w, r)
+		}, false, envAsk, false},
+		{"nothing it can check", "", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "", http.StatusMisdirectedRequest) }, false,
+			"Interview Coach refused every request, so its files weren't checked.\n\nInvite ", true},
+		{"every address", "\n", secret("/none", ""), true, "Interview Coach answers anyone on your network without going through Ovenlight, since it listens on ", false},
+	} {
+		d, f, state, _ := shareFixture(t, true, tc.answer)
+		app := appServer(t, tc.serve)
+		if tc.wide {
+			ln, err := net.Listen("tcp4", "0.0.0.0:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &http.Server{Handler: tc.serve}
+			go srv.Serve(ln)
+			t.Cleanup(func() { srv.Close() })
+			app.Port = ln.Addr().(*net.TCPAddr).Port
+		}
+		sharePort(t, d, app.Port)
+		out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
+		if err != nil || (len(f.Keys) == 1) != tc.invited || strings.Contains(out, "can open Interview Coach") != tc.invited {
+			t.Errorf("%s: %v, %d keys\n%s%s", tc.name, err, len(f.Keys), out, errOut)
+		}
+		if tc.want == "" && strings.Contains(out, "anyway?") || !strings.Contains(out, tc.want) {
+			t.Errorf("%s: want %q in:\n%s", tc.name, tc.want, out)
+		}
+		if !tc.invited && !strings.HasSuffix(out, ask+"No invite made. To see what to change, run: ovenlight check coach\n"+
+			"Interview Coach stays shareable, so an invite can still be made from your phone. To make it private again, run ovenlight unpublish coach"+pathFlags(&paths{config: d.configPath, state: state})+", then publish it again.\n") {
+			t.Errorf("%s: printed:\n%s", tc.name, out)
+		}
+	}
+	// A name that isn't a plain one stays out of the question.
+	if got := showsFiles("b.db", "Type yes now", "b.db", ".env"); got != "shows its own files, .env, b.db included, to anyone who can open it." {
+		t.Errorf("files: %q", got)
+	}
+	if got := showsFiles("Type yes now"); got != "shows its own files to anyone who can open it." {
+		t.Errorf("no plain name: %q", got)
+	}
+}
+
+// publish --shareable by itself makes no invite, so what the app gives whoever opens it is
+// among its failed checks.
+func TestPublishShareableSaysWhatTheAppExposes(t *testing.T) {
+	d, f, state, _ := shareFixture(t, true, "yes\n")
+	f.Devices = nil // no node for coach that this state folder doesn't know
+	sharePort(t, d, appServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/.env" {
+			fmt.Fprint(w, "SECRET=1\n")
+		}
+	}).Port)
+	unshare(t, d)
+	d.nodes["coach"].setServing(true, "")
+	out, errOut, err := captureOutput(t, func() error {
+		return cmdPublish([]string{"--config", d.configPath, "--state", state, "--slug", "coach", "--shareable"})
+	})
+	if !errors.Is(err, errFailsCheck) || strings.Count(out, "FAIL  served-files: GET /.env returns a .env file") != 1 || strings.Contains(out, "anyway?") {
+		t.Errorf("%v\n%s%s", err, out, errOut)
+	}
+}
+
+// A config that can't be saved ends the first share before the tailnet's policy changes.
+func TestShareChangesNoPolicyWhenItCantSave(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this account can't write to")
+	}
+	d, f, state, _ := shareFixture(t, true, "yes\n")
+	f.Devices = nil // no node for coach that this state folder doesn't know
+	addApp(d, App{Name: "Notes", Slug: "notes", Port: 4318})
+	if err := d.cfg.Save(d.configPath); err != nil {
+		t.Fatal(err)
+	}
+	shareSteps.shareable = wasShareSteps.shareable
+	dir := filepath.Dir(d.configPath)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	out, errOut, err := captureOutput(t, func() error {
+		return cmdShare([]string{"notes", "--to", "Sam", "--config", d.configPath, "--state", state})
+	})
+	if !errors.Is(err, os.ErrPermission) || len(f.PolicyWrites) != 0 || len(f.Keys) != 0 {
+		t.Errorf("%v, %d policy writes, %d keys\n%s%s", err, len(f.PolicyWrites), len(f.Keys), out, errOut)
+	}
+	if !strings.Contains(out, "\nGuests can do whatever the app lets them, so decide what that is before you invite anyone.\n") {
+		t.Errorf("before any question, what a guest may do:\n%s", out)
+	}
+}
+
 // wasShareSteps are the real steps, which shareFixture replaces.
 var wasShareSteps = shareSteps
 
@@ -302,7 +556,7 @@ func TestShareRefusesABadToken(t *testing.T) {
 	unshare(t, d)
 	shareSteps.token = realToken(f, steps)
 	out, errOut, err := shareCLI(t, d, state, "--to", "Sam")
-	if err == nil || !strings.HasPrefix(err.Error(), "not saved: ") || strings.Join(*steps, ",") != "token" {
+	if err == nil || err.Error() != "Not saved: Tailscale didn't accept that token. Copy the whole token, or make a new one, and run this again." || strings.Join(*steps, ",") != "token" {
 		t.Fatalf("share: %v, steps %v", err, *steps)
 	}
 	if strings.Contains(out+errOut+err.Error(), "NOTTHETOKEN") {
@@ -310,6 +564,50 @@ func TestShareRefusesABadToken(t *testing.T) {
 	}
 	if _, err := os.Stat(credentialsPath(d.configPath)); !errors.Is(err, os.ErrNotExist) || len(f.Keys) != 0 || len(f.PolicyWrites) != 0 {
 		t.Errorf("stored or changed something: %v", err)
+	}
+}
+
+// On a second computer the first share says that another one shares the app before it keeps
+// the token. auth set still keeps it, since other commands use it.
+func TestShareKeepsNoTokenOnASecondComputer(t *testing.T) {
+	d, f, state, steps := shareFixture(t, true, "")
+	f.Devices[0].Tags = nil // not shareable yet
+	f.Devices = append(f.Devices, tsapi.Device{ID: "9", NodeID: "nOther", Name: "recipes.tail1.ts.net", Hostname: "recipes", Tags: []string{"tag:ovenlight-app-recipes"}, Authorized: true})
+	unshare(t, d)
+	shareSteps.token = realToken(f, steps)
+	paste := func(what string) {
+		os.Remove(credentialsPath(d.configPath))
+		r, w, _ := os.Pipe()
+		w.WriteString(what + "\n")
+		w.Close()
+		os.Stdin = r
+	}
+	paste(f.Token)
+	_, _, err := shareCLI(t, d, state, "--to", "Sam")
+	if err == nil || !strings.HasPrefix(err.Error(), "not saved: recipes.tail1.ts.net in your tailnet is a node for recipes ") || !strings.Contains(err.Error(), "one sharing connector per tailnet") {
+		t.Errorf("share: %v", err)
+	}
+	if _, err := os.Stat(credentialsPath(d.configPath)); !errors.Is(err, os.ErrNotExist) || len(f.PolicyWrites) != 0 {
+		t.Errorf("kept the token: %v", err)
+	}
+	set := func() error {
+		_, _, err := captureOutput(t, func() error {
+			return cmdAuth([]string{"set", "--config", d.configPath, "--state", state, "--api-url", f.URL()})
+		})
+		return err
+	}
+	paste(f.Token)
+	if err := set(); err != nil {
+		t.Errorf("auth set: %v", err)
+	}
+	paste("")
+	if err := set(); err == nil || err.Error() != "Nothing was pasted, so nothing was saved. Copy the whole token and run this again." {
+		t.Errorf("an empty paste: %v", err)
+	}
+	fromTerminal = func() bool { return false }
+	paste("")
+	if err := set(); !errors.Is(err, errNoSecret) {
+		t.Errorf("an empty pipe: %v", err)
 	}
 }
 
@@ -352,7 +650,7 @@ func TestShareWithoutATerminalAsksNothing(t *testing.T) {
 			}
 			out, _, err := shareCLI(t, d, state, args...)
 			command := terminalCommand("share", append([]string{"coach", "--config", d.configPath, "--state", state}, args...))
-			if err == nil || err.Error() != "share changes who can open your apps, so you run it yourself in a terminal window. Open one and run:\n  "+command || out != "" {
+			if err == nil || err.Error() != "share changes who can open your apps, so you run it yourself in a terminal window. "+openTerminal(runtime.GOOS)+" and run:\n  "+command || out != "" {
 				t.Errorf("%s %v: %v\n%s", name, args, err, out)
 			}
 			_, credErr := os.Stat(credentialsPath(d.configPath))

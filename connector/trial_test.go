@@ -565,7 +565,7 @@ func TestTrialEndsWhenItsConfigFolderIsRefused(t *testing.T) {
 	d, _ := testDaemon(t)
 	d.trial = tr.trial
 	tr.attach(d)
-	want := errorText(errors.New(openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice))
+	want := errorText(errors.New(openToOthers(t, filepath.Dir(d.configPath)) + configFolderAdvice(d.configPath)))
 	d.reloadLogged("config")
 	if f := rolledBack(t, dir, installed); f.Version != "1.2.0" || f.Error != want {
 		t.Errorf("the failure: %+v, want %s", f, want)

@@ -69,8 +69,22 @@ func hiddenOr(path string, err error) error {
 	return err
 }
 
+// OpenFolderFollowing follows any link in dir, then opens the folder it leads to as
+// OpenFolderOf does. It returns the folder and the name it was opened by.
+func OpenFolderFollowing(dir string, uid int) (*os.File, string, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	f, err := OpenFolderOf(resolved, uid)
+	if err != nil {
+		return nil, "", err
+	}
+	return f, resolved, nil
+}
+
 // CheckFolderOf refuses a folder uid doesn't own or other users can write into, by its
-// mode or its access list (an AccessListError). Its group may write when that's
+// mode (a ModeError) or its access list (an AccessListError). Its group may write when that's
 // uid's private group: their primary group, named after them, as Linux makes for each
 // account, while a Mac's staff is shared.
 func CheckFolderOf(dir string, uid int) error { return checkFolder(dir, uid, false) }
@@ -147,7 +161,7 @@ func checkFolderInfo(dir string, f *os.File, info os.FileInfo, uid int, parent b
 		return nil
 	}
 	if perm := info.Mode().Perm(); perm&0o002 != 0 || perm&0o020 != 0 && !(ok && privateGroup(uid, st.Gid)) {
-		return notPrivate(fmt.Sprintf("%s is a folder other users can write into (mode %v)", dir, perm))
+		return &ModeError{Path: dir, Mode: perm}
 	} else if perm&0o020 != 0 {
 		return namedWriters(dir, f)
 	}

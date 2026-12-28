@@ -3,6 +3,7 @@ change: Add tagOwners for tag:ovenlight-app-coach, tag:ovenlight-guest-coach (ow
 change: Narrow grants rule 1 from everything reaching everything to autogroup:member and autogroup:shared reaching autogroup:member, so the people you share devices with keep their access while guest devices neither inherit it nor see your devices.
 change: Add one rule to grants: alex@example.com may reach tag:ovenlight-app-coach on ports 443 and 8443, as a tagged node is no longer one of your own devices.
 change: Add one rule to grants: tag:ovenlight-guest-coach may reach only tag:ovenlight-app-coach:443.
+note: With grants rule 1 narrowed, an exit node, a subnet route or a tagged device you add later needs its own place in this rule's destination: `autogroup:internet`, the route, or the tag.
 == diff
 --- current policy
 +++ proposed policy

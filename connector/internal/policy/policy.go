@@ -757,6 +757,7 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 		deleted[r.section][r.index] = true
 	}
 	removedFrom := map[string][]string{} // tag -> rule labels
+	var others []string                  // what leaves rules for someone else
 	for _, r := range d.rules {
 		// A rule the owner added a key to, such as srcPosture, is theirs: it doesn't go, and
 		// if it then uses a tag that goes, the plan refuses.
@@ -764,17 +765,22 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 			del(r)
 			continue
 		}
-		// So is an owner-shaped rule of anyone but the owner, such as an earlier owner.
-		if !isOwnRule(r, cfg) {
+		// An owner-shaped rule of someone else, such as an earlier owner, stays theirs but
+		// for a tag that goes: it names nothing once its app is no longer shared.
+		own := isOwnRule(r, cfg)
+		if !own && (!isOwnerRule(r) || r.extra) {
 			continue
 		}
 		var keep []string
 		for _, dst := range r.dst {
 			host, _ := hostOf(r.section, dst)
-			if host = strings.ToLower(host); gone[host] {
-				removedFrom[host] = append(removedFrom[host], r.label())
-			} else {
+			switch host = strings.ToLower(host); {
+			case !gone[host]:
 				keep = append(keep, dst)
+			case own:
+				removedFrom[host] = append(removedFrom[host], r.label())
+			default:
+				others = append(others, fmt.Sprintf("%s is also taken out of a rule for %s, who isn't this app's owner.", host, r.src[0].value))
 			}
 		}
 		switch {
@@ -843,7 +849,7 @@ func (d *doc) planRemovals(cfg Config) ([]byte, []string, error) {
 		}
 		changes = append(changes, msg+".")
 	}
-	return applyEdits(d.src, edits), changes, nil
+	return applyEdits(d.src, edits), append(changes, others...), nil
 }
 
 // rewriteDst replaces a rule's destination list.
@@ -973,6 +979,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		report.Notes = append(report.Notes, hazards...)
 		hazards = nil
 		if len(cfg.Remove) > 0 {
+			report.Notes = append(report.Notes, d.stillNarrowed(devices)...)
 			return d.src, report, nil
 		}
 	}
@@ -1020,7 +1027,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		s := n.r.src[0]
 		edits = append(edits, edit{pos: s.start, del: s.end - s.start, text: quoteAll([]string{member, shared})})
 		start := d.sections[n.r.section].Value.(*hujson.Array).Elements[n.r.index].StartOffset
-		edits = append(edits, l.commentAbove(start, "// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices.")...)
+		edits = append(edits, l.commentAbove(start, narrowedComment)...)
 		e, err := d.rewriteDst(n.r, []string{allPorts(n.r.section, member)})
 		if err != nil {
 			return nil, report, err
@@ -1094,6 +1101,7 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 	}
 
 	for _, n := range narrows {
+		report.Notes = append(report.Notes, fmt.Sprintf("With %s narrowed, an exit node, a subnet route or a tagged device you add later needs its own place in this rule's destination: `%s`, the route, or the tag.", n.r.label(), allPorts(n.r.section, "autogroup:internet")))
 		if slices.ContainsFunc(d.nodeAttrs, nodeAttr.mullvad) {
 			report.Notes = append(report.Notes, fmt.Sprintf("nodeAttrs gives devices Mullvad exit nodes, which the destination \"*\" of %s reached; narrowing it cuts them off. To keep them, add %q to its destination.", n.r.label(), allPorts(n.r.section, "autogroup:internet")))
 		}
@@ -1128,6 +1136,29 @@ func (d *doc) planAdditions(devices []Device, cfg Config) ([]byte, Report, error
 		return d.src, report, nil
 	}
 	return applyEdits(d.src, edits), report, nil
+}
+
+// narrowedComment is the line above a rule Ovenlight narrowed.
+const narrowedComment = "// Ovenlight: narrowed so your tailnet members' devices reach each other and the people you share devices with keep their access. Guests neither inherit it nor see your devices."
+
+// stillNarrowed notes each rule Ovenlight narrowed that is as it left it, once no app is
+// shared and no guest device is left, which the rule as it was would let reach everything.
+func (d *doc) stillNarrowed(devices []Device) (notes []string) {
+	for tag := range d.owners {
+		if isOvenlightTag(tag) {
+			return nil
+		}
+	}
+	if slices.ContainsFunc(devices, func(dev Device) bool { return slices.ContainsFunc(dev.Tags, IsGuestTag) }) {
+		return nil
+	}
+	for _, r := range d.rules {
+		el := d.sections[r.section].Value.(*hujson.Array).Elements[r.index]
+		if strings.Contains(string(el.BeforeExtra), narrowedComment) && slices.Equal(r.srcValues(), []string{member, shared}) && slices.Equal(r.dst, []string{allPorts(r.section, member)}) {
+			notes = append(notes, r.label()+" stays narrowed, as Ovenlight left it when you first shared an app. It let everything reach everything before. With nobody invited anymore, you can change it back yourself.")
+		}
+	}
+	return notes
 }
 
 // adminOnly reports whether only admins may apply a tag with these owners. An empty list
@@ -1249,10 +1280,15 @@ func CheckRestore(backup []byte, devices []Device, keyTags []string) error {
 	return &Refusal{Reasons: reasons, Suggestion: "  Guest devices may reach only their own app's node, on port " + strconv.Itoa(DefaultPort) + ".\n  Revoke the guests (`ovenlight revoke <name>`) and cancel their open invites\n  (`ovenlight share --cancel <id>`; `ovenlight guests` lists both). Guest devices that\n  never claimed an invite can't be revoked: delete them in the Tailscale admin console\n  (Machines). Then run it again,\n" + edit}
 }
 
+// WildcardFix ends GuestExposure's reason for a rule whose source is "*". Only there does
+// the change take from everyone: in another rule those groups could gain what it allows.
+const WildcardFix = `. Change its source "*" to autogroup:member and autogroup:shared, or to the users, groups and tags that need it`
+
 // GuestExposure says, one reason each, what in a policy lets guest devices reach more
 // than their own app's node on the shared port, or get tags, node attributes or route
 // approvals, while guests may be on the tailnet: a device carries a guest tag, or an
-// unexpired auth key does (keyTags are the tags of those keys: an open invite).
+// unexpired auth key does (keyTags are the tags of those keys: an open invite). A rule's
+// reason ends with the edit to make.
 func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, error) {
 	d, err := parseDoc(body)
 	if err != nil {
@@ -1275,11 +1311,57 @@ func GuestExposure(body []byte, devices []Device, keyTags []string) ([]string, e
 			reasons = append(reasons, err.Error())
 			continue
 		}
-		if may := slices.Concat(src[srcWildcard], src[srcGuests], src[srcUnknown]); len(may) > 0 {
-			reasons = append(reasons, fmt.Sprintf("%s lets %s reach %s, guest devices included", r.label(), quoteAll(may), r.dstSummary()))
+		guests := slices.Concat(src[srcGuests], src[srcUnknown])
+		if may := slices.Concat(src[srcWildcard], guests); len(may) > 0 {
+			reason := fmt.Sprintf("%s lets %s reach %s, guest devices included", r.label(), quoteAll(may), r.dstSummary())
+			if len(guests) > 0 {
+				reason += fmt.Sprintf(". Take %s out of this rule's source, so guests' phones no longer get what it allows", quoteAll(guests))
+			}
+			// Either end keeps what the source let in besides the guests, the owner's devices included.
+			if len(src[srcWildcard]) > 0 {
+				reason += WildcardFix
+			} else {
+				reason += ", and put in the users, groups and tags that need it"
+			}
+			reasons = append(reasons, reason)
 		}
 	}
 	return reasons, nil
+}
+
+// Missing lists what the policy lacks for an app's guests to open it: its two tags, and the
+// rule that lets them reach its node. Any other rule that may let them in counts as that
+// one, whatever its ports: GuestExposure names it.
+func Missing(body []byte, slug string) ([]string, error) {
+	d, err := parseDoc(body)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, tag := range []string{AppTag(slug), GuestTag(slug)} {
+		if _, ok := d.owners[tag]; !ok {
+			missing = append(missing, tag)
+		}
+	}
+	if !d.noRules() && !slices.ContainsFunc(d.rules, func(r rule) bool { return d.mayLetIn(r, slug) }) {
+		missing = append(missing, "the rule between them")
+	}
+	return missing, nil
+}
+
+// mayLetIn reports whether a rule may let the app's guests reach its node.
+func (d *doc) mayLetIn(r rule, slug string) bool {
+	if s, ok := guestRuleSlug(r); ok {
+		return s == slug
+	}
+	covers := func(s, own string) bool {
+		if isOvenlightTag(s) {
+			return EqualFoldASCII(s, own)
+		}
+		return coversGuests(s, d.hosts)
+	}
+	return slices.ContainsFunc(r.srcValues(), func(s string) bool { return covers(s, GuestTag(slug)) }) &&
+		slices.ContainsFunc(r.dst, func(dst string) bool { host, _ := hostOf(r.section, dst); return covers(host, AppTag(slug)) })
 }
 
 // GrantedApps are the slugs of the apps whose node some rule of the policy lets someone

@@ -1275,9 +1275,10 @@ wrong](#if-something-goes-wrong).
   it, and the app runs with its output not kept. Earlier connectors make none of these
   checks.
 - The apps' commands are kept in `commands.json` beside the config, and their Keep Warm
-  settings in `keep-warm.json`, both readable only by you. The commands run as the
-  connector's children. On macOS they have whatever access to a folder macOS protects
-  (Desktop, Documents, iCloud Drive) you allowed the connector, wherever they run.
+  settings in `keep-warm.json`. `unpublished.json`, beside them, holds when each app was
+  unpublished. All three are readable only by you. The commands run as the connector's
+  children. On macOS they have whatever access to a folder macOS protects (Desktop,
+  Documents, iCloud Drive) you allowed the connector, wherever they run.
 - The logs name guests, devices and your login. `uninstall.sh --purge` (or
   `uninstall.ps1 --purge`) deletes them,
   with node state, the config, the stored API access token, guest records, the feedback

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,9 +68,9 @@ func TestWelcomeWaitsForTheLogin(t *testing.T) {
 	remove := welcomeRemove(p)
 	at := -1
 	for _, line := range []string{`Published Welcome as "ovenlight-welcome"`,
-		"\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\nWaiting for you to sign in...\n",
+		"\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\nWaiting for you to sign in...\nSigned in.\n",
 		"\nServing at https://ovenlight-welcome.tail1.ts.net/\n",
-		"\nOvenlight on your phone finds the app on its own, so you won't need this address. A browser opens it only on a device with the Tailscale app signed in to your account, " +
+		"\nOvenlight on your phone finds the app by itself. If you removed it there before, add it back with Add App and this address. A browser opens it only on a device with the Tailscale app signed in to your account, " +
 			"so not on this computer unless Tailscale runs here too.\n", remove} {
 		i := strings.Index(out, line)
 		if i <= at {
@@ -143,10 +144,10 @@ func TestWelcomeNamesTheAccount(t *testing.T) {
 	}
 }
 
-// Not at a terminal, as a coding agent runs it, welcome prints the login link and returns,
-// as before publish waited for a person: nothing waits or opens, and the phone step and
-// the line on removing it follow the link, with nothing on key expiry between them though
-// no API credential is stored.
+// Not at a terminal, as a coding agent runs it, welcome returns without waiting: it opens
+// the login link in the browser and says so without printing the link, and the phone step
+// and the line on removing it follow, with nothing on key expiry between them though no
+// API credential is stored.
 func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	_, p := welcomeDaemon(t, false)
 	os.Remove(credentialsPath(p.config))
@@ -156,24 +157,23 @@ func TestWelcomeWithoutATerminalWaitsForNoOne(t *testing.T) {
 	began := time.Now()
 	out, stderr, err := welcome(t, p)
 	took := time.Since(began)
-	end := "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\n" +
-		phoneStepLine + "\n" + welcomeRemove(p)
-	if err != nil || took > 15*time.Second || len(*opened) != 0 || !strings.HasSuffix(out, end) || strings.Count(out, welcomeLogin) != 1 || strings.Contains(out, "Waiting") {
+	end := "\n" + signInNote(true) + "\n" + phoneStepNote + "\n" + welcomeRemove(p)
+	if err != nil || took > 15*time.Second || !slices.Equal(*opened, []string{welcomeLogin}) || !strings.HasSuffix(out, end) || strings.Contains(out, welcomeLogin) || strings.Contains(out, "Waiting") {
 		t.Errorf("welcome: %v after %v, opened %q\n%s%s", err, took, *opened, out, stderr)
 	}
 }
 
-// Not at a terminal, a new app's login link is followed by the phone step, since nothing
-// waits for the sign-in that would lead to the serving case's phone line; once the app is
-// published, a login link comes without it.
+// Not at a terminal, the note on a new app's sign-in is followed by the phone step, since
+// nothing waits for the sign-in that would lead to the serving case's phone line; once the
+// app is published, the note comes without it.
 func TestWelcomeWithoutATerminalGivesThePhoneStep(t *testing.T) {
 	_, p := welcomeDaemon(t, false)
 	shortWaits(t, 30*time.Second)
 	personAtBrowser(t, nil)
 	ownerWatching = func() bool { return false }
-	login := "\nSign in to Tailscale for this app, once, with the account you'll use in Ovenlight on your phone:\n  " + welcomeLogin + "\n"
+	login := "\n" + signInNote(true) + "\n"
 	out, stderr, err := welcome(t, p)
-	if err != nil || !strings.HasSuffix(out, login+"Once you've signed in, open Ovenlight on your phone. Your app is waiting there.\n"+welcomeRemove(p)) {
+	if err != nil || !strings.HasSuffix(out, login+phoneStepNote+"\n"+welcomeRemove(p)) {
 		t.Errorf("welcome: %v\n%s%s", err, out, stderr)
 	}
 	out, stderr, err = welcome(t, p)

@@ -97,6 +97,9 @@ type DownMessage struct {
 	// Until is the end of the owner's quiet hours the relay holds this alert to, in Unix
 	// seconds, when the check-in that carried it said one.
 	Until int64 `json:"until,omitempty"`
+	// QuietFrom is when the quiet hours that end at Until begin, in Unix seconds, so a
+	// phone can sound an alert that lands before them. It's 0 when Until isn't theirs.
+	QuietFrom int64 `json:"quietFrom,omitempty"`
 }
 
 // UpMessage is the all-clear: the computer is back after its Offline Alert went, which
@@ -209,8 +212,8 @@ func joinsPrevious(r rune) bool {
 }
 
 // ValidPath reports whether p can be where a tap opens an app: a path on the app's own
-// origin, not one that leaves it (//host).
+// origin, not one that leaves it (//host), with none of the backslashes the phones refuse.
 func ValidPath(p string) bool {
-	return p == "" || (strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.HasPrefix(p, "/\\") &&
+	return p == "" || (strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "//") && !strings.Contains(p, "\\") &&
 		len(p) <= MaxPath && Clean(p, false) == p)
 }

@@ -183,6 +183,8 @@ type simTrace struct {
 	// when the phone read the copy. One the relay didn't hold is missing.
 	Bodies map[string][]byte `json:"bodies,omitempty"`
 	Steps  []simTraceStep    `json:"steps"`
+
+	owner bool // the phone is the owner's
 }
 
 // simTraceStep is a slot read ("read", with the manifest the slot held, none for an empty
@@ -216,7 +218,7 @@ type simTraceHeld struct {
 func (r *simTraces) of(m *sim, p *simPhone) *simTrace {
 	tr := r.by[p]
 	if tr == nil {
-		tr = &simTrace{Seed: m.seed, Phone: p.at(), Host: p.host, Start: p.start, Manifests: []string{}, Bodies: map[string][]byte{}}
+		tr = &simTrace{Seed: m.seed, Phone: p.at(), Host: p.host, Start: p.start, Manifests: []string{}, Bodies: map[string][]byte{}, owner: p.person == ""}
 		r.by[p] = tr
 		r.all = append(r.all, tr)
 	}
@@ -293,13 +295,18 @@ func heldView(h simHeld, now time.Time) simTraceHeld {
 	return v
 }
 
-// branches are the branches the trace's steps took, the copy aged out first among them.
+// branches are the branches the trace's steps took, the copy aged out first among them. An
+// owner's phone's count apart from a guest's, so the file has traces of both.
 func (tr *simTrace) branches() []string {
+	whose := ""
+	if tr.owner {
+		whose = "an owner's "
+	}
 	var out []string
 	for _, s := range tr.Steps {
-		out = append(out, s.Kind+": "+s.Branch)
+		out = append(out, whose+s.Kind+": "+s.Branch)
 		if s.Aged {
-			out = append(out, s.Kind+": a copy held aged out")
+			out = append(out, whose+s.Kind+": a copy held aged out")
 		}
 	}
 	return out

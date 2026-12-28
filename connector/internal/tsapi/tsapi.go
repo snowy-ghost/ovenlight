@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // DefaultBaseURL is Tailscale's API server.
@@ -36,13 +38,17 @@ type Client struct {
 	tokenExpires time.Time
 }
 
+// defaultClient is what every Client uses that New is given none for, so they share its
+// connections.
+var defaultClient = &http.Client{Transport: push.NewTransport(), Timeout: 30 * time.Second}
+
 // New returns a client for the credentials. hc may be nil.
 func New(creds Credentials, hc *http.Client) (*Client, error) {
 	if err := creds.Validate(); err != nil {
 		return nil, err
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+		hc = defaultClient
 	}
 	base := strings.TrimRight(creds.BaseURL, "/")
 	if base == "" {

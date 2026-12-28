@@ -85,8 +85,11 @@ type pilotCounts struct {
 func openCounts(stateDir string, now func() time.Time) *pilotCounts {
 	c := &pilotCounts{path: filepath.Join(stateDir, "pilot-counts.json"), now: now, days: map[string]map[string]*dayCounts{}}
 	// Counts that can't be read start over: they only inform.
-	if data, err := jsonfile.ReadFile(c.path); err == nil && json.Unmarshal(data, &c.days) != nil {
-		c.days = map[string]map[string]*dayCounts{}
+	if data, err := jsonfile.ReadFile(c.path); err == nil && json.Unmarshal(data, &c.days) != nil || c.days == nil {
+		c.days = map[string]map[string]*dayCounts{} // a file holding null too
+	}
+	for _, days := range c.days {
+		maps.DeleteFunc(days, func(_ string, d *dayCounts) bool { return d == nil }) // a day holding null
 	}
 	if len(c.days) > 0 {
 		c.flush() // without the days no longer shown

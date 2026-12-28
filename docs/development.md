@@ -48,8 +48,14 @@ in `connector/go.mod`.
   settings in `keep-warm.json`, each with the name and port of the app it was set for. An
   app published later under that slug with another name or port, or renamed or moved by
   an older connector, starts without its setting unless that was off: an off stays, since
-  it never keeps more. `publish` edits them all and reloads the running connector over
-  its control socket, as does `kill -HUP` on macOS and Linux.
+  it never keeps more. An entry of an app that's missing from the list, as after
+  `config.json` is lost, stays until the app is unpublished. When each app was
+  unpublished is in `unpublished.json`, until the app is published again. While any of
+  the three is damaged, `publish` and `unpublish` refuse rather than write over it. A
+  damaged `keep-warm.json` turns Keep Warm off, and neither that nor a missing one takes
+  a copy from a phone. While `unpublished.json` is damaged, or once it's lost, what apps
+  unpublished before that left behind stays. `publish` edits them all and reloads the
+  running connector over its control socket, as does `kill -HUP` on macOS and Linux.
 - **Per-system code** sits in files named for it: `lock_*.go` (flock, or LockFileEx on
   Windows), `listen_*.go` (what listens on an app's port, for `doctor`),
   `internal/jsonfile/private_*.go` (files only you can read: mode 0600, or on Windows an
@@ -122,10 +128,16 @@ version that may update to it by binary alone. Left out, it carries forward the 
 `launchd/` or `systemd/` changed since the newest of them. 1.2.0 carries 1.1.6's 1.1.0,
 since its install changes act only while the script runs, apart from Windows' retry
 trigger, which a computer updated by binary alone keeps in its old form. That form matters
-only on a computer whose clock is set back after the install. Naming 1.2.0 there would
-stop every 1.1.x computer updating on its own. Once a canary is signed the choice is
-final, since no later version can go below it and a version is signed only once.
-`--unsigned`, before the version, skips all signing, to test the rest.
+only on a computer whose clock is set back after the install. 1.2.1 carries 1.2.0's 1.1.0
+too, named on the command line, since `install.sh`, `install.ps1` and `systemd/` changed
+and the script won't carry it forward on its own. Its install changes act only while the
+script runs as well, apart from two. An update from an earlier release makes the uninstall
+script's folder under Program Files itself. On Linux, a service updated by binary alone
+stays without `OOMPolicy` until its owner runs the install script again.
+Naming either version there would stop every computer below it updating on its own. Once a
+canary is signed the choice is final, since no later version can go below it and a version
+is signed only once. `--unsigned`, before the version, skips all signing, to test the
+rest.
 
 `release-connector.sh` writes the release to `build/release/`, replacing the one before:
 

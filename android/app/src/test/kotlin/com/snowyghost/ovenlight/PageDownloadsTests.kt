@@ -357,19 +357,20 @@ class PageDownloadsTests {
      */
     @Test
     fun testADownloadThatJustFinishedDoesntSayItStopped() {
+        val turned = java.util.concurrent.CountDownLatch(1)
         val downloads = PageDownloads(
             app, URI("https://$host/"), folder, CoroutineScope(queued), mayStart = { true },
-            client = { server }, freeBytes = { free }, failed = failed, now = { clock },
+            client = { server }, freeBytes = { turned.await(10, java.util.concurrent.TimeUnit.SECONDS); free },
+            failed = failed, now = { clock },
         )
         // Named already, so the job's first turn goes straight to the file's work.
         downloads.clicked("https://$host/export.csv", "export.csv")
         downloads.onDownloadStart("https://$host/export.csv", "agent", null, "text/csv", 0)
         queued.tasks.poll()!!.run()
-        // The page's thread runs nothing while the file's work finishes, so the job's end is
-        // the next task.
-        repeat(500) { if (queued.tasks.isEmpty()) Thread.sleep(10) }
+        // The file's work can't finish until that turn has, so it comes back as a task of its own.
+        turned.countDown()
         // Back from the file's work, the job ends, and its letting go waits its turn.
-        queued.tasks.poll()!!.run()
+        queued.tasks.poll(10, java.util.concurrent.TimeUnit.SECONDS)!!.run()
         assertEquals("the file is on the shelf", 1, shelf().size)
         assertEquals("only the letting go waits", 1, queued.tasks.size)
         downloads.left()

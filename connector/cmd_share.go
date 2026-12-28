@@ -7,8 +7,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -101,9 +104,16 @@ func stringFlag(fs *flag.FlagSet, name string) bool {
 // terminalCommand).
 func requireTerminal(what, command string) error {
 	if !fromTerminal() {
-		return fmt.Errorf("%s changes who can open your apps, so you run it yourself in a terminal window. Open one and run:\n  %s", what, command)
+		return fmt.Errorf("%s changes who can open your apps, so you run it yourself in a terminal window. %s and run:\n  %s", what, openTerminal(runtime.GOOS), command)
 	}
 	return nil
+}
+
+func openTerminal(goos string) string {
+	if goos == "windows" {
+		return "Open PowerShell"
+	}
+	return "Open one"
 }
 
 // terminalCommand is the command that was run, sub and its arguments as given, for a
@@ -135,6 +145,7 @@ func cmdShare(args []string) error {
 	to := fs.String("to", "", "who the invite is for, as you'd call them")
 	existing := fs.Bool("existing", false, "the invite is for someone you already share with, named by --to")
 	person := fs.String("person", "", "the invite is for someone you already share with, by person `ID` (see ovenlight guests)")
+	confirm := fs.String("confirm", "", "the person's `ID`, for someone who named themselves on a group link")
 	cancelID := fs.String("cancel", "", "withdraw an unused invite, by its ID")
 	review := fs.Bool("review", false, "an invite for an app store's review: valid 90 days, on up to 10 devices")
 	group := fs.String("group", "", "a link for a group chat, labeled as you call the group: valid 3 days, for up to 10 phones, each joining under the name its person types")
@@ -168,8 +179,8 @@ func cmdShare(args []string) error {
 		return nil
 	}
 
-	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review) {
-		return usageError(`usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--review], or ovenlight share <slug> --group "Label"`)
+	if len(pos) != 1 || *person != "" && (*to != "" || *existing) || *group != "" && (*to != "" || *existing || *person != "" || *review || *confirm != "") {
+		return usageError(`usage: ovenlight share <slug> [--to "Name" [--existing] | --person <id>] [--confirm <id>] [--review], or ovenlight share <slug> --group "Label"`)
 	}
 	if err := requireTerminal("share", terminalCommand("share", args)); err != nil {
 		return err
@@ -189,13 +200,20 @@ func cmdShare(args []string) error {
 			return err
 		}
 	}
-	madeShareable, stopped, err := setUpSharing(p, pos[0], *owner, *label)
+	stopped, failed, err := setUpSharing(p, pos[0], *owner, *label)
 	if err != nil || stopped {
 		return err
 	}
-	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share", Slug: pos[0], guestRef: guestRef{To: *to, Person: *person, Existing: *existing}, Review: *review, Group: *group}, time.Minute)
+	if cfg, err := LoadConfig(p.config); err == nil {
+		// Of an app that isn't shareable, the connector's answer says what's wrong.
+		if app, ok := cfg.Find(pos[0]); ok && app.Shareable && !inviteAnyway(p, cfg, app, failed) {
+			return nil
+		}
+	}
+	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "share", Slug: pos[0], guestRef: guestRef{To: *to, Person: *person, Existing: *existing, Confirm: *confirm},
+		Review: *review, Group: *group}, time.Minute)
 	if err != nil {
-		return daemonRequired(p, err)
+		return daemonRequired(p, withConfirmRerun(reply, err, "share", args))
 	}
 	if *review {
 		printReviewInvite(reply.Share)
@@ -206,13 +224,7 @@ func cmdShare(args []string) error {
 	printLockLine(p, pos[0])
 	if cfg, err := LoadConfig(p.config); err == nil {
 		if app, ok := cfg.Find(pos[0]); ok {
-			line := keepWarmShareLine(app, reply.Share.Link)
-			if madeShareable && cmp.Or(app.KeepWarm, keepWarmOwner) == keepWarmOwner {
-				// In place of the Keep Warm question publish --shareable asks.
-				line = fmt.Sprintf("Only your phones keep a copy of %s for when this computer can't be reached. "+
-					"To let your guests' phones keep one too: ovenlight publish --slug %s --keep-warm everyone", app.Name, app.Slug)
-			}
-			if line != "" {
+			if line := keepWarmShareLine(app, reply.Share.Starter); line != "" {
 				fmt.Printf("\n%s\n", line)
 			}
 		}
@@ -237,10 +249,12 @@ func readLine(in io.Reader) string {
 // isn't set up: what auth set does, and what publish --slug <slug> --shareable does,
 // without its Keep Warm question (the line after the invite says how). Tests replace them.
 var shareSteps = struct {
-	token     func(p *paths) error
+	token     func(p *paths, fits func([]tsapi.Device) error) error
 	shareable func(p *paths, slug, owner, label string) error
 }{
-	token: func(p *paths) error { return storeToken(p, "", "Paste it here (it won't be shown): ") },
+	token: func(p *paths, fits func([]tsapi.Device) error) error {
+		return storeToken(p, "", "Paste it here (it won't be shown): ", fits)
+	},
 	shareable: func(p *paths, slug, owner, label string) error {
 		return publish([]string{"--config", p.config, "--state", p.state, "--slug", slug, "--shareable", "--owner", owner, "--owner-label", label}, false)
 	},
@@ -250,8 +264,9 @@ var shareSteps = struct {
 // API access token when none is stored, then makes the app shareable when it isn't. It
 // adds no step of its own, so stopping part-way leaves what the separate commands leave.
 // owner and label record the first owner, as publish's --owner and --owner-label do. It
-// reports whether it made the app shareable, and whether the person said no part-way.
-func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped bool, err error) {
+// reports whether the person said no part-way, and whether the app failed a check that
+// publish --shareable made.
+func setUpSharing(p *paths, slug, owner, label string) (stopped, failed bool, err error) {
 	cfg, err := LoadConfig(p.config)
 	if err != nil {
 		return false, false, err
@@ -274,11 +289,19 @@ func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped b
 	}
 	stored := false
 	if needToken {
-		fmt.Printf("Sharing needs a Tailscale API access token, so Ovenlight can make invites and change your tailnet policy for your guests. Make one on this page:\n  %s\n", consoleKeys)
+		fmt.Println("Sharing needs a Tailscale API access token, so Ovenlight can make invites and change your tailnet policy for your guests. You need to be an owner or admin of your Tailscale network.")
+		if cfg.Owner == "" { // the first setup
+			fmt.Println("If you plan to rename your Tailscale network, do it before you share: a new name breaks the links guests already have.")
+		}
+		fmt.Printf("Make the token on this page:\n  %s\n", consoleKeys)
 		if ownerWatching() { // as publish opens its links; auth set only prints this one
 			openBrowser(consoleKeys)
 		}
-		if err := shareSteps.token(p); err != nil {
+		var fits func([]tsapi.Device) error
+		if !app.Shareable { // what making it shareable would refuse, before the token is kept
+			fits = func(devices []tsapi.Device) error { return oneConnectorHere(p, cfg, devices) }
+		}
+		if err := shareSteps.token(p, fits); err != nil {
 			return false, false, err
 		}
 		stored = true
@@ -290,7 +313,9 @@ func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped b
 	}
 	if !app.Shareable {
 		fmt.Println()
-		if err := shareSteps.shareable(p, slug, owner, label); err != nil {
+		if err := shareSteps.shareable(p, slug, owner, label); errors.Is(err, errFailsCheck) {
+			failed = true
+		} else if err != nil {
 			kept()
 			return false, false, err
 		}
@@ -300,12 +325,78 @@ func setUpSharing(p *paths, slug, owner, label string) (madeShareable, stopped b
 		if app, _ := cfg.Find(slug); !app.Shareable {
 			fmt.Println("No invite made.")
 			kept()
-			return false, true, nil
+			return true, false, nil
 		}
-		madeShareable = true
 	}
 	fmt.Println() // between the setup and the invite
-	return madeShareable, false, nil
+	return false, failed, nil
+}
+
+// inviteAnyway asks, before an invite, whether to make it for an app that would hand its
+// guests more than its pages (see exposure). It says when the app's files couldn't be
+// checked, and warns of an app that failed publish's checks for another reason.
+func inviteAnyway(p *paths, cfg *Config, app App, failed bool) bool {
+	if !failed { // else publish has waited for it
+		waitAnswering(app, func(line string) { fmt.Println(line) })
+	}
+	var shows []string
+	unchecked := false
+	for _, c := range exposure(p, cfg, app, func(s string) string { return s }) {
+		switch {
+		case c.Status == statusFail:
+			shows = append(shows, app.Name+" "+c.shows)
+		case c.ID == "served-files" && c.Status != statusOK:
+			unchecked = true
+			why := "refused every request"
+			if c.unanswered != "" {
+				why = "didn't answer"
+			}
+			fmt.Printf("%s %s, so its files weren't checked.\n", app.Name, why)
+		}
+	}
+	switch {
+	case len(shows) > 0:
+		if !askYes(strings.Join(shows, " ") + " Make the invite anyway? Type yes, or press Return for no: ") {
+			fmt.Printf("No invite made. To see what to change, run: ovenlight check %s\n"+
+				"%s stays shareable, so an invite can still be made from your phone. To make it private again, run ovenlight unpublish %s%s, then publish it again.\n",
+				app.Slug, app.Name, app.Slug, pathFlags(p))
+			return false
+		}
+	case failed:
+		fmt.Printf("Warning: %s fails a check above. Fix that before anyone opens the invite.\n", app.Name)
+	case !unchecked:
+		return true
+	}
+	fmt.Println() // before the invite
+	return true
+}
+
+// exposure checks what an app gives whoever opens it beyond its pages: its own files, a
+// framework's debug pages, or a way in from the network that skips Ovenlight. It asks for
+// the app's tailnet name, as check and the guests' phones do.
+func exposure(p *paths, cfg *Config, app App, quote func(string) string) []Check {
+	host, status, _, _ := tailnetHost(p, app)
+	app = withOwner(app, cfg, status)
+	page, body, _, _, _ := fetchHome(app, host, quote)
+	checks := []Check{servedFilesCheck(app, host, page, body, quote), bindCheck(app)}
+	if checks[0].unanswered == "" {
+		checks = append(checks, debugCheck(app, host, quote))
+	}
+	return checks
+}
+
+// oneConnectorHere is oneConnector for this connector's own apps, on its list or not (see
+// changeAppPolicy).
+func oneConnectorHere(p *paths, cfg *Config, devices []tsapi.Device) error {
+	st, err := loadSharingState(sharingPath(p.state))
+	if err != nil {
+		return err
+	}
+	known := slices.Collect(maps.Keys(cfg.sharedUnlisted(&st)))
+	for _, a := range cfg.Apps {
+		known = append(known, a.Slug)
+	}
+	return oneConnector(devices, known, p.state)
 }
 
 // printLockLine says, when the app's node finds Tailnet Lock on, that each phone joining
@@ -385,7 +476,7 @@ func printInvite(res *shareResult) {
 	if inv.Group {
 		fmt.Printf("\nLink (anyone who sees it can join until it's full, expires or you cancel it, so send it only to the group):\n  %s\n", res.Link)
 	} else {
-		fmt.Printf("\nLink (it's a credential until it's used, so send it privately):\n  %s\n", res.Link)
+		fmt.Printf("\nThis link works like a key: send it only to the person it's for.\n  %s\n", res.Link)
 	}
 	fmt.Println(joinPageHint)
 	if inv.Group {
@@ -425,14 +516,15 @@ func cmdGuests(args []string) error {
 	to := fs.String("to", "", "with --move, who the device's user is")
 	existing := fs.Bool("existing", false, "with --move, --to names someone you already share with")
 	person := fs.String("person", "", "with --move, someone you already share with, by person ID")
+	confirm := fs.String("confirm", "", "with --move: the `ID` of who gets the device, when either named themselves on a group link")
 	if _, err := parseArgs(fs, args, 0); err != nil {
 		return err
 	}
-	if *move != "" || *to != "" || *existing || *person != "" {
+	if *move != "" || *to != "" || *existing || *person != "" || *confirm != "" {
 		if *move == "" || (*to == "") == (*person == "") || *existing && *person != "" {
-			return usageError(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>)`)
+			return usageError(`usage: ovenlight guests --move <device ID> (--to "Name" [--existing] | --person <ID>) [--confirm <ID>]`)
 		}
-		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing}, terminalCommand("guests", args))
+		return moveGuestDevice(p, *move, guestRef{To: *to, Person: *person, Existing: *existing, Confirm: *confirm}, args)
 	}
 	if *sync {
 		reply, err := callDaemonWith(p.state, controlRequest{Cmd: "sync"}, time.Minute)
@@ -482,7 +574,11 @@ func cmdGuests(args []string) error {
 		if !g.Active() {
 			status = "removed: " + g.RemovedWhy
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", fence.wrap(g.Name), g.Person, g.App, orDash(fence.wrap(g.DeviceName)), g.DeviceID, g.ClaimedAt.Local().Format("2 Jan 15:04"),
+		name := fence.wrap(g.Name)
+		if _, ok := list.SelfNamed[g.Person]; ok {
+			name += selfNamedMark
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, g.Person, g.App, orDash(fence.wrap(g.DeviceName)), g.DeviceID, g.ClaimedAt.Local().Format("2 Jan 15:04"),
 			lastOpened(g, list.OpenedSince), status)
 	}
 	w.Flush()
@@ -539,15 +635,40 @@ func cmdGuests(args []string) error {
 	return nil
 }
 
+// selfNamedMark follows, in the guests table, the name of each person who named
+// themselves on a group link.
+const selfNamedMark = " (self-named)"
+
+// withConfirmRerun is a refusal for someone who named themselves (see errSelfNamed), with
+// the command to run again to confirm them: the one that ran, sub with args, with
+// --confirm and the ID the reply names in place of any --confirm it had. Any other error
+// is as it is.
+func withConfirmRerun(reply *controlReply, err error, sub string, args []string) error {
+	if reply == nil || reply.Confirm == "" {
+		return err
+	}
+	var again []string
+	for i := 0; i < len(args); i++ {
+		if name, _, valued := strings.Cut(strings.TrimLeft(args[i], "-"), "="); name == "confirm" && strings.HasPrefix(args[i], "-") {
+			if !valued {
+				i++ // its value
+			}
+			continue
+		}
+		again = append(again, args[i])
+	}
+	return fmt.Errorf("%w\nIf it's who you mean, run this:\n  %s", err, terminalCommand(sub, append(again, "--confirm", reply.Confirm)))
+}
+
 // moveGuestDevice puts a guest device under another person and says so, naming its apps.
-// command is the line that ran it, for its refusal.
-func moveGuestDevice(p *paths, device string, ref guestRef, command string) error {
-	if err := requireTerminal("guests --move", command); err != nil {
+// args are guests' as given, for its refusals.
+func moveGuestDevice(p *paths, device string, ref guestRef, args []string) error {
+	if err := requireTerminal("guests --move", terminalCommand("guests", args)); err != nil {
 		return err
 	}
 	reply, err := callDaemonWith(p.state, controlRequest{Cmd: "guests-move", ID: device, guestRef: ref}, time.Minute)
 	if err != nil {
-		return daemonRequired(p, err)
+		return daemonRequired(p, withConfirmRerun(reply, err, "guests", args))
 	}
 	printMoved(p, device, reply.Moved)
 	return nil

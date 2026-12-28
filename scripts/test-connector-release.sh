@@ -22,7 +22,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 # -C 'ovenlight dry-run fixture key <name>, public on purpose' -f <its file in there>.
 fixtures="$root/scripts/testdata/release-keys"
 tmp="$(mktemp -d)"
-trap 'rm -r "$tmp"' EXIT
+# A scenario can leave read-only folders and files, which rm can't empty or, when stdin is a
+# terminal, asks about. Only folders change mode: a file can be a hard link to one outside.
+# shellcheck disable=SC2217 # rm reads whether stdin is a terminal
+trap 'find "$tmp" -type d -exec chmod u+w {} +; rm -r "$tmp" < /dev/null' EXIT
 # These stand in for tools as exported functions, since sign-connector.sh runs with a PATH of
 # the system's folders only. Every date +%s reads the scenario's clock, which later sets ahead
 # of the real one.
@@ -1729,6 +1732,32 @@ scenario_tmpleft() {
   [ -n "$d" ] || fail "the hook didn't find the first run's temporary folder"
   [ ! -e "${d%/paths}" ] || fail "the update left ${d%/paths} behind"
   pass "the update took the head and left no temporary folder"
+}
+
+scenario_tmpreadonly() {
+  echo "a release script's temporary folder goes at its end with no question, though a clone's read-only objects are in it, and an object linked from outside keeps its mode"
+  local dry="$tmp/tmpreadonly" d
+  mkdir "$dry"
+  touch "$dry/.release-dry-run"
+  # stdin is a terminal, as when signing, where rm without -f asks about each read-only file,
+  # and the answer is an end of input.
+  # shellcheck disable=SC2016 # bash -c expands them
+  OVENLIGHT_RELEASE_DRY="$dry" root="$root" /usr/bin/script -q "$dry/terminal" /bin/bash -c '
+    . "$root/scripts/connector-release-lib.sh"
+    /usr/bin/git init -q "$tmp/src" && echo object | /usr/bin/git -C "$tmp/src" hash-object -w --stdin > /dev/null
+    /usr/bin/find "$tmp/src/.git/objects" -type f ! -perm -u+w > "$OVENLIGHT_RELEASE_DRY/readonly"
+    /bin/ln "$(/usr/bin/head -n 1 "$OVENLIGHT_RELEASE_DRY/readonly")" "$OVENLIGHT_RELEASE_DRY/outside"
+    echo "$tmp" > "$OVENLIGHT_RELEASE_DRY/tmp"' < /dev/null > /dev/null || true
+  [ -s "$dry/readonly" ] || fail "the clone's objects weren't read-only"
+  d="$(cat "$dry/tmp")"
+  if [ -e "${d:?}" ] || grep -q override "$dry/terminal"; then
+    cat "$dry/terminal" >&2
+    # shellcheck disable=SC2217 # rm reads whether stdin is a terminal
+    if [ -e "$d" ]; then find "$d" -type d -exec chmod u+w {} + && rm -r "$d" < /dev/null; fi
+    fail "removing the temporary folder asked about read-only files"
+  fi
+  [ "$(stat -f %Lp "$dry/outside")" = 444 ] || fail "removing the temporary folder changed the mode of a file linked from outside it"
+  pass "the temporary folder went with no question asked"
 }
 
 scenario_nonascii() {

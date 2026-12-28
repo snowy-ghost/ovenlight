@@ -267,7 +267,7 @@ jobs:
   # release bundle with the checks Play and the plan ask of it (scripts/verify-bundle.sh).
   android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: android
@@ -322,8 +322,14 @@ jobs:
   # screen's accessibility checks. API 36: on 37 Espresso 3.7.0 can't start (Android 17 removed
   # the InputManager method it reflects on). 36's image has WebView M133, below Ovenlight's M144
   # floor, so it gets Google's own WebView from 37's image, as avds.sh gives the mini's AVDs.
+  # Only in the public repo: a private repo's runner has 2 cores, too few for an emulator that
+  # draws in software. Two shards, since the whole suite outlasts the job's limit.
   android-emulator:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.repository == 'snowy-ghost/ovenlight' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -406,7 +412,7 @@ jobs:
             # SwiftShader through ANGLE: the runner's GLES translator over SwiftShader
             # (swiftshader_indirect, as on the mini) crashes the emulator drawing WebView's
             # color picker. The subshell logs how the emulator ended.
-            (nohup "$ANDROID_HOME/emulator/emulator" -avd "$name" -port "$port" "$@" -no-window -no-audio -no-boot-anim -no-metrics -gpu swangle_indirect -no-snapshot; echo "emulator exited with $?") > "$RUNNER_TEMP/$name.log" 2>&1 &
+            (nohup "$ANDROID_HOME/emulator/emulator" -avd "$name" -port "$port" "$@" -no-window -no-audio -no-boot-anim -no-metrics -cores "$(nproc)" -gpu swangle_indirect -no-snapshot; echo "emulator exited with $?") > "$RUNNER_TEMP/$name.log" 2>&1 &
             timeout 600 sh -c "until [ \"\$('$adb' -s emulator-$port shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')\" = 1 ]; do sleep 2; done" ||
               { tail -50 "$RUNNER_TEMP/$name.log"; exit 1; }
           }
@@ -416,7 +422,7 @@ jobs:
             # The package manager may still be starting when the boot is reported complete.
             apk=
             for _ in $(seq 30); do
-              apk="$("$adb" -s emulator-5556 shell pm path com.google.android.webview 2> /dev/null | tr -d '\r' | sed -n 's/^package://p' | head -1)"
+              apk="$("$adb" -s emulator-5556 shell pm path com.google.android.webview 2> /dev/null | tr -d '\r' | sed -n 's/^package://p' | head -1)" || true
               [ -n "$apk" ] && break
               sleep 2
             done
@@ -449,8 +455,13 @@ jobs:
           ! locked || { echo "the emulator stayed on its lock screen"; exit 1; }
           # Room for the whole run's logcat, which a failed run keeps.
           "$adb" -s emulator-5554 logcat -G 16M
+      # Its own limit, under the job's: a step that times out fails, so the logs below are kept.
       - name: Instrumented tests
-        run: ANDROID_SERIAL=emulator-5554 ./gradlew --no-daemon :app:connectedDebugAndroidTest
+        timeout-minutes: 40
+        run: >-
+          ANDROID_SERIAL=emulator-5554 ./gradlew --no-daemon :app:connectedDebugAndroidTest
+          -Pandroid.testInstrumentationRunnerArguments.numShards=2
+          -Pandroid.testInstrumentationRunnerArguments.shardIndex=${{ matrix.shard }}
       # Whether the runner ran out of memory or the emulator stopped on its own, and the
       # emulator's whole log and the ANRs and crashes it kept.
       - if: failure()
@@ -466,7 +477,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: android-emulator-reports
+          name: android-emulator-reports-${{ matrix.shard }}
           # The report, each test's logcat and failure, and the emulators' own logs.
           path: |
             android/app/build/reports/androidTests/connected/
@@ -532,7 +543,7 @@ jobs:
   # /join and /connect in Playwright's own headless Chromium.
   site-pages:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: scripts/sitetest

@@ -63,14 +63,15 @@ function save() {
 // web page open in this computer's browser. A website can point its own name at 127.0.0.1
 // and then send whatever headers it likes, but it can't change the Host its requests
 // carry. So identity headers count only with the Host the connector sends (the app's
-// .ts.net name) or a local one. A request without them gets the owner's rights only when
-// it asks for 127.0.0.1 or localhost and comes from the app's own pages or from no page
-// at all (curl, the address bar), so another website in this computer's browser can't act
-// as you. Anything else gets null, and the API answers 403.
+// .ts.net name, with no port) or a local one. A request without them gets the owner's
+// rights only when it asks for 127.0.0.1 or localhost and comes from the app's own pages
+// or from no page at all (curl, the address bar), so another website in this computer's
+// browser can't act as you. Anything else gets null, and the API answers 403.
 function caller(req) {
-  const host = (req.headers.host || "").replace(/:\d+$/, "");
+  const address = req.headers.host || "";
+  const host = address.replace(/:\d+$/, "");
   const local = host === "127.0.0.1" || host === "localhost";
-  if (!local && !host.endsWith(".ts.net")) return null;
+  if (!local && !address.endsWith(".ts.net")) return null;
   const id = req.headers["ovenlight-user-id"];
   if (id) {
     return {

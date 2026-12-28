@@ -33,6 +33,8 @@ keystore.properties
 # What go build leaves beside the sources
 /connector/connector
 /connector/connector.exe
+/connector/ovenlight.new
+/connector/ovenlight.new.exe
 /android/core/core
 /scripts/sitedocs/sitedocs
 

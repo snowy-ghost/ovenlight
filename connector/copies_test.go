@@ -30,6 +30,7 @@ type copyApp struct {
 	asked     []string      // and "<user> <path>" of each
 	live      []http.Header // and of every other
 	noStore   atomic.Bool   // / answers with no-store
+	download  atomic.Bool   // / answers as a download, as /files/a.svg always does
 	rootMoved atomic.Bool   // / redirects to /home, which greets
 	ownHost   atomic.Bool   // / redirects to /home at the host it was asked under, by its absolute URL
 	hopHost   atomic.Bool   // / redirects to /hop, which redirects as / does with ownHost
@@ -172,6 +173,9 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if a.noStore.Load() {
 			w.Header().Set("Cache-Control", "no-store")
 		}
+		if a.download.Load() {
+			w.Header().Set("Content-Disposition", "attachment")
+		}
 		if r.Header.Get("Ovenlight-User") == "" { // the connector reading what the app declares
 			w.Write([]byte(`<link rel="manifest" href="/site.webmanifest">`))
 		}
@@ -187,6 +191,10 @@ func (a *copyApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/hop":
 		http.Redirect(w, r, "https://"+r.Host+"/home", http.StatusFound)
+	case "/files/a.svg":
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Content-Disposition", `attachment; filename="a.svg"`)
+		w.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`))
 	case "/app":
 		w.Header().Set("Location", "/app/")
 		w.WriteHeader(http.StatusMovedPermanently)
@@ -475,6 +483,21 @@ func TestANoStoreStartPageIsNoCopy(t *testing.T) {
 	}
 }
 
+// A file the app serves as a download is never noted for a copy. A start page served as
+// one is, so that a build finds it refused, as with no-store.
+func TestADownloadIsNotRecorded(t *testing.T) {
+	d, _ := testDaemon(t)
+	n, a := serveCopyApp(t, d)
+	a.download.Store(true)
+	for _, p := range []string{"/", "/app.js", "/files/a.svg"} {
+		getAs(n, ownerID, p)
+	}
+	if rs, _ := n.copies.Requests(n.ownerLogin()); slices.ContainsFunc(rs, func(r copies.Request) bool { return r.Path == "/files/a.svg" }) ||
+		!slices.ContainsFunc(rs, func(r copies.Request) bool { return r.Path == "/" }) {
+		t.Errorf("noted %+v", rs)
+	}
+}
+
 // A phone can't pass a request off as the connector's copy: the header is the
 // connector's.
 func TestCopyHeaderCantBeSent(t *testing.T) {
@@ -498,11 +521,17 @@ func TestGuestCopies(t *testing.T) {
 	n, _ := serveCopyApp(t, d)
 	d.sh.st.Guests = []Guest{{DeviceID: samDev.DeviceID, Person: "p-sam", Name: "Sam", App: "coach"}}
 	getAs(n, samDev, "/api/recipes")
+	// With no setting on record one may have been lost, and a 404 would delete Sam's copy.
+	if rec := getAs(n, samDev, copyPath); rec.Code != http.StatusServiceUnavailable || rec.Header().Get(errorHeader) != codeUnavailable {
+		t.Fatalf("guest copy with no setting: %d %s", rec.Code, rec.Body)
+	}
+	app := n.App()
+	app.KeepWarm = keepWarmOwner
+	n.setApp(app)
 	if rec := getAs(n, samDev, copyPath); rec.Code != http.StatusNotFound || rec.Header().Get(errorHeader) != codeNotFound {
 		t.Fatalf("guest copy while only the owner keeps one: %d %s", rec.Code, rec.Body)
 	}
 
-	app := n.App()
 	app.KeepWarm = keepWarmEveryone
 	n.setApp(app)
 	getAs(n, samDev, "/api/recipes") // recorded only now
@@ -524,8 +553,8 @@ func TestGuestCopies(t *testing.T) {
 }
 
 // A copy request carries what docs/app-contract.md lists, the identity headers, the Accept
-// the person sent and Ovenlight-Copy, besides the forwarded host and scheme and what the
-// HTTP client adds itself. It carries none of the person's user agent, Accept-Language,
+// the person sent and Ovenlight-Copy, besides the forwarding headers, with an address that
+// belongs to nobody, and what the HTTP client adds itself. It carries none of the person's user agent, Accept-Language,
 // cookies or address, and nothing else their phone sent.
 func TestACopyRequestCarriesNothingOfThePhone(t *testing.T) {
 	d, _ := testDaemon(t)
@@ -557,7 +586,7 @@ func TestACopyRequestCarriesNothingOfThePhone(t *testing.T) {
 	manifestOf(t, getAs(n, samDev, copyPath))
 
 	allowed := map[string]bool{"Ovenlight-Role": true, "Ovenlight-User": true, "Ovenlight-User-Id": true, "Accept": true, copyHeader: true,
-		"X-Forwarded-Host": true, "X-Forwarded-Proto": true, "User-Agent": true, "Accept-Encoding": true}
+		"X-Forwarded-Host": true, "X-Forwarded-Proto": true, "X-Forwarded-For": true, "User-Agent": true, "Accept-Encoding": true}
 	theirs := []string{phone["User-Agent"], phone["Accept-Language"], "sams-cookie", "198.51.100.23", "100.101.102.103", "sams-referer", "SamsBrowser", samDev.DeviceID, samDev.DeviceName}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -577,7 +606,8 @@ func TestACopyRequestCarriesNothingOfThePhone(t *testing.T) {
 				}
 			}
 		}
-		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" || h.Get("User-Agent") != "Ovenlight" {
+		if h.Get("Ovenlight-User-Id") != "guest:p-sam" || h.Get("Ovenlight-Role") != "guest" || h.Get("Accept") != "text/html" || h.Get("User-Agent") != "Ovenlight" ||
+			h.Get("X-Forwarded-For") != "192.0.2.1" {
 			t.Errorf("copy request headers: %v", h)
 		}
 	}
@@ -695,14 +725,19 @@ func TestSweepCopies(t *testing.T) {
 
 	// An unpublished app's copies go through its store, so publishing it again starts
 	// afresh rather than with what the store still held.
-	old := copies.Open(copiesDir(d.stateDir, "gone"))
+	old := openCopies(d.root, d.stateDir, "gone")
 	old.Record(t.Context(), "riley@example.com", "/notes", "")
 	old.Flush()
+	d.deleteUnpublishedCopies()
+	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); err != nil {
+		t.Errorf("the copies of an app only missing from the list: %v", err)
+	}
+	d.cfg.Remove("gone")
 	d.deleteUnpublishedCopies()
 	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); !os.IsNotExist(err) {
 		t.Errorf("an unpublished app's copies: %v", err)
 	}
-	if copies.Open(copiesDir(d.stateDir, "gone")) == old {
+	if openCopies(d.root, d.stateDir, "gone") == old {
 		t.Error("an unpublished app's store was handed out again")
 	}
 	d.loaded = false // no config file read: nothing is deleted
@@ -710,6 +745,26 @@ func TestSweepCopies(t *testing.T) {
 	d.deleteUnpublishedCopies()
 	if _, err := os.Stat(copiesDir(d.stateDir, "gone")); err != nil {
 		t.Errorf("deleted without a config: %v", err)
+	}
+}
+
+// A link at the copies folder, a junction on Windows, that leads out of the state folder is
+// refused when unpublished apps' copies are deleted: the folders where it leads stay.
+func TestUnpublishedCopiesDeleteNothingThroughALink(t *testing.T) {
+	d, _ := testDaemon(t)
+	outside := t.TempDir()
+	gone := filepath.Join(outside, "gone")
+	if err := os.MkdirAll(gone, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(gone, "x"), "x")
+	if err := plantLink(outside, filepath.Join(d.stateDir, "copies")); err != nil {
+		t.Fatal(err)
+	}
+	d.cfg.Remove("gone")
+	d.deleteUnpublishedCopies()
+	if !exists(filepath.Join(gone, "x")) {
+		t.Error("deleted an unpublished app's copies through a link at the copies folder")
 	}
 }
 
@@ -752,21 +807,23 @@ func TestASettingChangedMidBuildIsNoCopy(t *testing.T) {
 	}
 }
 
-// An invite says whose phones keep a copy, and how to let guests' keep one. One whose link
-// carries a starter copy says so.
+// An invite says whose phones keep a copy, and how to let guests' keep one. One that gets
+// a starter copy says so, or what the copy waits for.
 func TestKeepWarmShareLine(t *testing.T) {
 	app := App{Name: "Coach", Slug: "coach"}
 	starter := "Keep Warm: until they join, their phone can open a starter copy while this computer is asleep. After that, only your phone keeps a copy of Coach"
 	if line := keepWarmShareLine(app, ""); !strings.HasPrefix(line, "Keep Warm: only your phone") || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
 		t.Errorf("owner only: %q", line)
 	}
-	signed := InviteLink{App: "coach", Sign: "key"}.String()
-	if line := keepWarmShareLine(app, signed); !strings.HasPrefix(line, starter) || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
+	if line := keepWarmShareLine(app, starterReady); !strings.HasPrefix(line, starter) || !strings.Contains(line, "ovenlight publish --slug coach --keep-warm everyone") {
 		t.Errorf("owner only, with a starter: %q", line)
 	}
+	if line := keepWarmShareLine(app, starterUnopened); !strings.HasPrefix(line, "Keep Warm: open Coach on your phone once first, so the invite can carry a copy.") {
+		t.Errorf("owner only, before they opened it: %q", line)
+	}
 	app.KeepWarm = keepWarmEveryone
-	for _, link := range []string{"", signed} {
-		if line := keepWarmShareLine(app, link); !strings.Contains(line, "their phone keeps a copy of Coach") {
+	for _, starter := range []string{"", starterReady} {
+		if line := keepWarmShareLine(app, starter); !strings.Contains(line, "their phone keeps a copy of Coach") {
 			t.Errorf("everyone: %q", line)
 		}
 	}

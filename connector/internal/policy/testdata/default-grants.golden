@@ -1,5 +1,6 @@
 == report
 change: Narrow grants rule 1 from everything reaching everything to autogroup:member and autogroup:shared reaching autogroup:member, so the people you share devices with keep their access while guest devices neither inherit it nor see your devices.
+note: With grants rule 1 narrowed, an exit node, a subnet route or a tagged device you add later needs its own place in this rule's destination: `autogroup:internet`, the route, or the tag.
 == diff
 --- current policy
 +++ proposed policy

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snowy-ghost/ovenlight/connector/internal/copies"
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/mailbox"
 	"github.com/snowy-ghost/ovenlight/connector/internal/policy"
@@ -89,7 +88,7 @@ func restoreScene(t *testing.T, cancel bool, leave ...string) *restored {
 		}
 		copyTree(t, filepath.Join(backup, f), filepath.Join(dir, f))
 	}
-	n.copies = copies.Open(copiesDir(dir, "coach"))
+	n.copies = openCopies(s.d.root, dir, "coach")
 	n.copies.Now = now
 	st, err := loadSharingState(sharingPath(dir))
 	if err != nil {
@@ -415,6 +414,7 @@ func TestMailboxAnIncompleteListForgetsNoGuest(t *testing.T) {
 	f.Devices = append(f.Devices, tsapi.Device{ID: "k", NodeID: kimDev.DeviceID, Tags: []string{guestTag}, Authorized: true})
 	f.Mu.Unlock()
 	s.clock.add(relistAfter)
+	time.Sleep(50 * time.Millisecond) // past the first list's step of Windows' clock, by which syncs go
 	s.sync()
 	s.converged()
 }

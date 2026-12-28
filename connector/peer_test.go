@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -68,7 +69,39 @@ func TestSandboxKind(t *testing.T) {
 
 // openedUp is the sentence after the advice in each refusal of a folder others can write
 // into.
-const openedUp = ". If you didn't open it up, another account may have changed its files: remove it and set up again"
+const openedUp = ". Before you use or remove what's in it, see Security in the docs"
+
+// A control request whose sending fails gives its error without the period Windows ends
+// one with, since callers add a sentence after it.
+func TestAskDaemonErrorEndsWithoutAPeriod(t *testing.T) {
+	conn, other := net.Pipe()
+	defer other.Close()
+	if _, err := askDaemon(writeFails{conn}, controlRequest{Cmd: "status"}, time.Second); err == nil || strings.HasSuffix(err.Error(), ".") {
+		t.Errorf("the error: %v", err)
+	}
+}
+
+// writeFails is a connection whose writes fail with an error worded as Windows words one.
+type writeFails struct{ net.Conn }
+
+func (writeFails) Write([]byte) (int, error) {
+	return 0, errors.New("wsasend: An existing connection was forcibly closed by the remote host.")
+}
+
+// The state folder's refusal ends with --state's choice at the connector's start, and
+// without it where an installer's __state-folder check gives it.
+func TestStateFolderRefusalNamesStateWhereItCanBeChosen(t *testing.T) {
+	state := t.TempDir()
+	open := openToOthers(t, state)
+	start := open + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp + modeFixFor(state)
+	if err := stateFolderPrivate(state); err == nil || err.Error() != start {
+		t.Errorf("the start's: %v, want %s", err, start)
+	}
+	installer := open + ", so another program could stand in for the connector: make the folder yours alone" + openedUp + modeFixFor(state)
+	if err := cmdStateFolder([]string{state}); err == nil || err.Error() != installer {
+		t.Errorf("the installer's: %v, want %s", err, installer)
+	}
+}
 
 // A command refuses a state folder others can write into, and leaves it as it is: there
 // another account or a sandboxed program could put a socket of its own in the connector's
@@ -80,7 +113,7 @@ func TestStateFolderOthersCanWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(state) })
-	want := openToOthers(t, state) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp
+	want := openToOthers(t, state) + ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state" + openedUp + modeFixFor(state)
 	if _, err := callDaemon(state, "status", time.Second); err == nil || err.Error() != want {
 		t.Errorf("the CLI's call: %v, want %s", err, want)
 	}

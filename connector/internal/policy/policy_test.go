@@ -55,10 +55,10 @@ var goldenCases = []struct {
 	{name: "no-trailing-commas", devices: untaggedDevices, remove: oneApp},
 	{name: "grants-comments", devices: untaggedDevices, remove: oneApp},
 	{name: "tag-owners-comments", devices: untaggedDevices, remove: oneApp},
-	// A new owner gets a rule of their own; the earlier owner's stays theirs, so
-	// unpublishing refuses while it uses a tag that would go.
+	// A new owner gets a rule of their own; the earlier owner's stays theirs, and an app
+	// no longer shared leaves both.
 	{name: "owner-changed", devices: untaggedDevices, apps: twoApps},
-	{name: "owner-changed-unpublish", in: "owner-changed", devices: untaggedDevices, apps: oneApp, remove: []string{"notes"}, refuse: true},
+	{name: "owner-changed-unpublish", in: "owner-changed", devices: untaggedDevices, apps: oneApp, remove: []string{"notes"}},
 	// The rules an earlier version wrote into acls are managed where they are.
 	{name: "applied-acls", devices: untaggedDevices, apps: oneApp},
 	{name: "applied-acls-second-app", in: "applied-acls", devices: untaggedDevices, apps: twoApps},
@@ -156,6 +156,57 @@ func TestGolden(t *testing.T) {
 				t.Errorf("plan differs from %s (go test -update rewrites it):\n%s", path, Diff(string(want), got.String()))
 			}
 		})
+	}
+}
+
+// A plan leaves nothing missing for its apps' guests, whatever was there before, and an app
+// it takes out has lost its rules.
+func TestPlansLeaveNothingMissing(t *testing.T) {
+	for _, c := range goldenCases {
+		if c.refuse {
+			continue
+		}
+		proposed, _, _, err := Plan(readCase(t, c.name, c.in), c.devices, caseConfig(c.apps, c.remove))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, app := range c.apps {
+			if missing, err := Missing(proposed, app); err != nil || len(missing) > 0 {
+				t.Errorf("%s: %s lacks %v, %v", c.name, app, missing, err)
+			}
+		}
+		for _, app := range c.remove {
+			if missing, err := Missing(proposed, app); err != nil || len(missing) < 2 { // an allow-all rule may still let them in
+				t.Errorf("%s: %s, taken out, lacks %v, %v", c.name, app, missing, err)
+			}
+		}
+	}
+}
+
+// Rules written by hand that let an app's guests in count as Ovenlight's, and rules that
+// let in someone else, or guests to something else, don't.
+func TestMissing(t *testing.T) {
+	const owners = `"tagOwners": {"tag:ovenlight-app-coach": ["autogroup:admin"], "tag:ovenlight-guest-coach": ["autogroup:admin"]}`
+	for _, c := range []struct {
+		name, policy string
+		missing      int
+	}{
+		{"a posture", `{` + owners + `, "grants": [{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "srcPosture": ["posture:ios"], "ip": ["443"]}]}`, 0},
+		{"every port", `{` + owners + `, "grants": [{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["*"]}]}`, 0},
+		{"an acl", `{` + owners + `, "acls": [{"action": "accept", "src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach:443"]}]}`, 0},
+		{"another case", `{` + owners + `, "acls": [{"action": "accept", "src": ["tag:Ovenlight-Guest-Coach"], "dst": ["tag:ovenlight-app-coach:443"]}]}`, 0},
+		{"two apps in one rule", `{` + owners + `, "acls": [{"action": "accept", "src": ["tag:ovenlight-guest-notes", "tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach:443"]}]}`, 0},
+		{"everything", `{` + owners + `, "acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]}`, 0},
+		{"no rules at all", `{` + owners + `}`, 0},
+		{"the owner's rule only", `{` + owners + `, "acls": [{"action": "accept", "src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach:443"]}]}`, 1},
+		{"another app's guests", `{` + owners + `, "acls": [{"action": "accept", "src": ["tag:ovenlight-guest-notes"], "dst": ["tag:ovenlight-app-coach:443"]}]}`, 1},
+		{"another app's node", `{` + owners + `, "acls": [{"action": "accept", "src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-notes:443"]}]}`, 1},
+		{"no tags", `{"grants": [{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]}]}`, 2},
+		{"a new tailnet", `{"acls": [{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]}]}`, 3},
+	} {
+		if missing, err := Missing([]byte(c.policy), "coach"); err != nil || len(missing) != c.missing {
+			t.Errorf("%s: lacks %v, %v, want %d", c.name, missing, err, c.missing)
+		}
 	}
 }
 
@@ -643,8 +694,8 @@ func TestClassifySource(t *testing.T) {
 }
 
 // An owner-shaped rule of someone other than the owner is theirs, such as an earlier
-// owner's: it isn't handed to a new owner, who gets a rule of their own, or stripped when
-// an app stops being shared. The owner's own rule is managed where it is, acls included.
+// owner's: it isn't handed to a new owner, who gets a rule of their own. The owner's own
+// rule is managed where it is, acls included.
 func TestOtherUsersOwnerShapedRulesStay(t *testing.T) {
 	const tags = `"tagOwners": {"tag:ovenlight-app-coach": ["autogroup:admin"], "tag:ovenlight-guest-coach": ["autogroup:admin"]},`
 	const guests = `{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]},`
@@ -660,27 +711,17 @@ func TestOtherUsersOwnerShapedRulesStay(t *testing.T) {
 		cfg      Config
 		keep     []string // rules the plan leaves as they are
 		added    bool     // the plan adds an owner rule for cfg.Owner
-		refuse   bool
 	}{
 		{"bob's acls rule", `{` + tags + `"grants": [` + ownGrant + `,` + guests + `], "acls": [{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]}, ` + bobACL + `]}`,
-			caseConfig(twoApps, nil), []string{bobACL}, false, false},
-		{"one earlier owner", `{` + tags + `"grants": [` + members + bobGrant + `, ` + guests + `]}`, carol, []string{bobGrant}, true, false},
-		{"two earlier owners", `{` + tags + `"grants": [` + members + bobGrant + `, ` + aliceGrant + `, ` + guests + `]}`, carol, []string{bobGrant, aliceGrant}, true, false},
+			caseConfig(twoApps, nil), []string{bobACL}, false},
+		{"one earlier owner", `{` + tags + `"grants": [` + members + bobGrant + `, ` + guests + `]}`, carol, []string{bobGrant}, true},
+		{"two earlier owners", `{` + tags + `"grants": [` + members + bobGrant + `, ` + aliceGrant + `, ` + guests + `]}`, carol, []string{bobGrant, aliceGrant}, true},
 		{"the owner's acls rule", `{` + tags + `"grants": [` + bobGrant + `, ` + guests + `], "acls": [` + ownACL + `]}`,
-			caseConfig(oneApp, nil), []string{bobGrant, ownACL}, false, false},
+			caseConfig(oneApp, nil), []string{bobGrant, ownACL}, false},
 		{"the earlier owner's rule in acls", `{` + tags + `"grants": [` + bobGrant + `, ` + guests + `], "acls": [{"action": "accept", "src": ["autogroup:member"], "dst": ["autogroup:member:*"]}, ` + ownACL + `]}`,
-			carol, []string{bobGrant, ownACL}, true, false},
-		{"unpublish", `{` + tags + `"grants": [` + ownGrant + `, ` + bobGrant + `, ` + guests + `]}`,
-			caseConfig(nil, oneApp), nil, false, true},
+			carol, []string{bobGrant, ownACL}, true},
 	} {
 		proposed, _, report, err := Plan([]byte(c.in), untaggedDevices, c.cfg)
-		var refusal *Refusal
-		if c.refuse {
-			if !errors.As(err, &refusal) || !strings.Contains(err.Error(), "tag:ovenlight-app-coach would go") {
-				t.Errorf("%s: err = %v, want a refusal over tag:ovenlight-app-coach", c.name, err)
-			}
-			continue
-		}
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -692,6 +733,70 @@ func TestOtherUsersOwnerShapedRulesStay(t *testing.T) {
 		added := slices.ContainsFunc(report.Changes, func(ch string) bool { return strings.HasPrefix(ch, "Add one rule to grants: "+c.cfg.Owner) })
 		if want := ownerRule(c.cfg.sorted()); added != c.added || (added && !strings.Contains(string(proposed), want)) {
 			t.Errorf("%s: changes %q, want an owner rule added: %v:\n%s", c.name, report.Changes, c.added, proposed)
+		}
+	}
+}
+
+// An app no longer shared leaves an owner-shaped rule for someone else too, such as an earlier
+// owner, which goes once it names no app. A rule with a key of its owner's, or another shape, stays, and the plan refuses.
+func TestARemovedAppLeavesSomeoneElsesOwnerRule(t *testing.T) {
+	const tags = `{"tagOwners": {"tag:ovenlight-app-coach": ["autogroup:admin"], "tag:ovenlight-guest-coach": ["autogroup:admin"], "tag:ovenlight-app-notes": ["autogroup:admin"], "tag:ovenlight-guest-notes": ["autogroup:admin"]}, "grants": [` +
+		`{"src": ["tag:ovenlight-guest-coach"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443"]}, {"src": ["tag:ovenlight-guest-notes"], "dst": ["tag:ovenlight-app-notes"], "ip": ["tcp:443"]}, ` +
+		`{"src": ["alex@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]}`
+	const line = "tag:ovenlight-app-notes is also taken out of a rule for bob@example.com, who isn't this app's owner."
+	for _, c := range []struct{ rest, left string }{ // left is what stays of bob's rule, "" for a refusal
+		{`, {"src": ["bob@example.com"], "dst": ["tag:ovenlight-app-coach", "tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]}]}`, `{"src": ["bob@example.com"], "dst": ["tag:ovenlight-app-coach"], "ip": ["tcp:443", "tcp:8443"]}`},
+		{`, {"src": ["bob@example.com"], "dst": ["tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"]}]}`, "nothing"},
+		{`], "acls": [{"action": "accept", "src": ["bob@example.com"], "dst": ["tag:ovenlight-app-notes:443,8443"]}, {"action": "accept", "src": ["bob@example.com"], "dst": ["bob@example.com:22"]}]}`, `{"action": "accept", "src": ["bob@example.com"], "dst": ["bob@example.com:22"]}`},
+		{`, {"src": ["bob@example.com"], "dst": ["tag:ovenlight-app-notes"], "ip": ["tcp:443", "tcp:8443"], "srcPosture": ["posture:latestMac"]}]}`, ""},
+		{`, {"src": ["bob@example.com"], "dst": ["tag:ovenlight-app-notes"], "ip": ["tcp:22"]}]}`, ""},
+	} {
+		proposed, _, report, err := Plan([]byte(tags+c.rest), untaggedDevices, caseConfig(oneApp, []string{"notes"}))
+		if c.left == "" {
+			if refusal := (*Refusal)(nil); !errors.As(err, &refusal) || !strings.Contains(err.Error(), "tag:ovenlight-app-notes would go") {
+				t.Errorf("%s: err = %v, want a refusal", c.rest, err)
+			}
+			continue
+		}
+		if err != nil || !slices.Contains(report.Changes, line) || strings.Contains(string(proposed), "bob@") != (c.left != "nothing") || c.left != "nothing" && !strings.Contains(string(proposed), c.left) {
+			t.Errorf("%s: %v, changes %q:\n%s", c.rest, err, report.Changes, proposed)
+		}
+	}
+}
+
+// Narrowing says what a later exit node, route or tagged device needs, and once the last
+// app leaves, that the rule stays narrowed. The second is said only of a rule still as
+// Ovenlight left it, and never with a guest device left, which could use a wider one.
+func TestNarrowingIsSaidAtBothEnds(t *testing.T) {
+	for name, label := range map[string]string{"default-acls": "acls rule 1", "default-grants": "grants rule 1"} {
+		noted := func(r Report, want string) bool {
+			return slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, want) })
+		}
+		shared, _, report, err := Plan(readCase(t, name, ""), untaggedDevices, caseConfig(twoApps, nil))
+		if err != nil || !noted(report, "With "+label+" narrowed, an exit node, a subnet route or a tagged device you add later needs its own place in this rule's destination: `autogroup:internet") {
+			t.Fatalf("%s, narrowed: %v, notes %q", name, err, report.Notes)
+		}
+		after := func(body []byte, devices []Device, cfg Config) Report {
+			_, _, report, err := Plan(body, devices, cfg)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return report
+		}
+		const stays = "stays narrowed, as Ovenlight left it when you first shared an app. It let everything reach everything before. With nobody invited anymore, you can change it back yourself."
+		if r := after(shared, untaggedDevices, caseConfig(nil, twoApps)); !noted(r, label+" "+stays) {
+			t.Errorf("%s, the last app gone: notes %q", name, r.Notes)
+		}
+		for why, r := range map[string]Report{
+			"an app left":       after(shared, untaggedDevices, caseConfig(oneApp, []string{"notes"})),
+			"an app unlisted":   after(shared, untaggedDevices, caseConfig(nil, []string{"notes"})),
+			"a guest device":    after(shared, with(Device{Name: "sam", Tags: []string{GuestTag("coach")}}), caseConfig(nil, twoApps)),
+			"an edited rule":    after([]byte(strings.Replace(string(shared), `"autogroup:shared"]`, `"group:x"]`, 1)), untaggedDevices, caseConfig(nil, twoApps)),
+			"the owner's words": after([]byte(strings.Replace(string(shared), "// Ovenlight: narrowed", "// Narrowed", 1)), untaggedDevices, caseConfig(nil, twoApps)),
+		} {
+			if noted(r, stays) {
+				t.Errorf("%s, %s: notes %q", name, why, r.Notes)
+			}
 		}
 	}
 }

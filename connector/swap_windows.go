@@ -189,3 +189,34 @@ func (r *renamer) rename(to string) error {
 }
 
 func (r *renamer) Close() error { return windows.CloseHandle(r.h) }
+
+// uninstallFolder is the folder under Program Files where install.ps1 keeps the uninstall
+// script, with Program Files read from the system rather than an environment variable,
+// and makeLockedFolder to make it, for an install from before that folder.
+func uninstallFolder() (string, func(string) error) {
+	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, windows.KF_FLAG_DEFAULT)
+	if err != nil {
+		return "", nil
+	}
+	return filepath.Join(programFiles, uninstallFolderName), makeLockedFolder
+}
+
+// makeLockedFolder makes dir with the access list install.ps1 gives it, from the moment it
+// exists: SYSTEM and Administrators have full control, Administrators own it, and it takes
+// nothing from the folder it's in. A folder already there is kept as it is: under Program
+// Files, only an administrator can have made it.
+func makeLockedFolder(dir string) error {
+	sd, err := windows.SecurityDescriptorFromString("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	if err != nil {
+		return err
+	}
+	sa := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: sd}
+	name, err := windows.UTF16PtrFromString(dir)
+	if err != nil {
+		return err
+	}
+	if err := windows.CreateDirectory(name, sa); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+		return &os.PathError{Op: "mkdir", Path: dir, Err: err}
+	}
+	return nil
+}

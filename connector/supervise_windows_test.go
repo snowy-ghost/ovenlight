@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,6 +58,83 @@ func TestLoginEnvRereadsTheAccount(t *testing.T) {
 	}
 	if path == "" || path == `C:\stale` || !slices.Contains(env, "OWN=1") || slices.ContainsFunc(env, func(v string) bool { return strings.HasPrefix(strings.ToUpper(v), "TS_AUTHKEY=") }) {
 		t.Errorf("PATH %q in %q", path, env)
+	}
+}
+
+// cmd can't run a command in a network folder, so publish refuses one before it looks for it.
+func TestResolveRunRefusesANetworkFolder(t *testing.T) {
+	run := "npm start"
+	for _, dir := range []string{`\\wsl.localhost\Ubuntu\home\sam\coach`, `//nas/apps/coach`} {
+		if _, _, err := resolveRun(App{}, &run, &dir); err == nil || !strings.Contains(err.Error(), "is in a network or WSL folder, which the connector can't use") {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+}
+
+// cmd ends a command whose program it can't find with an exit status that a failing app
+// gives too, and the connector tells the two apart.
+func TestMissingProgramOnWindows(t *testing.T) {
+	env, _ := loginEnv(os.Environ())
+	for run, want := range map[string]bool{"ovenlight-no-such-program serve": true, "ovenlight/no-such-program serve": true, "findstr nothing NUL": false} {
+		cmd := shellCommand(run)
+		cmd.Env = env
+		err := cmd.Run()
+		if err == nil {
+			t.Fatalf("%s: it ended well", run)
+		}
+		if got := noProgram(runtime.GOOS, err.Error(), App{Run: run, Dir: t.TempDir()}, env); got != want {
+			t.Errorf("%s (%v): %v", run, err, got)
+		}
+	}
+}
+
+// Publish's look for a command's program starts nothing here: /bin/sh would be \bin\sh at
+// the root of a drive. The drive is the test's own, a letter for its temporary folder.
+func TestCommandFoundStartsNothing(t *testing.T) {
+	root := t.TempDir()
+	used, err := windows.GetLogicalDrives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	letter := byte('Z')
+	for ; used&(1<<(letter-'A')) != 0; letter-- {
+		if letter == 'D' {
+			t.Skip("no drive letter is free")
+		}
+	}
+	drive := string(letter) + ":"
+	name, target := windows.StringToUTF16Ptr(drive), windows.StringToUTF16Ptr(root)
+	if err := windows.DefineDosDevice(windows.DDD_NO_BROADCAST_SYSTEM, name, target); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := windows.DefineDosDevice(windows.DDD_REMOVE_DEFINITION|windows.DDD_EXACT_MATCH_ON_REMOVE|windows.DDD_NO_BROADCAST_SYSTEM, name, target); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Chdir(drive + `\`)
+	if err := os.Mkdir(`\bin`, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(`\bin\sh.cmd`, []byte("@echo ran>\"%~dp0ran\"\r\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(root, "bin", "ran")
+	sh := exec.Command("/bin/sh")
+	sh.Dir = drive + `\`
+	if err := sh.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ran); err != nil {
+		t.Fatalf("/bin/sh didn't start the test's own sh.cmd, so this test shows nothing: %v", err)
+	}
+	s := newSupervisors(t.TempDir())
+	s.readEnv()
+	if c := s.commandFound(App{Slug: "coach", Run: "not-here", Dir: drive + `\`}); c != nil {
+		t.Errorf("%+v", c)
+	}
+	if _, err := os.Stat(ran); !os.IsNotExist(err) {
+		t.Errorf(`the look for the command's program started \bin\sh.cmd (%v)`, err)
 	}
 }
 
@@ -197,5 +277,91 @@ func TestStopWithConsoleHost(t *testing.T) {
 	windows.TerminateProcess(host.Process, 1)
 	if ev, _ := windows.WaitForSingleObject(connector, 5000); ev != windows.WAIT_OBJECT_0 {
 		t.Error("the connector kept running once its console host ended")
+	}
+}
+
+// recordFolder follows a junction in the middle of the path, at the folder's own name, or
+// a symbolic link there, and opens the folder it leads to.
+func TestRecordFolderFollowsJunctionsAndLinks(t *testing.T) {
+	target := t.TempDir()
+	state := filepath.Join(target, "state")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("a junction in the middle", func(t *testing.T) {
+		above := filepath.Join(t.TempDir(), "above")
+		if err := plantLink(target, above); err != nil {
+			t.Fatal(err)
+		}
+		opensAs(t, filepath.Join(above, "state"), state)
+	})
+	t.Run("a junction at the folder", func(t *testing.T) {
+		at := filepath.Join(t.TempDir(), "state")
+		if err := plantLink(state, at); err != nil {
+			t.Fatal(err)
+		}
+		opensAs(t, at, state)
+	})
+	t.Run("a symbolic link at the folder", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "state")
+		if err := os.Symlink(state, link); errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+			t.Skipf("making a symbolic link: %v", err)
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		opensAs(t, link, state)
+	})
+}
+
+// opensAs checks that recordFolder opens dir as the folder want.
+func opensAs(t *testing.T, dir, want string) {
+	t.Helper()
+	root, err := recordFolder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	got, err := root.Stat(".")
+	wanted, wantErr := os.Stat(want)
+	if err != nil || wantErr != nil || !os.SameFile(got, wanted) {
+		t.Errorf("opened another folder (%v, %v)", err, wantErr)
+	}
+}
+
+// A file where the folder should be is refused, named as given.
+func TestRecordFolderRefusesAFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := recordFolder(dir)
+	if want := dir + " is there but isn't a folder"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if root != nil {
+		root.Close()
+	}
+}
+
+// A folder others can write into, reached through a junction, is refused as CheckFolderOf
+// refuses it, named as given.
+func TestRecordFolderJudgesTheFolderAJunctionLeadsTo(t *testing.T) {
+	target := t.TempDir()
+	state := filepath.Join(target, "state")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	openToOthers(t, state)
+	above := filepath.Join(t.TempDir(), "above")
+	if err := plantLink(target, above); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(above, "state")
+	root, err := recordFolder(dir)
+	if want := dir + " is a folder Everyone can write into"; err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if root != nil {
+		root.Close()
 	}
 }

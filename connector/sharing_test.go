@@ -23,6 +23,9 @@ import (
 	"github.com/snowy-ghost/ovenlight/connector/internal/tsapi"
 )
 
+// nothingUnpublished is a config with no unpublish on record.
+func nothingUnpublished(string, time.Time) bool { return false }
+
 // The tags of the app most tests share, "coach".
 var (
 	appTag   = policy.AppTag("coach")
@@ -432,7 +435,7 @@ func TestRevokeKeepsDevicesThatHoldAnotherApp(t *testing.T) {
 		{DeviceID: "nKim", Person: "nKim", Name: "Kim", App: "coach"},
 	}}
 	st.removeGuests(match(t, &st, "sam", "coach"), "owner", t0)
-	changes := st.changesFor([]string{"nSam"})
+	changes := st.changesFor([]string{"nSam"}, nil, nothingUnpublished)
 	if !reflect.DeepEqual(changes, []deviceChange{{DeviceID: "nSam", Tags: []string{policy.GuestTag("notes")}}}) {
 		t.Errorf("Sam still holds notes, so the device must stay with only its tag: %+v", changes)
 	}
@@ -440,7 +443,7 @@ func TestRevokeKeepsDevicesThatHoldAnotherApp(t *testing.T) {
 		t.Errorf("wrong records removed: %+v", st.Guests)
 	}
 	st.removeGuests(match(t, &st, "nSam", ""), "owner", t0)
-	changes = st.changesFor([]string{"nSam"})
+	changes = st.changesFor([]string{"nSam"}, nil, nothingUnpublished)
 	if len(changes) != 1 || changes[0].DeviceID != "nSam" || !changes[0].delete() {
 		t.Errorf("changes = %+v, want the device deleted", changes)
 	}
@@ -466,11 +469,11 @@ func TestReconcile(t *testing.T) {
 		{NodeID: "nNew", Name: "max-iphone", Tags: []string{guestTag}, Authorized: false},
 		{NodeID: "nMBP", User: "alex@example.com", Authorized: true},
 	}
-	res := st.reconcile(devices, []string{"coach"}, t0)
+	res := st.reconcile(devices, []string{"coach"}, t0, nothingUnpublished)
 	if len(res.Removed) != 0 || !st.Guests[1].Active() {
 		t.Errorf("removed on one list = %v, guests %+v", res.Removed, st.Guests)
 	}
-	if changes := st.changesFor(res.Devices); len(changes) != 1 || changes[0].DeviceID != "nPat" || !changes[0].delete() {
+	if changes := st.changesFor(res.Devices, devices, nothingUnpublished); len(changes) != 1 || changes[0].DeviceID != "nPat" || !changes[0].delete() {
 		t.Errorf("device changes = %+v, want nPat deleted", changes)
 	}
 	if len(res.Expired) != 1 || st.Invites[0].State != inviteExpired || st.Invites[1].State != inviteSent {
@@ -483,10 +486,10 @@ func TestReconcile(t *testing.T) {
 		t.Error("a present guest was removed")
 	}
 	// A later list without the device removes the guest, and running again changes nothing more.
-	if again := st.reconcile(devices, []string{"coach"}, t0.Add(relistAfter)); len(again.Removed) != 1 || !strings.Contains(again.Removed[0], "Kim") || st.Guests[1].Active() || !st.Guests[1].DeviceGone {
+	if again := st.reconcile(devices, []string{"coach"}, t0.Add(relistAfter), nothingUnpublished); len(again.Removed) != 1 || !strings.Contains(again.Removed[0], "Kim") || st.Guests[1].Active() || !st.Guests[1].DeviceGone {
 		t.Errorf("second reconcile removed %v, guests %+v", again.Removed, st.Guests)
 	}
-	if again := st.reconcile(devices, []string{"coach"}, t0.Add(2*relistAfter)); again.changed() {
+	if again := st.reconcile(devices, []string{"coach"}, t0.Add(2*relistAfter), nothingUnpublished); again.changed() {
 		t.Errorf("third reconcile changed %+v", again)
 	}
 }
@@ -502,7 +505,7 @@ func TestReconcileNeedsTwoListsToRemoveAGuest(t *testing.T) {
 		list    []tsapi.Device
 		removed bool
 	}{{without, false}, {with, false}, {without, false}, {without, true}} {
-		res := st.reconcile(step.list, []string{"coach"}, t0.Add(time.Duration(i)*reconcileEvery))
+		res := st.reconcile(step.list, []string{"coach"}, t0.Add(time.Duration(i)*reconcileEvery), nothingUnpublished)
 		if got := len(res.Removed) == 1; got != step.removed || st.Guests[0].Active() == step.removed {
 			t.Fatalf("list %d: removed %v, guest active %v", i+1, res.Removed, st.Guests[0].Active())
 		}
@@ -522,7 +525,7 @@ func TestReconcileCountsTaggedDevices(t *testing.T) {
 		{NodeID: "nMBP", User: "alex@example.com"},                              // a person's own device
 		{NodeID: "nOldApp", Tags: []string{policy.AppTag("gone"), "tag:extra"}}, // an app this connector doesn't publish
 	}
-	got := st.reconcile(devices, []string{"coach"}, t0).Tagged
+	got := st.reconcile(devices, []string{"coach"}, t0, nothingUnpublished).Tagged
 	if want := (taggedDevices{Apps: 1, Guests: 2, Tailnet: 6}); got != want {
 		t.Errorf("tagged = %+v, want %+v", got, want)
 	}
@@ -530,7 +533,8 @@ func TestReconcileCountsTaggedDevices(t *testing.T) {
 
 // An open is noted to the day, for an active guest's own app only, and only moves forward.
 func TestNoteOpened(t *testing.T) {
-	sh, err := openSharing(t.TempDir())
+	dir := t.TempDir()
+	sh, err := openSharing(dir, stateRoot(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,11 +547,11 @@ func TestNoteOpened(t *testing.T) {
 	const day = "2026-09-28" // t0's
 
 	sh.noteOpened("nSam", "coach", t0.Add(42*time.Minute))
-	if got := opened(); got != day || !sh.opened {
-		t.Fatalf("first open: %v, unsaved %v; want %v", got, sh.opened, day)
+	if got := opened(); got != day || !sh.unsaved {
+		t.Fatalf("first open: %v, unsaved %v; want %v", got, sh.unsaved, day)
 	}
-	if err := sh.saveOpened(); err != nil || sh.opened {
-		t.Fatalf("save: %v, still unsaved %v", err, sh.opened)
+	if err := sh.saveUnsaved(); err != nil || sh.unsaved {
+		t.Fatalf("save: %v, still unsaved %v", err, sh.unsaved)
 	}
 	st, err := loadSharingState(sh.path)
 	if err != nil || st.Guests[0].LastOpened != day {
@@ -555,12 +559,12 @@ func TestNoteOpened(t *testing.T) {
 	}
 	sh.noteOpened("nSam", "coach", t0.Add(11*time.Hour))  // the same day
 	sh.noteOpened("nSam", "coach", t0.Add(-13*time.Hour)) // the clock went back
-	if opened() != day || sh.opened {
-		t.Errorf("an earlier or same day changed it: %v, unsaved %v", opened(), sh.opened)
+	if opened() != day || sh.unsaved {
+		t.Errorf("an earlier or same day changed it: %v, unsaved %v", opened(), sh.unsaved)
 	}
 	sh.noteOpened("nSam", "coach", t0.Add(12*time.Hour))
-	if opened() != "2026-09-29" || !sh.opened {
-		t.Errorf("the next day: %v, unsaved %v", opened(), sh.opened)
+	if opened() != "2026-09-29" || !sh.unsaved {
+		t.Errorf("the next day: %v, unsaved %v", opened(), sh.unsaved)
 	}
 	sh.noteOpened("nPat", "coach", t0) // removed
 	sh.noteOpened("nSam", "notes", t0) // not their app
@@ -575,24 +579,24 @@ func TestNoteOpened(t *testing.T) {
 func TestOpenSharingStartsNotingOpens(t *testing.T) {
 	dir := t.TempDir()
 	before := time.Now()
-	sh, err := openSharing(dir)
-	if err != nil || sh.st.OpenedSince.Before(before) || sh.opened {
-		t.Fatalf("fresh: since %v, unsaved %v, %v", sh.st.OpenedSince, sh.opened, err)
+	sh, err := openSharing(dir, stateRoot(t, dir))
+	if err != nil || sh.st.OpenedSince.Before(before) || sh.unsaved {
+		t.Fatalf("fresh: since %v, unsaved %v, %v", sh.st.OpenedSince, sh.unsaved, err)
 	}
 	sh.st.Guests = []Guest{{DeviceID: "nSam", Name: "Sam", App: "coach"}}
 	sh.st.OpenedSince = time.Time{}
 	if err := sh.saveLocked(); err != nil {
 		t.Fatal(err)
 	}
-	if sh, err = openSharing(dir); err != nil || sh.st.OpenedSince.IsZero() || !sh.opened {
-		t.Fatalf("with guests: since %v, unsaved %v, %v", sh.st.OpenedSince, sh.opened, err)
+	if sh, err = openSharing(dir, stateRoot(t, dir)); err != nil || sh.st.OpenedSince.IsZero() || !sh.unsaved {
+		t.Fatalf("with guests: since %v, unsaved %v, %v", sh.st.OpenedSince, sh.unsaved, err)
 	}
 	since := sh.st.OpenedSince
-	if err := sh.saveOpened(); err != nil {
+	if err := sh.saveUnsaved(); err != nil {
 		t.Fatal(err)
 	}
-	if sh, err = openSharing(dir); err != nil || !sh.st.OpenedSince.Equal(since) || sh.opened {
-		t.Errorf("reopened: since %v, want %v, unsaved %v, %v", sh.st.OpenedSince, since, sh.opened, err)
+	if sh, err = openSharing(dir, stateRoot(t, dir)); err != nil || !sh.st.OpenedSince.Equal(since) || sh.unsaved {
+		t.Errorf("reopened: since %v, want %v, unsaved %v, %v", sh.st.OpenedSince, since, sh.unsaved, err)
 	}
 }
 
@@ -781,7 +785,7 @@ func TestReconcileListsUnclaimedDevices(t *testing.T) {
 		{NodeID: "nTheirs", Tags: []string{policy.GuestTag("other")}, Authorized: true},
 		{NodeID: "nTheirsWaiting", Tags: []string{policy.GuestTag("other")}},
 	}
-	res := st.reconcile(devices, []string{"coach"}, t0.Add(2*inviteTTL))
+	res := st.reconcile(devices, []string{"coach"}, t0.Add(2*inviteTTL), nothingUnpublished)
 	var got []string
 	for _, d := range res.Unclaimed {
 		got = append(got, d.NodeID)
@@ -796,13 +800,14 @@ func TestReconcileListsUnclaimedDevices(t *testing.T) {
 func TestReconcileKeepsAGuestWhoClaimedAfterTheFetch(t *testing.T) {
 	st := sharingState{Guests: []Guest{{DeviceID: "nMax", Name: "Max", App: "coach", ClaimedAt: t0.Add(time.Second)}}}
 	devices := []tsapi.Device{{NodeID: "nMBP", User: "alex@example.com", Authorized: true}}
-	if res := st.reconcile(devices, []string{"coach"}, t0); res.changed() || !st.Guests[0].Active() {
+	if res := st.reconcile(devices, []string{"coach"}, t0, nothingUnpublished); res.changed() || !st.Guests[0].Active() {
 		t.Errorf("a guest who claimed after the fetch was removed: %+v", res)
 	}
 }
 
 // A device given another app's tag for an invite keeps it while the invite is open and
-// loses it when the invite lapses; a guest device with a stray tag is put right.
+// loses it when the invite lapses, or once the owner cancels it or moves the device to
+// someone else. A tag that nothing on record explains stays.
 func TestReconcileDeviceTags(t *testing.T) {
 	coach, notes := policy.GuestTag("coach"), policy.GuestTag("notes")
 	st := sharingState{
@@ -811,25 +816,31 @@ func TestReconcileDeviceTags(t *testing.T) {
 			{DeviceID: "nSam", Person: "p-sam", Name: "Sam", App: "notes", RemovedAt: &t0}, // back only through the invite
 			{DeviceID: "nKim", Person: "p-kim", Name: "Kim", App: "coach"},
 		},
-		Invites: []Invite{sentInvite("i1", "Sam", "notes", "k1")},
+		Invites: []Invite{sentInvite("i1", "Sam", "notes", "k1"), sentInvite("i2", "Kim", "notes", "k2")},
 	}
 	st.Invites[0].Devices = []string{"nSam"}
+	st.Invites[1].State, st.Invites[1].Devices = inviteCanceled, []string{"nKim"}
+	st.Guests = append(st.Guests, Guest{DeviceID: "nPat", Person: "p-pat", Name: "Pat", App: "coach"},
+		Guest{DeviceID: "nLee", Person: "p-lee", Name: "Lee", App: "coach", RemovedAt: &t0})
 	devices := []tsapi.Device{
+		{NodeID: "nPat", Tags: []string{coach, notes}, Authorized: true}, // nothing says why it has notes
+		{NodeID: "nLee", Tags: []string{coach, notes}, Authorized: true}, // the same, and removed from coach
 		{NodeID: "nSam", Tags: []string{coach}, Authorized: true},        // the invite's tag is missing
-		{NodeID: "nKim", Tags: []string{coach, notes}, Authorized: true}, // holds no notes
+		{NodeID: "nKim", Tags: []string{coach, notes}, Authorized: true}, // had an invite to notes
 		{NodeID: "nNew", Tags: []string{notes}, Authorized: true},        // joined with a key, not claimed yet
 		{NodeID: "nMBP", User: "alex@example.com", Authorized: true},     // not a guest
 	}
-	res := st.reconcile(devices, []string{"coach"}, t0)
-	want := []deviceChange{{DeviceID: "nKim", Tags: []string{coach}}, {DeviceID: "nSam", Tags: []string{coach, notes}}}
-	if got := st.changesFor(res.Devices); !reflect.DeepEqual(got, want) {
+	res := st.reconcile(devices, []string{"coach"}, t0, nothingUnpublished)
+	want := []deviceChange{{DeviceID: "nKim", Tags: []string{coach}}, {DeviceID: "nLee", Tags: []string{notes}}, {DeviceID: "nSam", Tags: []string{coach, notes}}}
+	if got := st.changesFor(res.Devices, devices, nothingUnpublished); !reflect.DeepEqual(got, want) {
 		t.Errorf("changes = %+v, want %+v", got, want)
 	}
+	devices = devices[2:]
 	// The invite lapses: Sam's device goes back to coach only.
 	devices[0].Tags = []string{coach, notes}
 	devices[1].Tags = []string{coach}
-	res = st.reconcile(devices, []string{"coach"}, t0.Add(inviteTTL+claimGrace+time.Minute))
-	if got := st.changesFor(res.Devices); !reflect.DeepEqual(got, []deviceChange{{DeviceID: "nSam", Tags: []string{coach}}}) {
+	res = st.reconcile(devices, []string{"coach"}, t0.Add(inviteTTL+claimGrace+time.Minute), nothingUnpublished)
+	if got := st.changesFor(res.Devices, devices, nothingUnpublished); !reflect.DeepEqual(got, []deviceChange{{DeviceID: "nSam", Tags: []string{coach}}}) {
 		t.Errorf("after expiry: %+v", got)
 	}
 }
@@ -1041,7 +1052,7 @@ func TestClaimGroupInvite(t *testing.T) {
 	if _, _, _, err := claim(&st, dev(0), t0.Add(groupInviteTTL+claimGrace+time.Minute), "Annie"); !errors.Is(err, errNotInvited) {
 		t.Errorf("expired: %v", err)
 	}
-	if r := st.reconcile(nil, []string{"coach"}, t0.Add(groupInviteTTL+claimGrace+time.Minute)); len(r.Expired) != 1 || st.Groups[0].State != inviteExpired || len(st.spentKeys()) != 1 {
+	if r := st.reconcile(nil, []string{"coach"}, t0.Add(groupInviteTTL+claimGrace+time.Minute), nothingUnpublished); len(r.Expired) != 1 || st.Groups[0].State != inviteExpired || len(st.spentKeys()) != 1 {
 		t.Errorf("the sync didn't expire it: %+v %+v", r, st.Groups[0])
 	}
 	st = sharingState{Groups: []Invite{groupInvite()}}
@@ -1063,7 +1074,7 @@ func TestClaimGroupInvite(t *testing.T) {
 // reads, never has one.
 func TestGroupInvitesHaveTheirOwnFile(t *testing.T) {
 	dir := t.TempDir()
-	sh, err := openSharing(dir)
+	sh, err := openSharing(dir, stateRoot(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1088,7 +1099,7 @@ func TestGroupInvitesHaveTheirOwnFile(t *testing.T) {
 // connector's rewrite of sharing.json, which drops what it doesn't know, keeps it.
 func TestAnInviteStaysSignedThroughAnOlderConnectorsRewrite(t *testing.T) {
 	dir := t.TempDir()
-	sh, err := openSharing(dir)
+	sh, err := openSharing(dir, stateRoot(t, dir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1126,17 +1137,17 @@ func TestReconcileCancelsALeakedGroupLink(t *testing.T) {
 		devices = append(devices, stray(i, t0.Add(time.Minute)))
 	}
 	devices = append(devices, stray(98, t0.Add(-time.Minute))) // joined before the link was made
-	st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute))
-	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute)); len(r.Leaked) != 0 || !st.Groups[0].open() {
+	st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute), nothingUnpublished)
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute), nothingUnpublished); len(r.Leaked) != 0 || !st.Groups[0].open() {
 		t.Fatalf("canceled with as many strays as places: %+v", st.Groups[0])
 	}
 	// One more, seen just now, counts only after strayAfter.
 	devices = append(devices, stray(99, t0.Add(19*time.Minute)))
-	if r := st.reconcile(devices, []string{"coach"}, t0.Add(21*time.Minute)); len(r.Leaked) != 0 {
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(21*time.Minute), nothingUnpublished); len(r.Leaked) != 0 {
 		t.Fatalf("a device seen a minute ago counted: %+v", r)
 	}
-	r := st.reconcile(devices, []string{"coach"}, t0.Add(21*time.Minute+strayAfter))
-	if inv := st.Groups[0]; len(r.Leaked) != 1 || !r.changed() || inv.State != inviteCanceled || !strings.Contains(inv.CanceledWhy, "10 guest devices") ||
+	r := st.reconcile(devices, []string{"coach"}, t0.Add(21*time.Minute+strayAfter), nothingUnpublished)
+	if inv := st.Groups[0]; len(r.Leaked) != 1 || !r.changed() || inv.State != inviteCanceled || !strings.Contains(inv.CanceledWhy, "10 devices") ||
 		len(st.spentKeys()) != 1 {
 		t.Fatalf("the leaked link: %+v %+v", r, inv)
 	}
@@ -1166,17 +1177,19 @@ func TestReconcileLeavesTheAppsOpenInvitesPlaces(t *testing.T) {
 	for i := range groupInviteDevices { // the link's places left, and Sam's
 		devices = append(devices, stray(i))
 	}
-	st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute))
-	if r := st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute+strayAfter)); len(r.Leaked) != 0 || !st.Groups[0].open() {
+	st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute), nothingUnpublished)
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute+strayAfter), nothingUnpublished); len(r.Leaked) != 0 || !st.Groups[0].open() {
 		t.Fatalf("canceled with Sam's invite open: %+v", st.Groups[0])
 	}
 	devices = append(devices, stray(99))
-	st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute))
-	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute+strayAfter)); len(r.Leaked) != 1 || st.Groups[0].State != inviteCanceled {
+	st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute), nothingUnpublished)
+	if r := st.reconcile(devices, []string{"coach"}, t0.Add(20*time.Minute+strayAfter), nothingUnpublished); len(r.Leaked) != 1 || st.Groups[0].State != inviteCanceled {
 		t.Fatalf("one past them all: %+v %+v", r, st.Groups[0])
 	}
-	why := "since this link was made, %s for coach joined your tailnet with no claim on record, more than the %s left on it and on the app's open invites that aren't group links. One of the app's group links may have reached people outside its group, or this computer's sharing state was restored from before they claimed. They show as unclaimed in ovenlight guests"
-	if want := fmt.Sprintf(why, fmt.Sprint(groupInviteDevices+1, " guest devices"), fmt.Sprint(groupInviteDevices, " places")); st.Groups[0].CanceledWhy != want {
+	why := "Since this link was made, %s joined for coach without claiming an invite, and its open invites and group links had %s left. " +
+		"A link may have been passed on, more people than you planned for may have joined while this computer slept, or its sharing records came from an older backup. " +
+		"ovenlight guests lists the devices as unclaimed"
+	if want := fmt.Sprintf(why, fmt.Sprint(groupInviteDevices+1, " devices"), fmt.Sprint(groupInviteDevices, " places")); st.Groups[0].CanceledWhy != want {
 		t.Errorf("CanceledWhy = %q, want %q", st.Groups[0].CanceledWhy, want)
 	}
 	// With one place left, two strays cancel the link, and the reason says "1 place".
@@ -1186,10 +1199,37 @@ func TestReconcileLeavesTheAppsOpenInvitesPlaces(t *testing.T) {
 		one.Guests = append(one.Guests, Guest{DeviceID: fmt.Sprint("nGuest", i), Person: fmt.Sprint("p-", i), Name: fmt.Sprint("Guest ", i), App: "coach", InviteID: "g1"})
 		devices = append(devices, tsapi.Device{NodeID: fmt.Sprint("nGuest", i), Tags: []string{guestTag}, Created: t0.Format(time.RFC3339)})
 	}
-	one.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute))
-	one.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute+strayAfter))
-	if want := fmt.Sprintf(why, "2 guest devices", "1 place"); one.Groups[0].CanceledWhy != want {
+	one.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute), nothingUnpublished)
+	one.reconcile(devices, []string{"coach"}, t0.Add(10*time.Minute+strayAfter), nothingUnpublished)
+	if want := fmt.Sprintf(why, "2 devices", "1 place"); one.Groups[0].CanceledWhy != want {
 		t.Errorf("one place left: CanceledWhy = %q, want %q", one.Groups[0].CanceledWhy, want)
+	}
+}
+
+// Phones that joined with one of the app's group links while this computer slept aren't
+// strays to its other link: both stay open with as many waiting as they have places in
+// all, and both are canceled with one more. Another app's link lends them none.
+func TestReconcileCountsTheAppsOtherGroupLinks(t *testing.T) {
+	st := sharingState{Groups: []Invite{groupInvite(), groupInvite(), groupInvite()}}
+	st.Groups[1].ID, st.Groups[1].KeyHash = "g2", "key-g2"
+	st.Groups[2].ID, st.Groups[2].KeyHash, st.Groups[2].App = "g3", "key-g3", "notes"
+	devices := []tsapi.Device{{NodeID: "ncoach", Tags: []string{appTag}}}
+	wake := t0.Add(8 * time.Hour)
+	sync := func(phones int) syncResult {
+		for i := len(devices); i <= phones; i++ {
+			devices = append(devices, tsapi.Device{NodeID: fmt.Sprint("nPhone", i), Tags: []string{guestTag}, Created: t0.Add(time.Hour).UTC().Format(time.RFC3339)})
+		}
+		wake = wake.Add(time.Hour)
+		st.reconcile(devices, []string{"coach"}, wake, nothingUnpublished)
+		return st.reconcile(devices, []string{"coach"}, wake.Add(strayAfter), nothingUnpublished)
+	}
+	for _, phones := range []int{12, 2 * groupInviteDevices} {
+		if r := sync(phones); len(r.Leaked) != 0 || !st.Groups[0].open() || !st.Groups[1].open() {
+			t.Fatalf("canceled with %d phones waiting for %d places: %q", phones, 2*groupInviteDevices, r.Leaked)
+		}
+	}
+	if r := sync(2*groupInviteDevices + 1); len(r.Leaked) != 2 || st.Groups[0].open() || st.Groups[1].open() || !st.Groups[2].open() {
+		t.Fatalf("one phone past the places: %q %+v", r.Leaked, st.Groups)
 	}
 }
 
@@ -1502,13 +1542,251 @@ func TestFullGroupInviteRefusesWhateverItsState(t *testing.T) {
 // choosing them the obvious fix.
 func TestNameTakenThroughAGroupLink(t *testing.T) {
 	st := sharingState{Groups: []Invite{groupInvite()}, Guests: []Guest{{DeviceID: "nMal", Person: "p-mal", Name: "Mom", App: "coach", InviteID: "g1"}},
-		Invites: []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim")}}
+		Invites: []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim")}, SelfNamed: map[string]selfNaming{"p-mal": {Link: "g1", At: t0}}}
 	_, _, err := st.resolvePerson(guestRef{To: "mom"})
 	if err == nil || !strings.Contains(err.Error(), `group link "Family chat" (g1)`) || !strings.HasPrefix(err.Error(), `"Mom" is the name someone typed`) {
 		t.Errorf("Mom: %v", err)
 	}
 	if _, _, err := st.resolvePerson(guestRef{To: "Kim"}); err == nil || !strings.Contains(err.Error(), "is already the name of someone you share with") {
 		t.Errorf("Kim: %v", err)
+	}
+}
+
+// Only someone a group claim made named themselves: not someone the owner named whose phone
+// then joined through a group link, as them. The mark holds through a rename.
+func TestNamedThemselves(t *testing.T) {
+	st := sharingState{Groups: []Invite{groupInvite()}, Invites: []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim")}}
+	kim := Identity{Tagged: true, Tags: []string{guestTag, policy.GuestTag("notes")}, DeviceID: "nKim", DeviceName: "kim-iphone"}
+	mom := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nMal", DeviceName: "mal-iphone"}
+	for _, c := range []struct {
+		who            Identity
+		key, via, name string
+	}{{kim, "k-kim", "notes", ""}, {kim, "key-group", "coach", ""}, {mom, "key-group", "coach", "Mom"}} {
+		if _, _, _, err := st.claimInvite(hashKey(c.key), c.via, shareableApps, c.who, t0.Add(time.Hour), c.name, "Alex"); err != nil {
+			t.Fatalf("%s with %s: %v", c.who.DeviceID, c.key, err)
+		}
+	}
+	if g := st.Guests[1]; g.Person != "p-kim" || g.InviteID != "g1" {
+		t.Fatalf("Kim's phone on the group link: %+v", g)
+	}
+	momID := st.Guests[2].Person
+	if link, at, ok := st.namedThemselves(momID); !ok || link == nil || link.ID != "g1" || !at.Equal(t0.Add(time.Hour)) {
+		t.Errorf("Mom: %v %v %v", link, at, ok)
+	}
+	if _, _, ok := st.namedThemselves("p-kim"); ok {
+		t.Error("Kim, whom the owner named, named themselves")
+	}
+	if err := st.nameTakenBy("kim"); err.group != nil {
+		t.Errorf("Kim: %v", err)
+	}
+	if err := st.nameTakenBy("mom"); err.group == nil || err.group.ID != "g1" {
+		t.Errorf("Mom: %v", err)
+	}
+	if _, err := st.moveDevice("nMal", guestRef{To: "Mother"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := st.namedThemselves(momID); !ok || st.Guests[2].Person != momID {
+		t.Error("renamed, Mom no longer named themselves")
+	}
+}
+
+// A sharing.json written without the marks, as an older connector writes it, loads with
+// them read from the records: Mom's first record is her group claim; Kim's and Quinn's
+// are their invites, though a group link's records are theirs since.
+func TestSelfNamedFilledInForOlderFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := sharingPath(dir)
+	st := sharingState{
+		Invites: []Invite{sentInvite("i-kim", "Kim", "notes", "k-kim"), sentInvite("i-q", "Quinn", "notes", "k-q")},
+		Guests: []Guest{
+			{DeviceID: "nMal", Person: "p-mal", Name: "Mom", App: "coach", InviteID: "g1", ClaimedAt: t0},
+			{DeviceID: "nKim", Person: "p-kim", Name: "Kim", App: "notes", InviteID: "i-kim", ClaimedAt: t0.Add(time.Hour)},
+			{DeviceID: "nKim", Person: "p-kim", Name: "Kim", App: "coach", InviteID: "g1", ClaimedAt: t0.Add(2 * time.Hour)},
+			{DeviceID: "nQ", Person: "p-q", Name: "Quinn", App: "notes", InviteID: "i-q", ClaimedAt: t0.Add(3 * time.Hour)},
+			{DeviceID: "nStranger", Person: "p-q", Name: "Quinn", App: "coach", InviteID: "g1", ClaimedAt: t0.Add(4 * time.Hour)}, // moved onto Quinn
+		},
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file map[string]any
+	json.Unmarshal(data, &file)
+	delete(file, "selfNamed")
+	data, _ = json.Marshal(file)
+	groups, _ := json.Marshal(groupsFile{Groups: []Invite{groupInvite()}})
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(groupsPath(path), groups, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadSharingState(path)
+	if want := map[string]selfNaming{"p-mal": {Link: "g1", At: t0}}; err != nil || !reflect.DeepEqual(loaded.SelfNamed, want) {
+		t.Errorf("loaded %v %v, want %v", loaded.SelfNamed, err, want)
+	}
+}
+
+// A device moved onto someone, as the owner confirmed, doesn't make them self-named after
+// a restart, though their first record is now its group claim: the marks are filled in
+// only for a file without them.
+func TestMoveOntoSomeoneLeavesThemOwnerNamedAfterARestart(t *testing.T) {
+	dir := t.TempDir()
+	sh, err := openSharing(dir, stateRoot(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.st.Groups = []Invite{groupInvite()}
+	sh.st.Invites = []Invite{sentInvite("i-q", "Quinn", "coach", "k-q")}
+	mom := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nMal", DeviceName: "mal-iphone"}
+	quinn := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: "nQ", DeviceName: "quinn-iphone"}
+	if _, _, _, err := sh.st.claimInvite(hashKey("key-group"), "coach", shareableApps, mom, t0, "Mom", "Alex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := sh.st.claimInvite(hashKey("k-q"), "coach", shareableApps, quinn, t0.Add(time.Hour), "", "Alex"); err != nil {
+		t.Fatal(err)
+	}
+	momID := sh.st.Guests[0].Person
+	if _, err := sh.st.moveDevice("nMal", guestRef{Person: "p-quinn", Confirm: "p-quinn"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		SelfNamed map[string]selfNaming `json:"selfNamed"`
+	}
+	if data, _ := os.ReadFile(sharingPath(dir)); json.Unmarshal(data, &saved) != nil || len(saved.SelfNamed) != 1 || saved.SelfNamed[momID].Link != "g1" {
+		t.Errorf("saved without the marks: %s", data)
+	}
+	st, err := loadSharingState(sharingPath(dir))
+	if err != nil || st.Guests[0].Person != "p-quinn" {
+		t.Fatalf("%+v %v", st.Guests, err)
+	}
+	if _, _, ok := st.namedThemselves("p-quinn"); ok {
+		t.Error("Quinn named themselves after a restart")
+	}
+	if _, _, ok := st.namedThemselves(momID); !ok {
+		t.Error("Mom's ID lost its mark")
+	}
+}
+
+// selfNamedScene has Mom, who named herself on the Family chat link, then Quinn and Annie,
+// whom the owner invited, each with a phone.
+func selfNamedScene(t *testing.T) (st sharingState, mom string) {
+	t.Helper()
+	st = sharingState{Groups: []Invite{groupInvite()}, Invites: []Invite{sentInvite("i-q", "Quinn", "coach", "k-q"), sentInvite("i-a", "Annie", "coach", "k-a")}}
+	for _, c := range []struct{ device, key, name string }{{"nMal", "key-group", "Mom"}, {"nQ", "k-q", ""}, {"nA", "k-a", ""}} {
+		who := Identity{Tagged: true, Tags: []string{guestTag}, DeviceID: c.device, DeviceName: c.device}
+		if _, _, _, err := st.claimInvite(hashKey(c.key), "coach", shareableApps, who, t0, c.name, "Alex"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st, st.Guests[0].Person
+}
+
+// An invite for someone who named themselves on a group link, by ID or by name, goes ahead
+// only with that ID in confirm.
+func TestInviteForSelfNamedNeedsAConfirm(t *testing.T) {
+	st, mom := selfNamedScene(t)
+	for _, c := range []struct {
+		ref     guestRef
+		refused bool
+	}{
+		{guestRef{Person: mom}, true},
+		{guestRef{To: "mom", Existing: true}, true},
+		{guestRef{Person: mom, Confirm: "p-quinn"}, true},
+		{guestRef{To: "mom", Existing: true, Confirm: "p-quinn"}, true},
+		{guestRef{Person: mom, Confirm: mom}, false},
+		{guestRef{To: "MOM", Existing: true, Confirm: mom}, false},
+		{guestRef{Person: "p-quinn"}, false},
+		{guestRef{To: "Ann Two"}, false},
+	} {
+		person, _, err := st.resolvePerson(c.ref)
+		if err == nil {
+			err = st.refuseSelfNamed(person, "", c.ref)
+		}
+		var self errSelfNamed
+		if errors.As(err, &self) != c.refused || !c.refused && err != nil ||
+			c.refused && (self.confirm != mom || self.name != "Mom" || self.link != "Family chat" || !self.at.Equal(t0) || self.move) {
+			t.Errorf("%+v: %#v", c.ref, err)
+		}
+	}
+}
+
+// A move onto someone who named themselves, or of their device onto someone else, needs the
+// owner to confirm by ID the person the device goes to, and is undone otherwise; a move to
+// someone new, a rename for a device that is its person's only one, needs none.
+func TestMoveWithSelfNamedNeedsAConfirm(t *testing.T) {
+	for _, c := range []struct {
+		device  string
+		ref     func(mom string) guestRef
+		refused string // "onto" or "from" Mom, or ""
+	}{
+		{"nA", func(mom string) guestRef { return guestRef{Person: mom} }, "onto"},
+		{"nA", func(string) guestRef { return guestRef{To: "mom", Existing: true} }, "onto"},
+		{"nA", func(mom string) guestRef { return guestRef{Person: mom, Confirm: "p-annie"} }, "onto"},
+		{"nMal", func(string) guestRef { return guestRef{Person: "p-quinn"} }, "from"},
+		{"nMal", func(string) guestRef { return guestRef{To: "quinn", Existing: true} }, "from"},
+		{"nMal", func(mom string) guestRef { return guestRef{Person: "p-quinn", Confirm: mom} }, "from"},
+		{"nA", func(mom string) guestRef { return guestRef{Person: mom, Confirm: mom} }, ""},
+		{"nMal", func(string) guestRef { return guestRef{To: "Quinn", Existing: true, Confirm: "p-quinn"} }, ""},
+		{"nMal", func(string) guestRef { return guestRef{To: "Mother"} }, ""},
+		{"nA", func(string) guestRef { return guestRef{To: "Ann Two"} }, ""},
+	} {
+		st, mom := selfNamedScene(t)
+		ref := c.ref(mom)
+		before := st.clone()
+		_, err := st.moveDevice(c.device, ref)
+		var self errSelfNamed
+		switch refused := errors.As(err, &self); {
+		case refused != (c.refused != ""), !refused && err != nil:
+			t.Errorf("%s to %+v: %v", c.device, ref, err)
+		case !refused:
+		case !self.move || self.from != (c.refused == "from") || self.name != "Mom" || self.confirm != map[string]string{"onto": mom, "from": "p-quinn"}[c.refused]:
+			t.Errorf("%s to %+v: %#v", c.device, ref, err)
+		case !reflect.DeepEqual(st, before):
+			t.Errorf("%s to %+v changed the records", c.device, ref)
+		}
+		if _, _, ok := st.namedThemselves("p-quinn"); ok {
+			t.Errorf("%s to %+v: Quinn named themselves", c.device, ref)
+		}
+	}
+}
+
+// The refusals a 1.1.0 phone shows as they are fit its 1000 bytes with the longest name
+// there can be (64 characters, each 10 bytes quoted), as they leave the group label out.
+func TestSelfNamedRefusalFitsAPhone(t *testing.T) {
+	worst := strings.Repeat("\U000F0000", 64)
+	if _, err := validGuestName(worst); err != nil || len(fmt.Sprintf("%q", worst)) != 642 || len(worst) != 256 {
+		t.Fatalf("not the worst name: %v", err)
+	}
+	for _, e := range []errSelfNamed{{}, {move: true}, {move: true, from: true}} {
+		e.name, e.link, e.confirm, e.at = worst, worst, "0123456789", time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+		if msg := e.Error(); len(msg) > 1000 {
+			t.Errorf("%d bytes: %s", len(msg), msg)
+		}
+	}
+}
+
+// The refusals no other test reads whole, as the words were pinned: a terminal's names the
+// group link by its label, or as a group link once its record is gone, and a phone's
+// leaves the label out.
+func TestSelfNamedRefusalsReadAsPinned(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		e    errSelfNamed
+		want string
+	}{
+		{"the terminal's, of their device", errSelfNamed{link: "Family chat", terminal: true, move: true, from: true}, `"Mom" joined through the group link "Family chat" on 28 Sep 2026 and typed their own name there. This is their device, so it may not belong to the person you chose. Moving it makes its user that person, with their data, in every app. The person you chose has the ID p1`},
+		{"the terminal's, once the link's record is gone", errSelfNamed{terminal: true}, `"Mom" joined through a group link on 28 Sep 2026 and typed their own name there. An invite for them makes whoever opens it that same person, with their data, in every app. To invite someone else, use --to with a name that tells them apart. Their person ID is p1`},
+		{"the phone's, onto them", errSelfNamed{link: "Family chat", move: true}, `"Mom" joined through a group link on 28 Sep 2026 and typed their own name there. Moving this device onto them makes its user that same person, with their data, in every app. To move it to someone new, use a name that tells them apart. If it's who you mean, run the move in a terminal on your computer.`},
+		{"the phone's, of their device", errSelfNamed{link: "Family chat", move: true, from: true}, `"Mom" joined through a group link on 28 Sep 2026 and typed their own name there. This is their device, so it may not belong to the person you chose. Moving it makes its user that person, with their data, in every app. If it's who you mean, run the move in a terminal on your computer.`},
+	} {
+		c.e.confirm, c.e.name, c.e.at = "p1", "Mom", time.Date(2026, 9, 28, 12, 0, 0, 0, time.Local)
+		if got := c.e.Error(); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
 	}
 }
 

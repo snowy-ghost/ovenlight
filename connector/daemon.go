@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +33,7 @@ import (
 type daemon struct {
 	configPath string
 	stateDir   string
+	root       *os.Root // the state folder, opened once at the start (see recordFolder), which sweeps go through
 	dev        devOptions
 	sh         *sharing
 	procs      *supervisors // the apps' own processes, for apps published with --run
@@ -52,8 +55,9 @@ type daemon struct {
 	mu       sync.Mutex
 	nodes    map[string]*appNode
 	cfg      Config
-	loaded   bool // cfg was read from the config file, so apps missing from it are unpublished
-	noConfig bool // the last reload found no config file (logged once)
+	loaded   bool      // cfg was read from the config file, so its Unpublished says what the owner took away
+	loadedAt time.Time // when the last read of it began, zero before the first
+	noConfig bool      // the last reload found no config file (logged once)
 	// persons is the person behind each configured app's node, in every state it can be
 	// in: the login its saved state names (nodeLogin), replaced only by a status that names
 	// someone else (notePerson). It's "" for a node that never signed in, or is tagged.
@@ -172,6 +176,12 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 		return err
 	}
 	defer lock.Close()
+	root, err := recordFolder(stateDir)
+	if err != nil {
+		serviceTrial.rollBackRefused(err, nil) // then exits, as the error does
+		return err
+	}
+	defer root.Close()
 	// Backups would keep a person's copies past their 30 days. An uninstall deletes the
 	// folder, so it's marked again at each start.
 	if err := keepOutOfBackups(filepath.Join(stateDir, "copies")); err != nil {
@@ -181,7 +191,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 	if err != nil {
 		return err
 	}
-	sh, err := openSharing(stateDir)
+	sh, err := openSharing(stateDir, root)
 	if err != nil {
 		ln.Close()
 		return err
@@ -191,7 +201,7 @@ func runDaemon(configPath, stateDir string, dev devOptions, service bool) error 
 		ln.Close()
 		return err
 	}
-	d := &daemon{configPath: configPath, stateDir: stateDir, dev: dev, sh: sh, nodes: map[string]*appNode{},
+	d := &daemon{configPath: configPath, stateDir: stateDir, root: root, dev: dev, sh: sh, nodes: map[string]*appNode{},
 		procs: newSupervisors(appLogDir(stateDir)), trial: serviceTrial, exits: make(chan string, 1), synced: make(chan struct{}), pilot: pl, started: pl.now()}
 	if err := d.serveNotify(); err != nil {
 		log.Printf("notifications: apps the connector runs can't notify, since the local server can't start: %v", err)
@@ -301,6 +311,18 @@ func (d *daemon) signedOut(now time.Time) bool {
 	return apps > 0
 }
 
+// settleFor bounds settling.
+const settleFor = 2 * time.Minute
+
+// settling is whether an app is yet to run or ask for its sign-in since the connector
+// started, for settleFor at most, so whether the computer serves anyone isn't known.
+func (d *daemon) settling(now time.Time) bool {
+	if up := now.Sub(d.started); d.started.IsZero() || up < 0 || up >= settleFor {
+		return false
+	}
+	return len(d.unstarted()) > 0 || slices.ContainsFunc(d.snapshot(), func(n *appNode) bool { return n.status().State == "starting" })
+}
+
 // errLocked is lockFile's answer when another process holds the lock.
 var errLocked = errors.New("locked by another process")
 
@@ -335,17 +357,22 @@ func (d *daemon) shutdown() {
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	d.mu.Lock()
-	var nodes sync.WaitGroup
-	for _, n := range d.nodes {
-		nodes.Go(n.close)
-	}
-	nodes.Wait()
+	closeAll(slices.Collect(maps.Values(d.nodes)))
 	d.mu.Unlock()
 	procs.Wait()
 	d.pilot.counts.close()
-	if err := d.sh.saveOpened(); err != nil {
-		log.Printf("saving when guests last opened apps: %v", err)
+	if err := d.sh.saveUnsaved(); err != nil {
+		log.Printf("saving the guest records: %v", err)
 	}
+}
+
+// closeAll closes nodes side by side: each can take seconds.
+func closeAll(nodes []*appNode) {
+	var closing sync.WaitGroup
+	for _, n := range nodes {
+		closing.Go(n.close)
+	}
+	closing.Wait()
 }
 
 func (d *daemon) stopping() chan struct{} {
@@ -366,13 +393,15 @@ func (d *daemon) isStopping() bool {
 // a node, removed apps lose theirs, and changed ports take effect without restarting the
 // node (a supervised app's process restarts with the new PORT). The config is read under
 // opMu, so reloads apply in order; nodes start and stop outside mu, so requests (and a
-// revoke cutting off a guest) never wait on the network.
-func (d *daemon) reload() error {
+// revoke cutting off a guest) never wait on the network. named are the apps unpublish says
+// it took off the list since the last read.
+func (d *daemon) reload(named ...string) error {
 	d.opMu.Lock()
 	defer d.opMu.Unlock()
 	if d.isStopping() {
 		return nil
 	}
+	began := time.Now()
 	missing, err := readyConfigFolder(d.configPath)
 	if err != nil {
 		return err
@@ -392,10 +421,19 @@ func (d *daemon) reload() error {
 	var gone []*appNode
 	var added []App
 	d.mu.Lock()
-	// No config file says nothing about which apps were unpublished, so it retires none.
+	// With no config file, no guest is retired, not even for an unpublish still on record.
 	logMissing := !found && !d.noConfig
 	first := found && !d.loaded
-	d.cfg, d.loaded, d.noConfig = *cfg, found, !found
+	// An app unpublished since this connector last read the list may have been served until
+	// now, so what it gained in between goes too, whatever its time. Unpublish names it,
+	// since two clock readings can't tell once the clock is set back. They only decide for
+	// one it couldn't name, and equal ones are of a clock that moves in steps.
+	for slug, when := range cfg.Unpublished {
+		if slices.Contains(named, slug) || !d.loadedAt.IsZero() && !when.Before(d.loadedAt) || d.cfg.Unpublished[slug].Equal(always) {
+			cfg.Unpublished[slug] = always
+		}
+	}
+	d.cfg, d.loaded, d.loadedAt, d.noConfig = *cfg, found, began, !found
 	for slug, n := range d.nodes {
 		if _, ok := want[slug]; !ok {
 			gone = append(gone, n)
@@ -426,22 +464,25 @@ func (d *daemon) reload() error {
 	if d.retireUnpublished() {
 		d.background.Go(func() { d.syncOnce() })
 	}
+	closeAll(gone)
 	for _, n := range gone {
-		n.close()
-		if found {
+		slug := n.App().Slug
+		if cfg.unpublished(slug, began) {
 			n.copies.Delete()
+			log.Printf("[%s] unpublished", slug)
+		} else if found {
+			log.Printf("[%s] isn't in the app list, though nothing says it was unpublished: serving it to no one, and keeping its guests", slug)
 		}
-		log.Printf("[%s] unpublished", n.App().Slug)
 		d.background.Go(n.dropUnusedKey)
 	}
-	d.pilot.keepTokens(want)
+	d.pilot.dropTokens(func(slug string) bool { return cfg.unpublished(slug, began) })
 	// The apps' own processes start before the new nodes, whose first login can take a while.
 	d.procs.apply(cfg.Apps)
 	for _, app := range added {
 		if d.isStopping() {
 			break // shutdown is waiting on opMu
 		}
-		n := newAppNode(app, d.stateDir, d.dev, d)
+		n := newAppNode(app, d.stateDir, d.root, d.dev, d)
 		n.setOwner(cfg.Owner)
 		d.firstLoginKey(n, owner)
 		d.mu.Lock()
@@ -450,12 +491,7 @@ func (d *daemon) reload() error {
 		if err := n.start(); err != nil {
 			log.Printf("[%s] can't start its node: %v", app.Slug, err)
 			n.dropUnusedKey()
-			d.mu.Lock()
-			if d.failed == nil {
-				d.failed = map[string]bool{}
-			}
-			d.failed[app.Slug] = true
-			d.mu.Unlock()
+			d.noteFailed(app.Slug)
 			continue
 		}
 		d.mu.Lock()
@@ -717,6 +753,8 @@ type controlRequest struct {
 	// CommandFound has reload then look up Slug's command as the connector runs it, for
 	// publish (see supervisors.commandFound).
 	CommandFound bool `json:"commandFound,omitempty"`
+	// Unpublished names, for reload, the app just unpublished.
+	Unpublished string `json:"unpublished,omitempty"`
 }
 
 type controlReply struct {
@@ -735,6 +773,9 @@ type controlReply struct {
 	Moved   *moveResult           `json:"moved,omitempty"`
 	Health  map[string][]peerInfo `json:"health,omitempty"`
 	Message string                `json:"message,omitempty"`
+	// Confirm is, in a share or guests-move reply refused for someone who named themselves,
+	// the person ID that confirms the request (see errSelfNamed).
+	Confirm string `json:"confirm,omitempty"`
 	// StillJoined is, in a share-cancel reply, how many of the devices that joined with the
 	// invite still have the app (Invite.Joined counts removed ones too).
 	StillJoined int `json:"stillJoined,omitempty"`
@@ -839,7 +880,7 @@ func (d *daemon) handleControl(conn net.Conn) {
 		}
 		reply.Message = msg
 	case "reload":
-		if err := d.reload(); err != nil {
+		if err := d.reload(req.Unpublished); err != nil {
 			reply = controlReply{Error: err.Error()}
 		} else if req.CommandFound {
 			d.mu.Lock()
@@ -899,7 +940,36 @@ func (d *daemon) handleControl(conn net.Conn) {
 	for _, n := range d.snapshot() {
 		reply.Apps = append(reply.Apps, n.status())
 	}
+	for _, app := range d.unstarted() {
+		reply.Apps = append(reply.Apps, NodeStatus{appInfo: app.view(), State: "starting"})
+	}
 	json.NewEncoder(conn).Encode(reply)
+}
+
+// noteFailed notes that the app's node failed to start (see daemon.failed).
+func (d *daemon) noteFailed(slug string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failed == nil {
+		d.failed = map[string]bool{}
+	}
+	d.failed[slug] = true
+}
+
+// unstarted are the apps in the list whose nodes haven't started yet and haven't failed to,
+// as in the first moments after the connector starts, before it has read the list too.
+func (d *daemon) unstarted() []App {
+	d.mu.Lock()
+	apps, unread := d.cfg.Apps, !d.loaded && !d.noConfig
+	d.mu.Unlock()
+	if unread {
+		if cfg, err := LoadConfig(d.configPath); err == nil {
+			apps = cfg.Apps
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(apps), func(app App) bool { return d.nodes[app.Slug] != nil || d.failed[app.Slug] })
 }
 
 // callDaemon sends one control request, with dialDaemon's errors.
@@ -913,15 +983,21 @@ func callDaemonWith(stateDir string, req controlRequest, timeout time.Duration) 
 		return nil, err
 	}
 	defer conn.Close()
+	return askDaemon(conn, req, timeout)
+}
+
+// askDaemon sends req over conn and reads the reply. Windows ends its errors with a
+// period, and callers add a sentence, so neither error here keeps one.
+func askDaemon(conn net.Conn, req controlRequest, timeout time.Duration) (*controlReply, error) {
 	conn.SetDeadline(time.Now().Add(timeout))
 	if err := json.NewEncoder(conn).Encode(req); err != nil {
-		return nil, err
+		return nil, errors.New(strings.TrimSuffix(err.Error(), "."))
 	}
 	var reply controlReply
 	if err := json.NewDecoder(conn).Decode(&reply); err != nil {
-		// Windows ends its errors with a period, and callers add a sentence.
 		return nil, fmt.Errorf("the connector didn't answer: %s", strings.TrimSuffix(err.Error(), "."))
 	}
+	noteLoginLinks(reply.Apps)
 	if !reply.OK {
 		return &reply, errors.New(reply.Error)
 	}
@@ -1010,13 +1086,29 @@ func ownFolder(dir string) {
 // restart either.
 func readyStateFolder(stateDir string) error {
 	ownFolder(stateDir)
-	if err := stateFolderAlone(stateDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := stateFolderAlone(stateDir, chooseState); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	logs := appLogDir(stateDir)
 	os.MkdirAll(logs, 0o700) // a failure leaves it to the app's start to log
 	ownFolder(logs)
 	return stateFolderPrivate(stateDir)
+}
+
+// readDirIn lists the folder name in root for a sweep that deletes what it doesn't know of
+// there. A link or junction at the folder or above it that leads out of root is refused and
+// logged, and the sweep gets nothing to delete, so nothing outside root is deleted.
+func readDirIn(root *os.Root, name string) []os.DirEntry {
+	f, err := root.Open(name)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			log.Printf("left %s as it is and deleted nothing in it: %v", filepath.Join(root.Name(), name), err)
+		}
+		return nil
+	}
+	defer f.Close()
+	entries, _ := f.ReadDir(-1)
+	return entries
 }
 
 // stateFolderError is stateFolderPrivate's refusal, which says what to do, so status and
@@ -1036,8 +1128,12 @@ func (e stateFolderError) Unwrap() error { return e.error }
 // include their secrets, and an account that could write into it could plant a record of a
 // process group for the connector to end, or a link for the app's output to be written
 // through. A state folder that passes says nothing about the folders in it.
-func stateFolderPrivate(stateDir string) error {
-	err := stateFolderAlone(stateDir)
+func stateFolderPrivate(stateDir string) error { return statePrivate(stateDir, chooseState) }
+
+// statePrivate is stateFolderPrivate with choose ending each refusal of the state folder
+// itself: chooseState, or "" where --state can't choose another.
+func statePrivate(stateDir, choose string) error {
+	err := stateFolderAlone(stateDir, choose)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -1054,21 +1150,42 @@ func appLogFolderPrivate(logs string) error {
 		", so another account could read what your apps print, which can include their secrets: make the folder yours alone")
 }
 
-// stateFolderAlone is stateFolderPrivate's judgment of the state folder without its log
-// folder.
-func stateFolderAlone(stateDir string) error {
-	return folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone, or choose another with --state"+changedAdvice,
-		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone, or choose another with --state")
+// stateFolderAlone is statePrivate's judgment of the state folder without its log folder.
+func stateFolderAlone(stateDir, choose string) error {
+	return folderPrivate(stateDir, ", so another program could stand in for the connector: make the folder yours alone"+choose+changedAdvice,
+		", so another account could read what the connector keeps there, such as its keys: make the folder yours alone"+choose)
+}
+
+// chooseState ends a refusal of the state folder where --state can name another: at the
+// connector's start and in its commands, not in an installer's check.
+const chooseState = ", or choose another with --state"
+
+// stateFolderCommand is the hidden command an install script runs with the binary it
+// installs, before putting it in place: `ovenlight __state-folder <dir>` fails, with the
+// refusal status would give, where the connector's start would refuse dir as its state
+// folder. stateFolderPrivate is that start's verdict, here without chooseState, since an
+// installer has no --state to give: ownFolder, which runs first, only mends a folder that
+// passes either way.
+const stateFolderCommand = "__state-folder"
+
+func cmdStateFolder(args []string) error {
+	if len(args) != 1 {
+		return usageError("usage: ovenlight " + stateFolderCommand + " <dir>")
+	}
+	if err := statePrivate(args[0], ""); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // folderPrivate is stateFolderPrivate's refusal of dir, with what to add for an account
 // that can write into it and one that can read it.
 func folderPrivate(dir, write, read string) error {
 	if err := jsonfile.CheckFolderOf(dir, os.Geteuid()); err != nil {
-		return stateFolderError{refused(err, write, dir, "-RN")}
+		return stateFolderError{refusedKept(err, write, dir)}
 	}
 	if err := jsonfile.CheckUnreadable(dir); err != nil {
-		return stateFolderError{refused(err, read, dir, "-RN")}
+		return stateFolderError{refusedKept(err, read, dir)}
 	}
 	return nil
 }

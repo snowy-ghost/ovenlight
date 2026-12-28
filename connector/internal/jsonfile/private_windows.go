@@ -265,6 +265,12 @@ func CheckFolderOf(dir string, _ int) error {
 	if err != nil {
 		return err
 	}
+	return judgeFolder(dir, sd)
+}
+
+// judgeFolder is CheckFolderOf's judgment of a folder's owner and access list, read into
+// sd. It names the folder path in a refusal.
+func judgeFolder(path string, sd *windows.SECURITY_DESCRIPTOR) error {
 	me, err := currentUser()
 	if err != nil {
 		return err
@@ -274,13 +280,40 @@ func CheckFolderOf(dir string, _ int) error {
 		return err
 	}
 	if !trusted(owner, me) {
-		return notPrivate(fmt.Sprintf("%s is another user's folder", dir))
+		return notPrivate(fmt.Sprintf("%s is another user's folder", path))
 	}
-	who, err := grantee(dir, sd, me, writeRights, "write into")
+	who, err := grantee(path, sd, me, writeRights, "write into")
 	if err != nil || who == "" {
 		return err
 	}
-	return notPrivate(fmt.Sprintf("%s is a folder %s can write into", dir, who))
+	return notPrivate(fmt.Sprintf("%s is a folder %s can write into", path, who))
+}
+
+// OpenFolderFollowing opens dir, following any link or junction in it, and refuses what it
+// opened as CheckFolderOf does, reading its owner and access list through the handle. A
+// refusal names dir as given. It returns the folder and dir, the name to open it by again.
+// Windows has no uid, so it takes none.
+func OpenFolderFollowing(dir string, _ int) (*os.File, string, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.IsDir() {
+		err = fmt.Errorf("%s is there but isn't a folder", dir)
+	}
+	if err == nil {
+		var sd *windows.SECURITY_DESCRIPTOR
+		sd, err = windows.GetSecurityInfo(windows.Handle(f.Fd()), windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+		if err == nil {
+			err = judgeFolder(dir, sd)
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, "", err
+	}
+	return f, dir, nil
 }
 
 // OwnsAlone reports whether f's owner is one CheckFolderOf trusts (the current user,

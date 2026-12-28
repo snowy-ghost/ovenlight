@@ -30,6 +30,7 @@ const (
 	codeUnavailable   = "unavailable"
 	codeNotSubscribed = "not_subscribed" // no server delivers notifications for this computer without Pilot Light
 	codeOtherNode     = "other_node"     // the request names another app node (nodeHeader)
+	codeSelfNamed     = "self_named"     // an invite or move for someone who named themselves, or of their device onto someone already shared with; "confirm" with the ID of who it's for overrides
 )
 
 const errorHeader = "Ovenlight-Error"
@@ -97,6 +98,15 @@ type guestView struct {
 	// LastOpened is the day (2006-01-02) the device last used the app, if it has since openedSince.
 	LastOpened string `json:"lastOpened,omitempty"`
 	Review     bool   `json:"review,omitempty"` // joined through a review invite, so it can't be moved
+	// SelfNamed is set on each record of a person who named themselves on a group link.
+	SelfNamed *selfNamedView `json:"selfNamed,omitempty"`
+}
+
+// selfNamedView is how someone named themselves: on the group link the owner labeled Link
+// ("" when its record is gone), at At.
+type selfNamedView struct {
+	Link string    `json:"link"`
+	At   time.Time `json:"at"`
 }
 
 func (g Guest) view() guestView {
@@ -118,7 +128,9 @@ type deviceView struct {
 
 type guestListView struct {
 	// Can lists what this connector does beyond the first release's sharing, for the owner's
-	// phone to offer only then: "group" invites and "move" (a guest device to another person).
+	// phone to offer only then: "group" invites, "move" (a guest device to another person)
+	// and "selfNamed" (the guests' selfNamed, so one without it named no one, and the
+	// confirm a self_named refusal asks for).
 	Can     []string     `json:"can"`
 	Guests  []guestView  `json:"guests"`
 	Invites []inviteView `json:"invites"` // waiting for the guest
@@ -186,6 +198,17 @@ func (f Feedback) view() feedbackView {
 		PageURL: pageAddress(f.PageURL), Note: f.Note, Screenshot: f.Screenshot, ScreenshotBytes: f.ScreenshotBytes}
 }
 
+// latestFeedbackView is feedback as status shows it: who sent it, when and about which app.
+// What they wrote, the page and their device are for ovenlight feedback and feedback_list.
+type latestFeedbackView struct {
+	ID     string    `json:"id"`
+	At     time.Time `json:"at"`
+	App    string    `json:"app"`
+	From   string    `json:"from"`
+	Role   string    `json:"role"`
+	UserID string    `json:"userId"`
+}
+
 // feedbackSentView answers feedback sent to feedbackPath.
 type feedbackSentView struct {
 	ID string `json:"id"`
@@ -224,10 +247,15 @@ func deviceViewOf(d tsapi.Device) deviceView {
 }
 
 func (l guestList) view() guestListView {
-	v := guestListView{Can: []string{"group", "move"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view), GroupInvites: views(l.GroupInvites, Invite.view),
+	v := guestListView{Can: []string{"group", "move", "selfNamed"}, Guests: views(l.Guests, Guest.view), Invites: views(l.Invites, Invite.view), GroupInvites: views(l.GroupInvites, Invite.view),
 		Unclaimed: views(l.Unclaimed, deviceViewOf), OpenedSince: l.OpenedSince, Tagged: l.Tagged, LastSync: l.LastSync, SyncError: l.SyncError}
 	if l.PolicyWarning != "" {
 		v.PolicyWarning = phonePolicyWarning
+	}
+	for i := range v.Guests {
+		if sn, ok := l.SelfNamed[v.Guests[i].Person]; ok {
+			v.Guests[i].SelfNamed = &sn
+		}
 	}
 	return v
 }

@@ -177,6 +177,15 @@ class AdminAPITests {
                     assertEquals("name_taken", ConnectorError(null, data)?.code)
                     assertNotNull(AdminAPI.errorMessage(data))
                 }
+                // The refusal for someone who named themselves on a group link: a code this version
+                // doesn't know yet, so it's an unknown failure, and the invite and move screens show
+                // the connector's own sentence.
+                name == "error-self_named" -> {
+                    assertNull(ConnectorError(null, data))
+                    val sentence = string(data, "error")
+                    assertNotNull(sentence)
+                    assertEquals(sentence, AdminAPI.errorMessage(data))
+                }
                 name.startsWith("error-") -> {
                     assertEquals(name.removePrefix("error-"), ConnectorError(null, data)?.code)
                     assertNotNull(AdminAPI.errorMessage(data))

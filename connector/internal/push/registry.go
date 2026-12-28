@@ -120,6 +120,7 @@ type Registry struct {
 	path    string
 	regs    []Registration
 	unsaved bool // whether the last save failed
+	lost    bool // whether there was no file to read, or a damaged one
 }
 
 type registryFile struct {
@@ -130,7 +131,7 @@ type registryFile struct {
 // damaged one, which it logs and moves aside: each phone registers again when Ovenlight
 // next opens on it, and stopping the connector instead would take every app down.
 func OpenRegistry(path string) (*Registry, error) {
-	r := &Registry{path: path}
+	r := &Registry{path: path, lost: true}
 	data, err := jsonfile.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return r, nil
@@ -152,7 +153,7 @@ func OpenRegistry(path string) (*Registry, error) {
 			f.Devices[i].To, f.Devices[i].Grant = nil, ""
 		}
 	}
-	r.regs = f.Devices
+	r.regs, r.lost = f.Devices, false
 	return r, nil
 }
 
@@ -284,6 +285,9 @@ func (r *Registry) Owners() []Registration {
 	}
 	return out
 }
+
+// Lost is whether the registry opened with no file to read, or a damaged one.
+func (r *Registry) Lost() bool { return r.lost }
 
 // Unsaved is whether the last save failed: what's kept isn't on disk yet.
 func (r *Registry) Unsaved() bool {

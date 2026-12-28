@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"tailscale.com/net/tshttpproxy"
+	"github.com/snowy-ghost/ovenlight/connector/internal/push"
 )
 
 // releaseBase is where releases come from: each in its version's folder, beside the
@@ -182,13 +182,15 @@ func dayTime(t time.Time) time.Duration {
 }
 
 // updateClient fetches updates. It follows no redirect, which could lead off the release
-// host, and takes the proxy Tailscale does, signing in to it as Tailscale does: on
-// Windows, the system's when the environment names none, which the network can choose.
-// Unlike Tailscale, it logs no line for each CONNECT.
+// host, and its transport is the relay's and the Tailscale API's (see push.NewTransport),
+// whose proxy the network can choose on Windows, so a proxy's refusal is told in our own
+// words. Go dials apart from the request, so a fetch that stalls (stallTimeout) leaves its
+// dial running until its own bound: 30 seconds for the TCP connection, and for a TLS
+// handshake a minute.
 var updateClient = &http.Client{
 	Transport: func() *http.Transport {
-		tr := &http.Transport{Proxy: tshttpproxy.ProxyFromEnvironment}
-		tshttpproxy.SetTransportGetProxyConnectHeader(tr)
+		tr := push.NewTransport()
+		tr.TLSHandshakeTimeout = time.Minute
 		tr.OnProxyConnectResponse = func(_ context.Context, _ *url.URL, _ *http.Request, r *http.Response) error {
 			if r.StatusCode != http.StatusOK {
 				return proxyRefused(r.StatusCode)
@@ -238,35 +240,98 @@ func fetchSmall(ctx context.Context, url string) ([]byte, error) {
 // errors, and its body's, are in our own words: Go's can carry text from whoever is on the
 // network (a certificate's names, a proxy's or a server's reply, the reason a server sent),
 // and an update's error reaches status, doctor and the owner's agent. The log keeps Go's.
+//
+// A fetch that waits stallTimeout with nothing arriving fails.
 func get(ctx context.Context, url string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	s := newStaller(ctx)
+	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, url, nil)
 	if err != nil {
+		s.stop()
 		return nil, err
 	}
 	resp, err := updateClient.Do(req)
 	if err != nil {
+		err = s.err(err)
+		s.stop()
 		return nil, netError(url, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		s.stop()
 		return nil, fmt.Errorf("%s: %d %s", url, resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
-	resp.Body = netBody{resp.Body, url}
+	s.timer.Reset(stallTimeout)
+	resp.Body = netBody{resp.Body, url, s}
 	return resp, nil
 }
 
-// netBody is a response body whose read errors are in our own words.
+// stallTimeout is how long a fetch waits with nothing arriving: for its connection, a
+// proxy's CONNECT, TLS and the response's headers together, then for each read of its
+// body. A release host, proxy or middlebox that takes the connection and goes silent then
+// fails the fetch, rather than holding the updater, and its lock, until the fetch's own
+// deadline (30 minutes for an archive). A slow download goes on while its data arrives.
+// On Windows, Go's timers count the time asleep, so a fetch under way when the computer
+// sleeps for longer than this fails on wake. A download that fails so is tried again the
+// next night, as any failed one is (planUpdate). Tests shorten it.
+var stallTimeout = time.Minute
+
+// errStalled is the cause of a fetch's stall: Go's error for a network read past its
+// deadline, which netError calls a timeout.
+var errStalled = os.ErrDeadlineExceeded
+
+// staller cancels a fetch's context, with errStalled, once its timer fires: stallTimeout
+// after the fetch starts, and after each read that brought data.
+type staller struct {
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	timer  *time.Timer
+}
+
+func newStaller(ctx context.Context) *staller {
+	ctx, cancel := context.WithCancelCause(ctx)
+	return &staller{ctx, cancel, time.AfterFunc(stallTimeout, func() { cancel(errStalled) })}
+}
+
+// err is err, led by errStalled when the fetch stalled and err doesn't carry it: netError
+// then calls it a timeout, and its log keeps Go's error, which tells a stall before the
+// reply from one in the body. Go's HTTP/1 reports the cause, and its HTTP/2 a canceled
+// request as canceled.
+func (s *staller) err(err error) error {
+	if context.Cause(s.ctx) == errStalled && !errors.Is(err, errStalled) {
+		return fmt.Errorf("%w: %w", errStalled, err)
+	}
+	return err
+}
+
+// stop ends the fetch's context once it's done with.
+func (s *staller) stop() {
+	s.timer.Stop()
+	s.cancel(nil)
+}
+
+// netBody is a response body whose read errors are in our own words, and that fails once
+// nothing has arrived for stallTimeout.
 type netBody struct {
 	io.ReadCloser
 	url string
+	s   *staller
 }
 
 func (b netBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.s.timer.Reset(stallTimeout)
+	}
 	if err != nil && err != io.EOF {
-		err = netError(b.url, err)
+		err = netError(b.url, b.s.err(err))
 	}
 	return n, err
+}
+
+func (b netBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.s.stop()
+	return err
 }
 
 // netError is why a fetch of url failed, in our own words, and logs Go's, quoted so that
@@ -294,9 +359,10 @@ func netError(url string, err error) error {
 }
 
 // downloadArchive fetches this system's archive of idx's latest release, from its
-// version's folder under base, into bin/ovenlight.download, hashing as it streams, within
-// downloadTimeout and maxArchiveBytes. The file is always new, with any old one deleted
-// first, and it's kept only when its SHA-256 is the one idx lists.
+// version's folder under base, into bin/ovenlight.download (bin is the bin folder, or the
+// folder refreshUninstall writes into), hashing as it streams, within downloadTimeout and
+// maxArchiveBytes. The file is always new, with any old one deleted first, and it's kept
+// only when its SHA-256 is the one idx lists.
 func downloadArchive(ctx context.Context, base, bin string, idx *updateIndex) (string, error) {
 	path := filepath.Join(bin, "ovenlight.download")
 	f, err := createNew(path, 0o600)

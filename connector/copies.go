@@ -62,6 +62,11 @@ func (a App) maxAge() int64 { return int64(a.keepFor() / time.Second) }
 
 func copiesDir(stateDir, slug string) string { return filepath.Join(stateDir, "copies", slug) }
 
+// openCopies is the app's copies store in stateDir, which root is opened on.
+func openCopies(root *os.Root, stateDir, slug string) *copies.Store {
+	return copies.Open(root, stateDir, filepath.Join("copies", slug))
+}
+
 // keepsCopiesFor reports whether the app keeps copies for a caller with this role.
 func (a App) keepsCopiesFor(r Role) bool {
 	switch a.KeepWarm {
@@ -71,6 +76,12 @@ func (a App) keepsCopiesFor(r Role) bool {
 		return r == RoleOwner || r == RoleGuest
 	}
 	return r == RoleOwner
+}
+
+// tookCopiesFrom reports whether a setting on record keeps no copies for a caller with this
+// role, so the ones they have go. With the Keep Warm file lost or damaged none does.
+func (a App) tookCopiesFrom(r Role) bool {
+	return a.KeepWarm != "" && !a.keepWarmUnread && !a.keepsCopiesFor(r)
 }
 
 // keepWarmLine says who keeps copies of the app, for publish and status.
@@ -98,10 +109,10 @@ func keepWarmDaysLine(name string, days int) string {
 	return fmt.Sprintf("Keep Warm: phones delete their copy of %s after %d days without a new one.", name, days)
 }
 
-// keepWarmShareLine says, after an invite whose link is link, whose phones keep a copy of
-// the app, and how to let guests' keep one when only the owner's do. Nothing while Keep
-// Warm is off.
-func keepWarmShareLine(app App, link string) string {
+// keepWarmShareLine says, after an invite with that shareResult.Starter, whose phones keep
+// a copy of the app, and how to let guests' keep one when only the owner's do. Nothing
+// while Keep Warm is off.
+func keepWarmShareLine(app App, starter string) string {
 	switch app.KeepWarm {
 	case keepWarmOff:
 		return ""
@@ -109,11 +120,11 @@ func keepWarmShareLine(app App, link string) string {
 		return fmt.Sprintf("Keep Warm: their phone keeps a copy of %s, as they see it, for when this computer can't be reached.", app.Name)
 	}
 	owner := "Keep Warm: only your phone keeps a copy of %s for when this computer can't be reached."
-	// A link that carries sign gets its starter copy (see mintInvite).
-	if u, err := url.Parse(link); err == nil {
-		if q, err := url.ParseQuery(u.Fragment); err == nil && q.Has("sign") {
-			owner = "Keep Warm: until they join, their phone can open a starter copy while this computer is asleep. After that, only your phone keeps a copy of %s for when this computer can't be reached."
-		}
+	switch starter {
+	case starterReady:
+		owner = "Keep Warm: until they join, their phone can open a starter copy while this computer is asleep. After that, only your phone keeps a copy of %s for when this computer can't be reached."
+	case starterUnopened:
+		owner = "Keep Warm: open %s on your phone once first, so the invite can carry a copy. After they join, only your phone keeps one for when this computer can't be reached."
 	}
 	return fmt.Sprintf(owner+" To let your guests keep one too:\n  ovenlight publish --slug %s --keep-warm everyone", app.Name, app.Slug)
 }
@@ -151,7 +162,7 @@ func (n *appNode) recordForCopy(resp *http.Response) error {
 	}
 	path := req.URL.RequestURI()
 	if copies.Keepable(req.Method, req.URL, req.Header, resp.StatusCode, resp.Header) &&
-		(path == "/" || !copies.NoStore(resp.Header)) && !c.share && !n.isGETShare(req.URL) {
+		(path == "/" || copies.Withheld(resp.Header) == "") && !c.share && !n.isGETShare(req.URL) {
 		n.copies.Record(req.Context(), c.userID(), path, req.Header.Get("Accept"))
 	}
 	return nil
@@ -177,8 +188,14 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 		writeError(w, http.StatusMethodNotAllowed, codeBadRequest, "GET only")
 		return
 	}
+	// The phone may hold a copy from a folder since lost, which a 404 would delete.
+	lost := func() bool { return n.copies.Lost(c.userID(), n.copies.Now().Add(-copyMaxAge)) }
 	// An older connector answers 404 not_found too: either way the phone has no copy.
-	if !n.App().keepsCopiesFor(c.Role) {
+	if app := n.App(); !app.keepsCopiesFor(c.Role) {
+		if !app.tookCopiesFrom(c.Role) && (n.copies.Saved(c.userID()) != nil || lost()) {
+			writeError(w, http.StatusServiceUnavailable, codeUnavailable, "Keep Warm makes no new copies of this app for you right now")
+			return
+		}
 		writeError(w, http.StatusNotFound, codeNotFound, "Keep Warm keeps no copies of this app for you")
 		return
 	}
@@ -191,8 +208,10 @@ func (n *appNode) handleCopy(w http.ResponseWriter, r *http.Request, c caller) {
 		err = copies.ErrNoCopy
 	}
 	switch {
+	case errors.Is(err, copies.ErrNoCopy) && !n.App().tookCopiesFrom(c.Role) && lost(): // the setting may have changed meanwhile
+		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s has no copy for you yet. Open the app and it makes one.", n.App().Name))
 	case errors.Is(err, copies.ErrNoCopy):
-		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("Keep Warm keeps no copy of %s for you: you haven't opened it in 30 days, or its start page can't be kept", n.App().Name))
+		writeError(w, http.StatusNotFound, codeNotFound, fmt.Sprintf("Keep Warm keeps no copy of %s for you: you haven't opened it in 30 days, or its start page can't be kept or asks you to sign in.", n.App().Name))
 	case errors.Is(err, copies.ErrNoStartPage):
 		writeError(w, http.StatusServiceUnavailable, codeUnavailable, fmt.Sprintf("%s is answering, but not with its start page right now", n.App().Name))
 	case errors.Is(err, copies.ErrUnavailable):
@@ -228,11 +247,11 @@ func (n *appNode) serveCopyBody(w http.ResponseWriter, r *http.Request, c caller
 // copyClient asks the app for a copy's paths on 127.0.0.1. It keeps a redirect as the
 // answer and sends no cookies.
 var copyClient = &http.Client{
-	Transport: &http.Transport{
+	Transport: onApp{&http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 		MaxIdleConnsPerHost: 4,
 		IdleConnTimeout:     30 * time.Second,
-	},
+	}},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
@@ -249,8 +268,7 @@ func (n *appNode) replayAs(c caller) copies.Fetch {
 		applyIdentity(req.Header, c)
 		req.Header.Set(copyHeader, "1")
 		req.Header.Set("User-Agent", "Ovenlight")
-		req.Header.Set("X-Forwarded-Host", host)
-		req.Header.Set("X-Forwarded-Proto", "https")
+		setForwarded(req.Header, host, noAddress)
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
@@ -258,10 +276,9 @@ func (n *appNode) replayAs(c caller) copies.Fetch {
 	}
 }
 
-// deleteUnpublishedCopies deletes, through their stores, the copies in every app folder
-// the config no longer has, the connector running or not when it went. Only reload calls
-// it, under opMu, so no node is opening a store it deletes. With no config file read, it
-// deletes nothing.
+// deleteUnpublishedCopies deletes, through their stores, the copies of every app the owner
+// unpublished, the connector running or not then. Only reload calls it, under opMu, so no
+// node is opening a store it deletes. With no config file read, it deletes nothing.
 func (d *daemon) deleteUnpublishedCopies() {
 	d.mu.Lock()
 	cfg, loaded := d.cfg, d.loaded
@@ -269,18 +286,21 @@ func (d *daemon) deleteUnpublishedCopies() {
 	if !loaded {
 		return
 	}
-	dirs, _ := os.ReadDir(filepath.Join(d.stateDir, "copies"))
-	for _, e := range dirs {
-		if _, ok := cfg.Find(e.Name()); e.IsDir() && !ok {
-			copies.Open(copiesDir(d.stateDir, e.Name())).Delete()
+	for _, e := range readDirIn(d.root, "copies") {
+		if !e.IsDir() {
+			continue
+		}
+		if store := openCopies(d.root, d.stateDir, e.Name()); cfg.unpublished(e.Name(), store.Made()) {
+			store.Delete()
 		}
 	}
 }
 
 // sweepCopies deletes the copies the apps' settings and the guest list no longer allow:
 // those of apps whose Keep Warm is off, of guests removed or no longer kept, and the
-// starter copies of invites no longer open. Each store also ages the rest
-// (copies.Store.Keep). With no config file read, it deletes nothing.
+// starter copies of invites no longer open. A guest or an invite with no record at all
+// keeps theirs, which each store ages with the rest (copies.Store.Keep). With no config
+// file read, it deletes nothing.
 func (d *daemon) sweepCopies() {
 	d.mu.Lock()
 	loaded := d.loaded
@@ -300,17 +320,17 @@ func (d *daemon) sweepCopies() {
 		n.copies.Keep(func(userID string) bool {
 			// A starter copy (mailbox.go) stays while its invite is open.
 			if id, ok := strings.CutPrefix(userID, "invite:"); ok {
-				return app.Shareable && app.KeepWarm != keepWarmOff && slices.ContainsFunc(invites, func(inv Invite) bool {
-					return inv.ID == id && inv.App == app.Slug && inv.open()
+				return app.Shareable && !app.tookCopiesFrom(RoleOwner) && !slices.ContainsFunc(invites, func(inv Invite) bool {
+					return inv.ID == id && !inv.open()
 				})
 			}
 			if strings.HasPrefix(userID, "guest:") {
-				return app.keepsCopiesFor(RoleGuest) && slices.ContainsFunc(guests, func(g Guest) bool {
-					return g.App == app.Slug && g.Active() && g.UserID() == userID
-				})
+				theirs := func(g Guest) bool { return g.App == app.Slug && g.UserID() == userID }
+				return !app.tookCopiesFrom(RoleGuest) && (!slices.ContainsFunc(guests, theirs) ||
+					slices.ContainsFunc(guests, func(g Guest) bool { return theirs(g) && g.Active() }))
 			}
 			// An owner not known yet (the node's status not read) can't be told apart.
-			return app.keepsCopiesFor(RoleOwner) && (owner == "" || policy.EqualFoldASCII(userID, owner))
+			return !app.tookCopiesFrom(RoleOwner) && (owner == "" || policy.EqualFoldASCII(userID, owner))
 		})
 	}
 }

@@ -6,6 +6,7 @@
 package copies
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -16,18 +17,22 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"maps"
 	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/html"
 
 	"github.com/snowy-ghost/ovenlight/connector/internal/jsonfile"
 	"github.com/snowy-ghost/ovenlight/connector/internal/push"
@@ -45,11 +50,17 @@ const MaxAge = 30 * 24 * 60 * 60
 // build: a phone asks for the manifest, then fetches the bodies it lacks.
 const Fresh = time.Minute
 
+// keepList is the revision of what a copy keeps (Withheld and Unkept), which each member's
+// file records for its copy. A build carries no last answer from a copy made under another,
+// which may hold what this one refuses: raise it whenever either refuses more.
+const keepList = 1
+
 // Limits: generous for the small apps Ovenlight runs, and small enough that copies can't
 // fill the computer or the phone.
 const (
-	maxRequests  = 256                 // paths kept per member besides the start page, the least recently seen dropped first
+	maxRequests  = 256                 // paths kept per member besides the start page, the last in byNeed's order dropped first
 	maxVariants  = 8                   // queries kept per path, so a poll with a changing query can't push the rest out
+	maxPictures  = 64                  // and of a path that answers pictures, each query another one
 	requestTTL   = 30 * 24 * time.Hour // a member who hasn't opened the app, a path they haven't used, or a copy made, this long ago is dropped (see Keep)
 	seenEvery    = time.Hour           // a path seen again moves up at most this often, while fewer than maxRequests are kept
 	MaxBody      = 8 << 20
@@ -60,6 +71,7 @@ const (
 	buildTimeout = 30 * time.Second
 	saveDelay    = 30 * time.Second // recorded paths are saved this long after the first change
 	refusalGrace = 10 * time.Minute // a start page refused this long apart ends the copy, not a moment's refusal
+	heldFor      = 24 * time.Hour   // a copy is held at most this long after it was made while the app's new page lacks a file (see held)
 	maxPath      = 2048             // longer paths, queries included, aren't recorded
 	maxAccept    = 256
 )
@@ -78,12 +90,13 @@ var ErrNoAnswer = fmt.Errorf("%w: no request got an answer", ErrUnavailable)
 
 // ErrNoStartPage is the ErrUnavailable of a build the app answered, but not with the start
 // page the member opened, and that has no last answer for it: the app refused it within
-// refusalGrace, or failed it while answering other paths.
+// refusalGrace, or failed it while answering other paths. It's also that of a build within
+// refusalGrace of the start page leading to a sign-in (see replay).
 var ErrNoStartPage = fmt.Errorf("%w: no answer to keep for the start page", ErrUnavailable)
 
 // ErrNoCopy is a build for a member who hasn't opened the app for requestTTL, whose start
-// page the app refused or answered with something a copy can't keep, or who was deleted,
-// even while it waited: the member has no copy, and their last one goes.
+// page the app refused or answered with something a copy can't keep, or led to a sign-in, or
+// who was deleted, even while it waited: the member has no copy, and their last one goes.
 var ErrNoCopy = errors.New("no copy of the app is kept for this person")
 
 // errDeleted is a build's write after its member or the whole store was deleted.
@@ -96,6 +109,21 @@ type Request struct {
 	Seen     time.Time `json:"seen"`
 	Answered time.Time `json:"answered,omitzero"` // by the app, to the last build that got an answer
 	Opened   bool      `json:"opened,omitempty"`  // asked for by the member, not only by builds, which always ask for the start page
+}
+
+// picture reports whether the request was for a picture, by the Accept an <img> sends.
+func (r Request) picture() bool { return strings.HasPrefix(r.Accept, "image/") }
+
+// byNeed orders paths as a copy needs them: pictures after everything else, since a page
+// opens without one but not without its script, and the most recently seen first.
+func byNeed(a, b Request) int {
+	switch {
+	case a.picture() == b.picture():
+		return b.Seen.Compare(a.Seen)
+	case a.picture():
+		return 1
+	}
+	return -1
 }
 
 // Manifest is a member's copy, as Ovenlight fetches it.
@@ -126,7 +154,8 @@ type member struct {
 	Requests     []Request `json:"requests"`
 	LastOpened   time.Time `json:"lastOpened,omitzero"` // when the member last asked the app for something themselves (see Opened)
 	Manifest     *Manifest `json:"manifest,omitempty"`
-	RefusedSince time.Time `json:"refusedSince,omitzero"` // since the app first refused the start page, of late
+	KeepList     int       `json:"keepList,omitempty"`    // the keepList of the last build that made a copy or found none, 0 for none yet or before connector 1.2.1
+	RefusedSince time.Time `json:"refusedSince,omitzero"` // since the app first refused the start page, or led it to a sign-in, of late
 
 	dirty    bool
 	building chan struct{}      // closed when the build under way ends
@@ -134,24 +163,37 @@ type member struct {
 	pending  []string           // bodies the build under way wrote or found, which no copy names yet
 	failed   error              // the last build's error, while it is recent (failedAt)
 	failedAt time.Time
+	heldAt   time.Time // when a build last held the copy (see held)
 	host     string    // the name the build under way or the last one fetched through
 	stale    bool      // the app was written to since the build under way or the last one began
 	saved    *Manifest // the copy the member's file names, which a restart reads back
 }
 
-// Store holds one app's copies under dir: members/<SHA-256 of the user ID>.json, and the
-// bodies every member's copy shares in bodies/<SHA-256 of the body>.
+// Store holds one app's copies under dir: members/<SHA-256 of the user ID>.json, the
+// bodies every member's copy shares in bodies/<SHA-256 of the body>, and made, the time the
+// folder was first made (see Made).
 type Store struct {
 	dir string
+	// root is opened on a folder above dir, whose path in it is name. Delete and collect,
+	// which delete what nothing names, go through it, so a link or junction on the way that
+	// leads out of root is refused, and nothing outside it is deleted.
+	// writeBody and flush stay by dir's path: they write only files named by a hash.
+	root *os.Root
+	name string
 	// Now is the clock, which tests set.
 	Now func() time.Time
 
 	files   sync.Mutex   // taken first: writing and deleting member files never interleave
 	bodies  sync.RWMutex // taken next: shared to write a body, alone to collect or delete them
+	making  sync.Mutex   // taken next, to write made
 	mu      sync.Mutex
 	members map[string]*member
 	removed map[string]*Manifest // the copy each file Keep couldn't remove names, by member, until a Keep removes it
 	loaded  bool
+	made    time.Time // when the store found no folder, or what the folder's made says
+	written bool      // the folder has made
+	old     bool      // the folder is from before connector 1.2.1, which wrote no made
+	unread  bool      // a member's file can't be read
 	save    *time.Timer
 	deleted bool
 	maxAge  int64 // what SetMaxAge set
@@ -164,25 +206,28 @@ var stores = struct {
 	open map[string]*Store
 }{open: map[string]*Store{}}
 
-// Open returns the store in dir, the same one each time until it's deleted. Nothing is
-// read or written until it's used.
-func Open(dir string) *Store {
-	dir = filepath.Clean(dir)
+// Open returns the store in the folder name under base, which root is opened on, the same
+// one each time until it's deleted. Nothing is read or written until it's used.
+func Open(root *os.Root, base, name string) *Store {
+	dir := filepath.Join(base, name)
 	stores.Lock()
 	defer stores.Unlock()
 	if s := stores.open[dir]; s != nil {
 		return s
 	}
-	s := newStore(dir)
+	s := newStore(root, name, dir)
 	stores.open[dir] = s
 	return s
 }
 
+// MadeIn is Made for the store in dir, for a reader that keeps none open.
+func MadeIn(dir string) time.Time { return newStore(nil, "", dir).Made() }
+
 // newStore's clock is the wall clock alone: Go compares two times that carry a monotonic
 // reading by that reading, which stops while macOS or Linux sleeps, so a laptop's 30 days
 // would otherwise be 30 days awake.
-func newStore(dir string) *Store {
-	return &Store{dir: dir, Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}, removed: map[string]*Manifest{}}
+func newStore(root *os.Root, name, dir string) *Store {
+	return &Store{dir: dir, root: root, name: filepath.Clean(name), Now: func() time.Time { return time.Now().Round(0) }, members: map[string]*member{}, removed: map[string]*Manifest{}}
 }
 
 // SetMaxAge sets the limit, in seconds, that each copy built from now carries, MaxAge
@@ -194,7 +239,7 @@ func (s *Store) SetMaxAge(seconds int64) {
 }
 
 // Keepable reports whether a GET the connector passed to the app belongs in the member's
-// copy, no-store aside (see NoStore): one the app answered in full (any 2xx but a partial
+// copy, its headers aside (see Withheld): one the app answered in full (any 2xx but a partial
 // one, or a redirect), or confirmed with a 304, which the member's cache then holds. Not a
 // stream or an upgrade, not one too long to keep, and not one whose query may carry a
 // secret, since the paths are kept on disk to replay.
@@ -229,9 +274,28 @@ func isRedirect(status int) bool { return status >= 300 && status < 400 }
 // Followed reports whether a browser follows a redirect with this status.
 func Followed(status int) bool { return isRedirect(status) && keptStatus(status) }
 
-// NoStore reports whether an answer says it must never be stored, which keeps it out of
-// every copy.
-func NoStore(h http.Header) bool {
+// Withheld is why no copy keeps an answer with these headers, live or replayed, or "" when
+// one may: one marked no-store, one served as a download (any Content-Disposition but
+// inline, which a copy would show as a page at the app's address), or one that clears the
+// site's data, which a copy never would.
+func Withheld(h http.Header) string {
+	switch {
+	case noStore(h):
+		return WhyNoStore
+	case slices.ContainsFunc(h.Values("Content-Disposition"), func(v string) bool {
+		kind, _, _ := strings.Cut(v, ";")
+		kind = strings.TrimSpace(kind)
+		return kind != "" && !strings.EqualFold(kind, "inline")
+	}):
+		return "answers as a download (Content-Disposition other than inline)"
+	case slices.ContainsFunc(h.Values("Clear-Site-Data"), func(v string) bool { return strings.TrimSpace(v) != "" }):
+		return "answers with Clear-Site-Data"
+	}
+	return ""
+}
+
+// noStore reports whether an answer says it must never be stored.
+func noStore(h http.Header) bool {
 	for _, v := range h.Values("Cache-Control") {
 		for _, d := range strings.Split(v, ",") {
 			if strings.EqualFold(strings.TrimSpace(d), "no-store") {
@@ -329,8 +393,7 @@ func (s *Store) Record(ctx context.Context, userID, path, accept string) {
 	s.changedLocked(m)
 }
 
-// Requests is the paths the member used, most recently seen first, and when they last
-// opened the app (see Opened).
+// Requests is the paths the member used, in byNeed's order, and when they last opened the app (see Opened).
 func (s *Store) Requests(userID string) ([]Request, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -402,6 +465,48 @@ func (s *Store) Saved(userID string) *Manifest {
 	return nil
 }
 
+// Made is when the store began: when it first found no folder, which is before anyone's
+// opening there and so before any copy of theirs went, long ago for a folder from before
+// connector 1.2.1, which has no such time, and now for one whose time is ahead of the clock.
+func (s *Store) Made() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.madeLocked()
+}
+
+func (s *Store) madeLocked() time.Time {
+	s.loadLocked()
+	if now := s.Now(); s.made.After(now) {
+		s.made, s.written = now, false
+	}
+	return s.made
+}
+
+// Lost reports whether the store's having no copy for the member says nothing about one that
+// went to their phone at sent: no build has made them one or found none, Forget took none,
+// and the store began since or can't read a member's file. It makes no member, as Keeps
+// doesn't.
+func (s *Store) Lost(userID string, sent time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	made := s.madeLocked()
+	m := s.members[userID]
+	return (m == nil || !m.settled()) && (s.unread || sent.Before(made))
+}
+
+// Awaits reports whether the member opened the app lately and waits on their first build.
+// It makes no member, as Keeps doesn't.
+func (s *Store) Awaits(userID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadLocked()
+	m := s.members[userID]
+	return m != nil && !m.settled() && m.openedLately(s.Now())
+}
+
+// settled is whether a build has made the member a copy or found none, or Forget took it.
+func (m *member) settled() bool { return m.KeepList > 0 || m.Manifest != nil }
+
 // RefusalDue is whether the member's copy waits on a build to end it: the app has refused
 // the start page they opened for refusalGrace, and since then no build has made a copy or
 // failed, so their copy stands, made within the grace, however few builds asked. The next
@@ -466,35 +571,41 @@ func later(a, b time.Time) time.Time {
 	return b
 }
 
-// trim drops paths not seen for requestTTL, then, most recently seen first, every query of
-// a path past maxVariants (the path without one isn't a query) and every path past
-// maxRequests. The start page, which every build asks for anyway, goes only with age:
+// trim drops paths not seen for requestTTL, then, in byNeed's order, every query of a path
+// past maxVariants, or maxPictures for a picture (the path without one isn't a query), and
+// every path past maxRequests. The start page, which every build asks for anyway, goes only with age:
 // whether the member opened it decides whether its refusal ends their copy (see replay).
 func trim(rs []Request, now time.Time) []Request {
 	rs = slices.DeleteFunc(rs, func(r Request) bool { return now.Sub(r.Seen) > requestTTL })
-	slices.SortStableFunc(rs, func(a, b Request) int { return b.Seen.Compare(a.Seen) })
+	slices.SortStableFunc(rs, byNeed)
 	variants, n := map[string]int{}, 0
 	return slices.DeleteFunc(rs, func(r Request) bool {
 		if r.Path == "/" {
 			return false
 		}
 		if base, _, query := strings.Cut(r.Path, "?"); query {
-			variants[base]++
-			if variants[base] > maxVariants {
+			most := maxVariants
+			if r.picture() {
+				most = maxPictures
+			}
+			if variants[base] >= most {
 				return true
 			}
+			variants[base]++
 		}
 		n++
 		return n > maxRequests
 	})
 }
 
-// Build returns the member's copy: the last one if it was made within Fresh under the
-// store's limit (see SetMaxAge), else one made by asking the app, through fetch, for each path the member used. host is the
-// app's name, which every fetch asks under and a redirect must stay on, and whoami is what the member's whoami
-// answers. A build runs on its own, so one whose caller gives up still finishes for the
-// next. One member's builds run one at a time, and a build that failed in the last
-// minute answers with its error rather than asking the app again.
+// Build returns the member's copy: the last one if it was made, or held, within Fresh under
+// the store's limit (see SetMaxAge) and no build since is under way or failed, as one after
+// a write may be, else one made by asking the app, through fetch, for each path the member
+// used. host is the app's name, which every fetch asks under and a redirect must stay on,
+// and whoami is what the member's whoami answers. A build runs on its own, so one whose
+// caller gives up still finishes for the next. One member's builds run one at a time, and a
+// build that failed in the last minute answers with its error rather than asking the app
+// again.
 func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetch Fetch) (*Manifest, error) {
 	who, err := json.Marshal(whoami)
 	if err != nil {
@@ -519,7 +630,7 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 		case !m.openedLately(now):
 			s.mu.Unlock()
 			return nil, ErrNoCopy
-		case m.Manifest != nil && !m.stale && m.host == host && m.Manifest.MaxAge == limit && fresh(m.Manifest.Made, now):
+		case m.Manifest != nil && m.building == nil && m.failed == nil && !m.stale && m.host == host && m.Manifest.MaxAge == limit && (fresh(m.Manifest.Made, now) || fresh(m.heldAt, now)):
 			man := m.Manifest
 			s.mu.Unlock()
 			return man, nil
@@ -540,7 +651,11 @@ func (s *Store) Build(ctx context.Context, userID, host string, whoami any, fetc
 			ran = true
 			run, stop := context.WithTimeout(context.Background(), buildTimeout)
 			m.building, m.stop, m.failed, m.stale, m.host = make(chan struct{}), stop, nil, false, host
-			go s.build(run, m, m.Manifest, m.RefusedSince, wanted(m.Requests, now), host, limit, who, fetch)
+			prev := m.Manifest
+			if m.KeepList != keepList {
+				prev = nil // made under another keep-list: none of its answers is carried
+			}
+			go s.build(run, m, prev, m.RefusedSince, wanted(m.Requests, now), host, limit, who, fetch)
 		}
 		wait := m.building
 		s.mu.Unlock()
@@ -576,7 +691,7 @@ func fresh(t, now time.Time) bool {
 // doesn't, so one that keeps failing drops out after requestTTL. A start page the app
 // refuses takes the member's copy with it.
 func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string, maxAge int64, who json.RawMessage, fetch Fetch) {
-	man, answered, dropped, refused, err := s.replay(ctx, m, prev, refusedSince, requests, host, maxAge, who, fetch)
+	got, err := s.replay(ctx, m, prev, refusedSince, requests, host, maxAge, who, fetch)
 	s.mu.Lock()
 	m.stop()
 	close(m.building)
@@ -586,53 +701,68 @@ func (s *Store) build(ctx context.Context, m *member, prev *Manifest, refusedSin
 		s.mu.Unlock()
 		return
 	}
-	now := s.Now()
+	now, since := s.Now(), m.RefusedSince
 	switch {
-	case refused && m.RefusedSince.IsZero():
+	case got.refused && m.RefusedSince.IsZero():
 		m.RefusedSince = now
 		s.changedLocked(m)
-	case slices.Contains(answered, "/") && !m.RefusedSince.IsZero():
+	case slices.Contains(got.answered, "/") && !m.RefusedSince.IsZero():
 		m.RefusedSince = time.Time{}
 		s.changedLocked(m)
 	}
 	switch {
 	case errors.Is(err, ErrNoCopy):
-		m.Manifest = nil
+		m.Manifest, m.KeepList = nil, keepList
 		m.failed, m.failedAt = err, now
 	case err != nil:
 		m.failed, m.failedAt = err, now
+		moved := !m.RefusedSince.Equal(since)
 		s.mu.Unlock()
+		if moved {
+			s.Flush() // at once, so a restart doesn't start the grace over
+		}
 		return
 	default:
-		m.Manifest = man
+		m.Manifest, m.KeepList = got.man, keepList
 	}
-	m.Requests = slices.DeleteFunc(m.Requests, func(r Request) bool { return slices.Contains(dropped, r.Path) })
-	// A browser takes cached answers without asking, so a path the app answers counts as
-	// used when the member last opened the app, not when the copy was made: every path
-	// drops out once the member stops opening the app, however often copies are made.
-	visited := m.LastOpened
-	for i, r := range m.Requests {
-		if slices.Contains(answered, r.Path) {
-			m.Requests[i].Seen, m.Requests[i].Answered = later(r.Seen, visited), now
-		}
+	if got.held {
+		m.heldAt = now
+	} else {
+		m.noteAnswers(got, now)
 	}
-	// The start page, always asked, is kept like a path the member used once answered, so
-	// its last answer ages as any other does.
-	if slices.Contains(answered, "/") && !slices.ContainsFunc(m.Requests, func(r Request) bool { return r.Path == "/" }) {
-		m.Requests = append(m.Requests, Request{Path: "/", Accept: "text/html", Seen: now, Answered: now})
-	}
-	m.Requests = trim(m.Requests, now)
 	s.changedLocked(m)
 	s.mu.Unlock()
 	s.Flush()
 	s.collect()
 }
 
-// wanted is what a build asks for: the member's paths seen within requestTTL, most
-// recently seen first, with the start page always among them.
+// noteAnswers updates the member's paths after a build that asked for them.
+func (m *member) noteAnswers(got replayed, now time.Time) {
+	m.Requests = slices.DeleteFunc(m.Requests, func(r Request) bool { return slices.Contains(got.dropped, r.Path) })
+	// A browser takes cached answers without asking, so a path the app answers counts as
+	// used when the member last opened the app, not when the copy was made: every path
+	// drops out once the member stops opening the app, however often copies are made.
+	visited := m.LastOpened
+	for i, r := range m.Requests {
+		if slices.Contains(got.answered, r.Path) {
+			m.Requests[i].Seen, m.Requests[i].Answered = later(r.Seen, visited), now
+		}
+	}
+	// The start page, always asked, and the files a build found named in it are kept like paths
+	// the member used once answered, so their last answers age as any other does.
+	for _, r := range got.found {
+		if !slices.ContainsFunc(m.Requests, func(have Request) bool { return have.Path == r.Path }) {
+			m.Requests = append(m.Requests, Request{Path: r.Path, Accept: r.Accept, Seen: now, Answered: now})
+		}
+	}
+	m.Requests = trim(m.Requests, now)
+}
+
+// wanted is what a build asks for: the member's paths seen within requestTTL, in byNeed's
+// order, with the start page always among them.
 func wanted(rs []Request, now time.Time) []Request {
 	rs = slices.DeleteFunc(slices.Clone(rs), func(r Request) bool { return !ownPath(r.Path) || now.Sub(r.Seen) > requestTTL })
-	slices.SortStableFunc(rs, func(a, b Request) int { return b.Seen.Compare(a.Seen) })
+	slices.SortStableFunc(rs, byNeed)
 	if !slices.ContainsFunc(rs, func(r Request) bool { return r.Path == "/" }) {
 		rs = append([]Request{{Path: "/", Accept: "text/html"}}, rs...)
 	}
@@ -682,24 +812,43 @@ const (
 
 type result struct {
 	outcome outcome
+	status  int    // the answer's when gone, or 404 for one that is a page in place of a file
 	entry   *Entry // when kept, or a failed path's last answer
+}
+
+// replayed is what a build got from the app.
+type replayed struct {
+	man      *Manifest
+	held     bool      // man is the last copy, held (see held), and the paths stay as they were
+	answered []string  // the paths the app answered
+	found    []Request // those of them the member never asked for themselves: the start page, and files it names
+	dropped  []string  // the paths no longer worth asking
+	refused  bool      // the app refused the start page, or led it to a sign-in
 }
 
 // replay asks the app for every path, a few at a time, within maxCopy and maxManifest. A
 // path that failed this time keeps its last answer, when the copy had one from the last
 // requestTTL whose body is still on disk. A path that's gone doesn't, since the member may
 // no longer be allowed it. A start page too large for the whole budget is gone too. The
-// start page, once the member has opened it, is ErrNoCopy
-// when it's gone and was already refusedSince refusalGrace ago, and otherwise keeps its
-// last answer as if it had failed, which it reports as refused, as do the paths gone with
-// it, since the refusal may be a moment's. A build with nothing new and something
+// start page, once the member has opened it, is ErrNoCopy when it's gone and was already
+// refusedSince refusalGrace ago, and otherwise keeps its last answer as if it had failed,
+// which it reports as refused, as do the paths gone with it, since the refusal may be a
+// moment's. A build with nothing new and something
 // failed, or without the start page the member opened, not even its last answer, is
 // ErrUnavailable, or ErrNoAnswer when no request got a response, or ErrNoStartPage when
 // the app answered but not with the start page, so the member's last copy stays: no
 // phone shows a copy without its start page, so one would leave the phone the copy it
-// holds. It also returns the paths the app answered, and the ones no longer worth asking.
+// holds.
+//
+// A start page the member opened that redirects to one asking for a password counts as
+// refused, and no copy is made meanwhile, since what the app shows is its sign-in. Only the
+// start page decides: a 401 elsewhere may be one page's own PIN, so that path alone goes.
+//
+// A script or style sheet the page a phone opens names, and didn't in the last copy, as after
+// a new build of the app, is asked for too, though no device of the member's did yet. While
+// one is missing, the last copy may be held in place of the new one (see held).
 func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSince time.Time, requests []Request, host string,
-	maxAge int64, whoami json.RawMessage, fetch Fetch) (man *Manifest, answered, dropped []string, refused bool, err error) {
+	maxAge int64, whoami json.RawMessage, fetch Fetch) (got replayed, err error) {
 	b := &budget{left: maxCopy, manifest: maxManifest - int64(len(whoami))}
 	var heard atomic.Bool
 	ask := fetch
@@ -734,61 +883,114 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 		}
 		return res
 	}
-	results := make([]result, len(requests))
-	// The start page goes first, alone, answer or last answer, so the budget never runs out
-	// on it: a copy without its start page is never shown.
-	start := slices.IndexFunc(requests, func(r Request) bool { return r.Path == "/" })
-	if start >= 0 {
-		res, body := fetchOne(ctx, requests[start], host, fetch)
-		if res.outcome == kept && (res.entry.weight() > b.left || res.entry.manifestSize() > b.manifest) {
-			res = result{outcome: gone} // past the whole budget, no copy can keep it
+	refusal := func() error {
+		if !refusedSince.IsZero() && s.Now().Sub(refusedSince) >= refusalGrace {
+			return ErrNoCopy
 		}
-		switch {
-		case res.outcome == gone && !requests[start].Opened:
-			// Never opened: this member's start page is elsewhere, and / goes like any path.
-		case res.outcome == gone && !refusedSince.IsZero() && s.Now().Sub(refusedSince) >= refusalGrace:
-			return nil, nil, nil, true, ErrNoCopy
-		case res.outcome == gone:
-			// Refused only now, perhaps for a moment, as while a build tool empties its folder.
-			refused = true
+		return ErrNoStartPage
+	}
+	askNow := func(i int) (res result, body []byte) {
+		if !b.spent() {
+			res, body = fetchOne(ctx, requests[i], host, fetch)
+		}
+		if res.outcome == gone && got.refused {
 			res = result{outcome: failed}
 		}
-		results[start] = keep(start, res, body)
+		return res, body
 	}
+	var results []result
+	// The first of requests are asked alone, each once the one before it is kept or not.
+	front := 0
+	toFront := func(path string) bool {
+		i := slices.IndexFunc(requests[front:], func(r Request) bool { return r.Path == path })
+		if i < 0 {
+			return false
+		}
+		r := requests[front+i]
+		copy(requests[front+1:], requests[front:front+i])
+		requests[front] = r
+		front++
+		return true
+	}
+	// The start page goes first, answer or last answer, so the budget never runs out on it: a
+	// copy without its start page is never shown.
+	toFront("/")
+	res, body := fetchOne(ctx, requests[0], host, fetch)
+	if res.outcome == kept && (res.entry.weight() > b.left || res.entry.manifestSize() > b.manifest) {
+		res = result{outcome: gone} // past the whole budget, no copy can keep it
+	}
+	switch {
+	case res.outcome == gone && !requests[0].Opened:
+		// Never opened: this member's start page is elsewhere, and / goes like any path.
+	case res.outcome == gone && refusal() == ErrNoCopy:
+		return replayed{refused: true}, ErrNoCopy
+	case res.outcome == gone:
+		// Refused only now, perhaps for a moment, as while a build tool empties its folder.
+		got.refused = true
+		res = result{outcome: failed}
+	}
+	results = append(results, keep(0, res, body))
+	// Then where it redirects, which a phone shows in its place.
+	for e := results[0].entry; e != nil && toFront(e.leadsTo(host)); e = results[front-1].entry {
+		res, body := askNow(front - 1)
+		if requests[0].Opened && res.outcome == kept && !isRedirect(res.entry.Status) && AsksPassword(requests[front-1].Path, body) {
+			return replayed{refused: true}, refusal()
+		}
+		results = append(results, keep(front-1, res, body))
+	}
+	// Then the files that page names, which it opens blank without, even one the member never
+	// asked for when the last copy's page didn't name it.
+	var files, before []Request
+	whole := false
+	if prev != nil {
+		var page Entry
+		if page, whole = landing(prev.Entries, host); whole {
+			before = s.filesOf(&page, host)
+		}
+	}
+	if page := results[front-1].entry; page != nil {
+		files = s.filesOf(page, host)
+	}
+	isFile := func(path string) bool { return names(files, path) }
+	ordered := slices.Clone(requests[:front])
+	for _, f := range files {
+		if i := slices.IndexFunc(requests, func(r Request) bool { return r.Path == f.Path }); i >= front {
+			ordered = append(ordered, requests[i])
+		} else if i < 0 && whole && !names(before, f.Path) {
+			ordered = append(ordered, f)
+		}
+	}
+	for _, r := range requests[front:] {
+		if !isFile(r.Path) {
+			ordered = append(ordered, r)
+		}
+	}
+	requests = ordered[:min(len(ordered), maxRequests+1)]
+	results = append(results, make([]result, len(requests)-front)...)
 	// The rest are asked a few at a time, in order, and each waits for the one before to be
-	// kept or not: the most recently seen paths that fit are kept, the same ones while the
+	// kept or not: the first paths that fit are kept, in wanted's order, the same ones while the
 	// app doesn't change, and each request holds at most one body while it waits.
 	next := make(chan int)
 	go func() {
 		defer close(next)
-		for i := range requests {
-			if i != start {
-				next <- i
-			}
+		for i := front; i < len(requests); i++ {
+			next <- i
 		}
 	}()
 	decided := make([]chan struct{}, len(requests))
 	for i := range decided {
 		decided[i] = make(chan struct{})
 	}
-	if start >= 0 {
-		close(decided[start])
-	}
+	close(decided[front-1])
 	var wg sync.WaitGroup
 	for range parallel {
 		wg.Go(func() {
 			for i := range next {
-				var res result
-				var body []byte
-				if !b.spent() {
-					res, body = fetchOne(ctx, requests[i], host, fetch)
+				res, body := askNow(i)
+				if res.outcome == kept && isFile(requests[i].Path) && inPlaceOfAFile(res.entry, body, results[:front], host) {
+					res = result{outcome: gone, status: http.StatusNotFound}
 				}
-				if res.outcome == gone && refused {
-					res = result{outcome: failed}
-				}
-				if i > 0 {
-					<-decided[i-1]
-				}
+				<-decided[i-1]
 				results[i] = keep(i, res, body)
 				close(decided[i])
 			}
@@ -796,16 +998,19 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 	}
 	wg.Wait()
 
-	man = &Manifest{Version: Version, Made: now.UTC().Truncate(time.Second), MaxAge: maxAge, Whoami: whoami, Entries: []Entry{}}
+	man := &Manifest{Version: Version, Made: now.UTC().Truncate(time.Second), MaxAge: maxAge, Whoami: whoami, Entries: []Entry{}}
 	missed := false
 	for i, res := range results {
-		path := requests[i].Path
+		r := requests[i]
 		switch res.outcome {
 		case kept:
-			answered = append(answered, path)
+			got.answered = append(got.answered, r.Path)
+			if r.Seen.IsZero() {
+				got.found = append(got.found, r)
+			}
 			man.Entries = append(man.Entries, *res.entry)
 		case gone:
-			dropped = append(dropped, path)
+			got.dropped = append(got.dropped, r.Path)
 		case failed:
 			missed = true
 			if res.entry != nil {
@@ -813,39 +1018,203 @@ func (s *Store) replay(ctx context.Context, m *member, prev *Manifest, refusedSi
 			}
 		}
 	}
-	noStart := start >= 0 && requests[start].Opened && results[start].entry == nil
-	if len(answered) == 0 && missed || noStart {
+	noStart := requests[0].Opened && results[0].entry == nil
+	if len(got.answered) == 0 && missed || noStart {
 		switch {
 		case !heard.Load():
-			return nil, nil, nil, refused, ErrNoAnswer
-		case noStart && (refused || len(answered) > 0):
-			return nil, nil, nil, refused, ErrNoStartPage
+			return replayed{refused: got.refused}, ErrNoAnswer
+		case noStart && (got.refused || len(got.answered) > 0):
+			return replayed{refused: got.refused}, ErrNoStartPage
 		}
-		return nil, nil, nil, refused, ErrUnavailable
+		return replayed{refused: got.refused}, ErrUnavailable
 	}
 	slices.SortFunc(man.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
-	return man, answered, dropped, refused, nil
+	got.man = man
+	// A start page still refused or failing after a refusal ends the copy in time, not holds it.
+	if !got.refused && (results[0].outcome == kept || refusedSince.IsZero()) && whole && s.held(prev, before, files, requests, results, man) {
+		last := *prev
+		last.MaxAge, last.Whoami = maxAge, whoami
+		got.man, got.held = &last, true
+	}
+	return got, nil
+}
+
+// held reports whether prev, the member's last copy, stays in place of man, the one a build
+// just made, for heldFor at most, as while a new build of the app is half in place: man
+// would open blank and prev opens whole. before and files are the scripts and style sheets
+// their pages name. Either the app no longer gives one prev holds, or it doesn't give a new
+// one and the page dropped one prev holds. Any other link that leads nowhere holds nothing.
+// Never when the app answered any path with a 403, since the member may have lost access, nor
+// when it refuses, or now redirects, anything else prev holds, which may be the member's no
+// more: only a script, style sheet or font goes missing with a build.
+func (s *Store) held(prev *Manifest, before, files, requests []Request, results []result, man *Manifest) bool {
+	if man.Made.Sub(prev.Made) > min(heldFor, time.Duration(man.MaxAge)*time.Second) {
+		return false
+	}
+	had := map[string]Entry{}
+	for _, e := range prev.Entries {
+		had[e.Path] = e
+	}
+	lost, lacks := false, false
+	for i, res := range results {
+		path := requests[i].Path
+		e, hadIt := had[path]
+		missing := res.status == http.StatusNotFound || res.status == http.StatusGone
+		switch {
+		case res.outcome == gone && res.status == http.StatusForbidden,
+			res.outcome == gone && hadIt && !(missing && e.isBuilt()),
+			hadIt && !e.isBuilt() && !isRedirect(e.Status) && res.entry != nil && isRedirect(res.entry.Status):
+			return false
+		case res.entry != nil || !missing && res.outcome != failed || !names(files, path):
+		case hadIt:
+			lost = true
+		case !names(before, path):
+			lacks = true
+		}
+	}
+	dropped := slices.ContainsFunc(before, func(f Request) bool { _, hadIt := had[f.Path]; return hadIt && !names(files, f.Path) })
+	return (lost || lacks && dropped) && !slices.ContainsFunc(prev.Entries, func(e Entry) bool {
+		_, err := os.Stat(filepath.Join(s.dir, "bodies", e.Body))
+		return err != nil
+	})
+}
+
+// names reports whether path is among files.
+func names(files []Request, path string) bool {
+	return slices.ContainsFunc(files, func(f Request) bool { return f.Path == path })
+}
+
+// isBuilt reports whether an answer is a script, style sheet or font by its declared type.
+func (e *Entry) isBuilt() bool {
+	kind, _, _ := mime.ParseMediaType(e.Headers["Content-Type"])
+	return kind == "text/css" || strings.HasPrefix(kind, "font/") || strings.HasSuffix(kind, "/javascript") || strings.HasSuffix(kind, "/x-javascript")
+}
+
+// filesOf is the scripts, style sheets and modulepreload links on host that a kept page
+// names, as a browser would ask for them. Files that a script loads aren't among them.
+func (s *Store) filesOf(page *Entry, host string) (files []Request) {
+	body, err := os.ReadFile(filepath.Join(s.dir, "bodies", page.Body))
+	base, baseErr := url.Parse("https://" + host + page.Path)
+	if err != nil || baseErr != nil {
+		return nil
+	}
+	based := false // only a page's first <base href> counts
+	for z := html.NewTokenizer(bytes.NewReader(body)); len(files) < maxRequests; {
+		switch z.Next() {
+		case html.ErrorToken:
+			return files
+		case html.StartTagToken, html.SelfClosingTagToken:
+		default:
+			continue
+		}
+		tag, attrs := z.Token(), map[string]string{}
+		for _, a := range tag.Attr {
+			if _, ok := attrs[a.Key]; !ok {
+				attrs[a.Key] = strings.TrimSpace(a.Val)
+			}
+		}
+		rel := strings.Fields(strings.ToLower(attrs["rel"]))
+		ref, accept := attrs["href"], "*/*"
+		switch {
+		case tag.Data == "base" && ref != "" && !based:
+			if u, err := base.Parse(ref); err == nil {
+				base, based = u, true
+			}
+			continue
+		case tag.Data == "script":
+			ref = attrs["src"]
+		case tag.Data == "link" && slices.Contains(rel, "stylesheet"):
+			accept = "text/css,*/*;q=0.1"
+		case tag.Data == "link" && slices.Contains(rel, "modulepreload"):
+		default:
+			continue
+		}
+		u, err := base.Parse(ref)
+		if ref == "" || err != nil || !sameOrigin(page.Path, u.String(), host) {
+			continue
+		}
+		u.Fragment = ""
+		if path := u.RequestURI(); Keepable(http.MethodGet, u, nil, http.StatusOK, nil) && !slices.ContainsFunc(files, func(f Request) bool { return f.Path == path }) {
+			files = append(files, Request{Path: path, Accept: accept})
+		}
+	}
+	return files
+}
+
+// inPlaceOfAFile reports whether an answer for a script or style sheet is a page instead,
+// as from an app that answers every address it doesn't know with its start page, or a
+// redirect to it. opening is the answers a phone opens the app through.
+func inPlaceOfAFile(e *Entry, body []byte, opening []result, host string) bool {
+	if slices.ContainsFunc(opening, func(res result) bool {
+		return res.entry != nil && (isRedirect(e.Status) && e.leadsTo(host) == res.entry.Path || e.Size > 0 && e.Body == res.entry.Body)
+	}) {
+		return true
+	}
+	// A browser runs a script whatever its declared type, so the body must look like a page too.
+	kind, _, _ := mime.ParseMediaType(e.Headers["Content-Type"])
+	return !isRedirect(e.Status) && (kind == "" || kind == "text/html") &&
+		strings.HasPrefix(http.DetectContentType(bytes.TrimPrefix(body, []byte("\ufeff"))), "text/html")
 }
 
 // LandsInCopy reports whether the redirects of a copy's start page, when it holds one,
 // end on a page it holds on host. One that doesn't is only a dead end, so it's no copy.
 func LandsInCopy(entries []Entry, host string) bool {
+	_, ok := landing(entries, host)
+	return ok || !slices.ContainsFunc(entries, func(e Entry) bool { return e.Path == "/" })
+}
+
+// landing is the page the redirects of a copy's start page end on, if the copy holds it.
+func landing(entries []Entry, host string) (Entry, bool) {
 	held := map[string]Entry{}
 	for _, e := range entries {
 		held[e.Path] = e
 	}
 	e, ok := held["/"]
 	for hops := 0; ok && isRedirect(e.Status); hops++ {
-		base, err := url.Parse(e.Path)
-		loc, locErr := url.Parse(e.Headers["Location"])
-		if err != nil || locErr != nil || !sameOrigin(e.Path, e.Headers["Location"], host) || hops == len(entries) {
-			return false
+		if hops == len(entries) {
+			return Entry{}, false
 		}
-		if e, ok = held[base.ResolveReference(loc).RequestURI()]; !ok {
-			return false
-		}
+		e, ok = held[e.leadsTo(host)]
 	}
-	return true
+	return e, ok
+}
+
+// leadsTo is the path on host a redirect leads to, or "" for an answer that isn't one or
+// leads out of the app.
+func (e *Entry) leadsTo(host string) string {
+	base, err := url.Parse(e.Path)
+	loc, locErr := url.Parse(e.Headers["Location"])
+	if !isRedirect(e.Status) || err != nil || locErr != nil || !sameOrigin(e.Path, e.Headers["Location"], host) {
+		return ""
+	}
+	return base.ResolveReference(loc).RequestURI()
+}
+
+// passwordField matches a password input, with the text of a label right before it, and
+// fieldName what an input says it's for.
+var (
+	passwordField = regexp.MustCompile(`(?i)(?:<label\b[^>]*>([^<]*)(?:</label>\s*)?)?<input\b([^>]*\btype\s*=\s*["']?password\b[^>]*)`)
+	fieldName     = regexp.MustCompile(`(?i)\s(?:name|id|placeholder|aria-label)\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)`)
+)
+
+// IsSignIn reports whether an address on an app looks like its sign-in page's.
+func IsSignIn(path string) bool {
+	path, _, _ = strings.Cut(strings.ToLower(path), "?")
+	return strings.Contains(path, "login") || strings.Contains(path, "signin") ||
+		strings.Contains(path, "sign-in") || strings.Contains(path, "sign_in")
+}
+
+// AsksPassword reports whether the page at path has a field for a password. One that hides a
+// key or token, as an app's own settings do, says so and isn't one, except on a sign-in page.
+func AsksPassword(path string, page []byte) bool {
+	return slices.ContainsFunc(passwordField.FindAllSubmatch(page, -1), func(field [][]byte) bool {
+		says := string(field[1])
+		for _, name := range fieldName.FindAllSubmatch(field[2], -1) {
+			says += " " + string(name[1])
+		}
+		says = strings.ToLower(says)
+		return IsSignIn(path) || strings.Contains(says, "pass") || !strings.Contains(says, "key") && !strings.Contains(says, "token")
+	})
 }
 
 // fetchOne asks the app for one path, and returns the body of an answer to keep, which
@@ -863,14 +1232,14 @@ func fetchOne(ctx context.Context, r Request, host string, fetch Fetch) (result,
 		return result{outcome: failed}, nil
 	}
 	if Unkept(r.Path, resp.StatusCode, resp.Header, host, 0) != "" { // before reading a body, since a stream's never ends
-		return result{outcome: gone}, nil
+		return result{outcome: gone, status: resp.StatusCode}, nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxBody+1))
 	switch {
 	case err != nil:
 		return result{outcome: failed}, nil
 	case Unkept(r.Path, resp.StatusCode, resp.Header, host, len(body)) != "":
-		return result{outcome: gone}, nil
+		return result{outcome: gone, status: resp.StatusCode}, nil
 	}
 	sum := sha256.Sum256(body)
 	e := &Entry{Path: r.Path, Status: resp.StatusCode, Headers: keptHeaders(resp), Body: hex.EncodeToString(sum[:]), Size: int64(len(body))}
@@ -918,16 +1287,24 @@ const WhyNoStore = "answers with Cache-Control: no-store"
 
 // Unkept is why no copy keeps the app's answer to a GET of from on host, the app's name,
 // with size bytes of body (0 before it's read), or "" when one can: one that isn't in full (a
-// 2xx but a partial one) or a 301, 302, 303, 307 or 308 redirect, one marked no-store, a
-// stream, one over MaxBody, and a redirect off the app's own host, with a query that may
+// 2xx but a partial one) or a 301, 302, 303, 307 or 308 redirect, one Withheld refuses, one
+// whose body is still encoded (Go's client asks for gzip, and undoes only gzip and only on
+// a body, so an empty answer keeps its Content-Encoding), a stream,
+// one over MaxBody, and a redirect off the app's own host, with a query that may
 // hold a secret, or with a fragment, where a token can come too (as OAuth's implicit flow
 // puts it). It completes a sentence about the page, as check says it.
 func Unkept(from string, status int, h http.Header, host string, size int) string {
+	why := Withheld(h)
 	switch {
 	case !keptStatus(status):
 		return fmt.Sprintf("answers with status %d", status)
-	case NoStore(h):
-		return WhyNoStore
+	case why != "":
+		return why
+	case size > 0 && slices.ContainsFunc(strings.Split(strings.Join(h.Values("Content-Encoding"), ","), ","), func(c string) bool {
+		c = strings.TrimSpace(c)
+		return c != "" && !strings.EqualFold(c, "identity")
+	}):
+		return "answers in an encoding the connector didn't ask for (Content-Encoding)"
 	case isStream(h):
 		return "answers with a stream (text/event-stream)"
 	case size > MaxBody:
@@ -979,11 +1356,40 @@ func (s *Store) writeBody(m *member, hash string, body []byte) error {
 	}
 	m.pending = append(m.pending, hash)
 	s.mu.Unlock()
+	if err := s.begin(); err != nil {
+		return err
+	}
 	path := filepath.Join(s.dir, "bodies", hash)
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
 	return writeFile(path, body)
+}
+
+// begin writes made before anything else goes in a new folder, or in one deleted since.
+func (s *Store) begin() error {
+	s.making.Lock()
+	defer s.making.Unlock()
+	s.mu.Lock()
+	made, written, old, now := s.madeLocked(), s.written, s.old, s.Now()
+	s.mu.Unlock()
+	path := filepath.Join(s.dir, "made")
+	if old && s.holdsAnything() {
+		return nil
+	}
+	if old || written {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+		made = now
+	}
+	if err := jsonfile.WriteFile(path, []byte(made.Format(time.RFC3339Nano)+"\n")); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.made, s.written, s.old = made, true, false
+	s.mu.Unlock()
+	return nil
 }
 
 // writeFile writes a body and writeMember a member's file: jsonfile.WriteFile, which tests
@@ -1104,7 +1510,7 @@ func (s *Store) Forget(userID string) error {
 	}
 	// The old member's saved copy stays named until the new file replaces it (see collect).
 	f := &member{UserID: userID, Requests: []Request{{Path: "/", Accept: r.Accept, Seen: r.Seen, Opened: true}},
-		RefusedSince: m.RefusedSince, saved: m.saved}
+		KeepList: keepList, RefusedSince: m.RefusedSince, saved: m.saved}
 	s.members[userID] = f
 	s.changedLocked(f)
 	s.mu.Unlock()
@@ -1127,7 +1533,7 @@ func (s *Store) Delete() error {
 	s.stop()
 	defer s.files.Unlock()
 	defer s.bodies.Unlock()
-	return os.RemoveAll(s.dir)
+	return s.root.RemoveAll(s.name)
 }
 
 // CloseForTests stops the store as Delete does and leaves its files, as a process's exit
@@ -1194,8 +1600,15 @@ func (s *Store) flush(userID string) (failed error) {
 		}
 	}
 	s.mu.Unlock()
+	var began error
+	if len(changed) > 0 {
+		began = s.begin()
+	}
 	for i, m := range changed {
-		err := writeMember(s.memberPath(m.UserID), data[i])
+		err := began
+		if err == nil {
+			err = writeMember(s.memberPath(m.UserID), data[i])
+		}
 		s.mu.Lock()
 		if err != nil {
 			s.changedLocked(m)
@@ -1241,23 +1654,39 @@ func (s *Store) memberLocked(userID string) *member {
 	return m
 }
 
-// loadLocked reads every member's file, once. A file that can't be read is skipped: its
-// member starts over.
+// loadLocked reads when the store began and every member's file, once. A file that can't be
+// read is skipped: its member starts over.
 func (s *Store) loadLocked() {
 	if s.loaded {
 		return
 	}
 	s.loaded = true
+	data, err := jsonfile.ReadFile(filepath.Join(s.dir, "made"))
+	s.old = errors.Is(err, fs.ErrNotExist) && s.holdsAnything()
+	if s.written = err == nil && s.made.UnmarshalText(bytes.TrimSpace(data)) == nil; !s.written && !s.old {
+		s.made = s.Now()
+	}
 	files, _ := filepath.Glob(filepath.Join(s.dir, "members", "*.json"))
 	for _, f := range files {
 		data, err := jsonfile.ReadFile(f)
 		var m member
 		if err != nil || json.Unmarshal(data, &m) != nil || m.UserID == "" || s.memberPath(m.UserID) != f {
+			s.unread = true
 			continue
 		}
 		m.saved = m.Manifest
 		s.members[m.UserID] = &m
 	}
+}
+
+// holdsAnything is whether the folder holds members or bodies.
+func (s *Store) holdsAnything() bool {
+	for _, sub := range []string{"members", "bodies"} {
+		if _, err := os.Stat(filepath.Join(s.dir, sub)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // collect deletes the bodies no member's copy names, in memory or in their file (one Keep
@@ -1291,16 +1720,28 @@ func (s *Store) collect() {
 		}
 	}
 	s.mu.Unlock()
-	entries, _ := os.ReadDir(filepath.Join(s.dir, "bodies"))
-	for _, e := range entries {
-		if !named[e.Name()] {
-			jsonfile.Remove(filepath.Join(s.dir, "bodies", e.Name()))
+	s.removeIn("bodies", func(name string) bool { return !named[name] })
+	s.removeIn("members", func(name string) bool { return strings.HasPrefix(name, ".") })
+}
+
+// removeIn removes what gone picks in the store's folder sub, through the root: a link or
+// junction at the folder or above it that leads out of the root is refused and logged, and
+// nothing outside the root is deleted. A file that
+// can't be removed now is picked again at the next collect.
+func (s *Store) removeIn(sub string, gone func(name string) bool) {
+	dir := filepath.Join(s.name, sub)
+	f, err := s.root.Open(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("left the Keep Warm copies folder %s as it is and deleted nothing in it: %v", filepath.Join(s.dir, sub), err)
 		}
+		return
 	}
-	entries, _ = os.ReadDir(filepath.Join(s.dir, "members"))
+	entries, _ := f.ReadDir(-1)
+	f.Close()
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".") {
-			jsonfile.Remove(filepath.Join(s.dir, "members", e.Name()))
+		if gone(e.Name()) {
+			s.root.Remove(filepath.Join(dir, e.Name()))
 		}
 	}
 }

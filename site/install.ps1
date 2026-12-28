@@ -9,16 +9,16 @@
 # updates from, latest.json, and checks its signature against the release keys below when
 # this computer's ssh-keygen can. It downloads this computer's archive of the release the
 # index names and checks it against the index (and, when the index's signature went
-# unchecked, checks that Snowy Ghost LLC signed its programs). Then it unpacks it into
-# $HOME\ovenlight-connector and runs its install.ps1, which also puts ovenlight on your
-# PATH.
+# unchecked, checks that Snowy Ghost LLC signed its programs). Then it unpacks it into a
+# working folder only administrators can use and runs its install.ps1 from there, which
+# also puts ovenlight on your PATH and keeps the release's uninstall script under Program
+# Files.
 #
 # Everything happens in one script block: a download cut short doesn't parse, so it runs
 # nothing, and the block stops with an error rather than closing your PowerShell window.
 & {
   $ErrorActionPreference = 'Stop'
   $base = 'https://downloads.ovenlight.app/connector'
-  $dir = Join-Path $HOME 'ovenlight-connector'
 
   # The keys that sign releases, as docs/allowed_signers lists them (a test checks).
   $signers = @(
@@ -43,11 +43,11 @@
   if (-not $system) { throw "there's no release for $cpu" }
   $archive = "ovenlight-connector-$system.zip"
 
-  # The working folder is made in Windows' own Temp folder, where no unelevated program may
-  # move or remove another's folder, with its access list in place: SYSTEM and the
-  # Administrators group may use it, Administrators own it, and it takes nothing from the
-  # folder it's in. So a program this account runs unelevated, in a sandbox or not, can't
-  # write into it, rename it or remove it while the steps below use it. Groups go by
+  # The working folder is made in Windows' own Temp folder, where only SYSTEM and
+  # administrators may rename or remove a folder an administrator made, with its access
+  # list in place: SYSTEM and the Administrators group may use it, Administrators own it,
+  # and it takes nothing from the folder it's in. So while the steps below use it, only
+  # SYSTEM and administrators can write into it, rename it or remove it. Groups go by
   # identifier, since their names change with Windows' language.
   $locked = New-Object Security.AccessControl.DirectorySecurity
   $locked.SetOwner((New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'))
@@ -118,7 +118,7 @@
     $release = Join-Path $tmp "release\ovenlight-connector-$version"
     if (-not $indexChecked) {
       # Without the index's signature, the release's own code signature vouches for what
-      # runs, before any of it reaches $dir.
+      # runs, before any of it does.
       $certificates = foreach ($file in 'ovenlight.exe', 'install.ps1', 'uninstall.ps1') {
         $signature = Get-AuthenticodeSignature (Join-Path $release $file)
         if ($signature.Status -ne 'Valid') {
@@ -160,15 +160,19 @@
       }
       Write-Output "checked that Snowy Ghost LLC signed ovenlight.exe, install.ps1 and uninstall.ps1 of release $got"
     }
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    Copy-Item -Recurse -Force (Join-Path $release '*') $dir
-    Write-Output "unpacked into $dir"
     # The release's install.ps1 runs from the copy checked here. The files Windows
     # PowerShell writes when it compiles code for Add-Type go here too, not into %TEMP%.
     $env:TMP = $tmp
     $env:TEMP = $tmp
     powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $release 'install.ps1')
     if ($LASTEXITCODE) { throw 'the install script stopped: its message is above' }
+    # The checked release's license and notices go beside the binary install.ps1 put in
+    # place, in the bin folder install.ps1 and uninstall.ps1 name. uninstall.ps1 removes
+    # them, with or without --purge.
+    $binDir = Join-Path $env:LOCALAPPDATA 'ovenlight\bin'
+    foreach ($notice in 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.txt') {
+      Copy-Item -Force -LiteralPath (Join-Path $release $notice) -Destination (Join-Path $binDir $notice)
+    }
   } finally {
     $env:TMP = $oldTMP
     $env:TEMP = $oldTEMP

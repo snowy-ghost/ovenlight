@@ -69,3 +69,23 @@ func TestWriteStarterSaysWhyAParentIsRefused(t *testing.T) {
 		t.Errorf("unreadable access list: err = %v, want access denied alone", err)
 	}
 }
+
+// new refuses a symbolic link at the app's folder, as it refuses a junction there (see
+// TestWriteStarterRefusesALink).
+func TestWriteStarterRefusesASymbolicLink(t *testing.T) {
+	target := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "list")
+	if err := os.Symlink(target, dir); errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+		t.Skipf("making a symbolic link: %v", err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	err := writeStarter(dir, starterApp{Name: "List", Slug: "list", Port: 20001})
+	want := dir + " already exists as a link or a file, not a folder: choose another name, or another folder with --dir"
+	if err == nil || err.Error() != want {
+		t.Errorf("err = %v, want %s", err, want)
+	}
+	if entries, _ := os.ReadDir(target); len(entries) != 0 {
+		t.Errorf("wrote through the link: %d entries", len(entries))
+	}
+}

@@ -595,13 +595,19 @@ func TestSharingEndToEnd(t *testing.T) {
 	}
 	samKey := keyFromLink(t, link)
 
-	// 4. Sam's phone joins with the key: not invited until it claims.
+	// 4. Sam's phone joins with the key: until it claims, the connector has no record of it,
+	// and says so with a code that has no phone delete the app.
 	sam, err := r.join("sam-iphone", samKey)
 	if err != nil {
 		t.Fatalf("guest join: %v", err)
 	}
-	if out := sam.must(t, "GET", appURL+"/", "", nil, 403); !strings.Contains(out, "not invited") {
+	if out := sam.must(t, "GET", appURL+"/", "", nil, 403); !strings.Contains(out, "This computer has no record of your invite. Ask the person who shared this app.") {
 		t.Fatalf("unclaimed guest: %s", out)
+	}
+	if res, err := sam.hc.Get(appURL + "/"); err != nil {
+		t.Fatalf("unclaimed guest: %v", err)
+	} else if res.Body.Close(); res.StatusCode != 403 || res.Header.Get("Ovenlight-Error") != "unknown_caller" {
+		t.Fatalf("unclaimed guest: HTTP %d, code %q", res.StatusCode, res.Header.Get("Ovenlight-Error"))
 	}
 	// The phone acts only on the code, never the text.
 	if out := sam.must(t, "POST", appURL+"/__ovenlight/claim", `{"key":"wrong"}`, nil, 403); !strings.Contains(out, `"code":"not_invited"`) {
@@ -664,6 +670,11 @@ func TestSharingEndToEnd(t *testing.T) {
 	if h.Get("Ovenlight-Copy") != "1" || h.Get("Ovenlight-Role") != "owner" || h.Get("Ovenlight-User-Id") != nodeUser {
 		t.Fatalf("the owner's copy was asked as: %v", h)
 	}
+	// With no setting saved, one may have been lost, and a 404 would delete a copy Sam's phone holds.
+	if out := sam.must(t, "GET", appURL+"/__ovenlight/copy", "", nil, 503); !strings.Contains(out, `"code":"unavailable"`) {
+		t.Fatalf("a guest's copy with no Keep Warm setting saved: %s", out)
+	}
+	r.svOK("publish", "--slug", "echo", "--keep-warm", "owner")
 	if out := sam.must(t, "GET", appURL+"/__ovenlight/copy", "", nil, 404); !strings.Contains(out, `"code":"not_found"`) {
 		t.Fatalf("a guest's copy while only the owner keeps one: %s", out)
 	}

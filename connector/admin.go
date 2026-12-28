@@ -63,7 +63,10 @@ func (n *appNode) adminHandler() http.Handler {
 		} else {
 			res, err = d.createInvite(body.guestRef, body.App, "ovenlight", false)
 		}
-		if err != nil {
+		if errors.As(err, new(errSelfNamed)) {
+			writeError(w, http.StatusConflict, codeSelfNamed, err.Error())
+			return
+		} else if err != nil {
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 			return
 		}
@@ -104,6 +107,8 @@ func (n *appNode) adminHandler() http.Handler {
 			writeError(w, http.StatusNotFound, codeNotFound, err.Error())
 		case errors.Is(err, errNotMoved):
 			writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
+		case errors.As(err, new(errSelfNamed)):
+			writeError(w, http.StatusConflict, codeSelfNamed, err.Error())
 		case err != nil:
 			writeError(w, http.StatusBadRequest, codeBadRequest, err.Error())
 		default:
@@ -211,6 +216,7 @@ func (d *daemon) appViews() []appView {
 			guests[g.App]++
 		}
 	}
+	shared := cfg.sharedUnlisted(&d.sh.st)
 	d.sh.mu.Unlock()
 	out := []appView{}
 	for _, app := range cfg.Apps {
@@ -225,6 +231,11 @@ func (d *daemon) appViews() []appView {
 			v.Online = true
 		}
 		out = append(out, v)
+	}
+	// An app only missing from the app list is listed as one that's stopped: the owner's
+	// phones delete an app its computer no longer lists, with everything it stored.
+	for _, u := range cfg.unlistedApps(shared, d.pilot.reg.All(), d.stateDir) {
+		out = append(out, appView{Slug: u.Slug, Name: cmp.Or(u.left.Name, u.Slug), State: "not running", Shareable: u.onRecord != (onRecord{}), Guests: u.People, KeepWarm: keepWarmOwner})
 	}
 	return out
 }

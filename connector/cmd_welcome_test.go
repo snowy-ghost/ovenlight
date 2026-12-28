@@ -52,7 +52,7 @@ func sleepsAs(t *testing.T, pmset, batt string) {
 
 // Publish and share give doctor's sleep finding when the computer sleeps on its own, and
 // one line for a laptop whose lid puts it to sleep, which doctor counts as ok; nothing for
-// one that never sleeps, lid closed or not, for a setting that can't be read, or on Linux.
+// one that never sleeps, lid closed or not, or for a setting that can't be read.
 func TestAwakeChecks(t *testing.T) {
 	const laptop, desktop = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t90%\n", "Now drawing from 'AC Power'\n"
 	for _, tc := range []struct {
@@ -71,7 +71,7 @@ func TestAwakeChecks(t *testing.T) {
 			t.Errorf("%s: %+v, lid %v", tc.name, got, lid)
 		}
 		out, _, _ := captureOutput(t, func() error { printAwake("\n"); return nil })
-		if want := map[bool]string{true: "\nClosing this Mac's lid puts it to sleep, and your apps are offline while it sleeps.\n"}[tc.lid]; !tc.finding && out != want {
+		if want := map[bool]string{true: "\nClosing the lid puts this computer to sleep and your apps offline.\nOne setting changes that: https://ovenlight.app/docs/connector#a-laptop-with-its-lid-closed\n"}[tc.lid]; !tc.finding && out != want {
 			t.Errorf("%s: %q", tc.name, out)
 		}
 	}
@@ -79,9 +79,27 @@ func TestAwakeChecks(t *testing.T) {
 	if got, lid := awakeChecks(); got != nil || lid {
 		t.Errorf("unread: %+v, lid %v", got, lid)
 	}
-	doctorGOOS = "linux"
-	if got, lid := awakeChecks(); got != nil || lid {
-		t.Errorf("linux: %+v, lid %v", got, lid)
+	defer func(check func() (bool, error)) { lidCheck = check }(lidCheck)
+	doctorOutput = neverSleeps
+	for _, goos := range []string{"windows", "linux"} {
+		for _, tc := range []struct {
+			lid  bool
+			err  error
+			want string
+		}{
+			{true, nil, "\nClosing the lid puts this computer to sleep and your apps offline.\n"},
+			{false, nil, ""},
+			{false, errors.New("unread"), ""},
+		} {
+			doctorGOOS, lidCheck = goos, func() (bool, error) { return tc.lid, tc.err }
+			if out, _, _ := captureOutput(t, func() error { printAwake("\n"); return nil }); out != tc.want {
+				t.Errorf("%s, lid %v, %v: %q", goos, tc.lid, tc.err, out)
+			}
+			c, _, ok := sleepFinding()
+			if says := strings.Contains(c.Message, "lid puts "); ok && (c.Status != statusOK || says != tc.lid) || ok != (goos == "windows" || tc.lid) {
+				t.Errorf("%s, lid %v, %v: doctor says %+v, %v", goos, tc.lid, tc.err, c, ok)
+			}
+		}
 	}
 }
 

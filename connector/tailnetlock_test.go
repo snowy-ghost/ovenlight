@@ -179,7 +179,7 @@ func testAppNode(t *testing.T, control *testcontrol.Server) *appNode {
 	port := ln.Addr().(*net.TCPAddr).Port
 	ln.Close()
 	app := App{Name: "Coach", Slug: "coach", Port: port}
-	n := newAppNode(app, t.TempDir(), devOptions{ControlURL: control.HTTPTestServer.URL, TLSCert: &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}}, nil)
+	n := nodeIn(t, app, devOptions{ControlURL: control.HTTPTestServer.URL, TLSCert: &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}})
 	if err := n.start(); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func testDERP(t *testing.T) *tailcfg.DERPMap {
 // The devices row joins the names as a sentence does, and past the first 10 says how
 // many more there are.
 func TestLockedOutDevicesJoin(t *testing.T) {
-	n := newAppNode(App{Name: "Coach", Slug: "coach", Port: 4317}, t.TempDir(), devOptions{}, nil)
+	n := nodeIn(t, App{Name: "Coach", Slug: "coach", Port: 4317}, devOptions{})
 	for _, c := range []struct {
 		devices int
 		want    string

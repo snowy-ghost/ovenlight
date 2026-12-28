@@ -224,7 +224,7 @@ if [ "$here" != "$there" ]; then
   # or the other. exec skips the EXIT trap, so this run's folder goes first.
   /bin/ln -s "$trees/$there" "$trees/.next"
   /bin/mv -h "$trees/.next" "$clone"
-  /bin/rm -r "${tmp:?}"
+  droptmp
   exec /bin/bash "$clone/scripts/sign-connector.sh" "${args[@]}"
 fi
 

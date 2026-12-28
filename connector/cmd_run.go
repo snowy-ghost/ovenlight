@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -50,6 +51,10 @@ func resolveRun(existing App, run, dir *string) (string, string, error) {
 		abs, err := filepath.Abs(path) // "" is the current directory
 		if err != nil {
 			return "", "", err
+		}
+		// cmd can't have one as its current folder, and runs the command in Windows' own.
+		if strings.HasPrefix(filepath.VolumeName(abs), `\\`) {
+			return "", "", fmt.Errorf("%s is in a network or WSL folder, which the connector can't use. Copy the project to a folder on this PC, or start the app yourself and publish only its port.", abs)
 		}
 		if info, err := os.Stat(abs); err != nil {
 			return "", "", err
@@ -108,9 +113,12 @@ func inFolder(dir, folder string) bool {
 	if err != nil {
 		real = folder
 	}
+	fold := strings.ToLower // the Mac's file system ignores case, as does macOS asking
+	if doctorGOOS == "linux" {
+		fold = func(path string) string { return path }
+	}
 	for _, f := range []string{folder, real} {
-		// The Mac's file system ignores case, as does macOS asking.
-		rel, err := filepath.Rel(strings.ToLower(f), strings.ToLower(dir))
+		rel, err := filepath.Rel(fold(f), fold(dir))
 		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true
 		}
@@ -118,18 +126,13 @@ func inFolder(dir, folder string) bool {
 	return false
 }
 
-// temporaryFolder reports whether dir is in a folder macOS empties when the Mac
-// restarts: /tmp or the user's own temporary folder, $TMPDIR.
+// temporaryFolder reports whether dir is in a folder that a restart empties: /tmp, or on a
+// Mac also the user's own temporary folder, $TMPDIR, which on Linux can be a lasting one.
 func temporaryFolder(dir string) bool {
-	if runtime.GOOS != "darwin" || dir == "" {
+	if doctorGOOS == "windows" || dir == "" {
 		return false
 	}
-	for _, folder := range []string{"/tmp", os.TempDir()} { // /tmp is /private/tmp
-		if inFolder(dir, folder) {
-			return true
-		}
-	}
-	return false
+	return inFolder(dir, "/tmp") || doctorGOOS == "darwin" && inFolder(dir, os.TempDir()) // the Mac's /tmp is /private/tmp
 }
 
 // temporaryFolderCheck warns when the app's command runs in a temporary folder.
@@ -138,7 +141,7 @@ func temporaryFolderCheck(app App) *Check {
 		return nil
 	}
 	return &Check{ID: "temporary-folder", App: app.Slug, Status: statusWarn, Actor: actorAgent,
-		Message: fmt.Sprintf("%s runs in %s, a temporary folder, so the app and its data go when the Mac restarts and macOS clears its temporary folders", app.Name, app.Dir),
+		Message: fmt.Sprintf("%s runs in %s, a temporary folder, so the app and its data go when this computer restarts", app.Name, app.Dir),
 		Fix:     "Keep the project in a lasting folder, such as ~/src, and publish it from there."}
 }
 
@@ -149,7 +152,7 @@ func protectedFolderCheck(app App) *Check {
 		return nil
 	}
 	return &Check{ID: "protected-folder", App: app.Slug, Status: statusWarn, Actor: actorPerson,
-		Message: fmt.Sprintf("%s runs in %s, in %s, so macOS asks on this Mac's screen to let the connector use that folder, and the app doesn't start until the person clicks Allow", app.Name, app.Dir, folder),
+		Message: fmt.Sprintf("%s runs in %s, in %s, so macOS asks on this Mac's screen to let the connector use that folder, and the app doesn't start until someone clicks Allow", app.Name, app.Dir, folder),
 		Fix: "Click Allow when macOS asks; after Don't Allow, turn the connector on in System Settings > Privacy & Security > Files and Folders. " +
 			"Keeping the project elsewhere, such as in ~/src, avoids the question."}
 }
@@ -278,6 +281,18 @@ func heldBy(all []listener, ours func(pid int) bool) (held *listener, beside boo
 	return held, held != nil
 }
 
+// stopOtherCopy is the fix for a second copy of an app, for a person or an agent to read.
+const stopOtherCopy = "Stop the other copy, by its pid and never by name. An agent stops only a copy it started, and asks the owner about any other."
+
+// ownPort moves the app to a port of its own, which takes a terminal for a shareable app
+// (see publish).
+func ownPort(app App) string {
+	if app.Shareable {
+		return "give this app a port of its own, in a terminal (an agent can't move a shareable app, so it asks the owner)"
+	}
+	return "give this app a port of its own"
+}
+
 // portHeldCheck fails when something outside the connector's copy of an app it runs, and
 // the copy's descendants, holds the app's port (see heldBy), such as the app started in a
 // terminal: the copy can't start while it does. It warns of one on ::1 beside the copy
@@ -309,18 +324,14 @@ func portHeldCheck(app App, status *controlReply, stateDir string, quote func(st
 	if what == "" {
 		return nil
 	}
-	other := "give this app a port of its own"
-	if app.Shareable {
-		other = "ask the person to give this app a port of its own, in a terminal, since an agent can't move a shareable app"
-	}
-	fix := "If it's a copy you started, stop it by that pid (never pkill by name); if it's the person's own copy, ask them to stop it (Ctrl-C in its terminal); " +
-		"if it's another program, " + other + ": ovenlight publish --slug " + app.Slug + " --port <n>"
+	other := ownPort(app) + ": ovenlight publish --slug " + app.Slug + " --port <n>"
+	fix := stopOtherCopy + " If it's another program, " + other
 	if l != nil && l.pid == 0 {
-		fix = "It isn't this user's to stop, so " + other + ": ovenlight publish --slug " + app.Slug + " --port <n>"
+		fix = "It isn't this user's to stop, so " + other
 	}
 	c := &Check{ID: "port-in-use", App: app.Slug, Status: statusFail, Actor: actorAgent,
 		Message: fmt.Sprintf("%s already listens on %s, so the connector's copy of %s can't start while it does", what, where, app.Name),
-		Fix:     fmt.Sprintf("%s. Once nothing else holds the port, the connector starts its own within a minute; if it doesn't, ovenlight logs %s shows why.", fix, app.Slug)}
+		Fix:     fmt.Sprintf("%s. Once nothing else holds the port, run ovenlight restart %s, or wait for the connector to try again. If it doesn't stay up, ovenlight logs %s shows why.", fix, app.Slug, app.Slug)}
 	if status == nil {
 		c.Fix = fix + ", so the connector's own can start once the connector runs."
 	}
@@ -332,8 +343,7 @@ func portHeldCheck(app App, status *controlReply, stateDir string, quote func(st
 // localhost: both copies run, sharing the app's data, and a browser on the computer
 // reaches that one.
 func besideCopyCheck(app App, l listener, quote func(string) string) *Check {
-	fix := "If it's the person's own copy, ask them to stop it (Ctrl-C in its terminal), since two copies share the data file; " +
-		"if it's a copy you started, stop it by that pid (never pkill by name)."
+	fix := stopOtherCopy + " Two copies share the data file."
 	if l.pid == 0 {
 		fix = "It isn't this user's to stop: ask the person who runs it to, since two copies share the data file."
 	}
@@ -344,7 +354,7 @@ func besideCopyCheck(app App, l listener, quote func(string) string) *Check {
 }
 
 // portChoiceCheck warns of a port another program listens on too, on every address:
-// 5000 and 7000, where macOS's AirPlay Receiver (ControlCenter) does. It fails when a
+// 5000 and 7000, where macOS's AirPlay Receiver does. It fails when a
 // program other than the app (see appListeners) listens there on an address that isn't
 // loopback, such as an older copy of the app started in a terminal with --host 0.0.0.0:
 // macOS lets the app bind 127.0.0.1 beside it, and the network reaches that copy around
@@ -354,7 +364,7 @@ func portChoiceCheck(app App, quote func(string) string) *Check {
 	_, others := appListeners(all)
 	if i := slices.IndexFunc(others, func(l listener) bool { return !l.loopback() && !airPlay(l) }); i >= 0 {
 		l := others[i]
-		fix := "If it's an older copy you started, stop it by that pid (never pkill by name); if it's the person's own copy, ask them to stop it (Ctrl-C in its terminal). Otherwise this app needs a port of its own. "
+		fix := stopOtherCopy + " If it's another program, this app needs a port of its own. "
 		if l.pid == 0 {
 			fix = "It isn't this user's to stop: ask the person who runs it to. Otherwise this app needs a port of its own. "
 		}
@@ -362,19 +372,21 @@ func portChoiceCheck(app App, quote func(string) string) *Check {
 			Message: fmt.Sprintf("%s listens on %s too, which anyone on your network can reach without going through Ovenlight: if it's an older copy of %s, they can forge the identity headers (Ovenlight-User-Id, Ovenlight-Role) to it and reach the app's data",
 				l.who(quote), l.addr, app.Name)}
 	}
-	if app.Port != 5000 && app.Port != 7000 && !slices.ContainsFunc(others, airPlay) {
+	if !airPlayPort(app.Port) && !slices.ContainsFunc(others, airPlay) {
 		return nil
 	}
 	return &Check{ID: "port-choice", App: app.Slug, Status: statusWarn, Actor: actorAgent, Fix: otherPortFix(app),
-		Message: fmt.Sprintf("on port %d, macOS's AirPlay Receiver (ControlCenter) listens on every address while it is on, so an app that binds every address can't start there, and while the app is down the phone reaches that program instead", app.Port)}
+		Message: fmt.Sprintf("on port %d, macOS's AirPlay Receiver listens on every address while it is on, so an app that binds every address can't start there, and while the app is down the phone reaches that program instead", app.Port)}
 }
 
-// otherPortFix moves the app to a port of its own, which takes a terminal for a shareable
-// app (see publish).
+// airPlayPort is whether macOS's AirPlay Receiver uses port when it is on.
+func airPlayPort(port int) bool { return doctorGOOS == "darwin" && (port == 5000 || port == 7000) }
+
+// otherPortFix is ownPort as a fix of its own.
 func otherPortFix(app App) string {
 	fix := fmt.Sprintf("Pick another port, such as one from 20000 to 29999 as ovenlight new does, and publish with it: ovenlight publish --slug %s --port <n>", app.Slug)
 	if app.Shareable {
-		fix = fmt.Sprintf("Ask the person to give this app a port of its own, in a terminal, since an agent can't move a shareable app: ovenlight publish --slug %s --port <n>", app.Slug)
+		fix = fmt.Sprintf("G%s: ovenlight publish --slug %s --port <n>", ownPort(app)[1:], app.Slug)
 	}
 	if app.Run == "" {
 		fix += ", with the app listening there"
@@ -394,13 +406,40 @@ func withPortChoice(checks []Check, app App, quote func(string) string) []Check 
 	return checks
 }
 
+// downReason has a failing port-listening among checks say why the connector hasn't
+// started the app's command, when it knows, and reports whether it did. status is the
+// connector's status reply, nil when it didn't give one.
+func downReason(checks []Check, app App, status *controlReply) bool {
+	c := findID(checks, "port-listening")
+	if c == nil || c.Status != statusFail || status == nil {
+		return false
+	}
+	switch pr := status.Processes[app.Slug]; {
+	case pr.Waiting:
+		c.Message = app.Name + " is " + waitingFor(app.Dir)
+		c.Fix, c.Actor = "Once its folder opens, the connector starts it.", actorPerson
+		if ask := protectedFolderCheck(app); ask != nil {
+			c.Fix = ask.Fix
+		}
+	case pr.reason() == folderMissing:
+		c.Message = app.Name + " isn't running: " + folderGone(app.Dir)
+		c.Fix = folderFix(app.Slug)
+	case pr.reason() == programMissing:
+		c.Message = app.Name + " isn't running: a program it needs wasn't found"
+		c.Fix = missingProgramFix(runtime.GOOS, app)
+	default:
+		return false
+	}
+	return true
+}
+
 // stillStarting makes a failing port-listening among checks a warning while the copy the
 // connector started at began or later runs without having restarted, as one does while
 // it builds before it serves (npm run build && next start). When the copy ended since,
 // the failure says how. status is the connector's status reply, nil when it didn't give
 // one.
 func stillStarting(checks []Check, app App, status *controlReply, began time.Time) {
-	if status == nil {
+	if status == nil || downReason(checks, app, status) {
 		return
 	}
 	pr := status.Processes[app.Slug]
@@ -411,29 +450,72 @@ func stillStarting(checks []Check, app App, status *controlReply, began time.Tim
 		switch {
 		case pr.LastExit != "" && pr.LastExitAt.After(began):
 			checks[i].Message = fmt.Sprintf("%s: its command ended (%s), and the connector starts it again after a wait that grows each time", c.Message, pr.LastExit)
-			if fix := missingProgramFix(runtime.GOOS, pr.LastExit, app.Slug); fix != "" {
-				checks[i].Fix = fix
-			}
 		case pr.Running && pr.Restarts == 0 && !pr.StartedAt.Before(began):
 			checks[i].Status = statusWarn
-			checks[i].Message = fmt.Sprintf("%s is still starting (pid %d): %s", app.Name, pr.PID, c.Message)
-			checks[i].Fix = fmt.Sprintf("Run `ovenlight check %s` once `ovenlight logs %s` shows it listening.", app.Slug, app.Slug)
+			checks[i].Message = fmt.Sprintf("%s runs (pid %d), but %s", app.Name, pr.PID, c.Message)
 		}
 	}
 }
 
-// missingProgramFix is the fix when a command ended with exit because the shell running it
-// on goos didn't find its program, not by the app's own failure, and "" otherwise: sh exits
-// 127 then, and cmd on Windows 9009. Restarting reads the environment again, the account's
-// PATH on Windows.
-func missingProgramFix(goos, exit, slug string) string {
-	switch {
-	case goos == "windows" && exit == "exit status 9009":
-		return fmt.Sprintf("`cmd` didn't find the command's program (`ovenlight logs %s` names it). Install it, or add its folder to your account's PATH, then run `ovenlight restart %s`, which reads that PATH again.", slug, slug)
-	case goos != "windows" && exit == "exit status 127":
-		return fmt.Sprintf("The login shell didn't find the command's program (`ovenlight logs %s` names it). Install it, or put its folder on the login shell's PATH, then run `ovenlight restart %s`.", slug, slug)
+// noProgram reports whether an app's command ended with exit because the shell running it
+// on goos didn't find its program in env, not by the app's own failure. sh exits 127 then.
+// cmd exits 1, as many failing apps do, or 9009, as Microsoft Store's stand-in for Python
+// does, so on Windows it counts only when a simple command's first word can't be found.
+func noProgram(goos, exit string, app App, env []string) bool {
+	if goos != "windows" {
+		return exit == "exit status 127"
 	}
-	return ""
+	word := commandWord(app.Run)
+	if exit != "exit status 1" && exit != "exit status 9009" || word == "" || strings.ContainsAny(word, "%^<>,:") {
+		return false
+	}
+	word, _, _ = strings.Cut(word, "/") // cmd takes a / as the start of an option, not as part of a path
+	return !cmdFinds(word, app.Dir, env)
+}
+
+// cmdBuiltins are the words cmd runs itself.
+var cmdBuiltins = strings.Fields("assoc break call cd chdir cls color copy date del dir echo endlocal erase exit for ftype goto if md mkdir mklink move path pause popd prompt pushd rd rem ren rename rmdir set setlocal shift start time title type ver verify vol")
+
+// cmdFinds reports whether cmd finds word, a program's name without a folder: in dir, the
+// app's folder, or on env's PATH, with one of PATHEXT's endings.
+func cmdFinds(word, dir string, env []string) bool {
+	if slices.Contains(cmdBuiltins, strings.ToLower(word)) {
+		return true
+	}
+	last := func(name string) string { // the last of a name wins, in any case
+		for _, v := range slices.Backward(env) {
+			if n, value, _ := strings.Cut(v, "="); strings.EqualFold(n, name) {
+				return value
+			}
+		}
+		return ""
+	}
+	endings := strings.Split(cmp.Or(last("PATHEXT"), ".COM;.EXE;.BAT;.CMD"), ";")
+	if filepath.Ext(word) != "" {
+		endings = append(endings, "")
+	}
+	for _, folder := range append([]string{dir}, strings.Split(last("PATH"), ";")...) {
+		folder = strings.Trim(folder, `"`)
+		for _, ending := range endings {
+			if info, err := os.Stat(filepath.Join(folder, word+ending)); folder != "" && err == nil && !info.IsDir() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// missingProgramFix is the fix when the shell on goos didn't find the program of app's
+// command (see noProgram). Restarting reads the environment again, the account's PATH on
+// Windows.
+func missingProgramFix(goos string, app App) string {
+	switch {
+	case goos == "windows" && strings.Contains(commandWord(app.Run), "/"):
+		return fmt.Sprintf("`cmd` doesn't run a program whose path is written with /. Write it with \\, and publish again: ovenlight publish --slug %s --run \"<command>\"", app.Slug)
+	case goos == "windows":
+		return fmt.Sprintf("`cmd` didn't find the command's program (`ovenlight logs %s` names it). Install it, or add its folder to your account's PATH, then run `ovenlight restart %s`, which reads that PATH again.", app.Slug, app.Slug)
+	}
+	return fmt.Sprintf("The log names it (`ovenlight logs %s`). In an npm project, run `npm install` first. Otherwise install it, or put its folder on the login shell's PATH. Then run `ovenlight restart %s`.", app.Slug, app.Slug)
 }
 
 // inCopy reports whether pid is in the connector's copy of an app whose leader is leader:
@@ -545,6 +627,7 @@ func cmdRestart(args []string) error {
 	if !checksOK(res.Problems) {
 		return fmt.Errorf("%s restarted, but it fails a check above", res.Restarted)
 	}
+	fmt.Println(reloadPageNote)
 	return nil
 }
 
@@ -758,9 +841,18 @@ func processLine(app appStatus) string {
 		return "not running"
 	}
 	var b strings.Builder
-	if pr.Running {
+	now := ""
+	switch {
+	case pr.Running:
 		fmt.Fprintf(&b, "running, pid %d", pr.PID)
-	} else {
+	case pr.Waiting:
+		return waitingFor(app.Dir)
+	case pr.reason() == folderMissing:
+		return "not running: " + folderGone(app.Dir)
+	case time.Until(pr.StartsAt) > defaultTimings.maxBackoff:
+		b.WriteString("not running")
+		now = ". ovenlight restart " + app.Slug + " starts it now"
+	default:
 		b.WriteString("not running, starting again shortly")
 	}
 	if pr.Restarts > 0 {
@@ -769,5 +861,5 @@ func processLine(app appStatus) string {
 	if pr.LastExit != "" {
 		fmt.Fprintf(&b, ", last exit (%s) at %s", pr.LastExit, pr.LastExitAt.Local().Format("2 Jan 15:04"))
 	}
-	return b.String()
+	return b.String() + now
 }

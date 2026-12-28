@@ -5,6 +5,7 @@ package main
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,56 @@ func openToOthers(t *testing.T, dir string) string {
 		t.Fatal(err)
 	}
 	return dir + " is a folder other users can write into (mode -rwxrwxrwx)"
+}
+
+// modeFixFor is the command a refusal of dir, set up by openToOthers, ends with.
+func modeFixFor(dir string) string { return modeFix(dir) }
+
+// A folder refused for its mode is refused with the command that makes it the owner's
+// alone, and once that has run in a shell, the same check passes. The name has a space
+// and a quote, which the command keeps.
+func TestModeRefusalNamesItsFix(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root passes the folder's mode")
+	}
+	state := filepath.Join(t.TempDir(), "it's mine")
+	if err := os.Mkdir(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	openToOthers(t, state)
+	err := stateFolderPrivate(state)
+	if err == nil || !strings.HasSuffix(err.Error(), modeFix(state)) {
+		t.Fatalf("the refusal: %v", err)
+	}
+	command := err.Error()[strings.LastIndex(err.Error(), "chmod go-w "):]
+	if out, err := exec.Command("/bin/sh", "-c", command).CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v: %s", command, err, out)
+	}
+	if err := stateFolderPrivate(state); err != nil {
+		t.Errorf("after %s: %v", command, err)
+	}
+}
+
+// A config folder refused for its mode ends with the command that makes it the owner's
+// alone only where it is the default one, not where it was named with --config.
+func TestConfigModeRefusalNamesItsFixForTheDefaultFolder(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root passes the folder's mode")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	for _, configPath := range []string{defaultConfigPath(), filepath.Join(home, "project", "config.json")} {
+		dir := filepath.Dir(configPath)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		openToOthers(t, dir)
+		_, err := configFolderPrivate(configPath)
+		if err == nil || strings.HasSuffix(err.Error(), modeFix(dir)) != (configPath == defaultConfigPath()) {
+			t.Errorf("%s: the refusal: %v", configPath, err)
+		}
+	}
 }
 
 // ownerCantRead leaves dir's owner writing into it but not reading it, until the test ends.

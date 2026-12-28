@@ -225,6 +225,11 @@ func TestSleepsWithLidChecks(t *testing.T) {
 	}
 }
 
+func quietEnd(q quietHours, alert time.Time, within time.Duration) time.Time {
+	_, end := q.window(alert, within)
+	return end
+}
+
 // Quiet hours end where the alert would land, or after the first window that begins
 // within a span of it: across midnight, and with a change of clocks inside them, a time
 // the change skips moving forward and one it repeats being its first pass.
@@ -271,7 +276,7 @@ func TestQuietHoursEnd(t *testing.T) {
 		if alert.Location() == time.UTC {
 			alert = alert.In(ny)
 		}
-		if got := c.q.end(alert, 0); !got.Equal(c.want) {
+		if got := quietEnd(c.q, alert, 0); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
 		}
 	}
@@ -289,9 +294,36 @@ func TestQuietHoursEnd(t *testing.T) {
 		// tonight's begins at 03:30, within: the alert waits for the later end.
 		{"two within, across the change to summer time", quietHours{"03:30", "02:00"}, at(3, 8, 1, 50), at(3, 9, 2, 0)},
 	} {
-		if got := c.q.end(c.alert, time.Hour); !got.Equal(c.want) {
+		if got := quietEnd(c.q, c.alert, time.Hour); !got.Equal(c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got.UTC(), c.want.UTC())
 		}
+	}
+	// The two within are one, from the first's start.
+	if from, _ := (quietHours{"03:30", "02:00"}).window(at(3, 8, 1, 50), time.Hour); !from.Equal(at(3, 7, 3, 30)) {
+		t.Errorf("two within start at %v", from)
+	}
+}
+
+// The last check-in before a restart carries an until of its own, no quiet hours' end, so
+// its alert says none.
+func TestARestartsAlertNamesNoQuietHours(t *testing.T) {
+	d, relay, clock := pilotDaemon(t)
+	d.pilot.loc = zone(t, "America/New_York")
+	clock.t = time.Date(2026, 10, 27, 12, 0, 0, 0, d.pilot.loc)
+	phone := newDevice(t, "a1")
+	register(d.nodes["coach"], ownerID, phone.body(true))
+	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
+	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"12:12", "12:14"}}); err != nil {
+		t.Fatal(err)
+	}
+	d.heartbeat()
+	clock.add(heartbeatEvery)
+	d.endHeartbeat()
+	beats := relay.calls("/v1/heartbeat")
+	var msg push.DownMessage
+	openMessage(t, phone, beats[len(beats)-1].Body["down"].([]any)[0].(map[string]any)["sealed"].(string), &msg)
+	if len(beats) != 2 || msg.Until != clock.now().Add(restartGrace).Unix() || msg.QuietFrom != 0 {
+		t.Errorf("%d check-ins, the last from %d until %d", len(beats), msg.QuietFrom, msg.Until)
 	}
 }
 
@@ -332,7 +364,7 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 	phone := newDevice(t, "a1")
 	register(d.nodes["coach"], ownerID, phone.body(true))
 	d.pilot.setProof(signedTransaction(monthly, wireT0.Add(300*24*time.Hour)))
-	end := time.Date(2026, 10, 28, 7, 0, 0, 0, ny)
+	start, end := time.Date(2026, 10, 27, 23, 0, 0, 0, ny), time.Date(2026, 10, 28, 7, 0, 0, 0, ny)
 	if err := d.pilot.setAlertSettings(alertSettings{setQuiet: true, quiet: &quietHours{"23:00", "07:00"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -352,22 +384,22 @@ func TestQuietHoursHoldTheAlert(t *testing.T) {
 	}
 
 	// 22:00: the alert would land at 22:11, and sound until 22:53, all before them.
-	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != 0 {
-		t.Fatalf("quiet hours sent for an alert outside them: %v, until %d", body["quietUntil"], msg.Until)
+	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != 0 || msg.QuietFrom != 0 {
+		t.Fatalf("quiet hours sent for an alert outside them: %v, from %d until %d", body["quietUntil"], msg.QuietFrom, msg.Until)
 	}
 	// 22:45: it would land at 22:56, so the relay doesn't hold it, but sent late it may
-	// land in them, so it comes quietly.
+	// land in them, so it comes quietly, and says since when it should.
 	for range 8 {
 		clock.add(heartbeatEvery)
 		beat()
 	}
 	clock.add(heartbeatEvery)
-	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != end.Unix() {
-		t.Fatalf("at 22:45: quietUntil %v, until %d, want none and %d", body["quietUntil"], msg.Until, end.Unix())
+	if body, msg := beat(); body["quietUntil"] != nil || msg.Until != end.Unix() || msg.QuietFrom != start.Unix() {
+		t.Fatalf("at 22:45: quietUntil %v, from %d until %d, want none, %d and %d", body["quietUntil"], msg.QuietFrom, msg.Until, start.Unix(), end.Unix())
 	}
 	clock.add(heartbeatEvery)
-	if body, msg := beat(); body["quietUntil"] != float64(end.Unix()) || msg.Until != end.Unix() {
-		t.Fatalf("at 22:50: quietUntil %v, until %d, want %d", body["quietUntil"], msg.Until, end.Unix())
+	if body, msg := beat(); body["quietUntil"] != float64(end.Unix()) || msg.Until != end.Unix() || msg.QuietFrom != start.Unix() {
+		t.Fatalf("at 22:50: quietUntil %v, from %d until %d, want %d and %d", body["quietUntil"], msg.QuietFrom, msg.Until, start.Unix(), end.Unix())
 	}
 
 	clock.add(end.Add(5 * time.Minute).Sub(clock.now())) // asleep through them
@@ -595,6 +627,98 @@ func TestAllClearThroughARefusal(t *testing.T) {
 				t.Fatalf("after the refusal: /v1/send calls %d, owed %v", len(sends), d.pilot.st.AllClear)
 			}
 		})
+	}
+}
+
+// A send the relay refuses with a Retry-After goes again once it ends, not 5 minutes on,
+// and once it has gone nothing stays owed. In all but the first case the sends before the
+// 429 fail in a way that may pass, so it answers a later try: the one 5 minutes on, where
+// a day's Retry-After ends past the all-clear's day and leaves it no try, or the day's
+// last, 5 minutes before the day ends, where a minute's Retry-After ends inside the day
+// and still leaves it one.
+func TestAllClearWaitsOutTheRelaysRetryAfter(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		limited int           // the send the relay answers 429, from 1
+		after   time.Duration // its Retry-After
+		again   int           // the sends once it ends
+	}{{"3 hours", 1, 3 * time.Hour, 1}, {"past its day", 2, 24 * time.Hour, 0}, {"into its last 5 minutes", 10, time.Minute, 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			d, relay, clock, phone, awake := alertTest(t)
+			awake(time.Minute)
+			if c.limited > 1 {
+				relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
+			}
+			sent := 0
+			var limitedAt time.Time
+			relay.mu.Lock()
+			relay.refuseFor = func(path string) *push.Error {
+				if path != "/v1/send" {
+					return nil
+				}
+				if sent++; sent != c.limited {
+					return nil
+				}
+				limitedAt = clock.now()
+				return &push.Error{Status: http.StatusTooManyRequests, Code: push.CodeRateLimited, RetryAfter: c.after}
+			}
+			relay.mu.Unlock()
+			alertRelay(relay, wireT0.Unix()+660, 0)
+			awake(6 * time.Minute)
+			sends := func() int { return len(relay.calls("/v1/send")) }
+			for i := 0; sends() < c.limited && i < 24*60; i++ {
+				clock.add(time.Minute)
+				d.allClear(t.Context())
+			}
+			if sends() != c.limited || d.pilot.st.AllClear == nil {
+				t.Fatalf("before the 429: /v1/send calls %d, owed %v", sends(), d.pilot.st.AllClear)
+			}
+			relay.setResult(phone.token, push.Result{Status: push.StatusSent})
+			relay.mu.Lock()
+			end := limitedAt.Add(c.after)
+			relay.mu.Unlock()
+			for clock.now().Before(end.Add(-time.Minute)) {
+				clock.add(time.Minute)
+				d.allClear(t.Context())
+			}
+			clock.add(end.Sub(clock.now()) - time.Nanosecond)
+			d.allClear(t.Context())
+			if sends() != c.limited {
+				t.Fatalf("a nanosecond before the Retry-After ends: /v1/send calls %d", sends())
+			}
+			clock.add(time.Nanosecond)
+			d.allClear(t.Context())
+			if sends() != c.limited+c.again {
+				t.Fatalf("as the Retry-After ends: /v1/send calls %d, want %d", sends(), c.limited+c.again)
+			}
+			for range 2 * 60 {
+				clock.add(time.Minute)
+				d.allClear(t.Context())
+			}
+			if sends() != c.limited+c.again || d.pilot.st.AllClear != nil {
+				t.Fatalf("after the Retry-After: /v1/send calls %d, want %d, owed %v", sends(), c.limited+c.again, d.pilot.st.AllClear)
+			}
+		})
+	}
+}
+
+// The all-clear's retry wait runs on the wall clock: allClear strips the monotonic reading
+// from the time it reads, so the next try it sets carries none. This test's clock carries a
+// monotonic reading that moves with its wall clock, so it can't make the two drift as a
+// sleep does: it checks only that the reading is stripped.
+func TestAllClearRetryWaitIsOnTheWallClock(t *testing.T) {
+	d, relay, clock, phone, awake := alertTest(t)
+	start := time.Now()
+	d.pilot.now = func() time.Time { return start.Add(clock.now().Sub(start.Round(0))) }
+	awake(time.Minute)
+	relay.setResult(phone.token, push.Result{Status: push.StatusFailed, Passing: true})
+	alertRelay(relay, wireT0.Unix()+660, 0)
+	awake(6 * time.Minute)
+	d.pilot.mu.Lock()
+	next := d.pilot.upNext
+	d.pilot.mu.Unlock()
+	if next.IsZero() || next != next.Round(0) { // == sees the monotonic reading, which Round(0) strips
+		t.Fatalf("the all-clear's next try %v, want one set and with no monotonic reading", next)
 	}
 }
 

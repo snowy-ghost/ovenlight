@@ -72,9 +72,10 @@ type updateState struct {
 	// failed: a download, a swap, or a trial that rolled back.
 	Updated *updateEvent   `json:"updated,omitempty"`
 	Failed  *updateFailure `json:"failed,omitempty"`
-	// Unpacked is the release whose uninstall script the one-line installers' folder was
-	// last given (refreshUninstall), and UnpackTries how many times writing the script has
-	// failed for the release since.
+	// Unpacked is the release whose uninstall script the kept folder (updater.unpacked)
+	// was last given (refreshUninstall), and UnpackTries how many times writing the script
+	// has failed for the release since. It names a release, not a folder, so a release
+	// that keeps the script elsewhere reads it as written.
 	Unpacked    string `json:"unpacked,omitempty"`
 	UnpackTries int    `json:"unpackTries,omitempty"`
 }
@@ -152,9 +153,11 @@ type updater struct {
 	now  func() time.Time
 	boot func() time.Duration // sinceBoot; nil to go by the wall clock
 	swap func(pendingSwap) error
-	// unpacked is the folder the one-line installers unpack a release into,
-	// ~/ovenlight-connector, or "" for none.
-	unpacked string
+	// unpacked is the folder that keeps the uninstall script, or "" for none (see
+	// uninstallFolder). makeUnpacked, set only where the connector keeps that folder
+	// itself, makes it when it's missing.
+	unpacked     string
+	makeUnpacked func(dir string) error
 
 	mu    sync.Mutex // serializes checks, downloads and swaps: the loop's and update now's
 	st    updateState
@@ -181,9 +184,7 @@ func newUpdater(d *daemon) *updater {
 	}
 	u := &updater{d: d, base: updateBase, v: version(),
 		now: func() time.Time { return time.Now().Round(0) }, boot: sinceBoot, swap: d.swapIn, st: *st}
-	if home, err := os.UserHomeDir(); err == nil {
-		u.unpacked = filepath.Join(home, "ovenlight-connector")
-	}
+	u.unpacked, u.makeUnpacked = uninstallFolder()
 	u.start()
 	return u
 }
@@ -222,11 +223,14 @@ func (u *updater) run(stop <-chan struct{}) {
 }
 
 // wakeWatch tells, from a loop that runs every few minutes or more often, since when the
-// computer has been awake. Go's timers stop while the computer sleeps, so a clock that
-// goes on through a sleep shows one: a run more than gap after the last means the
-// computer slept in between, and has been awake only since. That clock is the time since
-// boot (see sinceBoot), which a change of the wall clock leaves alone, and the time it has
-// been awake moves with such a change, so it's still now less the time awake. Where it
+// computer has been awake. Nothing runs while the computer sleeps, so a clock that goes
+// on through a sleep shows one: a run more than gap after the last means the computer
+// slept in between, and has been awake only since. That clock is the time since boot
+// (see sinceBoot), which goes on through a sleep on macOS, Linux and Windows. Go's timers
+// stop through one on macOS and Linux and count it on Windows, which changes only when
+// the first run after a wake comes, so the watch holds either way. A change of the wall
+// clock leaves the time since boot alone, and the time the computer has been awake moves
+// with such a change, so it's still now less the time awake. Where the time since boot
 // can't be read, the wall clock stands in, and a run before the last counts as a sleep too.
 type wakeWatch struct {
 	ran, awake time.Time
@@ -391,34 +395,49 @@ func (u *updater) advance(ctx context.Context, checked bool) {
 	u.apply(pendingSwap{Version: p.target, Next: u.next, Index: data, Sig: sig, Namespace: nsLatest})
 }
 
-// refreshUninstall gives the one-line installers' folder this release's uninstall script,
-// from its archive as idx, just checked, lists it. An update swaps only the binary, while
+// refreshUninstall gives the kept folder (unpacked) this release's uninstall script, from
+// its archive as idx, just checked, lists it. An update swaps only the binary, while
 // owners uninstall with the script in that folder, which has to remove what this release
 // keeps. Only a release an update swapped in needs it, since an installer brings its own
 // script. A failed download is tried at the next check, and a script that can't be
 // written at the next 2 (unpackTries in all), so the downloads stay bounded. It waits
 // while updates are off or a trial runs. A folder with no uninstall script is left
-// alone, and an index that names a later release leaves the script to that one.
+// alone, unless the connector keeps it itself (makeUnpacked), which then makes it, and an
+// index that names a later release leaves the script to that one. Where the connector
+// keeps the folder, the archive is downloaded into it too, so the script comes from a
+// file only administrators can change.
 func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
 	if u.unpacked == "" || u.st.Unpacked == u.v || idx.Latest != u.v || updatesOff(u.d.stateDir) || u.d.onTrial() {
 		return
 	}
 	script := filepath.Join(u.unpacked, uninstallScript())
 	swapped := u.st.Updated != nil && u.st.Updated.To == u.v
-	if fi, err := os.Lstat(script); swapped && err == nil && fi.Mode().IsRegular() {
-		archive, err := downloadArchive(ctx, u.base, filepath.Dir(installedBinary(u.d.stateDir)), idx)
-		if err != nil {
-			if ctx.Err() == nil {
-				log.Printf("updates: %s stays as it was for now: %v", script, err)
-			}
-			return
+	fi, err := os.Lstat(script)
+	mk := u.makeUnpacked != nil && errors.Is(err, os.ErrNotExist)
+	if swapped && (mk || err == nil && fi.Mode().IsRegular()) {
+		archives := filepath.Dir(installedBinary(u.d.stateDir))
+		if u.makeUnpacked != nil {
+			archives = u.unpacked
 		}
-		defer os.Remove(archive)
-		next := script + ".next"
-		err = extractEntry(archive, strings.HasSuffix(archiveName(), ".zip"), "ovenlight-connector-"+u.v+"/"+uninstallScript(), next)
+		// err is nil here unless the folder is to be made.
+		if mk {
+			err = u.makeUnpacked(u.unpacked)
+		}
 		if err == nil {
-			if err = os.Rename(next, script); err != nil {
-				os.Remove(next)
+			var archive string
+			if archive, err = downloadArchive(ctx, u.base, archives, idx); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("updates: %s stays as it was for now: %v", script, err)
+				}
+				return
+			}
+			defer os.Remove(archive)
+			next := script + ".next"
+			err = extractEntry(archive, strings.HasSuffix(archiveName(), ".zip"), "ovenlight-connector-"+u.v+"/"+uninstallScript(), next)
+			if err == nil {
+				if err = os.Rename(next, script); err != nil {
+					os.Remove(next)
+				}
 			}
 		}
 		if err != nil {
@@ -438,6 +457,10 @@ func (u *updater) refreshUninstall(ctx context.Context, idx *updateIndex) {
 
 // unpackTries is how many checks try to write a release's uninstall script.
 const unpackTries = 3
+
+// uninstallFolderName is the folder under Program Files where Windows keeps the uninstall
+// script. install.ps1 and uninstall.ps1 name it too (a test checks).
+const uninstallFolderName = "Ovenlight Connector"
 
 // uninstallScript is this system's uninstall script, as a release ships it.
 func uninstallScript() string {
@@ -487,7 +510,7 @@ func errorText(err error) string { return clip(err.Error(), maxErrorText) }
 
 // maxErrorText has to hold the longest refusal a start or an update records whole: a
 // folder's on macOS, whose advice names the folder twice more, under a home folder whose
-// account name is 32 characters, 593 in all (TestFolderRefusalsFitAnUpdateFailure). The
+// account name is 32 characters, 586 in all (TestFolderRefusalsFitAnUpdateFailure). The
 // command that removes the list comes last, and it is the part the owner can't guess.
 const maxErrorText = 600
 
@@ -669,6 +692,9 @@ type updateView struct {
 	BelowSecure bool `json:"belowSecure,omitempty"`
 
 	since time.Time // when the updater first ran here
+	// folderRefused is doctor's: the state folder is one the connector refuses, which stops
+	// every update before its swap.
+	folderRefused bool
 }
 
 // when is a time as status and doctor show it.

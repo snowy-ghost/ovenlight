@@ -224,7 +224,7 @@ func ownerRun(t *testing.T, seed uint64, steps int) {
 		case n == nil && !failed && k < 9:
 			event = "start " + slug
 			delete(m.status, slug)
-			n = newAppNode(App{Name: slug, Slug: slug, Port: 4400}, d.stateDir, devOptions{}, d)
+			n = newAppNode(App{Name: slug, Slug: slug, Port: 4400}, d.stateDir, d.root, devOptions{}, d)
 			n.setOwner(m.recorded)
 			d.mu.Lock()
 			d.nodes[slug] = n

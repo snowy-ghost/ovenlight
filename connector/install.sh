@@ -128,28 +128,49 @@ if [ ! -f "$prebuilt" ] && ! command -v go >/dev/null; then
   exit 1
 fi
 
-# A state folder this makes is yours alone. One it finds stays as it is: the connector
-# judges it at its start, and refuses one another account could have changed.
+# The binary this installs, judged where it is: the release's own, or one built next to
+# this script.
+if [ -f "$prebuilt" ]; then
+  new="$prebuilt"
+  # A browser download leaves Gatekeeper's quarantine on everything unpacked from it, which
+  # makes the connector's first start wait on an "Are you sure?" prompt. Running this script
+  # already trusted the download.
+  if [ "$os" = Darwin ]; then xattr -d com.apple.quarantine "$new" 2>/dev/null || true; fi
+else
+  echo "building $bin"
+  new="$here/ovenlight.new"
+  # The release's tags, from connector/build-tags.
+  tags="$(cat "$here/build-tags")"
+  (cd "$here" && go build -trimpath -tags "$tags" -o "$new" .)
+fi
+# A state folder this makes is yours alone, and made before the check, which then judges
+# it as made: a new folder takes its parent's inheritable access list entries whatever
+# its mode. One it finds is judged with nothing written into it.
 [ -d "$support" ] || { mkdir -p "$support" && chmod 700 "$support"; }
+# The binary judges the state folder as its start will. Over a folder it refuses, it exits
+# 1 with the refusal on stderr: the connector couldn't start there, so the one installed
+# and its service stay as they were, and so does a folder it found. Any other failure,
+# such as a binary this computer can't run, carries on as it did before this check.
+checked=0
+"$new" __state-folder "$support" || checked=$?
+if [ "$checked" -eq 1 ]; then
+  [ "$new" = "$prebuilt" ] || rm -f "$new"
+  echo "install.sh: nothing was installed, so any connector already here runs as before. Fix the folder as the line above says, then run this install again." >&2
+  exit 1
+fi
+
 mkdir -p "$support/bin" "$(dirname "$log")"
 # The logs name guests and devices; only you read them.
 (umask 077 && touch "$log")
 chmod 600 "$log"
 
-if [ -f "$prebuilt" ]; then
+if [ "$new" = "$prebuilt" ]; then
   echo "installing $bin"
   cp "$prebuilt" "$bin.new"
-  chmod 755 "$bin.new"
-  # A browser download leaves Gatekeeper's quarantine on everything unpacked from it, which
-  # makes the connector's first start wait on an "Are you sure?" prompt. Running this script
-  # already trusted the download.
-  if [ "$os" = Darwin ]; then xattr -d com.apple.quarantine "$bin.new" 2>/dev/null || true; fi
 else
-  echo "building $bin"
-  # The release's tags, from connector/build-tags.
-  tags="$(cat "$here/build-tags")"
-  (cd "$here" && go build -trimpath -tags "$tags" -o "$bin.new" .)
+  mv "$new" "$bin.new"
 fi
+chmod 755 "$bin.new"
 # An update's trial and the binary it would roll back to go first, so the connector this
 # installs is never rolled back to it. update.json stays.
 rm -f "$support/update-trial.json" "$bin.prev"
@@ -164,12 +185,14 @@ if [ "$os" = Linux ]; then
   systemctl --user enable --quiet "$label"
   # Starts a stopped service, and puts a running one on the new binary.
   systemctl --user restart "$label"
-  echo "installed the $label user service (log: $log; what bypasses it, such as a panic: journalctl --user -eu $label)"
   # Linger starts your user's services at boot and keeps them running with nobody logged in.
-  user="$(id -un)"
+  user="$(id -un)" starts="It starts by itself." login_only=""
   if [ "$(loginctl show-user "$user" -p Linger --value 2>/dev/null)" != yes ] && ! loginctl --no-ask-password enable-linger "$user" 2>/dev/null; then
-    echo "It runs only while you're logged in. To keep it serving with nobody logged in, and after a restart, run: sudo loginctl enable-linger $user"
+    starts="It starts by itself when you sign in."
+    login_only="It runs only while you're logged in. To keep it serving with nobody logged in, and after a restart, run: sudo loginctl enable-linger $user"
   fi
+  echo "Ovenlight's connector is installed. $starts Log: $log (what bypasses it, such as a panic: journalctl --user -eu $label)"
+  [ -z "$login_only" ] || echo "$login_only"
   if [ -n "${WSL_DISTRO_NAME:-}" ]; then
     echo "This is WSL, which Windows starts and stops, so the connector serves only while $WSL_DISTRO_NAME runs. To serve from startup with nobody signed in, install the Windows connector (install.ps1) instead."
   fi
@@ -204,7 +227,7 @@ EOF
       sleep 1
     done
   fi
-  echo "installed $label (log: $log)"
+  echo "Ovenlight's connector is installed. It starts by itself when you sign in to this Mac. Log: $log"
 fi
 
 # Put `ovenlight` on PATH with a link in ~/.local/bin, never over a file this didn't make.
@@ -238,3 +261,6 @@ echo "next, try a welcome app on your phone (it adds one device to your Tailscal
 echo "  $cmd welcome"
 echo "or start your own app:"
 echo "  $cmd new \"My App\" --dir ~/src"
+echo "or, if this computer already runs a web app, put it on your phone (with its port in place of 3000, and a name you don't mind people seeing):"
+echo "  $cmd publish --port 3000 --name \"My App\""
+echo "  more on this: https://ovenlight.app/docs/apps-you-run"

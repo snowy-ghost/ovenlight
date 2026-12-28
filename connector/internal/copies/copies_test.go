@@ -3,6 +3,8 @@ package copies
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +12,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,6 +54,14 @@ func TestKeepable(t *testing.T) {
 		{"no-store", "GET", "/me", nil, 200, http.Header{"Cache-Control": {"private, No-Store"}}, false},
 		{"no-store in a second header", "GET", "/me", nil, 200, http.Header{"Cache-Control": {"private", "no-store"}}, false},
 		{"no-cache is fine", "GET", "/feed", nil, 200, http.Header{"Cache-Control": {"no-cache"}}, true},
+		{"a download", "GET", "/files/a.svg", nil, 200, http.Header{"Content-Disposition": {"attachment"}}, false},
+		{"a download in capitals", "GET", "/files/a.svg", nil, 200, http.Header{"Content-Disposition": {`Attachment; filename="a.svg"`}}, false},
+		{"a disposition a browser doesn't know", "GET", "/files/a.svg", nil, 200, http.Header{"Content-Disposition": {"form-data"}}, false},
+		{"a download in a second header", "GET", "/files/a.svg", nil, 200, http.Header{"Content-Disposition": {"inline", "attachment"}}, false},
+		{"shown inline", "GET", "/files/a.pdf", nil, 200, http.Header{"Content-Disposition": {"inline; filename=a.pdf"}}, true},
+		{"an empty disposition", "GET", "/files/a.pdf", nil, 200, http.Header{"Content-Disposition": {""}}, true},
+		{"a sign-out", "GET", "/logout", nil, 302, http.Header{"Location": {"/"}, "Clear-Site-Data": {`"cookies", "storage"`}}, false},
+		{"an encoding the browser asked for", "GET", "/app.js", nil, 200, http.Header{"Content-Encoding": {"br"}}, true}, // the build judges the body it gets (Unkept)
 		{"a stream", "GET", "/events", nil, 200, http.Header{"Content-Type": {"text/event-stream; charset=utf-8"}}, false},
 		{"the connector's own", "GET", "/__ovenlight/whoami", nil, 200, nil, false},
 		{"an OAuth callback", "GET", "/callback?code=abc&state=xyz", nil, 302, http.Header{"Location": {"/"}}, false},
@@ -81,7 +93,7 @@ func TestKeepable(t *testing.T) {
 		if c.resp == nil {
 			c.resp = http.Header{}
 		}
-		if got := Keepable(c.method, u, c.req, c.status, c.resp) && !NoStore(c.resp); got != c.keepable {
+		if got := Keepable(c.method, u, c.req, c.status, c.resp) && Withheld(c.resp) == ""; got != c.keepable {
 			t.Errorf("%s: %v, want %v", c.name, got, c.keepable)
 		}
 	}
@@ -98,10 +110,30 @@ func (c *clock) add(d time.Duration) { c.mu.Lock(); c.now = c.now.Add(d); c.mu.U
 func newClock() *clock               { return &clock{now: time.Date(2026, 10, 11, 14, 2, 7, 0, time.UTC)} }
 func storeIn(t *testing.T) (*Store, *clock) {
 	t.Helper()
-	s, c := Open(t.TempDir()), newClock()
+	s, c := openIn(t), newClock()
 	s.Now = c.Now
 	t.Cleanup(s.Flush) // stops the save timer before the folder goes
 	return s, c
+}
+
+// rootIn is a new temporary folder and a root opened on it.
+func rootIn(t *testing.T) (*os.Root, string) {
+	t.Helper()
+	base := t.TempDir()
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	return root, base
+}
+
+// openIn opens a store in a folder of a new temporary folder, as the connector opens each
+// app's in its state folder.
+func openIn(t *testing.T) *Store {
+	t.Helper()
+	root, base := rootIn(t)
+	return Open(root, base, "store")
 }
 
 // opens is the member asking the app for path themselves, as the connector notes it.
@@ -144,7 +176,7 @@ func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
 	}
 
 	s.Flush()
-	again := newStore(s.dir)
+	again := newStore(s.root, s.name, s.dir)
 	t.Cleanup(again.Flush)
 	again.Record(t.Context(), "sam", "/b", "")
 	if r := again.members["alex@example.com"].Requests; len(r) != 1 || r[0].Path != "/fresh" {
@@ -155,7 +187,7 @@ func TestRecordKeepsRecentPathsAndSavesThem(t *testing.T) {
 // The store keeps wall clock times alone (see newStore), so a laptop's sleep counts toward
 // its 30 days.
 func TestTheStoreKeepsWallClockTimes(t *testing.T) {
-	s := Open(t.TempDir())
+	s := openIn(t)
 	t.Cleanup(s.Flush)
 	opens(t, s, "sam", "/a", "text/html")
 	s.mu.Lock()
@@ -226,6 +258,65 @@ func recipes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "boom", http.StatusInternalServerError)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+// A copy from before a write isn't handed out as the one after it, neither while the build
+// that follows the write is under way nor once that build failed.
+func TestACopyFromBeforeAWriteIsNotHandedOut(t *testing.T) {
+	s, c := storeIn(t)
+	var writes atomic.Int32
+	var down atomic.Bool
+	asked, release := make(chan struct{}, 1), make(chan struct{})
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		n := writes.Load()
+		if n == 1 {
+			asked <- struct{}{}
+			<-release
+		}
+		fmt.Fprint(w, "writes: ", n)
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", "/", "text/html")
+	before, err := build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writes.Add(1)
+	s.Wrote()
+	c.add(time.Second)
+	got := make(chan *Manifest, 2)
+	one := func() { man, _ := build(); got <- man }
+	go one()
+	<-asked
+	go one() // while the build is under way
+	select {
+	case man := <-got:
+		t.Errorf("a caller during the build got %+v", man)
+		got <- man
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	var after *Manifest
+	for range 2 {
+		if after = <-got; after == nil || after.Entries[0].Body == before.Entries[0].Body {
+			t.Errorf("after the write: %+v", after)
+		}
+	}
+	down.Store(true)
+	s.Wrote()
+	c.add(time.Second)
+	for i := range 2 {
+		if man, err := build(); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("caller %d once the build after a write failed: man = %+v, err = %v", i, man, err)
+		}
+	}
+	if s.Saved("sam") != after {
+		t.Errorf("the last copy went: %+v", s.Saved("sam"))
 	}
 }
 
@@ -478,11 +569,17 @@ func TestBuildWithoutAnAnswerIsUnavailable(t *testing.T) {
 // own. A refusal that doesn't last, as while a build tool empties its folder, costs
 // nothing. Both hold however many pages the person opened after the start page.
 func TestARefusedStartPageIsNoCopy(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnauthorized} {
+		t.Run(strconv.Itoa(status), func(t *testing.T) { refusedStartPage(t, status) })
+	}
+}
+
+func refusedStartPage(t *testing.T, status int) {
 	s, c := storeIn(t)
 	var refused atomic.Bool
 	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
 		if refused.Load() {
-			http.Error(w, "no", http.StatusForbidden)
+			http.Error(w, "no", status)
 			return
 		}
 		w.Write([]byte("page " + r.URL.Path))
@@ -522,6 +619,647 @@ func TestARefusedStartPageIsNoCopy(t *testing.T) {
 		t.Error("the last copy's page is still served")
 	}
 	removedSoon(t, filepath.Join(s.dir, "bodies", first.Entries[0].Body))
+}
+
+// A PIN put on one page that a copy held takes that page out of it, however often the person
+// opens the page, and the rest stays fresh. So does any other sign-in only one path asks for.
+func TestA401CostsOnlyItsPath(t *testing.T) {
+	s, c := storeIn(t)
+	var pin atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/report" && pin.Load() {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte("page"))
+	})
+	for i, want := range [][]string{{"/", "/report"}, {"/"}, {"/"}, {"/"}} {
+		opens(t, s, "sam", "/", "text/html")
+		opens(t, s, "sam", "/report", "text/html")
+		if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil || !slices.Equal(pathsOf(man), want) || !man.Made.Equal(c.Now()) {
+			t.Errorf("copy %d = %v, err = %v, want %v made now", i, pathsOf(man), err, want)
+		}
+		pin.Store(true)
+		c.add(24 * time.Hour)
+	}
+}
+
+// bundled is a small bundled app: each build's page names the script and style sheet that
+// build made, and only those are there. A test answers a request itself through instead.
+type bundled struct {
+	*app
+	build   atomic.Int32
+	instead atomic.Pointer[http.HandlerFunc]
+}
+
+func newBundled(t *testing.T) *bundled {
+	b := &bundled{}
+	b.build.Store(1)
+	b.app = newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if h := b.instead.Load(); h != nil {
+			(*h)(w, r)
+			return
+		}
+		b.answer(w, r)
+	})
+	return b
+}
+
+func (b *bundled) answer(w http.ResponseWriter, r *http.Request) {
+	n := b.build.Load()
+	switch r.URL.Path {
+	case "/":
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, `<!doctype html><script type="module" src="/assets/app-%d.js"></script><link rel="stylesheet" href="./assets/app-%d.css#x">`, n, n)
+	case fmt.Sprintf("/assets/app-%d.js", n):
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprintf(w, "start(%d)", n)
+	case fmt.Sprintf("/assets/app-%d.css", n):
+		w.Header().Set("Content-Type", "text/css")
+		fmt.Fprintf(w, "/* %d */", n)
+	case "/data":
+		fmt.Fprintf(w, "data %d", n)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// except answers through h in place of the app when it reports it did.
+func (b *bundled) except(h func(w http.ResponseWriter, r *http.Request) bool) {
+	f := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !h(w, r) {
+			b.answer(w, r)
+		}
+	})
+	b.instead.Store(&f)
+}
+
+func pathsOf(man *Manifest) (out []string) {
+	if man != nil {
+		for _, e := range man.Entries {
+			out = append(out, e.Path)
+		}
+	}
+	return out
+}
+
+// firstBuild is sam's visit to the app's first build and the copy made of it.
+func firstBuild(t *testing.T) (*Store, *clock, *bundled, *Manifest, func() (*Manifest, error)) {
+	s, c := storeIn(t)
+	b := newBundled(t)
+	for _, path := range []string{"/", "/assets/app-1.js", "/assets/app-1.css", "/data"} {
+		opens(t, s, "sam", path, "")
+	}
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, b.fetchAs("sam")) }
+	first, err := build()
+	if err != nil || len(first.Entries) != 4 {
+		t.Fatalf("the first build: %v, err = %v", pathsOf(first), err)
+	}
+	c.add(Fresh)
+	return s, c, b, first, build
+}
+
+// A new build's page names files nobody has asked for yet, and the copy opens with them,
+// then and at every build after.
+func TestACopyOfANewBuildHoldsItsFiles(t *testing.T) {
+	s, c, b, _, build := firstBuild(t)
+	b.build.Store(2)
+	want := []string{"/", "/assets/app-2.css", "/assets/app-2.js", "/data"}
+	for range 2 {
+		if man, err := build(); err != nil || !slices.Equal(pathsOf(man), want) {
+			t.Fatalf("copy = %v, err = %v, want %v", pathsOf(man), err, want)
+		}
+		c.add(Fresh)
+	}
+	// A file found in the page keeps its last answer as any other path does.
+	b.except(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/assets/app-2.js" {
+			w.WriteHeader(http.StatusBadGateway)
+			return true
+		}
+		return false
+	})
+	if man, err := build(); err != nil || !slices.Equal(pathsOf(man), want) {
+		t.Errorf("while the script fails: %v, err = %v", pathsOf(man), err)
+	}
+	if got, _ := s.Requests("sam"); len(got) != 4 {
+		t.Errorf("requests = %+v", got)
+	}
+}
+
+// While the new page's script is missing, or a page comes in its place, the last copy is
+// given whole, for a day at most.
+func TestTheLastCopyStaysWhileANewBuildLacksAFile(t *testing.T) {
+	const script = "/assets/app-2.js"
+	for name, answer := range map[string]func(b *bundled, w http.ResponseWriter, r *http.Request) bool{
+		"missing": func(b *bundled, w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == script {
+				http.NotFound(w, r)
+			}
+			return r.URL.Path == script
+		},
+		"failing": func(b *bundled, w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == script {
+				w.WriteHeader(http.StatusBadGateway)
+			}
+			return r.URL.Path == script
+		},
+		"the start page for every unknown address": func(b *bundled, w http.ResponseWriter, r *http.Request) bool {
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				r.URL.Path = "/"
+				b.answer(w, r)
+				return true
+			}
+			return false
+		},
+		"another page for every unknown address": func(b *bundled, w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == script {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				fmt.Fprint(w, "\ufeff<!DOCTYPE html><h1>Not here</h1>")
+			}
+			return r.URL.Path == script
+		},
+		"a redirect to the start page": func(b *bundled, w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == script {
+				http.Redirect(w, r, "/", http.StatusFound)
+			}
+			return r.URL.Path == script
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, c, b, first, build := firstBuild(t)
+			b.build.Store(2)
+			b.except(func(w http.ResponseWriter, r *http.Request) bool { return answer(b, w, r) })
+			for range 2 {
+				man, err := build()
+				if err != nil || !man.Made.Equal(first.Made) || !slices.EqualFunc(man.Entries, first.Entries, func(a, b Entry) bool { return a.Path == b.Path && a.Body == b.Body }) {
+					t.Fatalf("copy = %v, err = %v, want the last one", pathsOf(man), err)
+				}
+				for _, e := range man.Entries {
+					if file, ok := s.Body("sam", e.Body); !ok {
+						t.Errorf("no body for %s", e.Path)
+					} else if _, err := os.Stat(file); err != nil {
+						t.Error(err)
+					}
+				}
+				asked := b.asked.Load()
+				if build(); b.asked.Load() != asked {
+					t.Error("asked the app again within Fresh")
+				}
+				c.add(24*time.Hour - Fresh)
+			}
+			c.add(Fresh)
+			if man, err := build(); err != nil || man.Made.Equal(first.Made) || entry(man, script) != nil {
+				t.Errorf("after a day: %v, err = %v, want the new page's copy", pathsOf(man), err)
+			}
+			b.instead.Store(nil)
+			b.build.Store(3)
+			c.add(Fresh)
+			if man, err := build(); err != nil || entry(man, "/assets/app-3.js") == nil {
+				t.Errorf("the next whole build: %v, err = %v", pathsOf(man), err)
+			}
+		})
+	}
+}
+
+// A build replaces the fonts its style sheet names too, so one that's gone doesn't end the hold.
+func TestAGoneFontDoesNotEndTheHold(t *testing.T) {
+	s, c, b, _, build := firstBuild(t)
+	b.except(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path != "/assets/a-1.woff2" || b.build.Load() != 1 {
+			return false
+		}
+		w.Header().Set("Content-Type", "font/woff2")
+		return true
+	})
+	opens(t, s, "sam", "/assets/a-1.woff2", "")
+	first, err := build()
+	if err != nil || entry(first, "/assets/a-1.woff2") == nil {
+		t.Fatalf("the first build: %v, err = %v", pathsOf(first), err)
+	}
+	b.build.Store(2)
+	b.except(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/assets/app-2.js" {
+			http.NotFound(w, r)
+		}
+		return r.URL.Path == "/assets/app-2.js"
+	})
+	c.add(Fresh)
+	if man, err := build(); err != nil || !man.Made.Equal(first.Made) {
+		t.Errorf("%v, err = %v, want the last copy held", pathsOf(man), err)
+	}
+}
+
+// Someone who may have lost access is never left the last copy for a missing file's sake.
+func TestTheLastCopyIsNotHeldFromSomeoneRefused(t *testing.T) {
+	gone := func(r *http.Request) bool { return r.URL.Path == "/assets/app-2.js" }
+	for _, name := range []string{"/data", "/assets/app-2.css"} {
+		_, _, b, first, build := firstBuild(t)
+		b.build.Store(2)
+		b.except(func(w http.ResponseWriter, r *http.Request) bool {
+			if r.URL.Path == name {
+				w.WriteHeader(http.StatusForbidden)
+			}
+			return r.URL.Path == name || gone(r) && func() bool { http.NotFound(w, r); return true }()
+		})
+		if man, err := build(); err != nil || man.Made.Equal(first.Made) || entry(man, "/assets/app-1.js") != nil {
+			t.Errorf("%s answers 403: %v, err = %v, want no old answers", name, pathsOf(man), err)
+		}
+	}
+	// A refused start page ends the copy after its grace, whatever files are missing.
+	s, c, b, _, build := firstBuild(t)
+	b.build.Store(2)
+	b.except(func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/" {
+			w.WriteHeader(http.StatusForbidden)
+		} else {
+			http.NotFound(w, r)
+		}
+		return true
+	})
+	build()
+	c.add(refusalGrace)
+	if man, err := build(); !errors.Is(err, ErrNoCopy) || s.Saved("sam") != nil {
+		t.Errorf("a refused start page: %v, err = %v", pathsOf(man), err)
+	}
+}
+
+// A build that's half in place holds no answer the app no longer gives the member, such as a
+// note that was deleted or is no longer shared with them.
+func TestTheLastCopyIsNotHeldForAnAnswerTakenAway(t *testing.T) {
+	for name, answer := range map[string]func(w http.ResponseWriter, r *http.Request){
+		"404":        http.NotFound,
+		"410":        func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusGone) },
+		"a redirect": func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) },
+	} {
+		_, _, b, first, build := firstBuild(t)
+		b.build.Store(2)
+		b.except(func(w http.ResponseWriter, r *http.Request) bool {
+			switch r.URL.Path {
+			case "/data":
+				answer(w, r)
+			case "/assets/app-2.js":
+				http.NotFound(w, r)
+			default:
+				return false
+			}
+			return true
+		})
+		if man, err := build(); err != nil || man.Made.Equal(first.Made) || entry(man, "/data") != nil && entry(man, "/data").Status == http.StatusOK {
+			t.Errorf("%s: %v, err = %v, want the new page's copy", name, pathsOf(man), err)
+		}
+	}
+}
+
+// A file the page still names and the last copy holds keeps that copy while it's missing.
+// One more link that leads nowhere doesn't, so the copies stay fresh, and a path that only
+// ever answered a request for a copy with a 401 changes neither.
+func TestOnlyALostFileHoldsTheLastCopy(t *testing.T) {
+	s, c := storeIn(t)
+	var step atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		n := step.Load()
+		switch {
+		case r.URL.Path == "/":
+			fmt.Fprintf(w, `<script src="/app.js"></script><p>%d</p>`, n)
+			if n > 0 {
+				fmt.Fprint(w, `<link rel="stylesheet" href="/gone.css">`)
+			}
+		case r.URL.Path == "/app.js" && n < 2:
+			w.Header().Set("Content-Type", "text/javascript")
+		case r.URL.Path == "/api/me":
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "sam", "/app.js", "")
+	var last *Manifest
+	for i, held := range []bool{false, false, true} {
+		opens(t, s, "sam", "/api/me", "")
+		step.Store(int32(i))
+		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam"))
+		if err != nil || (last != nil && man.Made.Equal(last.Made)) != held || !slices.Equal(pathsOf(man), []string{"/", "/app.js"}) {
+			t.Fatalf("step %d: %v made %v, err = %v, want it held: %t", i, pathsOf(man), man.Made, err, held)
+		}
+		last = man
+		c.add(Fresh)
+	}
+}
+
+// An ordinary app keeps a fresh copy whatever its owner does with it: its pages are open to
+// everyone it's shared with, it asks who's signed in, one page wants a PIN and another gets
+// one later, its list changes, a note is deleted, and new builds change a script in place,
+// name one that isn't there and rename the script.
+func TestAnOrdinaryAppKeepsAFreshCopy(t *testing.T) {
+	s, c := storeIn(t)
+	pages := []string{
+		`<script src="/app.js"></script>`,
+		`<script src="/app.js"></script><script src="/gone.js"></script>`,
+		`<script src="/app-2.js"></script><script src="/gone.js"></script>`,
+	}
+	var build, items atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		n := build.Load()
+		switch path := r.URL.Path; {
+		case path == "/":
+			fmt.Fprint(w, pages[n])
+		case path == "/app.js" && n < 2, path == "/app-2.js" && n == 2:
+			w.Header().Set("Content-Type", "text/javascript")
+			fmt.Fprint(w, "build ", n)
+		case path == "/api/list":
+			fmt.Fprint(w, items.Load(), " items")
+		case path == "/note" && n == 0, path == "/report" && n == 0:
+			fmt.Fprint(w, "words")
+		case path == "/api/me", path == "/pin", path == "/report":
+			w.WriteHeader(http.StatusUnauthorized) // the phone's cookie opens them
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	for _, path := range []string{"/", "/app.js", "/api/list", "/api/me", "/pin", "/note", "/report"} {
+		opens(t, s, "sam", path, "")
+	}
+	for i := range 3 * len(pages) {
+		n := i / 3
+		build.Store(int32(n))
+		items.Add(1)
+		s.Wrote()
+		man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		if err != nil {
+			t.Fatalf("copy %d: %v", i, err)
+		}
+		script := []string{"/app.js", "/app.js", "/app-2.js"}[n]
+		want := map[string]string{"/": pages[n], script: fmt.Sprint("build ", n), "/api/list": fmt.Sprint(items.Load(), " items")}
+		if n == 0 {
+			want["/note"], want["/report"] = "words", "words"
+		}
+		if !man.Made.Equal(c.Now()) || len(man.Entries) != len(want) {
+			t.Errorf("copy %d holds %v, made %v, want it made now", i, pathsOf(man), man.Made)
+		}
+		for path, body := range want {
+			e := entry(man, path)
+			if sum := sha256.Sum256([]byte(body)); e == nil || e.Body != hex.EncodeToString(sum[:]) {
+				t.Errorf("copy %d: %s = %+v, want %q", i, path, e, body)
+			}
+		}
+		opens(t, s, "sam", "/", "")
+		c.add(refusalGrace)
+	}
+}
+
+// A link that was always broken doesn't keep an app's copies from being made.
+func TestAnAlwaysBrokenLinkHoldsNothing(t *testing.T) {
+	s, c := storeIn(t)
+	var n atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		fmt.Fprintf(w, `<link rel="stylesheet" href="/gone.css"><p>%d</p>`, n.Add(1))
+	})
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "sam", "/gone.css", "text/css")
+	first, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.add(Fresh)
+	if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam")); err != nil || man.Made.Equal(first.Made) {
+		t.Errorf("made %v again, err = %v", man, err)
+	}
+}
+
+// A page that changes at every answer but names the same files brings no requests for ones
+// nobody opened: a build asks only for those the page newly names.
+func TestAPageNamingTheSameFilesAsksForNoneOfThem(t *testing.T) {
+	s, c := storeIn(t)
+	var n, scripts atomic.Int32
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			scripts.Add(1)
+			return
+		}
+		fmt.Fprintf(w, `<script src="/app.js"></script><p>%d</p>`, n.Add(1))
+	})
+	opens(t, s, "sam", "/", "text/html")
+	for range 3 {
+		if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam")); err != nil || !slices.Equal(pathsOf(man), []string{"/"}) {
+			t.Fatalf("copy = %v, err = %v", pathsOf(man), err)
+		}
+		c.add(Fresh)
+	}
+	if scripts.Load() != 0 {
+		t.Errorf("the script was asked for %d times", scripts.Load())
+	}
+}
+
+func TestFilesOf(t *testing.T) {
+	s, _ := storeIn(t)
+	page := `<base href="/app/"><base href="/no/"><script src="a.js?v=1#x"></script><script>"<script src=no.js>"</script>
+<!-- <script src="no.js"></script> --><script src="a.js?v=1"></script><LINK REL="Preload Stylesheet" HREF="/s.css"><link rel=modulepreload href=../m.js>
+<link rel="icon" href="/no.png"><script src="https://cdn.example/no.js"></script><script src="//cdn.example/no.js"></script>
+<script src="https://` + host + `/full.js"></script><script src="/k.js?token=no"></script><script src="/__ovenlight/no.js"></script><script src=""></script><img src="/no.jpg">`
+	sum := sha256.Sum256([]byte(page))
+	e := &Entry{Path: "/x/y", Body: hex.EncodeToString(sum[:])}
+	os.MkdirAll(filepath.Join(s.dir, "bodies"), 0o700)
+	if err := os.WriteFile(filepath.Join(s.dir, "bodies", e.Body), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range s.filesOf(e, host) {
+		got = append(got, f.Path+" "+f.Accept)
+	}
+	want := []string{"/app/a.js?v=1 */*", "/s.css text/css,*/*;q=0.1", "/m.js */*", "/full.js */*"}
+	if !slices.Equal(got, want) {
+		t.Errorf("files = %q, want %q", got, want)
+	}
+}
+
+// A start page that redirects to one asking for a password leads to the app's sign-in, not
+// to a page of the person's: their last copy stays for the grace, then goes. On an address
+// like a sign-in's, a field for a token is one for a password too.
+func TestAStartPageLeadingToAPasswordIsNoCopy(t *testing.T) {
+	for path, field := range map[string]string{"/enter": "pw", "/login?next=%2F": "token"} {
+		t.Run(path, func(t *testing.T) { startPageLeadingToAPassword(t, path, field) })
+	}
+}
+
+func startPageLeadingToAPassword(t *testing.T, signIn, field string) {
+	s, c := storeIn(t)
+	var out atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.RequestURI() == signIn:
+			fmt.Fprintf(w, `<form method="post"><input name="%s" type="password"></form>`, field)
+		case r.URL.Path == "/" && out.Load():
+			http.Redirect(w, r, signIn, http.StatusFound)
+		default:
+			w.Write([]byte("page " + r.URL.Path))
+		}
+	})
+	build := func() (*Manifest, error) { return s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")) }
+	opens(t, s, "sam", signIn, "text/html") // as they signed in
+	opens(t, s, "sam", "/", "text/html")
+	first, err := build()
+	if err != nil || entry(first, signIn) == nil {
+		t.Fatalf("signed in: man = %+v, err = %v", first, err)
+	}
+	out.Store(true)
+	c.add(Fresh)
+	if man, err := build(); !errors.Is(err, ErrNoStartPage) || s.Saved("sam") != first {
+		t.Errorf("a moment's: man = %+v, err = %v", man, err)
+	}
+	c.add(refusalGrace)
+	if man, err := build(); !errors.Is(err, ErrNoCopy) || s.Saved("sam") != nil {
+		t.Errorf("after the grace: man = %+v, err = %v", man, err)
+	}
+	out.Store(false)
+	c.add(Fresh)
+	if man, err := build(); err != nil || entry(man, "/") == nil {
+		t.Errorf("signed in again: man = %+v, err = %v", man, err)
+	}
+}
+
+// A field that hides a key or a token isn't one for a password, and only what the field says
+// it's for tells: a handler or a class may hold either word.
+func TestAsksPassword(t *testing.T) {
+	for page, want := range map[string]bool{
+		`<input type="password">`:                                                     true,
+		`<input name=user><input type=password name=pw>`:                              true,
+		`<input name="pw" type="password" onkeydown="go()" class="token">`:            true,
+		`<input type="password" name="password" placeholder="Password or token">`:     true,
+		`<label for="k">API key</label> <input id="k" type="password">`:               false,
+		`<label>Access token <input type="password"></label>`:                         false,
+		`<INPUT TYPE='password' NAME='apiKey'>`:                                       false,
+		`<input id=x placeholder="Your OpenAI key" type=password>`:                    false,
+		`<input aria-label="Token" type="password">`:                                  false,
+		`<input type="password" name="api_key"><input type="password" name="secret">`: true,
+		`<label>API key</label><input name="key"><input name="pin" type="password">`:  true,
+		`<p>Forgot your password?</p><input type="text" name="password">`:             false,
+	} {
+		if got := AsksPassword("/", []byte(page)); got != want {
+			t.Errorf("%s: %t, want %t", page, got, want)
+		}
+	}
+	for path, want := range map[string]bool{"/login": true, "/auth/Sign-In?next=/": true, "/users/sign_in": true, "/settings?from=/login": false} {
+		if got := AsksPassword(path, []byte(`<input name="token" type="password">`)); got != want {
+			t.Errorf("%s: %t, want %t", path, got, want)
+		}
+	}
+}
+
+// Someone whose start page is elsewhere never opened /, so where it leads ends nothing.
+func TestASignInBehindAnUnopenedStartPageEndsNothing(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.Redirect(w, r, "/login", http.StatusFound)
+		case "/login":
+			w.Write([]byte(`<input type="password">`))
+		}
+	})
+	opens(t, s, "sam", "/ui", "text/html")
+	opens(t, s, "sam", "/login", "text/html")
+	for range 2 {
+		if man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam")); err != nil || entry(man, "/ui") == nil {
+			t.Errorf("copy = %v, err = %v", pathsOf(man), err)
+		}
+		c.add(refusalGrace)
+	}
+}
+
+// The time a refusal began is in the member's file as soon as the build that met it ends,
+// not saveDelay later, so a restart right after doesn't start the grace over.
+func TestARefusalsTimeIsSavedAtOnce(t *testing.T) {
+	s, c := storeIn(t)
+	var refused atomic.Bool
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if refused.Load() {
+			w.WriteHeader(http.StatusForbidden)
+		}
+	})
+	build := func() error {
+		_, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+		return err
+	}
+	opens(t, s, "sam", "/", "text/html")
+	if err := build(); err != nil {
+		t.Fatal(err)
+	}
+	c.add(Fresh)
+	refused.Store(true)
+	if err := build(); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var m member
+		data, err := os.ReadFile(s.memberPath("sam"))
+		if err == nil && json.Unmarshal(data, &m) == nil && m.RefusedSince.Equal(c.Now()) {
+			return
+		} else if time.Now().After(deadline) {
+			t.Fatalf("the saved time is %v, want %v (%v)", m.RefusedSince, c.Now(), err)
+		}
+	}
+}
+
+// A file the app serves as a download is never kept, so no copy shows it as a page at the
+// app's address, and the path is no longer asked for.
+func TestADownloadIsNotKept(t *testing.T) {
+	s, _ := storeIn(t)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/files/a.svg" {
+			w.Header().Set("Content-Type", "image/svg+xml")
+			w.Header().Set("Content-Disposition", `attachment; filename="a.svg"`)
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	opens(t, s, "sam", "/files/a.svg", "")
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(man, "/") == nil || entry(man, "/files/a.svg") != nil || paths(s, "sam") != "/" {
+		t.Errorf("copy %+v, %v, paths %q", man, err, paths(s, "sam"))
+	}
+}
+
+// A copy made before the keep-list, by connector 1.2.0, may hold an answer it refuses, so a
+// build carries none of that copy's last answers: a path that fails is left out, not kept
+// from it.
+func TestALastAnswerFromBeforeTheKeepListIsNotCarried(t *testing.T) {
+	s, c := storeIn(t)
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+	sum := sha256.Sum256(svg)
+	body := hex.EncodeToString(sum[:])
+	at := c.Now().Add(-time.Hour).Format(time.RFC3339)
+	// A member's file as connector 1.2.0 writes it, with the svg it kept as a download.
+	file := fmt.Sprintf(`{"userId":"sam","requests":[{"path":"/","accept":"text/html","seen":%[1]q,"answered":%[1]q,"opened":true},`+
+		`{"path":"/files/a.svg","seen":%[1]q,"answered":%[1]q}],"lastOpened":%[1]q,"manifest":{"version":1,"made":%[1]q,"maxAge":2592000,"whoami":null,`+
+		`"entries":[{"path":"/files/a.svg","status":200,"headers":{"Content-Type":"image/svg+xml"},"body":%[2]q,"size":%[3]d}]}}`, at, body, len(svg))
+	for path, data := range map[string][]byte{s.memberPath("sam"): []byte(file), filepath.Join(s.dir, "bodies", body): svg} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte("page"))
+	})
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(man, "/") == nil || entry(man, "/files/a.svg") != nil {
+		t.Errorf("copy %+v, %v", man, err)
+	}
+	s.Flush()
+	if data, _ := os.ReadFile(s.memberPath("sam")); !bytes.Contains(data, []byte(`"keepList":1`)) {
+		t.Errorf("the member's file doesn't record its copy's keep-list: %s", data)
+	}
 }
 
 // A start page too large for any copy, here for the headers a copy keeps, is one a copy
@@ -790,7 +1528,7 @@ func TestForgetKeepsOnlyTheStartPagesRecord(t *testing.T) {
 	if _, err := build(); !errors.Is(err, ErrNoCopy) {
 		t.Errorf("before an open: err = %v", err)
 	}
-	r := newStore(s.dir)
+	r := newStore(s.root, s.name, s.dir)
 	r.Now = c.Now
 	if rs, opened := r.Requests("sam"); len(rs) != 1 || rs[0].Path != "/" || !rs[0].Opened || !opened.IsZero() {
 		t.Errorf("read back: %+v, opened %v", rs, opened)
@@ -838,7 +1576,7 @@ func TestForgetReplacesTheMembersFileInOneWrite(t *testing.T) {
 	s.Flush()
 	refusedSince := c.Now()
 	readBack := func() *member {
-		r := newStore(s.dir)
+		r := newStore(s.root, s.name, s.dir)
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.loadLocked()
@@ -1134,6 +1872,54 @@ func TestQueriesOfOnePathAreCapped(t *testing.T) {
 	if !slices.Contains(got, "/app.js") || !slices.Contains(got, "/api/messages") || len(got) != maxVariants+2 ||
 		got[0] != "/api/messages?since=39" {
 		t.Errorf("paths = %v", got)
+	}
+}
+
+// webkitImage is the Accept an iPhone's web view sends for an <img>.
+const webkitImage = "image/webp,image/avif,image/jxl,image/heic,image/heic-sequence,video/*;q=0.8,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"
+
+// An app of many pictures keeps its page's script, seen before them all and taken from the
+// phone's cache since: neither the count of paths nor the copy's size drops it for one.
+func TestPicturesGoAfterEverythingElse(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/photo") {
+			w.Write(bytes.Repeat([]byte{'p'}, 7<<20)) // four of these and the page fit
+			return
+		}
+		w.Write([]byte("page " + r.URL.Path))
+	})
+	opens(t, s, "sam", "/", "text/html")
+	opens(t, s, "sam", "/app.js", "*/*")
+	for i := range 300 {
+		c.add(time.Second)
+		opens(t, s, "sam", "/photo"+strconv.Itoa(i), webkitImage)
+	}
+	if got := strings.Fields(paths(s, "sam")); !slices.Contains(got, "/app.js") || len(got) != maxRequests+1 {
+		t.Fatalf("%d paths kept, the script among them %v", len(got), slices.Contains(got, "/app.js"))
+	}
+	man, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("guest:sam"))
+	if err != nil || entry(man, "/app.js") == nil || entry(man, "/photo299") == nil || entry(man, "/photo0") != nil {
+		t.Errorf("man = %+v, err = %v", man, err)
+	}
+}
+
+// Each query of a path that answers pictures is another picture, so far more of them stay
+// than of a poll, though not without end.
+func TestPicturesByQueryAreKept(t *testing.T) {
+	s, c := storeIn(t)
+	for i := range maxPictures + 10 {
+		c.add(5 * time.Second)
+		opens(t, s, "sam", "/photo?id="+strconv.Itoa(i), webkitImage)
+		opens(t, s, "sam", "/api/messages?since="+strconv.Itoa(i), "*/*")
+	}
+	got := map[string]int{}
+	for _, p := range strings.Fields(paths(s, "sam")) {
+		base, _, _ := strings.Cut(p, "?")
+		got[base]++
+	}
+	if got["/photo"] != 64 || got["/api/messages"] != 8 {
+		t.Errorf("queries kept: %v", got)
 	}
 }
 
@@ -1461,6 +2247,40 @@ func TestCollectRemovesHalfWrittenMemberFiles(t *testing.T) {
 	}
 }
 
+// A link at bodies or members, a junction on Windows, that leads out of the root is refused
+// by collect: what no copy names where it leads stays.
+func TestCollectDeletesNothingThroughALink(t *testing.T) {
+	s, _ := storeIn(t)
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"bodies", "members"} {
+		outside := t.TempDir()
+		keep := filepath.Join(outside, ".keep")
+		if err := os.WriteFile(keep, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := makeLink(outside, filepath.Join(s.dir, sub)); err != nil {
+			t.Fatal(err)
+		}
+		s.collect()
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("collect deleted %s through a link at %s: %v", keep, sub, err)
+		}
+	}
+}
+
+// makeLink makes name a link to target: a junction on Windows, a symbolic link elsewhere.
+func makeLink(target, name string) error {
+	if runtime.GOOS == "windows" {
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", name, target).CombinedOutput(); err != nil {
+			return fmt.Errorf("mklink /J: %v: %s", err, out)
+		}
+		return nil
+	}
+	return os.Symlink(target, name)
+}
+
 // A member whose file can't be saved keeps the bodies of the copy their file names, so a
 // restart finds it whole. Once a save works, the next build collects them.
 func TestAFailedSaveKeepsTheSavedCopysBodies(t *testing.T) {
@@ -1492,7 +2312,7 @@ func TestAFailedSaveKeepsTheSavedCopysBodies(t *testing.T) {
 	}
 	<-failed
 	s.collect() // as the build does next
-	again := newStore(s.dir)
+	again := newStore(s.root, s.name, s.dir)
 	again.mu.Lock()
 	again.loadLocked()
 	saved := again.members["sam"].Manifest
@@ -1543,7 +2363,7 @@ func TestAFileKeepCouldntRemoveKeepsItsBodies(t *testing.T) {
 	t.Cleanup(func() { removeMember = jsonfile.Remove })
 	s.Keep(func(string) bool { return false })
 	s.collect()
-	again := newStore(s.dir)
+	again := newStore(s.root, s.name, s.dir)
 	again.mu.Lock()
 	again.loadLocked()
 	left := again.members["sam"]
@@ -1604,7 +2424,7 @@ func TestABodyGoesOnlyToAMemberWhoOpenedLately(t *testing.T) {
 	}
 	s.Flush()
 	c.add(requestTTL - 30*time.Minute)
-	again := newStore(s.dir)
+	again := newStore(s.root, s.name, s.dir)
 	again.Now = c.Now
 	if _, ok := again.Body("sam", sam.Entries[0].Body); ok {
 		t.Error("sam, who hasn't opened the app in 30 days, got a body of their copy")
@@ -1772,15 +2592,15 @@ func TestACallerAlreadyGoneStartsNothing(t *testing.T) {
 // One folder has one store, until it's deleted: two would each delete the bodies the
 // other's builds wrote.
 func TestOneStorePerFolder(t *testing.T) {
-	dir := t.TempDir()
-	s := Open(dir)
-	if Open(dir+string(filepath.Separator)) != s {
+	root, base := rootIn(t)
+	s := Open(root, base, "store")
+	if Open(root, base, "store"+string(filepath.Separator)) != s {
 		t.Fatal("a second store for the same folder")
 	}
 	if err := s.Delete(); err != nil {
 		t.Fatal(err)
 	}
-	if Open(dir) == s {
+	if Open(root, base, "store") == s {
 		t.Error("a deleted store was handed out again")
 	}
 }
@@ -1858,7 +2678,7 @@ func TestKeepsIsWhatTheNextBuildFinds(t *testing.T) {
 	check := func(step string, want bool) {
 		t.Helper()
 		s.Flush()
-		again := newStore(s.dir)
+		again := newStore(s.root, s.name, s.dir)
 		again.Now = c.Now
 		if got, reopened := s.Keeps("sam", host), again.Keeps("sam", host); got != want || reopened != want {
 			t.Errorf("%s: %v, reopened %v, want %v", step, got, reopened, want)
@@ -1882,4 +2702,116 @@ func TestKeepsIsWhatTheNextBuildFinds(t *testing.T) {
 	check("answered again after the dead end", true)
 	c.add(requestTTL + time.Hour)
 	check("not opened for 30 days", false)
+}
+
+// A new folder has when it was made before anything else, and that time lasts through a
+// sweep and a restart. A folder without it is from an older connector, made long ago.
+func TestMadeIsWhenTheFolderWas(t *testing.T) {
+	root, base := rootIn(t)
+	c := newClock()
+	open := func() *Store {
+		s := newStore(root, "coach", filepath.Join(base, "coach"))
+		s.Now = c.Now
+		return s
+	}
+	t.Cleanup(func() { writeMember = jsonfile.WriteFile })
+	writeMember = func(path string, data []byte) error {
+		if _, err := os.Stat(filepath.Join(base, "coach", "made")); err != nil {
+			t.Errorf("a member was written first: %v", err)
+		}
+		return jsonfile.WriteFile(path, data)
+	}
+	s, began := open(), c.Now()
+	if !s.Made().Equal(began) || !s.Lost("sam", began.Add(-time.Second)) {
+		t.Errorf("a folder not made yet: %v, want %v", s.Made(), began)
+	}
+	c.add(time.Minute)
+	opens(t, s, "sam", "/", "")
+	s.Flush()
+	c.add(time.Minute)
+	opens(t, s, "kim", "/", "")
+	s.Flush()
+	c.add(40 * 24 * time.Hour)
+	s.Keep(func(string) bool { return false })
+	if s = open(); !s.Made().Equal(began) {
+		t.Errorf("after a sweep and a restart: %v, want %v", s.Made(), began)
+	}
+	// The folder goes while the store is open: what it writes next begins another.
+	if err := os.RemoveAll(filepath.Join(base, "coach")); err != nil {
+		t.Fatal(err)
+	}
+	opens(t, s, "sam", "/", "")
+	s.Flush()
+	deleted := c.Now()
+	c.add(time.Minute)
+	if s = open(); !s.Made().Equal(deleted) {
+		t.Errorf("after the folder was deleted under it: %v, want %v", s.Made(), deleted)
+	}
+	made := filepath.Join(base, "coach", "made")
+	if err := os.WriteFile(made, []byte("2099-01-01T00:00:00Z\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s = open(); !s.Made().Equal(c.Now()) {
+		t.Errorf("a time ahead of the clock: %v, want now", s.Made())
+	}
+	if err := os.WriteFile(made, []byte("20"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s = open(); !s.Made().Equal(c.Now()) {
+		t.Errorf("a damaged time: %v, want now", s.Made())
+	}
+	if err := os.Remove(made); err != nil {
+		t.Fatal(err)
+	}
+	if s = open(); !s.Made().IsZero() || s.Lost("kim", c.Now()) {
+		t.Errorf("an older connector's folder: made %v", s.Made())
+	}
+}
+
+// The store answers for a copy that went before its folder was lost only once a build has
+// found out for that person, or Forget took theirs.
+func TestLostUntilABuildHasFoundOut(t *testing.T) {
+	s, c := storeIn(t)
+	a := newApp(t, recipes)
+	sent := c.Now()
+	c.add(time.Minute)
+	lost := func(what, userID string, lost, awaits bool) {
+		t.Helper()
+		if s.Lost(userID, sent) != lost || s.Awaits(userID) != awaits {
+			t.Errorf("%s: lost %v, awaits %v, want %v and %v", what, s.Lost(userID, sent), s.Awaits(userID), lost, awaits)
+		}
+	}
+	lost("nobody known", "sam", true, false)
+	s.Record(t.Context(), "sam", "/", "") // Ovenlight's own look, not an opening
+	lost("a look", "sam", true, false)
+	opens(t, s, "sam", "/", "")
+	lost("opened, not built", "sam", true, true)
+	if _, err := s.Build(t.Context(), "sam", host, nil, a.fetchAs("sam")); err != nil {
+		t.Fatal(err)
+	}
+	lost("built", "sam", false, false)
+	opens(t, s, "kim", "/", "")
+	if err := s.Forget("kim"); err != nil {
+		t.Fatal(err)
+	}
+	lost("forgotten", "kim", false, false)
+	if s.Lost("alex", c.Now()) {
+		t.Error("a copy that went since the store began is lost")
+	}
+}
+
+// A member's file that can't be read may be anyone's, so the store answers for no one it
+// doesn't know.
+func TestAnUnreadableMemberIsLost(t *testing.T) {
+	root, base := rootIn(t)
+	members := filepath.Join(base, "coach", "members")
+	if err := os.MkdirAll(members, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(members, "a.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s := newStore(root, "coach", filepath.Join(base, "coach")); !s.Lost("sam", time.Now()) {
+		t.Error("it answers for someone whose file it may not have read")
+	}
 }
