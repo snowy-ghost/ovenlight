@@ -2599,8 +2599,8 @@ func TestUpstreamErrorLogsABoundedMethod(t *testing.T) {
 // Publish's key-expiry note names the date once signed in, the default before, and says
 // nothing needs doing now.
 func TestKeyExpiryNote(t *testing.T) {
-	expiry := time.Date(2027, 5, 5, 12, 0, 0, 0, time.Local)
-	want := "family-list's node stays signed in until 5 May 2027, then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. To keep it signed in for good, choose Disable key expiry for family-list.demo.ts.net in the Tailscale admin console's Machines page, or store an API access token with `ovenlight auth set` and the connector does it."
+	expiry := time.Now().AddDate(0, 0, 130)
+	want := "family-list's node stays signed in until " + expiry.Format("2 Jan 2006") + ", then needs a browser sign-in again. Nothing needs doing now, and `ovenlight doctor` warns 30 days before then. To keep it signed in for good, choose Disable key expiry for family-list.demo.ts.net in the Tailscale admin console's Machines page, or store an API access token with `ovenlight auth set` and the connector does it."
 	if got := keyExpiryNote("family-list", "family-list.demo.ts.net", &expiry, false); got != want {
 		t.Errorf("signed in:\n%s\nwant\n%s", got, want)
 	}

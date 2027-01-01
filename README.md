@@ -70,9 +70,9 @@ Once your computer is [set up](#get-started) and your agent
 > *Your agent reads Ovenlight's building guide, builds Chore Chart on your computer and
 > puts it on your phone.*
 >
-> **Your agent:** Chore Chart is ready. Sign in with your Tailscale account at this link:
-> `https://login.tailscale.com/a/…` Then connect your computer in Ovenlight on your
-> phone, and it shows up.
+> **Your agent:** Chore Chart is ready. Sign in with your Tailscale account on the page
+> that opened in your browser. Then connect your computer in Ovenlight on your phone, and
+> it shows up.
 >
 > **You:** Can Sam have it too?
 >

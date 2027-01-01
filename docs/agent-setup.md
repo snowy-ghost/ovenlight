@@ -243,9 +243,12 @@ says and that both servers are still there. This step is done.
 
 Put one app on the person's phone. Below, Family List and `family-list` stand for its
 name and slug. Before you run `ovenlight new` or `publish`, tell the person that public
-certificate logs list each app's address, which is made from its name. Then call the app
-what their message calls it, or else ask what to call it on their phone and use their
-answer. If their message asks for a new app, go to item 3.
+certificate logs list each app's address, which is made from its name. Before the first
+`publish` or `welcome`, tell them a Tailscale sign-in page comes next, and to use a
+personal email there, not a work one: with a work email, this computer can end up in
+their employer's Tailscale network. Then call the app what their message calls it, or
+else ask what to call it on their phone and use their answer. If their message asks for a
+new app, go to item 3.
 
 1. **An app the person already runs.** If their message points to one, use it. Otherwise
    look for web apps already listening on this computer: `lsof -nP -iTCP -sTCP:LISTEN` on
@@ -300,27 +303,44 @@ answer. If their message asks for a new app, go to item 3.
    folder `publish --dir` takes. Skip `ovenlight new` when the app needs a stack other
    than Node, and build it as `ovenlight guide` says.
 
-Give the person the login link that `publish` or `welcome` prints (step 1 below), and
-once they've signed in, the HTTPS link `ovenlight doctor` gives (step 2). Then run
-`ovenlight doctor` and `ovenlight check family-list` and fix what they report, leaving
-each fix marked `(you, not an agent)` to the person. Read `ovenlight guide` before you
-change the app. The installer's last lines offer `ovenlight welcome` and `ovenlight new`:
-follow the order above instead.
+If the answer from `publish` or `welcome` has a Tailscale sign-in step, end your turn with
+that step as your message: what to open or run, and which account to use (step 1 below).
+Add that a work email can put this computer in their employer's Tailscale network, and
+repeat any step or note you gave them between commands in this turn. They may not see the
+command's answer, or anything you write between commands. Start nothing before it except a
+background wait that wakes you when it ends. Without one, ask them to write back once
+they've signed in. If the answer has no sign-in step, run `ovenlight status --json`, and
+ask only if the app's `state` is `needs-login`. Once they've signed in, give them any
+HTTPS link `ovenlight doctor` gives (step 2) the same way. Then run `ovenlight doctor` and
+`ovenlight check family-list` and fix what they report, leaving each fix marked
+`(you, not an agent)` to the person. Read `ovenlight guide` before you change the app. The
+installer also offers `ovenlight welcome`, `ovenlight new` and `ovenlight publish`: follow
+the order above instead, and publish an app the computer already runs only when the person
+picked it.
 
 ## Steps only the person can do
 
 Ask for each in plain words when it comes up, one at a time, with its link, and don't
 work around them.
 
-Once you've given the person a link, don't ask them to tell you when they're done. Run
-`ovenlight status --json` (or the `status` tool) every few seconds until the app's
-`state` is `serving` and its `certificate` is `ready`, then go on. Ask them only if it
-hasn't changed after a few minutes.
+Make each step the last message of your turn: what to open or run, and do there. They may
+not see what you write between commands. If you weren't given its link, don't fetch it:
+say how they get it.
 
-1. **Sign in to Tailscale.** Publishing prints a login link, and `ovenlight status` shows
-   it again. The person opens it and signs in to Tailscale, or signs up there. Before
-   they do, tell them to sign in with a personal email, not a work one: with a work
-   email, this computer can end up in their employer's Tailscale network.
+If a background command can wake you when it ends, start the wait before that message, and
+don't ask them to tell you when they're done. Otherwise, or if status doesn't show that
+step, ask them to write back, and check then. Never hold a turn open for them.
+
+The wait runs `ovenlight status --json` every few seconds until the app's `state` is
+`serving` and its `certificate` is `ready`. End it early if `state` is `needs-approval` or
+`locked-out`, `https` is `link` or `off`, or `certificate` is `failed`: run
+`ovenlight doctor`, give them the step it names the same way, and wait for that to change.
+If nothing changes in a few minutes, end it and ask them.
+
+1. **Sign in to Tailscale.** Publishing sends a sign-in page to the person's browser on
+   this computer. When no browser can open, or the sign-in link isn't ready yet, it says
+   to have them run `ovenlight status` in a terminal there for the link. Either way, the
+   person signs in to Tailscale, or signs up there.
 2. **Agree to HTTPS.** If the tailnet has no HTTPS certificates yet, `ovenlight doctor`
    and `ovenlight status` give a second link once the person has signed in, to
    Tailscale's "Start using Serve" page. The person opens it and agrees to HTTPS

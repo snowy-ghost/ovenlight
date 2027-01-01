@@ -912,9 +912,10 @@ you revoke it there.
 
 Add `--purge` to delete the connector's data too, but first move any files of your own
 out of its folders ([What it installs](#what-it-installs)). Without it, the script says
-how to delete the data later. On a Mac and on Windows the script waits for the connector
-to stop, and if it's still stopping after 10 seconds, it says so and deletes nothing: run
-it again in a moment. If a Windows PC says it again, restart the PC, then run it again.
+how to delete the data later. From 1.2.1, on a Mac and on Windows the script waits for
+the connector to stop, and if it's still stopping after 10 seconds, it says so and
+deletes nothing: run it again in a moment. If a Windows PC says it again, restart the
+PC, then run it again.
 
 If you have Pilot Light, uninstalling doesn't cancel it. Cancel it in the store you bought
 it from. The apps stay on your phone, and work again if you install the connector again
@@ -951,6 +952,16 @@ it off.
 feedback inbox, the policy backups, Pilot Light's records (your phones' notification
 registrations), the updater's record and settings, the logs, and on Windows the uninstall
 script under Program Files.
+
+From 1.2.1, the script deletes only files the connector writes, and says which folder it
+clears first. Any other file you keep in the connector's folders stays, and so does its
+folder. Two places are different, so move your own files out of them too: an app's
+folder under `nodes` or `copies`, where any file can go, and the folder of your apps'
+logs (`~/Library/Logs/ovenlight` on a Mac, `logs` in the state directory on Linux and
+Windows), where any `.log` or `.pid` file can. If one of the connector's folders is a
+link you made, the same goes for the folder it leads to, and the link itself is deleted.
+A link you made inside one, in place of a folder such as `nodes`, `copies` or `logs`,
+stays with what it leads to, and the script names it, with what may still be there.
 
 Without `--purge`, all of that stays, so a reinstall needs no new logins and keeps updates
 off if you turned them off. Either way, the Keep Warm copies on this computer go, since

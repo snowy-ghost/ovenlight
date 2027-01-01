@@ -106,6 +106,8 @@ main() {
     add_path
     ;;
   esac
+  [ "$system" != macos ] ||
+    echo 'In System Settings, under General, Login Items lists the connector as "Snowy Ghost LLC", the company that makes Ovenlight. Keep it switched on so your apps keep opening.'
 }
 
 # Adds the PATH line to your login shell's profile, once. Printed for the reader, so ~

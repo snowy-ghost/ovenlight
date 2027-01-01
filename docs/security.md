@@ -2,7 +2,7 @@
 
 What Ovenlight protects, how, and where its limits are.
 
-This page describes Ovenlight 1.1.0 and connector 1.2.0 (Ovenlight's Settings and
+This page describes Ovenlight 1.1.0 and connector 1.2.1 (Ovenlight's Settings and
 `ovenlight version` show the versions you have). Earlier versions lack much of what it
 describes, Keep Warm and Pilot Light included, and the protections that matter most say
 which version brings them. On a phone with an earlier version, the gaps need a page that
@@ -215,6 +215,11 @@ inherit it nor see your devices (a device you can reach shows up as a peer to it
 narrows no other rule on its own. Earlier connectors narrow it to `autogroup:member`
 alone, so the people you share devices with lose their access, and the plan says so.
 
+With that rule narrowed, an exit node, a subnet route or a tagged device you add later
+needs its own place in the rule's destination: `autogroup:internet`, the route, or the
+tag. The rule stays narrowed when you stop sharing your last app, and from connector
+1.2.1 the plan says so once no guest device is left. You can then change it back yourself.
+
 ### What it refuses
 
 It stops, and prints the edit to make by hand, when:
@@ -251,6 +256,10 @@ leaves their edit alone.
 
 ### Later changes
 
+- A policy you keep in git needs Ovenlight's tags and rules copied there too, or the next
+  push takes them out, and guests can't open your apps. From connector 1.2.1, `status` and
+  `doctor` say when a shareable app's rules are gone, and no invite to that app is made
+  until `ovenlight setup-sharing` puts them back.
 - `setup-sharing --rollback` restores the last backup, unless, while a guest device or an
   open invite exists, the backup would let guest devices reach more than their apps or
   (from connector 1.2.0) has neither `acls` nor `grants`. From connector 1.2.0, it saves
@@ -269,19 +278,24 @@ leaves their edit alone.
 - `setup-sharing --owner <login>` changes the recorded owner. The new owner gets a rule
   of their own letting them reach the app nodes, and the earlier owner's rule stays as
   it is, with a note in the plan; remove it in the admin console when they no longer
-  need it. The connector's identity check turns away anyone but the recorded owner and
-  guests, whatever such a rule allows.
+  need it. From connector 1.2.1, an app you stop sharing leaves that rule too, and any
+  other of the same form for someone who isn't the owner. The connector's identity check
+  turns away anyone but the recorded owner and guests, whatever such a rule allows. From
+  connector 1.2.1, the connector also forgets a Pilot Light purchase the earlier owner's
+  phone gave it. Pilot Light is on again once the new owner's own phone gives it one.
 - `setup-sharing --remove <slug>` takes an unshared app's tags and rule out of the
   policy. Unpublishing a shareable app offers (after `yes`) to do the same, unless the
   connector didn't confirm the unpublish in time; it then says to run `--remove` later.
-  That policy change is refused while a rule Ovenlight doesn't manage, such as an earlier
-  owner's or a guest rule you added a key to, still uses the app's tags.
-- Whenever the connector loads its config or syncs, it removes the guests of any app the
-  config no longer lists (giving "the app was unpublished" as the reason) and cancels its
-  open invites. An empty config removes them all, while a missing `config.json` serves no
-  apps and keeps every guest until a config exists. So an app unpublished while the
-  connector was down loses its guests when the connector next starts. `unpublish` says
-  whether its guests are gone already or go later.
+  That policy change is refused while a rule Ovenlight doesn't manage, such as a guest rule
+  you added a key to, still uses the app's tags. From connector 1.2.1, an app whose tag is
+  on a device that isn't this computer's keeps its tags and rule, since another computer
+  may serve it now.
+- `ovenlight unpublish` removes the app's guests and cancels its open invites, at once
+  or when the connector next runs. From connector 1.2.1, an app that is only missing from
+  `config.json`, because the file was lost, restored or edited, keeps its guests on
+  record. They can't open it until you publish it again, and `ovenlight unpublish <slug>`
+  removes them. If the app list is lost, put back a copy of `config.json` before you
+  publish anything.
 - Until the connector has removed an unpublished app's guests and open invites,
   publishing the same slug again is refused, from the terminal and the MCP server alike,
   and making it shareable is refused before any question about the owner or the policy:
@@ -361,32 +375,36 @@ within 30 days.
   link is a credential that admits up to 10 devices for 3 days, so anyone who sees the
   chat, or a message forwarded from it, can join until it's full, expires or you cancel
   it. A phone that already belongs to someone joins as that person, and any other as
-  whoever types their name on it. The connector refuses a name that's taken here or that
-  it couldn't show safely, by the rules in
-  [protocol.md](protocol.md#post-__ovenlightclaim). A name that merely looks like another
-  isn't refused, so apps tell you apart from guests by role, never by name.
-  The refusal tells whoever holds
-  the link that a name is taken here, so each phone learns that at most 3 times per link,
-  and is then refused it. The link as a whole tells that at most 30 times, 3 for each of
-  its places, and then takes no one new, whatever name they type: only a phone that
-  already belongs to someone you share with still joins, as that person, which tells no
-  name. The counts live in the connector's memory, so a restart starts them again. When
-  you remove someone who joined with a group link, from any phone or your computer,
-  Ovenlight cancels the link: from a reset phone or any other, they could join with it
-  again as someone new, and nothing they bring tells them apart. Deleting their device in
-  the Tailscale admin console doesn't cancel it, since a device can leave the tailnet for
-  reasons other than a removal. Everyone else who joined keeps the app, and the link
-  stays listed as canceled, with the reason, until it would have expired. The invite
-  itself belongs to no one: it never tags a phone ahead of its claim and has no starter
-  copy. Its key is deleted once the tenth device has claimed, when it's canceled, or by
-  the sync once it expires. Revoking the invite's ID removes every device that joined
-  with it.
+  whoever types their name on it. From connector 1.2.1, the connector asks you to confirm
+  the person by ID before it makes an invite for someone who named themselves this way,
+  or moves a device onto them. It also asks before it moves their device onto someone
+  you've already shared with. You confirm in a terminal with `--confirm`, and the refusal
+  there gives the command. The connector refuses a name that's taken here or that it
+  couldn't show safely, by the rules in [protocol.md](protocol.md#post-__ovenlightclaim).
+  A name that merely looks like another isn't refused, so apps tell you apart from guests
+  by role, never by name. The refusal tells whoever holds the link that a name is taken
+  here, so each phone learns that at most 3 times per link, and is then refused it. The
+  link as a whole tells that at most 30 times, 3 for each of its places, and then takes
+  no one new, whatever name they type: only a phone that already belongs to someone you
+  share with still joins, as that person, which tells no name. The counts live in the
+  connector's memory, so a restart starts them again. When you remove someone who joined
+  with a group link, from any phone or your computer, Ovenlight cancels the link: from a
+  reset phone or any other, they could join with it again as someone new, and nothing
+  they bring tells them apart. Deleting their device in the Tailscale admin console
+  doesn't cancel it, since a device can leave the tailnet for reasons other than a
+  removal. Everyone else who joined keeps the app, and the link stays listed as canceled,
+  with the reason, until it would have expired. The invite itself belongs to no one: it
+  never tags a phone ahead of its claim and has no starter copy. Its key is deleted once
+  the tenth device has claimed, when it's canceled, or by the sync once it expires.
+  Revoking the invite's ID removes every device that joined with it.
 - A leaked group link is bounded twice. Its places cap who can join the app. And while
   its key works, any number of devices can join your tailnet with it without claiming,
   each a tagged device the connector refuses. So the sync cancels a group link, deleting
   its key, once more of the app's guest devices that joined after the link was made have
-  stayed unclaimed than there are places left on it and on the app's open invites that
-  aren't group links. A device counts only after 5 minutes unclaimed, timed while this
+  stayed unclaimed than there are places left on the app's open invites, counting its
+  other group links (before connector 1.2.1, on this link and the open invites that aren't
+  group links). That can also happen when more people than you planned for join while this
+  computer sleeps. A device counts only after 5 minutes unclaimed, timed while this
   computer is awake, since Ovenlight claims within seconds of joining and keeps trying
   for 25. The count spans all of the app's group links, so one link's strays also cancel
   the app's other group links made before they joined, and a restore from before some
@@ -515,7 +533,9 @@ be moved at all.
 `ovenlight revoke` stops serving the guest at once, open requests and streams included.
 It then takes this app's tag off the device if it still holds another of your apps, and
 otherwise deletes it from the tailnet, even when an open invite to that person for
-another app lists it. That invite still works: the phone joins again to claim it. When
+another app lists it. That invite still works: the phone joins again to claim it. If
+Tailscale can't be reached or refuses the credential, the connector keeps the change on
+record and makes it on a later sync, a restart in between included. When
 the API doesn't find the device (it may be gone, or the credential may be another
 tailnet's), `revoke` and a removal on the phone say so instead of reporting it deleted.
 
@@ -535,12 +555,14 @@ tailnet's devices:
   nothing. So a policy change that keeps a guest's device from an app turns their copy
   off too, usually within about 6 minutes (about half an hour when a large upload is
   already under way over a slow connection), until the policy lets it back;
-- the guests of an app no longer published are removed, and its open invites canceled;
+- the guests of an app you unpublished are removed, and its open invites canceled;
 - unused invites expire;
 - a group link is canceled once more unclaimed guest devices joined after it was made
-  than there are places left on it and on the app's open invites that aren't group links
+  than there are places left on the app's open invites, its other group links included
   ([Invites](#invites));
-- a guest device whose tags don't match the apps it holds is put right.
+- a guest device whose tags don't match the apps it holds is put right. From connector
+  1.2.1, it keeps a tag that nothing on record explains, as after an older backup is
+  restored, and the connector still refuses it that app.
 
 A guest device that never claimed an invite is listed as unclaimed (`unclaimed` in
 `GET /v1/guests`, and in `guests --json`, which prints the same view with what others
@@ -616,7 +638,8 @@ kept as carefully as the app's own:
   [Starter copies](#in-the-mailbox)); a group link gets none.
 - **What stays out.** Answers marked `Cache-Control: no-store`, every path whose query
   has a parameter that may hold a secret, and every redirect to one or to a `#` fragment
-  are never kept. No cookie is sent or kept.
+  are never kept. From connector 1.2.1, a file the app serves as a download and an answer
+  carrying `Clear-Site-Data` aren't kept either. No cookie is sent or kept.
 - **On the computer**, copies are in the state directory, as private as the rest of it
   ([On the computer](#on-the-computer)), and marked to stay out of backups: Time Machine
   leaves them out, and so do the Linux tools that honor a `CACHEDIR.TAG`. Windows has no
@@ -624,11 +647,11 @@ kept as carefully as the app's own:
   removed, when the app's setting no longer covers them, when the app is unpublished, and
   when the connector is uninstalled with a current release's uninstall script. After an
   update passes its trial, the connector usually replaces the script in
-  `~/ovenlight-connector` within a minute. An older script leaves the `copies` folder
-  (see [connector.md](connector.md#uninstall)). Even when no phone of theirs asks again,
-  a copy goes once it's 30 days old, and so does a path the person hasn't used for 30
-  days. Both go once the person hasn't opened the app for 30 days, however often their
-  phone asks.
+  `~/ovenlight-connector` (under Program Files on Windows) within a minute. An older
+  script leaves the `copies` folder (see [connector.md](connector.md#uninstall)). Even
+  when no phone of theirs asks again, a copy goes once it's 30 days old, and so does a
+  path the person hasn't used for 30 days. Both go once the person hasn't opened the app
+  for 30 days, however often their phone asks.
 - **On the phone**, a copy lives with its app's data: kept out of backups, and deleted
   with the app, when its data is cleared, when sharing ends or the app is unpublished,
   when the connector says there's none, and once it has gone without a new one for its
@@ -809,10 +832,13 @@ repository: the bullets below and
   anyone holding it and the proof can act as that computer at the relay, so the ID stays
   between the two: no output, log or agent tool result shows it. When support closes a
   purchase to the computers its owner names, it names each by its computer code, a
-  one-way hash of the ID that `ovenlight pilot-light` prints. The relay asks the store
-  about a purchase that counts once a week, and again after the store notifies it of a
-  change. So a refund ends Pilot Light within about an hour of the store's notice while a
-  connector is in use, and within a week if no notice comes.
+  one-way hash of the ID that `ovenlight pilot-light` prints. Closing is also how to free
+  places someone took with a leaked proof: every place the close doesn't keep frees at
+  once. Buying Pilot Light again isn't a sure way to free them, since a renewed purchase
+  usually keeps its computers. The relay asks the store about a purchase that counts once
+  a week, and again after the store notifies it of a change. So a refund ends Pilot Light
+  within about an hour of the store's notice while a connector is in use, and within a
+  week if no notice comes.
 - **The offline alert** is sealed ahead of time: every five minutes the connector hands
   the relay an alert sealed for each of the owner's phones, and the relay sends it once
   when two check-ins go missing. A phone shows an offline alert older than 53 minutes
@@ -996,11 +1022,12 @@ somewhere that isn't the owner's, so it is sealed like a message.
   Remove takes the app off it, the relay deletes the answers of the last copy sent to it
   when the connector next writes its list of copies, and keeps that copy's sealed list of
   paths, or an `off` or removal that took its place, until 30 days after the connector
-  last sent to that phone, by this computer's clock. A phone whose registration this
-  computer lost (its `push.json` lost, damaged or restored from an older backup) keeps
-  any copy it holds, 30 days at most ([Keep Warm](#keep-warm)), and is sent its current
-  one after Ovenlight next comes to the front while this computer answers, as the
-  mailbox's pace and the day's writes allow
+  last sent to that phone, by this computer's clock. From connector 1.2.1, when
+  `push.json` is lost or damaged, the connector registers your own phones again from its
+  record of the copies it sent them. A guest's phone whose registration this computer
+  lost keeps any copy it holds, 30 days at most ([Keep Warm](#keep-warm)), and is sent
+  its current one after Ovenlight next comes to the front while this computer answers, as
+  the mailbox's pace and the day's writes allow
   ([app-contract.md](app-contract.md#keep-warm-copies)).
 - **On the phone**, a copy from the mailbox is checked against its hashes and kept like a
   direct one. A wake that comes while the iPhone is locked keeps the ciphertext until it
@@ -1020,12 +1047,14 @@ its viewer's name. Owner and guests can post to `/__ovenlight/feedback`:
   counts toward the 30; one refused because the person's last upload is still running
   doesn't.
 
-When the inbox is full (1000 items or 500 MB), a new item replaces its sender's oldest,
-or the oldest overall if the sender has none there. Each time the connector starts and
-reads the inbox, it deletes any file in the feedback folder that no item names, so the
-limit covers the whole folder. `ovenlight feedback` lists the inbox with the screenshot
-paths, and `status` shows the count and when the latest three came, from the owner or a
-guest.
+When the inbox is full (1000 items or 500 MB), a new item replaces its sender's oldest, or
+the oldest overall if the sender has none there. From connector 1.2.1, a guest's item
+never replaces one of yours, and past 500 MB only items with a screenshot go, never a
+plain note. With only yours there, one guest's item is kept past the limit until the next
+guest's. Each time the connector starts and reads the inbox, it deletes any file in the
+feedback folder that no item names, so the limit covers the whole folder.
+`ovenlight feedback` lists the inbox with the screenshot paths, and `status` shows the
+count and when the latest three came, from the owner or a guest.
 
 ## On the computer
 
@@ -1066,17 +1095,17 @@ administrators, can't read them:
   below medium integrity from reading what it holds, not only from writing to it, and
   from connector 1.2.0, `ovenlight doctor` warns when the state folder lacks that label.
   Windows' default label stops only the writes, so before 1.1.6, a sandboxed program
-  running as you can read the connector's credential and node keys, as the [threat
-  model](#threat-model) says of any program running as you. A sandbox that runs commands
-  as you at medium integrity with a write-restricted token, as Codex's unelevated one
-  does, can still read the state folder, like your other files, and can delete files in
-  it and in `bin`: so it can stop the connector or keep it from starting, but it can't
-  command it or stand in for it. That holds while the folders the sandbox can write to
-  leave out your home folder itself, as they do when you start the agent in a project's
-  folder. The `bin` folder, which holds only the connector's release binaries, gets
-  Windows' default label, so a program below medium integrity can still find and run
-  `ovenlight.exe`. A config file you name with `--config` keeps the label of the folder
-  you put it in.
+  running as you can read the connector's credential and node keys, as the
+  [threat model](#threat-model) says of any program running as you. A sandbox that runs
+  commands as you at medium integrity with a write-restricted token, as Codex's
+  unelevated one does, can still read the state folder, like your other files, and can
+  delete files in it and in `bin`: so it can stop the connector or keep it from starting,
+  but it can't command it or stand in for it. That holds while the folders the sandbox
+  can write to leave out your home folder itself, as they do when you start the agent in
+  a project's folder. The `bin` folder, which holds only the connector's release
+  binaries, and on Windows their license notices, gets Windows' default label, so a
+  program below medium integrity can still find and run `ovenlight.exe`. A config file
+  you name with `--config` keeps the label of the folder you put it in.
 - **The control socket**, `ovenlight.sock` in the state directory, takes the commands
   `publish`, `share`, `revoke` and the rest. It is a Unix socket on every system, Windows
   included, and only you can use it. On macOS and Linux its mode is 600. On Windows,
@@ -1187,14 +1216,16 @@ list checks mean nothing on a volume mounted to ignore ownership.
 A folder refused because another account could write into it may hold files that account
 put there or changed. Making it yours alone is enough only if you opened it up yourself
 on a computer no one else uses. Otherwise remove it and set up again. For the apps' log
-folder that is all. For the app list's folder, publish each app again, with its `--run`
-and `--keep-warm` settings, and store your API credential again with
-`ovenlight auth set`. When the app list you named with `--config` sits in a folder that
-holds other work of yours, leave the folder and give `--config` a file in a new one
-instead. For the state directory, delete the apps' nodes in the admin console (Machines),
-then run the install again: the nodes are made anew, and guests lose access and need new
-invites, as in a move [without a backup](connector.md#move-to-a-new-computer). On Windows
-one folder holds the app list and the state directory, so both apply.
+folder that is all. For the app list's folder, publish each app again in a terminal, with
+its `--run` and `--keep-warm` settings, and store your API credential again with
+`ovenlight auth set`. From connector 1.2.1, publishing asks before an app goes back to
+its guests, and a yes keeps them. When the app list you named with `--config` sits in a
+folder that holds other work of yours, leave the folder and give `--config` a file in a
+new one instead. For the state directory, delete the apps' nodes in the admin console
+(Machines), then run the install again: the nodes are made anew, and guests lose access
+and need new invites, as in a move [without a
+backup](connector.md#move-to-a-new-computer). On Windows one folder holds the app list
+and the state directory, so both apply.
 
 Where making the folder yours alone is enough, `chmod 700` on the folder the refusal
 names does it on macOS and Linux. If the refusal also gives a `chmod` command for an
@@ -1288,9 +1319,10 @@ wrong](#if-something-goes-wrong).
 
 - **The connector's nodes** name the app as `ovenlight` in the device information they
   send, and otherwise keep tsnet's defaults. They send backend logs to Tailscale's log
-  service, as the Tailscale app does. tsnet may open a NAT-PMP or UPnP port mapping on
-  your router for direct connections, and its peer and UDP listeners bind to all
-  interfaces.
+  service, as the Tailscale app does. From connector 1.2.1, if the environment names a
+  proxy with a sign-in, they stop sending them once started. tsnet may open a NAT-PMP or
+  UPnP port mapping on your router for direct connections, and its peer and UDP listeners
+  bind to all interfaces.
 - **Ovenlight on the phone** doesn't upload logs: its embedded Tailscale library is built
   with log upload turned off, for the owner's node and every guest's, on iPhone
   ([development.md](development.md#tailscalekit)) and on Android
@@ -1378,8 +1410,8 @@ days after this computer first saw it named (or after the index was signed, if l
 at once when the running release is below `secure`. Below `reinstallBelow` it installs
 nothing, and `ovenlight status` and `ovenlight doctor` say to install that release with
 its install script, since an update replaces the binary and, once its trial is over, the
-uninstall script in `~/ovenlight-connector`: never the install scripts, the service, the
-config or the state.
+uninstall script in `~/ovenlight-connector` (under Program Files on Windows): never the
+install scripts, the service, the config or the state.
 
 ### How it installs
 
@@ -1414,16 +1446,19 @@ Separately, only when an update swapped in the running release, and once per rel
 a check that names it as the latest, while updates are on and no trial runs, it downloads
 that release's archive again, checked against the index in the same way, and takes out
 `ovenlight-connector-<version>/uninstall.sh` (`uninstall.ps1` on Windows) by its exact
-name. It writes the file as `uninstall.sh.next` in `~/ovenlight-connector`, outside the
-state directory, and renames it over the script there, only when that is a regular file.
-A folder without the script is left alone. A failed download is tried again at every
-check until one succeeds, and is not counted. A script that can't be written is tried
-again at the next 2 checks, 3 in all, and then the release is settled with the script as
-it was, so that archive is downloaded successfully at most 3 times. A fresh install
-brings its own script, so it downloads nothing. The bytes are the release's own, so the
-Windows script keeps its code signature, and it is the script you later run, as
-administrator on Windows. A newer release named by the index leaves the script to that
-release.
+name. On a Mac and Linux, it writes the file as `uninstall.sh.next` in
+`~/ovenlight-connector`, outside the state directory, and renames it over the script
+there. A folder without the script is left alone. From connector 1.2.1, on Windows it
+downloads the archive into the `Ovenlight Connector` folder under Program Files, writes
+`uninstall.ps1.next` there and renames it over the script, making that folder first, as
+the install script does, if it isn't there. On either, a script there that isn't a
+regular file is left alone. A failed download is tried again at every check until one
+succeeds, and is not counted. A script that can't be written is tried again at the next 2
+checks, 3 in all, and then the release is settled with the script as it was, so that
+archive is downloaded successfully at most 3 times. A fresh install brings its own
+script, so it downloads nothing. The bytes are the release's own, so the Windows script
+keeps its code signature, and it is the script you later run, as administrator on
+Windows. A newer release named by the index leaves the script to that release.
 
 A failure before the swap leaves the running connector as it was. `ovenlight status`
 shows a failed update of the release it installs next, and `doctor` warns once one
@@ -1476,9 +1511,9 @@ each system):
 - `update.json`: the index accepted last, the minute of the daily check, when this
   computer first saw its latest release named, the last check, the last update and the
   last failure, and `unpacked`, the release whose uninstall script in
-  `~/ovenlight-connector` it has settled, and `unpackTries`, the failed writes of it so
-  far. One that can't be read is set aside as `update.json.bad`, and the updater starts
-  afresh.
+  `~/ovenlight-connector` (under Program Files on Windows) it has settled, and
+  `unpackTries`, the failed writes of it so far. One that can't be read is set aside as
+  `update.json.bad`, and the updater starts afresh.
 - `updates-off`: there while updates are off.
 - `update-trial.json`: an update's trial, while the new release proves itself.
 
@@ -1491,16 +1526,21 @@ In its `bin` folder, beside the connector's binary:
   rollback.
 - On Windows, `ovenlight.old-<number>.exe`: older binaries moved aside, deleted at the
   next update or install.
+- On Windows, `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt`: the release's license
+  notices, which the install command copies there. Uninstalling deletes them with the
+  binary.
 
 Only you can read them, as with the rest of the state directory. The install scripts
 remove a trial and `ovenlight.prev` before they install, so the connector they install is
 never rolled back. The uninstall scripts remove all but `update.json`, `update.json.bad`
 and `updates-off`, which `--purge` deletes too.
 
-Outside the state directory, in `~/ovenlight-connector`, where the install command
-unpacks a release, `uninstall.sh.next` (`uninstall.ps1.next`) is the uninstall script
-while it is renamed into place. It holds the public release script, which other users on
-the computer may be able to read.
+Outside the state directory, `uninstall.sh.next` in `~/ovenlight-connector`, where the
+install command unpacks a release on a Mac and Linux, is the uninstall script while it is
+renamed into place. It holds the public release script, which other users on the computer
+may be able to read. On Windows, `uninstall.ps1.next` and the downloaded archive,
+`ovenlight.download`, are in the `Ovenlight Connector` folder under Program Files, which
+only administrators can use. They hold the public release script and archive.
 
 ### What it sends
 
