@@ -383,23 +383,36 @@ server of your own, [set up the server](always-on.md#choose-your-setup) and give
 agent the note in
 [Let your agent send your apps](always-on.md#let-your-agent-send-your-apps) instead.
 
-In Claude Code, install Ovenlight's plugin. It adds the MCP server and a skill that reads
-the guide whenever you ask to put an app on your phone. In a terminal, run:
+In Claude Code, install Ovenlight's plugin from Claude's plugin directory. It adds the MCP
+server and a skill that reads the guide whenever you ask to put an app on your phone. The
+plugin needs git. On a Mac, `xcode-select --install` adds it. On Linux, install it with
+your package manager, and on Windows, get it from https://git-scm.com. If you already have
+the plugin, whether your coding agent added it, you added it on claude.ai or you installed
+it from our GitHub marketplace, skip the install command. Otherwise, in a terminal, run:
 
 ```sh
-claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
+claude plugin install ovenlight@anthropic-plugin-directory
 ```
 
-If that says it doesn't know `--marketplace`, or there's no `claude` command, type
+If Claude Code can't find the plugin there, or there's no `claude` command, type
 `/plugin marketplace add snowy-ghost/ovenlight` in Claude Code, then
 `/plugin install ovenlight@snowy-ghost`. In the Claude desktop app's Code tab, `/plugin`
 says where to add plugins. Either way, once the plugin is installed, run
 `claude mcp remove ovenlight` if you added its MCP server by hand before, so Claude Code
-doesn't run two. Then start a new Claude Code session. The plugin doesn't update by
-itself: `claude plugin update ovenlight@snowy-ghost` brings a newer one, which takes
-effect when Claude Code next starts.
+doesn't run two. Then start a new Claude Code session.
 
-If you install the connector after the plugin, reconnect Ovenlight's server in `/mcp`.
+Added on claude.ai, the plugin updates in the background when Claude Code starts, if
+you're signed in with that account (Claude Code 2.1.273 or later). Otherwise,
+`claude plugin list` shows which copy you have, and one of these brings a newer one:
+
+- `ovenlight@anthropic-plugin-directory`: run
+  `claude plugin update ovenlight@anthropic-plugin-directory`.
+- `ovenlight@snowy-ghost`: run `claude plugin update ovenlight@snowy-ghost`.
+
+The newer one takes effect when Claude Code next starts.
+
+If you install the connector on this computer after the plugin, reconnect Ovenlight's
+server in `/mcp`.
 
 In Codex, Ovenlight's plugin adds the same skill, which runs the connector's commands in
 your shell. In a terminal, run:
@@ -900,11 +913,24 @@ Tailscale account. Apps shared with you don't move: ask for a new invite.
 ## Uninstall
 
 Uninstalling changes nothing in your tailnet. So first, with the connector still running,
-run `ovenlight unpublish <slug>` for each shareable app, which
-[takes it out of your tailnet](#share-an-app). If another computer serves these apps now,
-skip `unpublish` and just run the script. Other app nodes stay in your tailnet,
-offline, until you remove them in the admin console, and the API access token works until
-you revoke it there.
+run `ovenlight unpublish <slug>` for each shareable app, which [takes it out of your
+tailnet](#share-an-app). If another computer serves these apps now, skip `unpublish`.
+Other app nodes stay in your tailnet, offline, until you remove them in the admin console,
+and the API access token works until you revoke it there.
+
+Then, if you connected a coding agent, remove Ovenlight from it, or the agent reports the
+server as failed each time it starts. In Claude Code, `claude plugin list` shows which
+copy of the plugin you have. For `ovenlight@anthropic-plugin-directory`, run
+`claude plugin uninstall ovenlight@anthropic-plugin-directory`. For
+`ovenlight@snowy-ghost`, run `claude plugin uninstall ovenlight@snowy-ghost`. With no
+`claude` command, type `/plugin uninstall ovenlight@snowy-ghost` in Claude Code. If you
+added it on claude.ai, turn it off there. If you added only the server, run
+`claude mcp remove --scope user ovenlight`. In Codex, run
+`codex plugin remove ovenlight@snowy-ghost`, and `codex mcp remove ovenlight` if you added
+the server. Then quit the agent, since Windows can't remove the connector while the agent
+uses it.
+
+On a Mac or Linux, run:
 
 ```sh
 ~/ovenlight-connector/uninstall.sh
@@ -985,11 +1011,6 @@ Install by hand stays too: `cd ~` and then
 `Remove-Item -Recurse -Force $HOME\ovenlight-connector` deletes it. The `PATH` line the
 one-line installer added stays in the profile it named, since other tools may use
 `~/.local/bin` too.
-
-If you connected a coding agent, remove its `ovenlight` server too, or the agent reports
-it as failed each time it starts. In Claude Code, run
-`/plugin uninstall ovenlight@snowy-ghost`, or `claude mcp remove --scope user ovenlight`
-if you added only the server. In Codex, run `codex mcp remove ovenlight`.
 
 ## Troubleshooting
 

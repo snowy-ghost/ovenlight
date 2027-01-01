@@ -371,21 +371,36 @@ server of your own, [set up the server](docs/always-on.md#choose-your-setup) and
 agent the note in [Let your agent send your
 apps](docs/always-on.md#let-your-agent-send-your-apps) instead.
 
-In Claude Code, install Ovenlight's plugin. It adds the MCP server and a skill that reads
-the guide whenever you ask to put an app on your phone. In a terminal, run:
+In Claude Code, install Ovenlight's plugin from Claude's plugin directory. It adds the MCP
+server and a skill that reads the guide whenever you ask to put an app on your phone. The
+plugin needs git. On a Mac, `xcode-select --install` adds it. On Linux, install it with
+your package manager, and on Windows, get it from https://git-scm.com. If you already have
+the plugin, whether your coding agent added it, you added it on claude.ai or you installed
+it from our GitHub marketplace, skip the install command. Otherwise, in a terminal, run:
 
 ```sh
-claude plugin install ovenlight --marketplace snowy-ghost/ovenlight
+claude plugin install ovenlight@anthropic-plugin-directory
 ```
 
-If that says it doesn't know `--marketplace`, or there's no `claude` command, type
+If Claude Code can't find the plugin there, or there's no `claude` command, type
 `/plugin marketplace add snowy-ghost/ovenlight` in Claude Code, then
 `/plugin install ovenlight@snowy-ghost`. In the Claude desktop app's Code tab, `/plugin`
 says where to add plugins. Either way, once the plugin is installed, run
 `claude mcp remove ovenlight` if you added its MCP server by hand before, so Claude Code
-doesn't run two. Then start a new Claude Code session. The plugin doesn't update by
-itself: `claude plugin update ovenlight@snowy-ghost` brings a newer one, which takes
-effect when Claude Code next starts.
+doesn't run two. Then start a new Claude Code session.
+
+Added on claude.ai, the plugin updates in the background when Claude Code starts, if
+you're signed in with that account (Claude Code 2.1.273 or later). Otherwise,
+`claude plugin list` shows which copy you have, and one of these brings a newer one:
+
+- `ovenlight@anthropic-plugin-directory`: run
+  `claude plugin update ovenlight@anthropic-plugin-directory`.
+- `ovenlight@snowy-ghost`: run `claude plugin update ovenlight@snowy-ghost`.
+
+The newer one takes effect when Claude Code next starts.
+
+If you install the connector on this computer after the plugin, reconnect Ovenlight's
+server in `/mcp`.
 
 Any agent connected to the MCP server gets the same tools and the guide. To add only the
 MCP server to Claude Code, on a Mac:
